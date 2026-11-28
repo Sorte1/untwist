@@ -1,0 +1,182 @@
+use std::collections::HashSet;
+
+use oxc_ast::ast::*;
+use oxc_ast_visit::VisitJs;
+use oxc_semantic::Scoping;
+use oxc_syntax::symbol::SymbolId;
+
+use super::paths::{callee_name, Paths};
+use super::scan::{Mode, Scan};
+use super::{COMMANDS, COPIES, PATH_READS};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Key<'a> {
+    Name(&'a str),
+    Symbol(SymbolId),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Source {
+    Content,
+    Sealed,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Reader<'a> {
+    Binding(Key<'a>),
+    Property(&'a str),
+}
+
+pub(super) type Params<'a> = HashSet<Key<'a>>;
+
+pub(super) struct Flow<'a, 's> {
+    scoping: Option<&'s Scoping>,
+    pub(super) own: HashSet<Key<'a>>,
+    pub(super) hosts: HashSet<Key<'a>>,
+    pub(super) argvs: HashSet<Key<'a>>,
+    pub(super) properties: HashSet<&'a str>,
+    pub(super) readers: HashSet<Key<'a>>,
+    pub(super) reader_properties: HashSet<&'a str>,
+    pub(super) content: HashSet<Key<'a>>,
+}
+
+impl<'a, 's> Flow<'a, 's> {
+    pub(super) fn new(scoping: Option<&'s Scoping>) -> Self {
+        Self {
+            scoping,
+            own: HashSet::new(),
+            hosts: HashSet::new(),
+            argvs: HashSet::new(),
+            properties: HashSet::new(),
+            readers: HashSet::new(),
+            reader_properties: HashSet::new(),
+            content: HashSet::new(),
+        }
+    }
+
+    pub(super) fn size(&self) -> usize {
+        self.own.len()
+            + self.hosts.len()
+            + self.argvs.len()
+            + self.properties.len()
+            + self.readers.len()
+            + self.reader_properties.len()
+            + self.content.len()
+    }
+
+    pub(super) fn absorb(&mut self, other: Flow<'a, '_>) {
+        self.own.extend(other.own);
+        self.hosts.extend(other.hosts);
+        self.argvs.extend(other.argvs);
+        self.properties.extend(other.properties);
+        self.readers.extend(other.readers);
+        self.reader_properties.extend(other.reader_properties);
+        self.content.extend(other.content);
+    }
+
+    pub(super) fn bound(&self, id: &BindingIdentifier<'a>) -> Key<'a> {
+        match (self.scoping, id.symbol_id.get()) {
+            (Some(_), Some(symbol)) => Key::Symbol(symbol),
+            _ => Key::Name(id.name.as_str()),
+        }
+    }
+
+    pub(super) fn read(&self, id: &IdentifierReference<'a>) -> Key<'a> {
+        let symbol = self
+            .scoping
+            .zip(id.reference_id.get())
+            .and_then(|(scoping, reference)| scoping.get_reference(reference).symbol_id());
+        match symbol {
+            Some(symbol) => Key::Symbol(symbol),
+            None => Key::Name(id.name.as_str()),
+        }
+    }
+
+    fn reader(&self, callee: &Expression<'a>) -> bool {
+        match callee.without_parentheses() {
+            Expression::Identifier(id) => self.readers.contains(&self.read(id)),
+            other => callee_name(other).is_some_and(|name| self.reader_properties.contains(name)),
+        }
+    }
+
+    pub(super) fn has_reader(&self, reader: Reader<'a>) -> bool {
+        match reader {
+            Reader::Binding(key) => self.readers.contains(&key),
+            Reader::Property(name) => self.reader_properties.contains(name),
+        }
+    }
+
+    pub(super) fn source(
+        &self,
+        call: &CallExpression<'a>,
+        params: Option<&Params<'a>>,
+    ) -> Option<Source> {
+        let name = callee_name(&call.callee)?;
+        let paths = Paths::new(self, params);
+        let first = || {
+            call.arguments
+                .first()
+                .and_then(Argument::as_expression)
+                .is_some_and(|path| paths.own(path))
+        };
+        if PATH_READS.contains(&name) && first() {
+            return Some(Source::Content);
+        }
+        if COPIES.contains(&name) && first() {
+            return Some(Source::Sealed);
+        }
+        if COMMANDS.contains(&name) && paths.mentioned(&call.arguments) {
+            return Some(Source::Content);
+        }
+        let reader = self.reader(&call.callee)
+            && call
+                .arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .any(|argument| paths.own(argument));
+        reader.then_some(Source::Sealed)
+    }
+
+    pub(super) fn carries(&self, expression: &Expression<'a>) -> bool {
+        let mut scan = Scan::new(self, Mode::Carries);
+        scan.visit_expression(expression);
+        scan.found
+    }
+
+    pub(super) fn carried(&self, arguments: &[Argument<'a>]) -> bool {
+        arguments.iter().any(|argument| match argument {
+            Argument::SpreadElement(spread) => self.carries(&spread.argument),
+            other => other
+                .as_expression()
+                .is_some_and(|expression| self.carries(expression)),
+        })
+    }
+
+    pub(super) fn param_keys(&self, params: &FormalParameters<'a>) -> Vec<Key<'a>> {
+        let rest = params.rest.iter().map(|rest| &rest.rest.argument);
+        params
+            .items
+            .iter()
+            .map(|param| &param.pattern)
+            .chain(rest)
+            .flat_map(|pattern| pattern.get_binding_identifiers())
+            .map(|id| self.bound(id))
+            .collect()
+    }
+
+    pub(super) fn holds_content(&self, id: &IdentifierReference<'a>) -> bool {
+        self.content.contains(&self.read(id))
+    }
+
+    pub(super) fn collect(&self, program: &Program<'a>) -> Flow<'a, 's> {
+        let mut collect = Scan::new(self, Mode::Collect);
+        collect.visit_program(program);
+        collect.added
+    }
+
+    pub(super) fn finds(&self, program: &Program<'a>) -> bool {
+        let mut find = Scan::new(self, Mode::Find);
+        find.visit_program(program);
+        find.found
+    }
+}
