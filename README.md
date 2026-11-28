@@ -366,6 +366,10 @@ Every deliberate difference from webcrack is listed, with the reason, in
 [`docs/known-divergences.md`](docs/known-divergences.md), where webcrack is called the reference
 deobfuscator.
 
+[`docs/guarantees.md`](docs/guarantees.md) sums up what each lane promises and the premises it
+rests on, lists the gates that check the promise against node, and says what every note and
+refusal in `--report` means and what you can do about it.
+
 ## Modern mode
 
 `--modern BASELINE` removes core-js polyfills when the code will only run on engines that have
