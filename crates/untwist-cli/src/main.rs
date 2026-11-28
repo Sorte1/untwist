@@ -5,6 +5,7 @@ pub(crate) mod hooks;
 pub(crate) mod libraries;
 mod library_cache;
 mod library_command;
+mod mcp;
 mod output;
 mod preflight;
 pub(crate) mod reruns;
@@ -12,6 +13,7 @@ mod rescue;
 mod stdout;
 #[cfg(unix)]
 mod supervisor;
+mod update;
 mod view_split;
 mod wasm_supply;
 pub(crate) mod worker;
@@ -188,7 +190,7 @@ pub(crate) fn is_protected_dir(dir: &Path) -> Result<bool> {
     Ok(is_home)
 }
 
-fn homes(read: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+pub(crate) fn homes(read: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let drive_and_path = read("HOMEDRIVE")
         .zip(read("HOMEPATH"))
         .map(|(drive, path)| {
@@ -529,7 +531,10 @@ fn main() -> ExitCode {
 }
 
 pub(crate) fn main_with(parsed: &dyn Fn(), finished: &dyn Fn()) -> ExitCode {
-    if let Some(code) = library_command::dispatch() {
+    if let Some(code) = library_command::dispatch()
+        .or_else(mcp::dispatch)
+        .or_else(update::dispatch)
+    {
         return code;
     }
     let role = hooks::role(worker::is_worker(), hooks::supervisor_hook());

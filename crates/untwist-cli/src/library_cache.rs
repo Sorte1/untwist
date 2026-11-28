@@ -67,7 +67,7 @@ pub fn remote(url: &str) -> Result<Remote> {
     Ok(Remote { root, index })
 }
 
-fn is_loopback(url: &str) -> bool {
+pub(crate) fn is_loopback(url: &str) -> bool {
     url.split_once("://")
         .map(|(_, rest)| rest.split(['/', '?']).next().unwrap_or_default())
         .map(|authority| {

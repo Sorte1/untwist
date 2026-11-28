@@ -196,6 +196,11 @@ fn fake_repo() -> tempfile::TempDir {
     write(root, "crates/untwist-wasm/npm/package.json", PACKAGE_JSON);
     write(
         root,
+        "crates/untwist-cli/npm/package.json",
+        &PACKAGE_JSON.replace("\"untwist\"", "\"untwist-mcp\""),
+    );
+    write(
+        root,
         "web/package.json",
         &PACKAGE_JSON.replace("\"untwist\"", "\"untwist-web\""),
     );
