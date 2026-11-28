@@ -1,23 +1,26 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Argument, ArrowFunctionExpression, AssignmentTarget, BindingIdentifier, CallExpression, Class,
-    ComputedMemberExpression, Expression, ForInStatement, ForOfStatement, Function,
-    IdentifierReference, Program, SimpleAssignmentTarget, Statement, StaticMemberExpression,
-    StringLiteral, TemplateElement, ThisExpression, UnaryExpression, WithStatement,
+    Argument, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget,
+    AssignmentTargetPropertyProperty, BindingIdentifier, BindingPattern, BindingProperty,
+    CallExpression, Class, ComputedMemberExpression, Expression, ForInStatement, ForOfStatement,
+    Function, IdentifierReference, ImportExpression, ObjectProperty, Program, PropertyKey,
+    SimpleAssignmentTarget, Statement, StaticMemberExpression, StringLiteral, TemplateElement,
+    ThisExpression, UnaryExpression, UpdateExpression, VariableDeclarator, WithStatement,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::{Semantic, SemanticBuilder};
 use oxc_span::GetSpan;
-use oxc_syntax::operator::UnaryOperator;
+use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
+use rustc_hash::FxHashSet;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::host_globals::is_host_global_property;
 use untwist_core::parse::{has_error, parse_with, SourceType};
-use untwist_core::semantic::{other_inputs_given, program_is_strict};
+use untwist_core::semantic::{is_foreign_global, other_inputs_given, program_is_strict};
 use untwist_eval::{function_text, run_sink, SinkCallee, SinkOutcome, SinkScript};
 
 use super::decode::sloppy_script;
-use super::eval::declared_names;
-use super::eval::verdict;
+use super::eval::{declared_names, var_names_in, verdict};
 use super::function::{joined, pooled};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::scope::{declared_by, is_direct_eval, reaches_module_scope, Runs};
@@ -198,6 +201,9 @@ fn probed(site: &Site<'_, '_>, parts: &Parts<'_, '_>, cx: &DecodeCx) -> Probed {
                 if !cx.unsafe_transforms && other_inputs_given() {
                     return Probed::Refused(Refusal::NeedsUnsafe);
                 }
+                if prefix_var_is_a_global(site) {
+                    return Probed::Refused(Refusal::Scope);
+                }
                 if let Some(reason) = scope_refusal(site, parts, &declared, &texts) {
                     return Probed::Refused(reason);
                 }
@@ -218,6 +224,12 @@ fn probed(site: &Site<'_, '_>, parts: &Parts<'_, '_>, cx: &DecodeCx) -> Probed {
             SinkOutcome::Reached { .. } | SinkOutcome::Refused => return Probed::Missed,
         }
     }
+}
+
+fn prefix_var_is_a_global(site: &Site<'_, '_>) -> bool {
+    var_names_in(site.prefix)
+        .iter()
+        .any(|name| is_host_global_property(name) || is_foreign_global(name))
 }
 
 fn scope_refusal(
@@ -401,6 +413,12 @@ pub(super) struct Syntax {
     depth: usize,
     pub(super) this: bool,
     pub(super) arguments: bool,
+    pub(super) direct_eval: bool,
+    pub(super) reach: bool,
+    pub(super) deleted: Vec<String>,
+    keys: Vec<String>,
+    loose: Vec<String>,
+    quiet: bool,
 }
 
 impl Syntax {
@@ -419,7 +437,33 @@ impl Syntax {
         }
     }
 
+    pub(super) fn reaches_globals(&self) -> bool {
+        if self.reach {
+            return true;
+        }
+        let loose: FxHashSet<&str> = self.loose.iter().map(String::as_str).collect();
+        let bound: FxHashSet<&str> = self.bindings.iter().map(String::as_str).collect();
+        self.keys
+            .iter()
+            .any(|key| loose.contains(key.as_str()) || !bound.contains(key.as_str()))
+    }
+
+    fn spell_key(&mut self, key: &PropertyKey<'_>) {
+        match key {
+            PropertyKey::StaticIdentifier(key) => self.spell(&key.name),
+            PropertyKey::PrivateIdentifier(_) => {}
+            key => self.reach |= !key.as_expression().is_some_and(|key| is_literal(key)),
+        }
+    }
+
+    fn quietly(&mut self, quiet: bool, visit: impl FnOnce(&mut Self)) {
+        let was = std::mem::replace(&mut self.quiet, quiet);
+        visit(self);
+        self.quiet = was;
+    }
+
     fn spell(&mut self, text: &str) {
+        self.reach |= REFLECTIVE.contains(&text);
         let Some(words) = self.words.as_mut() else {
             return;
         };
@@ -441,6 +485,35 @@ impl<'a> Visit<'a> for Syntax {
 
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.this |= self.depth == 0;
+        self.reach = true;
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.direct_eval |= !it.optional && is_direct_eval(&it.callee);
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
+        self.reach = true;
+        walk::walk_import_expression(self, it);
+    }
+
+    fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+        self.spell_key(&it.key);
+        walk::walk_binding_property(self, it);
+    }
+
+    fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+        self.spell_key(&it.key);
+        walk::walk_object_property(self, it);
+    }
+
+    fn visit_assignment_target_property_property(
+        &mut self,
+        it: &AssignmentTargetPropertyProperty<'a>,
+    ) {
+        self.spell_key(&it.name);
+        walk::walk_assignment_target_property_property(self, it);
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
@@ -469,6 +542,9 @@ impl<'a> Visit<'a> for Syntax {
         if !named {
             self.spell("constructor");
         }
+        if let Expression::Identifier(key) = it.expression.without_parentheses() {
+            self.keys.push(key.name.to_string());
+        }
         walk::walk_computed_member_expression(self, it);
     }
 
@@ -489,20 +565,50 @@ impl<'a> Visit<'a> for Syntax {
     }
 
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it {
+            if !self.quiet {
+                self.loose.push(id.name.to_string());
+            }
+        }
         self.writes_out |= it.as_member_expression().is_some();
         walk::walk_simple_assignment_target(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         let deletes = it.operator == UnaryOperator::Delete;
+        if deletes {
+            self.deleted.extend(deleted_name(&it.argument));
+        }
         self.writes_out |= deletes;
         self.unwatched |= deletes;
         walk::walk_unary_expression(self, it);
     }
 
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        self.quietly(true, |syntax| walk::walk_update_expression(syntax, it));
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        let quiet = it.operator == AssignmentOperator::Assign
+            && it.left.is_simple_assignment_target()
+            && is_literal(&it.right);
+        self.quietly(quiet, |syntax| syntax.visit_assignment_target(&it.left));
+        self.quietly(false, |syntax| syntax.visit_expression(&it.right));
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        let quiet = matches!(it.id, BindingPattern::BindingIdentifier(_))
+            && it.init.as_ref().is_none_or(is_literal);
+        self.quietly(quiet, |syntax| syntax.visit_binding_pattern(&it.id));
+        if let Some(init) = &it.init {
+            self.quietly(false, |syntax| syntax.visit_expression(init));
+        }
+    }
+
     fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
         self.writes_out = true;
         self.unwatched = true;
+        self.reach = true;
         walk::walk_with_statement(self, it);
     }
 
@@ -518,12 +624,39 @@ impl<'a> Visit<'a> for Syntax {
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.arguments |= self.depth == 0 && it.name == "arguments";
+        self.reach |= REFLECTIVE.contains(&it.name.as_str());
         self.name(&it.name);
     }
 
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if !self.quiet {
+            self.loose.push(it.name.to_string());
+        }
         self.bindings.push(it.name.to_string());
         self.name(&it.name);
+    }
+}
+
+fn is_literal(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::NumericLiteral(_) | Expression::StringLiteral(_)
+    )
+}
+
+fn deleted_name(argument: &Expression<'_>) -> Option<String> {
+    let argument = argument.without_parentheses();
+    if let Expression::Identifier(id) = argument {
+        return Some(id.name.to_string());
+    }
+    let object = argument
+        .as_member_expression()?
+        .object()
+        .without_parentheses();
+    match object {
+        Expression::ThisExpression(_) => Some(String::new()),
+        Expression::Identifier(id) if REFLECTIVE.contains(&id.name.as_str()) => Some(String::new()),
+        _ => None,
     }
 }
 
@@ -575,6 +708,9 @@ fn kept_prefix<'s>(
     for kept in parts.kept {
         read.visit_argument(kept);
     }
+    if read.reach {
+        return prefix;
+    }
     let written = written.names.unwrap_or_default();
     let mut read = read.names.unwrap_or_default();
     let decoded = match parts.shape {
@@ -596,10 +732,15 @@ fn kept_prefix<'s>(
     }
 }
 
-const REFLECTIVE: [&str; 12] = [
+const REFLECTIVE: [&str; 17] = [
     "eval",
     "constructor",
     "Function",
+    "Reflect",
+    "process",
+    "getOwnPropertyDescriptor",
+    "getOwnPropertyDescriptors",
+    "prepareStackTrace",
     "globalThis",
     "window",
     "self",

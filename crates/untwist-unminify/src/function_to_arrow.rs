@@ -377,7 +377,8 @@ impl<'a> FunctionToArrow<'a> {
         let skipped = receiver_arguments(&call.callee);
         let callee = match callee_of(&call.callee, cx.scoping()) {
             Callee::Local(symbol, shift) => Some((symbol, shift)),
-            Callee::Unknown | Callee::Constructs => None,
+            Callee::Unknown => None,
+            Callee::Constructs => return,
         };
         let spread = first_spread(&call.arguments);
         for (position, argument) in call.arguments.iter_mut().enumerate().skip(skipped) {

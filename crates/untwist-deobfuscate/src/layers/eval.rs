@@ -2,10 +2,12 @@ use oxc_ast::ast::{
     CallExpression, Expression, ForStatementInit, ForStatementLeft, Program, Statement,
     VariableDeclaration, VariableDeclarationKind,
 };
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use untwist_core::semantic::{declared_lexically_by_another_input, program_is_strict};
 
 use super::decode::{argument_refusal, fold_text, outer_call, refuse, sloppy_script};
+use super::loader::Syntax;
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::observe::observes_globals;
 use super::probe::Probe;
@@ -85,6 +87,9 @@ pub fn verdict(
         return Err(Refusal::Shape);
     }
     if unsafe_transforms {
+        if found.var && deletes_a_name(program, &found.var_names) {
+            return Err(Refusal::Shape);
+        }
         if shared && (program_is_strict(program) || found.lexical && found.functions) {
             return Err(Refusal::Shape);
         }
@@ -96,8 +101,21 @@ pub fn verdict(
     Ok(false)
 }
 
+fn deletes_a_name(program: &Program<'_>, declared: &[String]) -> bool {
+    let mut syntax = Syntax::default();
+    syntax.visit_program(program);
+    syntax
+        .deleted
+        .iter()
+        .any(|name| name.is_empty() || declared.contains(name))
+}
+
 pub(super) fn var_names(program: &Program<'_>) -> Vec<String> {
-    TopLevel::of(&program.body).var_names
+    var_names_in(&program.body)
+}
+
+pub(super) fn var_names_in(body: &[Statement<'_>]) -> Vec<String> {
+    TopLevel::of(body).var_names
 }
 
 pub(super) fn declared_names(program: &Program<'_>) -> Vec<String> {

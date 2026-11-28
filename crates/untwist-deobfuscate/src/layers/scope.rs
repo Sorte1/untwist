@@ -26,7 +26,7 @@ pub fn reaches_module_scope(text: &str, outer: &[String], runs: Runs) -> bool {
     let program = &parsed.program;
     let mut free = Syntax::default();
     free.visit_program(program);
-    if free.this || free.arguments {
+    if free.this || free.arguments || free.direct_eval {
         return true;
     }
     let built = SemanticBuilder::new().build(program);
@@ -39,11 +39,16 @@ pub fn reaches_module_scope(text: &str, outer: &[String], runs: Runs) -> bool {
             let name = name.as_str();
             MODULE_NAMES.contains(&name) || outer.iter().any(|outer| outer == name)
         });
-    module_bound
-        || runs == Runs::IndirectEval
-            && !program_is_strict(program)
-            && !var_names(program).is_empty()
-            && observes_globals(program)
+    if module_bound || runs == Runs::InFunction || program_is_strict(program) {
+        return module_bound;
+    }
+    let declared = var_names(program);
+    !declared.is_empty()
+        && (free.reaches_globals()
+            || declared
+                .iter()
+                .any(|name| MODULE_NAMES.contains(&name.as_str()))
+            || observes_globals(program))
 }
 
 pub fn called_function(text: &str) -> Option<String> {

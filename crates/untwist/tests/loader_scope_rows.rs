@@ -23,7 +23,7 @@ fn a_loader_text_keeps_the_scope_function_or_eval_gives_it_as_commonjs_and_as_a_
         return;
     };
     let programs = rows(ROWS);
-    assert_eq!(programs.len(), 18);
+    assert_eq!(programs.len(), 43);
     let safe = Options::default();
     let unsafe_transforms = Options {
         unsafe_transforms: true,
