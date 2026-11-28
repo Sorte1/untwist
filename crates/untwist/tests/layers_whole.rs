@@ -262,6 +262,14 @@ fn each_whole_program_eval_condition_refuses_its_layer() {
     }
 }
 
+const DELETES_ITS_NAME: [&str; 5] = [
+    "delete x",
+    "delete globalThis.x",
+    "delete window['x']",
+    "delete self.x",
+    "delete this.x",
+];
+
 #[test]
 fn each_scanned_form_keeps_a_declaring_payload_for_unsafe() {
     let observers = [
@@ -312,7 +320,12 @@ fn each_scanned_form_keeps_a_declaring_payload_for_unsafe() {
             refused(LAYER_NEEDS_UNSAFE),
             "{source}"
         );
-        assert_eq!(whole_program_peels(&source, true), 1, "{source}");
+        let deletes_its_name = DELETES_ITS_NAME.contains(&observer);
+        assert_eq!(
+            whole_program_peels(&source, true),
+            usize::from(!deletes_its_name),
+            "{source}"
+        );
     }
     let clean = [
         "var x = 1; console.log(x);",

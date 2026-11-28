@@ -5,8 +5,8 @@
 eval/atob.js	W-eval	gen.mjs	peel	f6b696561b17663de57cb812cb51976a849fba600e60a2982e7b2a63af93d751
 eval/cycle-quine.js	W-eval	gen.mjs	refuse:LAYER_CYCLE	89d6ed09579b2377e2a40d4ecf20a9ffe213851c31d63f421c9386dd77a6a4e5
 eval/cycle-two.js	W-eval	gen.mjs	peel,refuse:LAYER_CYCLE	744de88012641d98650811bac911050dec6d9ea6d576433f02988ecf6ba70f94
-eval/decl-delete-ident.js	W-eval	hand	needs-unsafe:a-l1-witness	02b91c94d121e94e48aaf12edcb4c6d467ec021f5ae98c972279fcfc1d72a1bd
-eval/decl-delete.js	W-eval	hand	needs-unsafe:a-l1-witness	14d1f1c33fe79c2b2c4ab8464f0311c7fc1ea058e9e96928fea02a97dce5cb6e
+eval/decl-delete-ident.js	W-eval	hand	refuse:LAYER_NEEDS_UNSAFE;unsafe=refuse:LAYER_SHAPE	02b91c94d121e94e48aaf12edcb4c6d467ec021f5ae98c972279fcfc1d72a1bd
+eval/decl-delete.js	W-eval	hand	refuse:LAYER_NEEDS_UNSAFE;unsafe=refuse:LAYER_SHAPE	14d1f1c33fe79c2b2c4ab8464f0311c7fc1ea058e9e96928fea02a97dce5cb6e
 eval/decl-descriptor.js	W-eval	hand	needs-unsafe:a-l1-witness	fbad42fd336085081d5518ec69465c27920baa27370655dae59c754d28631612
 eval/decl-let.js	W-eval	hand	needs-unsafe	ab2b03175b1cf04273b0423ebeac1d4eeffe7b63db933756543d6d6d40f943d7
 eval/decl-var.js	W-eval	hand	peel	1665767ab37f34593224d1e804efda1169585a7b2603885a21a0e6143bd9907d

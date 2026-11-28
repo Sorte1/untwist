@@ -19,6 +19,7 @@ pub fn callee_of(callee: &Expression<'_>, scoping: &Scoping) -> Callee {
     let (id, shift): (&IdentifierReference<'_>, isize) = match callee.without_parentheses() {
         Expression::Identifier(id) => (id, 0),
         Expression::CallExpression(bound) => match bound_callee(bound) {
+            Some(_) if first_spread(&bound.arguments) != usize::MAX => return Callee::Constructs,
             Some(id) => (id, 1 - bound.arguments.len().max(1) as isize),
             None => return Callee::Unknown,
         },
