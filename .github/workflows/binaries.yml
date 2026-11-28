@@ -27,7 +27,6 @@ jobs:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
             runs: true
-            rustflags: -C link-arg=-Wl,-z,nopack-relative-relocs
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
             runs: true
@@ -56,7 +55,7 @@ jobs:
 
       - name: Build the CLI
         env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
+          UNTWIST_PORTABLE_GLIBC: "1"
         run: cargo build --release --locked -p untwist-cli --target "$TARGET"
 
       - name: Smoke test
