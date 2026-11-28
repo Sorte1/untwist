@@ -103,7 +103,9 @@ struct ReferencedUnits {
     units: FxHashSet<usize>,
 }
 
-impl<'a> VisitJs<'a> for ReferencedUnits {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ReferencedUnits {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if let Some(unit) = string_array_unit(it.name.as_str()) {
             self.units.insert(unit);
@@ -114,7 +116,7 @@ impl<'a> VisitJs<'a> for ReferencedUnits {
 pub fn referenced_units(function: &Function<'_>) -> FxHashSet<usize> {
     let mut probe = ReferencedUnits::default();
     if let Some(body) = function.body.as_ref() {
-        probe.visit_function_body(body);
+        untwist_core::visit_js::VisitJs::visit_function_body(&mut probe, body);
     }
     probe.units
 }
@@ -356,39 +358,47 @@ impl StrictAt {
     }
 }
 
-impl<'a> VisitJs<'a> for StrictAt {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for StrictAt {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if it.span() == self.target {
             self.found.get_or_insert(self.strict);
         } else if self.holds(it.span()) {
-            walk_js::walk_statement(self, it);
+            untwist_core::visit_js::walk_js::walk_statement(self, it);
         }
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.holds(it.span()) {
-            walk_js::walk_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_expression(self, it);
         }
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if self.holds(it.span) {
             self.strict = self.strict || it.has_use_strict_directive();
-            walk_js::walk_function(self, it, flags);
+            untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         }
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         if self.holds(it.span) {
             self.strict = self.strict || it.body.has_use_strict_directive();
-            walk_js::walk_arrow_function_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         }
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
         if self.holds(it.span) {
             self.strict = true;
-            walk_js::walk_class(self, it);
+            untwist_core::visit_js::walk_js::walk_class(self, it);
         }
     }
 }
@@ -408,7 +418,7 @@ pub fn context_is_strict_in(program: &Program<'_>, statement: Span, top: TopLeve
         strict: top.strict,
         found: None,
     };
-    scan.visit_statement(candidate);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut scan, candidate);
     scan.found.unwrap_or(false)
 }
 
@@ -418,7 +428,7 @@ pub fn context_is_strict(program: &Program<'_>, statement: Span) -> bool {
         strict: program_is_strict(program),
         found: None,
     };
-    scan.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut scan, program);
     scan.found.unwrap_or(false)
 }
 

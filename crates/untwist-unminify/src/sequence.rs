@@ -2,7 +2,6 @@ use std::cell::Cell;
 
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_span::{GetSpan, SPAN};
 use oxc_syntax::scope::ScopeFlags;
 use untwist_core::ast_util::literal::is_safe_literal;
@@ -11,6 +10,7 @@ use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, StatementKind,
     StatementVariants,
 };
+use untwist_core::visit_js::VisitJs;
 
 use crate::sequence_hazard::is_hoist_order_safe;
 use crate::statement_slot::{hoist_in_front_of_labels, in_single_statement_slot, labelled_loop};
@@ -310,6 +310,8 @@ struct BoundNames<'a> {
 }
 
 impl<'a> VisitJs<'a> for BoundNames<'a> {
+    untwist_core::hooks!(visit_binding_identifier);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.names.push(it.name.as_str());
     }
@@ -321,6 +323,8 @@ struct NameReader<'n, 'a> {
 }
 
 impl<'a> VisitJs<'a> for NameReader<'_, 'a> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= self.names.contains(&it.name.as_str());
     }
@@ -332,6 +336,8 @@ struct ClosureFinder {
 }
 
 impl<'a> VisitJs<'a> for ClosureFinder {
+    untwist_core::hooks!(visit_function, visit_arrow_function_expression, visit_class);
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {
         self.found = true;
     }

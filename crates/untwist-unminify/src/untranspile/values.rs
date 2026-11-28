@@ -1,12 +1,12 @@
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolFlags;
 use untwist_core::ast_util::global::is_global_undefined;
 use untwist_core::semantic::is_constant_binding;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use untwist_core::pass::Cx;
 
@@ -132,6 +132,8 @@ struct SuperScan {
 }
 
 impl<'a> VisitJs<'a> for SuperScan {
+    untwist_core::hooks!(visit_super);
+
     fn visit_super(&mut self, _it: &Super) {
         self.found = true;
     }

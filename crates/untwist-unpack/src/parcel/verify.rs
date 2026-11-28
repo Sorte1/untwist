@@ -590,7 +590,9 @@ struct Counted<'s> {
     count: usize,
 }
 
-impl<'a> VisitJs<'a> for Counted<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Counted<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let found = it
             .reference_id
@@ -662,8 +664,8 @@ fn stores_sound(scoping: &Scoping, top: &[Statement<'_>], layout: &Hoisted<'_, '
             count: 0,
         };
         match definition_head(&top[at]) {
-            Some(head) => inside.visit_expression(head),
-            None => inside.visit_statement(&top[at]),
+            Some(head) => untwist_core::visit_js::VisitJs::visit_expression(&mut inside, head),
+            None => untwist_core::visit_js::VisitJs::visit_statement(&mut inside, &top[at]),
         }
         scoping.symbol_redeclarations(symbol).is_empty()
             && empty_declarator(top, symbol)

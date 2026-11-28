@@ -1,5 +1,5 @@
+use crate::visit_js::VisitJs;
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_str::Ident;
 use oxc_syntax::reference::ReferenceId;
@@ -89,6 +89,8 @@ struct GlobalCheck<'s, F> {
 }
 
 impl<'a, F: Fn(SymbolId) -> bool> VisitJs<'a> for GlobalCheck<'_, F> {
+    crate::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if !self.global {
             return;

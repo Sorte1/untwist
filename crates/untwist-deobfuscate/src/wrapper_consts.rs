@@ -44,7 +44,9 @@ struct Reads<'s> {
     found: Vec<(Span, SymbolId)>,
 }
 
-impl<'a> VisitJs<'a> for Reads<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Reads<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if is_machinery_name(it.name.as_str()) {
             return;
@@ -105,7 +107,7 @@ impl<'s, 'p> Search<'s, 'p> {
             found: Vec::new(),
         };
         for argument in arguments {
-            reads.visit_argument(argument);
+            untwist_core::visit_js::VisitJs::visit_argument(&mut reads, argument);
         }
         (!reads.found.is_empty()).then(|| Wrapper {
             symbol,

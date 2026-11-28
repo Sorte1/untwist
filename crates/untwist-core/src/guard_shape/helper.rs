@@ -1,5 +1,5 @@
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::operator::BinaryOperator;
 
 use super::{
@@ -104,6 +104,8 @@ impl SelfRead<'_> {
 }
 
 impl<'a> VisitJs<'a> for SelfRead<'_> {
+    crate::hooks!(visit_binary_expression);
+
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
         if self.found || self.is_self_read_test(it) {
             self.found = true;

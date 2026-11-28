@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashMap;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::object::{Builtin, ObjectId, SiteKind};
 use super::solve::{Call, Field, FnInfo, Graph, Key, Node};
@@ -63,6 +63,14 @@ struct Declared {
 }
 
 impl<'a> VisitJs<'a> for Declared {
+    untwist_core::hooks!(
+        visit_binding_identifier,
+        visit_expression,
+        visit_function_body,
+        visit_formal_parameters,
+        visit_class_body
+    );
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.found.extend(it.symbol_id.get());
     }
@@ -838,6 +846,13 @@ impl<'s> Gen<'s> {
 }
 
 impl<'a> VisitJs<'a> for Gen<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_function,
+        visit_class
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         self.stmt(it);
     }

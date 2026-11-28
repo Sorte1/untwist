@@ -1,7 +1,6 @@
 use oxc_allocator::UnstableAddress;
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{ContentEq, Span, SPAN};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
@@ -11,6 +10,7 @@ use untwist_core::ast_util::global::{is_declared_reference, is_global_undefined}
 use untwist_core::ast_util::scope::binding_symbol;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::{read_reference_count, write_reference_count};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::settled::is_settled_binding;
 pub use crate::settled::script_root;
@@ -237,6 +237,8 @@ struct RunsCode {
 }
 
 impl<'a> VisitJs<'a> for RunsCode {
+    untwist_core::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         self.found |= match it {
             Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::Delete,

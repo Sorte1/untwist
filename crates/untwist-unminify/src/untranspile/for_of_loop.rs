@@ -67,7 +67,9 @@ struct Refs<'s> {
     count: usize,
 }
 
-impl<'a> VisitJs<'a> for Refs<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Refs<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let hit = it
             .reference_id
@@ -90,7 +92,7 @@ fn later_only(
         count: 0,
     };
     for statement in &statements[at + 1..] {
-        refs.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut refs, statement);
     }
     scoping.symbol_redeclarations(symbol).is_empty()
         && refs.count == scoping.get_resolved_reference_ids(symbol).len()

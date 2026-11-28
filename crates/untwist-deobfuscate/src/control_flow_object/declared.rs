@@ -359,14 +359,16 @@ struct WrittenObjects<'w> {
     found: Vec<Span>,
 }
 
-impl<'a> VisitJs<'a> for WrittenObjects<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for WrittenObjects<'_> {
+    untwist_core::hooks!(visit_member_expression);
+
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
         if self.writes.contains(&it.span()) {
             if let Expression::Identifier(object) = it.object().without_parentheses() {
                 self.found.push(object.span);
             }
         }
-        walk_js::walk_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_member_expression(self, it);
     }
 }
 
@@ -377,7 +379,7 @@ fn mutated_identifiers(program: &Program<'_>, uses: &ObjectUses) -> Option<Vec<S
         found: Vec::new(),
     };
     if !writes.is_empty() {
-        search.visit_program(program);
+        untwist_core::visit_js::VisitJs::visit_program(&mut search, program);
     }
     if search.found.len() != uses.write_spans.len() {
         return None;

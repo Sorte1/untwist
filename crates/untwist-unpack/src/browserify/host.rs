@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::matcher::Factory;
 use crate::webpack::module_object::module_param_use;
@@ -38,6 +38,14 @@ impl Uses<'_> {
 }
 
 impl<'a> VisitJs<'a> for Uses<'_> {
+    untwist_core::hooks!(
+        visit_static_member_expression,
+        visit_computed_member_expression,
+        visit_unary_expression,
+        visit_call_expression,
+        visit_identifier_reference
+    );
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if self.is_require(&it.object) {
             self.found(format!("reads require.{}", it.property.name));

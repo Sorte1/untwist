@@ -3,12 +3,12 @@ use oxc_ast::ast::{
     IdentifierReference, IfStatement, ObjectPropertyKind, Program, Statement,
     VariableDeclarationKind, WhileStatement,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::identity::{relation, PlainSymbols};
 use super::resolved;
@@ -66,6 +66,8 @@ struct Inside {
 }
 
 impl<'a> VisitJs<'a> for Inside {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let at = self
             .merged
@@ -248,6 +250,15 @@ fn inert(expr: &Expression<'_>, depth: u32) -> bool {
 }
 
 impl<'a> VisitJs<'a> for DeadBranches<'_, '_> {
+    untwist_core::hooks!(
+        visit_function_body,
+        visit_block_statement,
+        visit_statement,
+        visit_identifier_reference,
+        visit_if_statement,
+        visit_while_statement
+    );
+
     fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
         self.dead_tail(&it.statements);
         walk_js::walk_function_body(self, it);

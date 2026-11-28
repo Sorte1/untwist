@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::global::is_global_reference;
+use untwist_core::visit_js::VisitJs;
 
 use crate::bindings::resolved_symbol;
 
@@ -15,6 +15,8 @@ struct LexicalBindings {
 }
 
 impl<'a> VisitJs<'a> for LexicalBindings {
+    untwist_core::hooks!(visit_binding_identifier);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.found.extend(it.symbol_id.get());
     }

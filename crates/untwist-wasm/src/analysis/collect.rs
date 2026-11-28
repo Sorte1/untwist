@@ -11,9 +11,9 @@ use oxc_ast::ast::{
     ModuleExportName, ObjectProperty, StaticMemberExpression, VariableDeclarator,
 };
 use oxc_ast::AstKind;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::{ScopeFlags, ScopeId, Scoping, SymbolFlags, SymbolId};
 use oxc_span::{GetSpan, Span};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use rustc_hash::FxHashMap;
 
@@ -304,6 +304,31 @@ fn shorthand_binding<'b>(pattern: &'b BindingPattern<'_>) -> Option<&'b BindingI
 }
 
 impl<'a> VisitJs<'a> for Collector<'_> {
+    untwist_core::hooks!(
+        enter_node,
+        leave_node,
+        enter_scope,
+        leave_scope,
+        visit_identifier_reference,
+        visit_binding_identifier,
+        visit_function,
+        visit_class,
+        visit_object_property,
+        visit_binding_property,
+        visit_assignment_target_property_identifier,
+        visit_import_declaration,
+        visit_jsx_element_name,
+        visit_import_specifier,
+        visit_export_declaration,
+        visit_export_named_declaration,
+        visit_export_default_declaration,
+        visit_formal_parameters,
+        visit_computed_member_expression,
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_static_member_expression
+    );
+
     fn enter_node(&mut self, kind: AstKind<'a>) {
         self.node_spans.push(kind.span());
     }

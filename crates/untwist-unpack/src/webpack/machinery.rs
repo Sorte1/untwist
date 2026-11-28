@@ -44,7 +44,9 @@ struct Marked {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for Marked {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Marked {
+    untwist_core::hooks!(visit_string_literal, visit_template_element);
+
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
         self.found |= it.value.as_str().is_none_or(|text| text.starts_with(MARK));
     }
@@ -263,7 +265,7 @@ impl<'a> VisitMut<'a> for Abstract<'a> {
 
 fn abstracted(expr: &Expression<'_>, require: &str) -> Option<(String, Vec<String>)> {
     let mut marked = Marked::default();
-    marked.visit_expression(expr);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut marked, expr);
     if marked.found {
         return None;
     }

@@ -1,6 +1,5 @@
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{Span, SPAN};
 use oxc_str::Ident;
@@ -12,6 +11,7 @@ use untwist_core::ast_util::matcher::{call_parts, infinite_loop_body};
 use untwist_core::ast_util::prop::{identifier_name, member_parts};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::{eval_payload_names, has_module_syntax, may_call_eval, AnnexBWrites};
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{fold_to_const, Const, FoldOptions};
 
 use crate::calls::agnostic::{global_reach, ReachWatch};
@@ -300,6 +300,13 @@ impl CaseExits {
 }
 
 impl<'a> VisitJs<'a> for CaseExits {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_statement
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -445,6 +452,8 @@ struct CaseReferences<'s> {
 }
 
 impl<'a> VisitJs<'a> for CaseReferences<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id

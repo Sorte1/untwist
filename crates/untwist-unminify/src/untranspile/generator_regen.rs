@@ -1,10 +1,10 @@
 use oxc_allocator::{CloneIn, GetAllocator, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use oxc_traverse::BoundIdentifier;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use untwist_core::pass::Cx;
 
@@ -154,6 +154,8 @@ struct ThisFree {
 }
 
 impl<'a> VisitJs<'a> for ThisFree {
+    untwist_core::hooks!(visit_this_expression, visit_function);
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found |= self.depth == 0;
     }
@@ -501,6 +503,13 @@ struct Receivers {
 }
 
 impl<'a> VisitJs<'a> for Receivers {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_identifier_reference,
+        visit_new_target,
+        visit_function
+    );
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found |= self.depth == 0;
     }

@@ -106,20 +106,22 @@ impl<'p> Access<'p> {
     }
 }
 
-impl<'p> VisitJs<'p> for Access<'p> {
+impl<'p> untwist_core::visit_js::VisitJs<'p> for Access<'p> {
+    untwist_core::hooks!(visit_assignment_expression, visit_update_expression);
+
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'p>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(target) = &it.left {
             let value = (it.operator == AssignmentOperator::Assign).then(|| is_constant(&it.right));
             self.write(target.name.as_str(), it.span, value);
         }
-        walk_js::walk_assignment_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
     }
 
     fn visit_update_expression(&mut self, it: &UpdateExpression<'p>) {
         if let SimpleAssignmentTarget::AssignmentTargetIdentifier(target) = &it.argument {
             self.write(target.name.as_str(), it.span, None);
         }
-        walk_js::walk_update_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_update_expression(self, it);
     }
 }
 
@@ -154,7 +156,7 @@ fn plan<'p>(arguments: &'p AVec<'p, Argument<'p>>) -> Plan {
     };
     for (index, argument) in arguments.iter().enumerate() {
         access.index = index;
-        access.visit_argument(argument);
+        untwist_core::visit_js::VisitJs::visit_argument(&mut access, argument);
     }
     let mut plan = Plan::default();
     for write in &access.writes {

@@ -10,7 +10,9 @@ struct ArgumentsUse {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for ArgumentsUse {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ArgumentsUse {
+    untwist_core::hooks!(visit_function, visit_identifier_reference);
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {}
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -126,7 +128,7 @@ impl<'s, 'a> Sites<'s, 'a> {
         let mut scan = ArgumentsUse::default();
         if let Some(body) = &function.body {
             for statement in &body.statements {
-                scan.visit_statement(statement);
+                untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
             }
         }
         scan.found

@@ -1,9 +1,9 @@
 use oxc_allocator::{Allocator, Box as ABox, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{Span, SPAN};
 use oxc_syntax::scope::ScopeFlags;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 const EVAL: &str = "eval";
 
@@ -13,6 +13,13 @@ struct OwnLevelBindings {
 }
 
 impl<'a> VisitJs<'a> for OwnLevelBindings {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_variable_declaration,
+        visit_call_expression
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
         if it.r#type == FunctionType::FunctionDeclaration {
             self.found = true;

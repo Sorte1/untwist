@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
 use oxc_ast::match_assignment_target;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::numeric_keys::{numeric_deps, numeric_overwrite, overwritten_parameter, NumericKeys};
 use super::property_reads::{
@@ -358,6 +358,43 @@ impl BaseScan<'_> {
 }
 
 impl<'a> VisitJs<'a> for BaseScan<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_member_expression,
+        visit_chain_element,
+        visit_argument,
+        visit_array_expression_element,
+        visit_class_element,
+        visit_object_property_kind,
+        visit_binding_pattern,
+        visit_binding_property,
+        visit_assignment_target_pattern,
+        visit_assignment_target_maybe_default,
+        visit_assignment_target_property,
+        visit_jsx_element_name,
+        visit_jsx_member_expression_object,
+        visit_jsx_member_expression,
+        visit_program,
+        visit_function,
+        visit_class,
+        visit_this_expression,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_formal_parameter,
+        visit_catch_parameter,
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_update_expression,
+        visit_simple_assignment_target,
+        visit_assignment_target_property_identifier,
+        visit_unary_expression,
+        visit_call_expression,
+        visit_new_expression,
+        visit_binary_expression,
+        visit_identifier_reference
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.blocked {
             return;

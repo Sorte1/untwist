@@ -1,9 +1,9 @@
 use oxc_ast::ast::{ArrowFunctionExpression, Expression, Function};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 use sha2::{Digest, Sha256};
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::super::{Call, DecoderProgram};
 use super::{arguments_keyed, MachineryDigest, Start, UnitKey};
@@ -15,6 +15,8 @@ struct FunctionSpans<'h> {
 }
 
 impl<'a> VisitJs<'a> for FunctionSpans<'_> {
+    untwist_core::hooks!(visit_function, visit_arrow_function_expression);
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         hash_span(self.hasher, it.span);
         walk_js::walk_function(self, it, flags);

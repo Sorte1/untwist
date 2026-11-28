@@ -68,7 +68,9 @@ struct PayloadImports {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for PayloadImports {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for PayloadImports {
+    untwist_core::hooks!(visit_import_expression, visit_import_meta);
+
     fn visit_import_expression(&mut self, _it: &ImportExpression<'a>) {
         self.found = true;
     }
@@ -94,7 +96,7 @@ fn payload_imports(call: &CallExpression<'_>) -> bool {
         return false;
     }
     let mut imports = PayloadImports::default();
-    imports.visit_program(&parsed.program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut imports, &parsed.program);
     imports.found
 }
 
@@ -339,7 +341,23 @@ fn runs_code_texts(request: &str) -> bool {
     request.strip_prefix(NODE_SCHEME).unwrap_or(request) == CODE_BUILTIN
 }
 
-impl<'a> VisitJs<'a> for HostUses<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for HostUses<'_> {
+    untwist_core::hooks!(
+        visit_call_expression,
+        visit_new_expression,
+        visit_import_expression,
+        visit_import_declaration,
+        visit_export_from_declaration,
+        visit_export_all_declaration,
+        visit_import_meta,
+        visit_identifier_reference,
+        visit_unary_expression,
+        visit_binary_expression,
+        visit_member_expression,
+        visit_static_member_expression,
+        visit_computed_member_expression
+    );
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if is_direct_eval(&it.callee) && payload_imports(it) {
             self.note("import() through eval".to_string());
@@ -355,21 +373,21 @@ impl<'a> VisitJs<'a> for HostUses<'_> {
         if self.checks_own {
             self.runner_call(&it.callee, &it.arguments);
         }
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         if self.checks_own {
             self.runner_call(&it.callee, &it.arguments);
         }
-        walk_js::walk_new_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_new_expression(self, it);
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
         self.import(import_source(&it.source), |request| {
             format!("import({request:?})")
         });
-        walk_js::walk_import_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_import_expression(self, it);
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
@@ -381,17 +399,17 @@ impl<'a> VisitJs<'a> for HostUses<'_> {
         if !runtime {
             self.declared_import(&it.source);
         }
-        walk_js::walk_import_declaration(self, it);
+        untwist_core::visit_js::walk_js::walk_import_declaration(self, it);
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
         self.declared_import(&it.source);
-        walk_js::walk_export_from_declaration(self, it);
+        untwist_core::visit_js::walk_js::walk_export_from_declaration(self, it);
     }
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
         self.declared_import(&it.source);
-        walk_js::walk_export_all_declaration(self, it);
+        untwist_core::visit_js::walk_js::walk_export_all_declaration(self, it);
     }
 
     fn visit_import_meta(&mut self, it: &ImportMeta) {
@@ -417,7 +435,7 @@ impl<'a> VisitJs<'a> for HostUses<'_> {
             self.clear(argument.span());
             self.clear(meta_root(argument).span());
         }
-        walk_js::walk_unary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
@@ -428,7 +446,7 @@ impl<'a> VisitJs<'a> for HostUses<'_> {
                 }
             }
         }
-        walk_js::walk_binary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_binary_expression(self, it);
     }
 
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
@@ -437,14 +455,14 @@ impl<'a> VisitJs<'a> for HostUses<'_> {
             self.clear(it.object().without_parentheses().span());
         }
         self.own_member(it);
-        walk_js::walk_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_member_expression(self, it);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if self.is_process(&it.object) && LOADER_MEMBERS.contains(&it.property.name.as_str()) {
             self.note(format!("process.{}", it.property.name));
         }
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
@@ -457,7 +475,7 @@ impl<'a> VisitJs<'a> for HostUses<'_> {
                 self.note("a computed member of process".to_string());
             }
         }
-        walk_js::walk_computed_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_computed_member_expression(self, it);
     }
 }
 
@@ -594,7 +612,7 @@ pub fn beside_uses<'a>(
 ) -> Result<BesideUses, String> {
     let mut uses = HostUses::new(scoping, false, None).checking_own(checks_own, None);
     for statement in statements {
-        uses.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut uses, statement);
     }
     let (requests, imports, mut found) = uses.into_parts();
     if checks_own && found.is_none() {
@@ -638,7 +656,7 @@ pub fn host_uses(bundle: &mut Bundle<'_>, checks_own: bool) -> Result<(), HostUs
         let scoping = build_scoping(program).scoping;
         let mut uses = HostUses::new(&scoping, host_require, shim.as_deref())
             .checking_own(checks_own, Some(program));
-        uses.visit_program(program);
+        untwist_core::visit_js::VisitJs::visit_program(&mut uses, program);
         let (requests, relative, mut found) = uses.into_parts();
         if reaches && found.is_none() {
             found = program_reach(program, &scoping).map(str::to_string);
@@ -694,7 +712,7 @@ mod tests {
         let parsed = parse_with(&alloc, text, SourceType::cjs());
         let scoping = build_scoping(&parsed.program).scoping;
         let mut uses = HostUses::new(&scoping, host_require, None);
-        uses.visit_program(&parsed.program);
+        untwist_core::visit_js::VisitJs::visit_program(&mut uses, &parsed.program);
         let (requests, _, found) = uses.into_parts();
         (requests, found)
     }
@@ -729,7 +747,7 @@ mod tests {
         let scoping = build_scoping(&parsed.program).scoping;
         let mut uses = HostUses::new(&scoping, true, Some("__require"))
             .checking_own(true, Some(&parsed.program));
-        uses.visit_program(&parsed.program);
+        untwist_core::visit_js::VisitJs::visit_program(&mut uses, &parsed.program);
         uses.into_parts().2
     }
 
@@ -740,7 +758,7 @@ mod tests {
         let parsed = parse_with(&alloc, text, SourceType::mjs());
         let scoping = build_scoping(&parsed.program).scoping;
         let mut uses = HostUses::new(&scoping, false, None);
-        uses.visit_program(&parsed.program);
+        untwist_core::visit_js::VisitJs::visit_program(&mut uses, &parsed.program);
         let (requests, relative, found) = uses.into_parts();
         assert_eq!(requests, ["fs", "foo"]);
         assert_eq!(relative.len(), 2);

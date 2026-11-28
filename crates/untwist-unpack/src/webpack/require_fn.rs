@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::operator::AssignmentOperator;
 use rustc_hash::FxHashMap;
 use untwist_core::ast_util::prop::identifier_name;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::matcher::{
     argument_expression, call_parts, const_member, expression_statement, literal_id,
@@ -99,6 +99,8 @@ struct EntryScan<'s> {
 }
 
 impl<'a> VisitJs<'a> for EntryScan<'_> {
+    untwist_core::hooks!(visit_assignment_expression, visit_call_expression);
+
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if self.assigned
             && self.found.is_none()

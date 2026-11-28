@@ -2,11 +2,11 @@ use oxc_ast::ast::{
     AssignmentExpression, AssignmentTarget, AssignmentTargetPattern, BindingPattern, Expression,
     Function, SimpleAssignmentTarget, Statement, VariableDeclarator,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::stack;
 
@@ -63,6 +63,18 @@ impl<'a> Collector<'_, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Collector<'_, 'a> {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_expression,
+        visit_statement,
+        visit_function,
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_simple_assignment_target,
+        visit_assignment_target_pattern
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }

@@ -1,8 +1,8 @@
 use oxc_ast::ast::{Expression, Program};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::resolved;
 
@@ -21,6 +21,8 @@ struct LengthReads<'s> {
 }
 
 impl<'a> VisitJs<'a> for LengthReads<'_> {
+    untwist_core::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::StaticMemberExpression(member) = it {
             if let Expression::Identifier(object) = &member.object {

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
+use untwist_core::visit_js::VisitJs;
 
 use super::flow::{Key, Params, Reader};
 use super::paths::Paths;

@@ -60,10 +60,10 @@ pub use writes::{
 pub use written::WrittenKey;
 
 use oxc_ast::ast::{Program, Statement, WithStatement};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
@@ -151,6 +151,8 @@ struct FirstWith {
 }
 
 impl<'a> VisitJs<'a> for FirstWith {
+    untwist_core::hooks!(visit_statement, visit_with_statement);
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.span.is_none() {
             walk_js::walk_statement(self, it);

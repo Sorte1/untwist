@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     AccessorProperty, ArrowFunctionExpression, AwaitExpression, ForOfStatement, Function, Program,
     PropertyDefinition, Statement, StaticBlock, VariableDeclaration,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_diagnostics::{OxcDiagnostic, Severity};
 use oxc_parser::{ParseOptions, Parser};
 pub use oxc_span::SourceType;
@@ -167,6 +167,18 @@ struct TopLevelAwait {
 }
 
 impl<'a> VisitJs<'a> for TopLevelAwait {
+    crate::hooks!(
+        visit_statement,
+        visit_await_expression,
+        visit_for_of_statement,
+        visit_variable_declaration,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_static_block,
+        visit_property_definition,
+        visit_accessor_property
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if !self.found {
             walk_js::walk_statement(self, it);

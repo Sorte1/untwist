@@ -1,13 +1,14 @@
 use oxc_allocator::{Allocator, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::number::NumberBase;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use untwist_core::ast_util::naming_slot::{named_as, text_observes_names};
 
@@ -87,6 +88,22 @@ impl<'a> Seen<'_, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Seen<'_, 'a> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_binding_identifier,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_with_statement,
+        visit_for_statement,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_variable_declaration,
+        visit_object_property,
+        visit_array_assignment_target,
+        visit_object_assignment_target,
+        visit_unary_expression
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = self.reference(it);
         match symbol {

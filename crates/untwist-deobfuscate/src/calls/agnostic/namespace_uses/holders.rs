@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
 use oxc_ast::AstKind;
-use oxc_ast_visit::VisitJs;
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::SymbolId;
 use std::borrow::Cow;
 use untwist_core::semantic::is_shared_global;
+use untwist_core::visit_js::VisitJs;
 
 use super::holder_uses::INSTANCEOF_BUILTIN;
 use super::keys::KeyProof;
@@ -290,6 +290,13 @@ impl SelfReference {
 }
 
 impl<'a> VisitJs<'a> for SelfReference {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_identifier_reference
+    );
+
     fn visit_this_expression(&mut self, _: &ThisExpression) {
         self.found = true;
     }

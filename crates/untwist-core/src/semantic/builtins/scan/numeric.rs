@@ -164,13 +164,15 @@ fn uses_arguments(function: &Function<'_>) -> bool {
     struct Arguments {
         found: bool,
     }
-    impl<'a> VisitJs<'a> for Arguments {
+    impl<'a> crate::visit_js::VisitJs<'a> for Arguments {
+        crate::hooks!(visit_identifier_reference);
+
         fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
             self.found |= it.name == ARGUMENTS;
         }
     }
     let mut arguments = Arguments::default();
-    arguments.visit_function(function, ScopeFlags::Function);
+    crate::visit_js::VisitJs::visit_function(&mut arguments, function, ScopeFlags::Function);
     arguments.found
 }
 

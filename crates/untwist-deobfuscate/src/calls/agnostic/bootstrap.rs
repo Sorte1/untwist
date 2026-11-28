@@ -212,7 +212,9 @@ struct Mentions<'s> {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for Mentions<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= symbol_of(self.scoping, it) == Some(self.symbol);
     }
@@ -224,7 +226,7 @@ fn mentions(scoping: &Scoping, expr: &Expression<'_>, symbol: SymbolId) -> bool 
         symbol,
         found: false,
     };
-    scan.visit_expression(expr);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut scan, expr);
     scan.found
 }
 

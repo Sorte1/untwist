@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::esbuild::layout::Layout;
 
@@ -24,6 +24,8 @@ struct Sites<'s> {
 }
 
 impl<'a> VisitJs<'a> for Sites<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id

@@ -1,6 +1,6 @@
 use oxc_ast::ast::{BreakStatement, ContinueStatement, Function, LabeledStatement, Statement};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::scope::ScopeFlags;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 pub(crate) fn always_exits(statement: &Statement<'_>) -> bool {
     match statement {
@@ -26,6 +26,14 @@ struct Jumps {
 }
 
 impl<'a> VisitJs<'a> for Jumps {
+    untwist_core::hooks!(
+        visit_break_statement,
+        visit_continue_statement,
+        visit_labeled_statement,
+        visit_function,
+        visit_statement
+    );
+
     fn visit_break_statement(&mut self, _it: &BreakStatement<'a>) {
         self.found = true;
     }

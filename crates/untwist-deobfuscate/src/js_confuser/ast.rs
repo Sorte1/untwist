@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::VisitJs;
 
 pub(in crate::js_confuser) struct Ctx<'s> {
     pub(in crate::js_confuser) scoping: &'s Scoping,
@@ -98,6 +98,13 @@ impl PatternParts {
 }
 
 impl<'a> VisitJs<'a> for PatternParts {
+    untwist_core::hooks!(
+        visit_expression,
+        visit_assignment_pattern,
+        visit_binding_property,
+        visit_binding_identifier
+    );
+
     fn visit_expression(&mut self, _it: &Expression<'a>) {}
 
     fn visit_assignment_pattern(&mut self, it: &AssignmentPattern<'a>) {

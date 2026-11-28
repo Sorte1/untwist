@@ -105,7 +105,9 @@ struct Params {
     symbols: FxHashSet<SymbolId>,
 }
 
-impl<'a> VisitJs<'a> for Params {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Params {
+    untwist_core::hooks!(visit_binding_identifier);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         if let Some(symbol) = it.symbol_id.get() {
             self.symbols.insert(symbol);
@@ -115,7 +117,7 @@ impl<'a> VisitJs<'a> for Params {
 
 fn param_symbols(params: &FormalParameters<'_>) -> FxHashSet<SymbolId> {
     let mut found = Params::default();
-    found.visit_formal_parameters(params);
+    untwist_core::visit_js::VisitJs::visit_formal_parameters(&mut found, params);
     found.symbols
 }
 

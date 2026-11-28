@@ -152,7 +152,9 @@ struct BodyScan<'s> {
     escapes: bool,
 }
 
-impl<'a> VisitJs<'a> for BodyScan<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for BodyScan<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_expression);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if is_machinery_name(it.name.as_str()) {
             return;
@@ -178,7 +180,7 @@ impl<'a> VisitJs<'a> for BodyScan<'_> {
             self.escapes = true;
             return;
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 }
 
@@ -207,7 +209,7 @@ pub(crate) fn body_is_self_contained(
         forwards: 0,
         escapes: false,
     };
-    scan.visit_expression(returned);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut scan, returned);
     !scan.escapes && scan.forwards == usize::from(forwards_to.is_some())
 }
 

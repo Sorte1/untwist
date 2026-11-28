@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::VisitJs;
 
 use super::super::bind::reads_arguments;
 use super::{binding_symbol, is_function, table_of};
@@ -21,6 +21,8 @@ struct ArrowArguments {
 }
 
 impl<'a> VisitJs<'a> for ArrowArguments {
+    untwist_core::hooks!(visit_function, visit_identifier_reference);
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == "arguments";

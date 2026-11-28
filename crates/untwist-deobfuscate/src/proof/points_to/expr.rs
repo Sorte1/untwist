@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::walk_js;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use untwist_core::ast_util::prop::number_key;
+use untwist_core::visit_js::walk_js;
 
 use super::generate::{Gen, MemberSite, SiteKey};
 use super::object::{Builtin, SiteKind};

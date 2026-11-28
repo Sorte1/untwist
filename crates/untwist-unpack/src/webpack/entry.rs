@@ -1,6 +1,6 @@
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
@@ -59,7 +59,14 @@ struct OwnContext {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for OwnContext {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for OwnContext {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_identifier_reference,
+        visit_new_target,
+        visit_function
+    );
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found |= self.depth == 0;
     }
@@ -74,14 +81,14 @@ impl<'a> VisitJs<'a> for OwnContext {
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.depth += 1;
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.depth -= 1;
     }
 }
 
 fn reads_own_context(body: &FunctionBody<'_>) -> bool {
     let mut context = OwnContext::default();
-    context.visit_function_body(body);
+    untwist_core::visit_js::VisitJs::visit_function_body(&mut context, body);
     context.found
 }
 
@@ -362,10 +369,17 @@ struct DirectEval {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for DirectEval {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for DirectEval {
+    untwist_core::hooks!(
+        visit_call_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.found |= matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "eval");
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
@@ -378,7 +392,7 @@ impl<'a> VisitJs<'a> for DirectEval {
 fn evaluates(statements: &[Statement<'_>]) -> bool {
     let mut eval = DirectEval::default();
     for statement in statements {
-        eval.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut eval, statement);
     }
     eval.found
 }
@@ -536,7 +550,21 @@ impl Uses<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Uses<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Uses<'_> {
+    untwist_core::hooks!(
+        visit_call_expression,
+        visit_static_member_expression,
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_identifier_reference,
+        visit_this_expression,
+        visit_with_statement,
+        visit_function,
+        visit_property_definition,
+        visit_accessor_property,
+        visit_static_block
+    );
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Some(callee) = self.free_require(&it.callee) {
             let [argument] = it.arguments.as_slice() else {
@@ -550,7 +578,7 @@ impl<'a> VisitJs<'a> for Uses<'_> {
         if let Some(this) = self.bound(it) {
             self.allowed.insert(this);
         }
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
@@ -561,12 +589,12 @@ impl<'a> VisitJs<'a> for Uses<'_> {
                 self.allow(object);
             }
         }
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         self.refused |= self.written(it);
-        walk_js::walk_simple_assignment_target(self, it);
+        untwist_core::visit_js::walk_js::walk_simple_assignment_target(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
@@ -575,7 +603,7 @@ impl<'a> VisitJs<'a> for Uses<'_> {
                 self.refused |= self.free_require(member.object()).is_some();
             }
         }
-        walk_js::walk_unary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -596,7 +624,7 @@ impl<'a> VisitJs<'a> for Uses<'_> {
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.depth += 1;
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.depth -= 1;
     }
 
@@ -622,7 +650,7 @@ impl<'a> VisitJs<'a> for Uses<'_> {
 
     fn visit_static_block(&mut self, it: &StaticBlock<'a>) {
         self.depth += 1;
-        walk_js::walk_static_block(self, it);
+        untwist_core::visit_js::walk_js::walk_static_block(self, it);
         self.depth -= 1;
     }
 }
@@ -645,7 +673,7 @@ fn proven<'s>(
         allowed: FxHashSet::default(),
         refused: false,
     };
-    uses.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut uses, program);
     (!uses.refused).then_some(exports)
 }
 

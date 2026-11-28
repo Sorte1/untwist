@@ -20,3 +20,4 @@ pub mod semantic;
 pub mod source_map;
 pub mod type_space;
 pub mod visible;
+pub mod visit_js;

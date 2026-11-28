@@ -272,29 +272,36 @@ impl Uses<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Uses<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Uses<'_> {
+    untwist_core::hooks!(
+        visit_expression,
+        visit_call_expression,
+        visit_tagged_template_expression,
+        visit_unary_expression
+    );
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Some((index, reference, _)) = self.usage(it) {
             self.found[index].push(reference);
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.keeps_receiver(&it.callee);
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
         self.keeps_receiver(&it.tag);
-        walk_js::walk_tagged_template_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_tagged_template_expression(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
             self.keeps_receiver(&it.argument);
         }
-        walk_js::walk_unary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 }
 
@@ -329,7 +336,7 @@ fn plan(module: &Module<'_>, proven: &mut impl FnMut(&str) -> bool) -> Option<Pl
         found: vec![Vec::new(); candidates.len()],
         refused: vec![false; candidates.len()],
     };
-    uses.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut uses, program);
     let mut plan = Plan::default();
     for (index, getter) in candidates.iter().enumerate() {
         let found = &uses.found[index];

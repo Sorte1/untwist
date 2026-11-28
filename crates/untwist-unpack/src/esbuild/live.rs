@@ -1,7 +1,7 @@
 use oxc_allocator::{Allocator, GetAllocator, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
@@ -9,6 +9,7 @@ use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::esbuild::mentions::{fresh_name, mentioned};
 
@@ -31,6 +32,12 @@ impl Reads<'_> {
 }
 
 impl<'a> VisitJs<'a> for Reads<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_expression,
+        visit_unary_expression
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if self.moved {
             self.fitting.extend(self.live(it));

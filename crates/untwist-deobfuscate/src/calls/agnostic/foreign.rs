@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::defs::Defs;
 use super::sites::Sites;
@@ -98,6 +98,15 @@ fn foreign_name(name: &str) -> bool {
 }
 
 impl<'a> VisitJs<'a> for Sources<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_static_member_expression,
+        visit_computed_member_expression,
+        visit_string_literal,
+        visit_template_element,
+        visit_binding_identifier
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if !foreign_name(it.name.as_str()) {
             return;

@@ -1,5 +1,5 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_ast_visit::VisitJs;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::matcher::literal_id;
@@ -147,11 +147,13 @@ impl Loads<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Loads<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Loads<'_> {
+    untwist_core::hooks!(visit_call_expression, visit_static_member_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.record(it);
         let Some(chunks) = self.then_callback(it) else {
-            walk_js::walk_call_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_call_expression(self, it);
             return;
         };
         self.visit_expression(&it.callee);
@@ -169,7 +171,7 @@ impl<'a> VisitJs<'a> for Loads<'_> {
         if it.property.name == ENSURE && self.is_require(&it.object) {
             self.ensures += 1;
         }
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 }
 
@@ -200,7 +202,7 @@ fn scanned(
             computed: false,
             loaded: Vec::new(),
         };
-        loads.visit_program(module.program());
+        untwist_core::visit_js::VisitJs::visit_program(&mut loads, module.program());
         if loads.ensures != loads.ids.len() {
             return Err(ensure_escapes(id));
         }

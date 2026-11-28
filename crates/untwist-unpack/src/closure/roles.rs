@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::closure::shell::{guarded, INITIALIZER};
 use crate::matcher::unreassigned_var;
@@ -88,6 +88,8 @@ struct Initializers {
 }
 
 impl<'a> VisitJs<'a> for Initializers {
+    untwist_core::hooks!(visit_static_member_expression, visit_call_expression);
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         self.mentions += usize::from(it.property.name == INITIALIZER);
         walk_js::walk_static_member_expression(self, it);
@@ -241,6 +243,13 @@ impl<'s> Stray<'s> {
 }
 
 impl<'a> VisitJs<'a> for Stray<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_return_statement
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let free = crate::scan::is_free(Some(self.scoping), it);
         self.found |= free && HOST_NAMES.contains(&it.name.as_str());

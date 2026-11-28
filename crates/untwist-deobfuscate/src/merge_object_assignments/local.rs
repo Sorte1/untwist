@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
@@ -7,6 +6,7 @@ use oxc_traverse::Ancestor;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::is_constant_binding;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::fold::MergedKey;
 use crate::bindings::resolved_symbol;
@@ -80,6 +80,13 @@ struct CaptureScan<'k> {
 }
 
 impl<'a> VisitJs<'a> for CaptureScan<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if self.depth == 0 || !self.wanted.contains(it.name.as_str()) {
             return;

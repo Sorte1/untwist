@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
@@ -8,6 +7,7 @@ use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use untwist_core::ast_util::js_text::js_text;
 use untwist_core::semantic::with_observes;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::foreign::ForeignUnits;
 use super::seal::sealed;
@@ -110,6 +110,8 @@ impl<'s, 'p: 's> BodySearch<'s, 'p> {
 }
 
 impl<'s, 'p: 's> VisitJs<'p> for BodySearch<'s, 'p> {
+    untwist_core::hooks!(visit_function, visit_arrow_function_expression);
+
     fn visit_function(&mut self, it: &Function<'p>, flags: ScopeFlags) {
         if self.found.is_some() {
             return;

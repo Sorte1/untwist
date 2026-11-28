@@ -9,13 +9,13 @@ mod values;
 use std::borrow::Cow;
 
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::prop::member_parts;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::collect::{module_export_name, reference_symbol};
 use crate::generate::{is_identifier_name, lower_camel};
@@ -602,6 +602,23 @@ fn chosen(mut offers: Vec<(Rank, String)>, (defined, param): (bool, bool)) -> Op
 }
 
 impl<'a> VisitJs<'a> for EvidenceWalker<'_> {
+    untwist_core::hooks!(
+        visit_call_expression,
+        visit_new_expression,
+        visit_binary_expression,
+        visit_catch_clause,
+        visit_for_of_statement,
+        visit_formal_parameters,
+        visit_function,
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_update_expression,
+        visit_object_property,
+        visit_method_definition,
+        visit_static_member_expression,
+        visit_export_named_declaration
+    );
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.method_callback(it);
         self.timer_callback(it);

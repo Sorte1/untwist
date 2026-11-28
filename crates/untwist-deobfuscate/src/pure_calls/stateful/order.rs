@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::VisitJs;
 use untwist_eval::fold::Const;
 
 use super::super::eval::literal_argument;
@@ -37,6 +37,8 @@ struct Mentions<'s, 'k> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'_, '_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if resolved_symbol(it, self.scoping).is_some_and(|symbol| (self.tracked)(symbol)) {
             self.found = true;

@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
@@ -209,6 +209,15 @@ impl<const GUARDS: bool> Slots<'_, '_, GUARDS> {
 }
 
 impl<'a, const GUARDS: bool> VisitJs<'a> for Slots<'_, '_, GUARDS> {
+    crate::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_variable_declarator,
+        visit_expression_statement,
+        visit_object_expression,
+        visit_function
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.holds_a_candidate(it.span()) {
             walk_js::walk_statement(self, it);

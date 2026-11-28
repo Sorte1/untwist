@@ -290,7 +290,9 @@ struct Scan<'s> {
 #[derive(Default)]
 struct Parameters(FxHashSet<SymbolId>);
 
-impl<'a> VisitJs<'a> for Parameters {
+impl<'a> crate::visit_js::VisitJs<'a> for Parameters {
+    crate::hooks!(visit_binding_identifier);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         if let Some(symbol) = it.symbol_id.get() {
             self.0.insert(symbol);
@@ -300,7 +302,7 @@ impl<'a> VisitJs<'a> for Parameters {
 
 fn parameters_of(params: &FormalParameters<'_>) -> FxHashSet<SymbolId> {
     let mut scan = Parameters::default();
-    scan.visit_formal_parameters(params);
+    crate::visit_js::VisitJs::visit_formal_parameters(&mut scan, params);
     scan.0
 }
 

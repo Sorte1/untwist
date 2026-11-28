@@ -255,7 +255,13 @@ struct PairFinder<'s> {
     found: Vec<(Span, Span, SymbolId, bool)>,
 }
 
-impl<'a> VisitJs<'a> for PairFinder<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for PairFinder<'_> {
+    untwist_core::hooks!(
+        visit_statements,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_statements(&mut self, it: &oxc_allocator::Vec<'a, Statement<'a>>) {
         if self.depth == 0 {
             for pair in it.windows(2) {
@@ -271,18 +277,18 @@ impl<'a> VisitJs<'a> for PairFinder<'_> {
                 }
             }
         }
-        walk_js::walk_statements(self, it);
+        untwist_core::visit_js::walk_js::walk_statements(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.depth += 1;
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.depth -= 1;
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.depth += 1;
-        walk_js::walk_arrow_function_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         self.depth -= 1;
     }
 }
@@ -306,7 +312,7 @@ fn pairs_in(body: &[Statement<'_>], index: usize, scoping: &Scoping) -> Vec<Edit
         depth: 0,
         found: Vec::new(),
     };
-    finder.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut finder, stmt);
     finder
         .found
         .into_iter()
@@ -343,24 +349,30 @@ struct FindGrab {
     found: Option<Span>,
 }
 
-impl<'a> VisitJs<'a> for FindGrab {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for FindGrab {
+    untwist_core::hooks!(
+        visit_logical_expression,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
         if self.depth == 0 && self.found.is_none() && assigned_grab(it) {
             self.found = Some(it.span);
             return;
         }
-        walk_js::walk_logical_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_logical_expression(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.depth += 1;
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.depth -= 1;
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.depth += 1;
-        walk_js::walk_arrow_function_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         self.depth -= 1;
     }
 }
@@ -382,27 +394,29 @@ struct HolderOf<'s> {
     symbol: Option<SymbolId>,
 }
 
-impl<'a> VisitJs<'a> for HolderOf<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for HolderOf<'_> {
+    untwist_core::hooks!(visit_logical_expression);
+
     fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
         if it.span == self.span {
             self.symbol = holder_of(it, self.scoping);
             return;
         }
-        walk_js::walk_logical_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_logical_expression(self, it);
     }
 }
 
 fn dead_grab(list: &[Statement<'_>], index: usize, scoping: &Scoping) -> Option<Edit> {
     let stmt = list.get(index)?;
     let mut find = FindGrab::default();
-    find.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut find, stmt);
     let span = find.found?;
     let mut holder = HolderOf {
         scoping,
         span,
         symbol: None,
     };
-    holder.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut holder, stmt);
     let symbol = holder.symbol?;
     let inside = references_in(stmt, scoping, symbol, span);
     let in_statement = references(stmt, scoping, symbol).len();

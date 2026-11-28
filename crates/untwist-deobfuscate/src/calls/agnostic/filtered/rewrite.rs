@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::VisitJs;
 
 use super::{identifier_symbol, Candidate};
 
@@ -66,6 +66,8 @@ struct Mentions<'s> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(symbol) = identifier_symbol(self.scoping, it) else {
             return;

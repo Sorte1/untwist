@@ -1,6 +1,6 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitJs, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::AssignmentOperator;
@@ -44,7 +44,14 @@ struct Candidates<'s> {
     found: Vec<Candidate>,
 }
 
-impl<'a> VisitJs<'a> for Candidates<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Candidates<'_> {
+    untwist_core::hooks!(
+        visit_sequence_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_sequence_expression(&mut self, it: &SequenceExpression<'a>) {
         for (index, expr) in it.expressions.iter().enumerate() {
             let Some(symbol) = assigned_object(expr, self.scoping) else {
@@ -59,7 +66,7 @@ impl<'a> VisitJs<'a> for Candidates<'_> {
                     .collect(),
             });
         }
-        walk_js::walk_sequence_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_sequence_expression(self, it);
     }
 
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
@@ -106,7 +113,7 @@ fn candidates(stmt: &Statement<'_>, scoping: &Scoping) -> Vec<Candidate> {
         found: Vec::new(),
     };
     for expr in expressions(stmt) {
-        scan.visit_expression(expr);
+        untwist_core::visit_js::VisitJs::visit_expression(&mut scan, expr);
     }
     scan.found
 }

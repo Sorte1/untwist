@@ -415,18 +415,20 @@ struct SimpleSearch {
     found: Vec<SimpleArray>,
 }
 
-impl<'a> VisitJs<'a> for SimpleSearch {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for SimpleSearch {
+    untwist_core::hooks!(visit_statement);
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if let Some(simple) = simple_array(it) {
             self.found.push(simple);
         }
-        walk_js::walk_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_statement(self, it);
     }
 }
 
 fn simple_arrays(program: &Program<'_>) -> Vec<SimpleArray> {
     let mut search = SimpleSearch::default();
-    search.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut search, program);
     search.found
 }
 
