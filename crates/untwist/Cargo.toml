@@ -16,9 +16,10 @@ description = "Fast JavaScript deobfuscator, unminifier and unbundler that never
 bench = false
 
 [features]
-default = ["parallel", "modern", "boundaries", "types", "svelte", "solid", "library-imports"]
+default = ["parallel", "modern", "boundaries", "types", "svelte", "solid", "library-imports", "view-split"]
 modern = ["untwist-rename/modern"]
 boundaries = ["untwist-unpack/boundaries"]
+view-split = ["untwist-unpack/view"]
 parallel = ["dep:rayon"]
 types = ["dep:untwist-types"]
 svelte = ["dep:untwist-svelte"]

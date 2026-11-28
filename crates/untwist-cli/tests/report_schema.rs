@@ -93,6 +93,18 @@ fn a_run_with_a_library_collection_matches_the_report_schema() {
 }
 
 #[test]
+fn a_run_with_a_view_split_matches_the_report_schema() {
+    let dir = tempfile::tempdir().expect("a temp dir");
+    let view = dir.path().join("view");
+    let view = view.display().to_string();
+    let json = check(WEBPACK_4, &["--view-split", &view]);
+    assert_eq!(json["view_split"]["shape"], "module-table", "{json}");
+    assert!(json["view_split"]["units"]
+        .as_array()
+        .is_some_and(|units| units.len() > 2));
+}
+
+#[test]
 fn the_schema_names_the_version_the_cli_writes() {
     let text = std::fs::read_to_string(repo().join("docs/report.schema.json")).expect("schema");
     let schema: serde_json::Value = serde_json::from_str(&text).expect("JSON");

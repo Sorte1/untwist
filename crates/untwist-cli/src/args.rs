@@ -159,6 +159,17 @@ pub struct Args {
     )]
     pub single_file: bool,
     #[arg(
+        long = "view-split",
+        value_name = "DIR",
+        help = "also write a read-only view of a single-file output into DIR: index.json, \
+                index.md and one file per unit (bundler runtime, each module of a module table, \
+                or groups of top-level statements), labelled with the library the collection \
+                matched, each a slice of the real output under a one-line banner with its line \
+                range; the output itself is unchanged and the unit files do not run on their own \
+                (--report json carries the same index as view_split)"
+    )]
+    pub view_split: Option<PathBuf>,
+    #[arg(
         long = "max-input-mb",
         value_name = "MB",
         help = "warn when the inputs together exceed MB megabytes, instead of comparing against \

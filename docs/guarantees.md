@@ -92,6 +92,8 @@ names) can come out behaving differently; that is the trade the flag makes.
 - The note texts, pass names and stage names in `--report`; only `schema_version` and the fields
   in [`report.schema.json`](report.schema.json) are stable ([`report.md`](report.md)).
 - That something is decoded. A refusal is always allowed; it costs readability, not behaviour.
+- That the unit files of `--view-split` run. They are slices of the output for reading; the
+  output itself is the same with or without the flag, and it is what the promise covers.
 
 ## How the promise is checked against node
 

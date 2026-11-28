@@ -29,9 +29,10 @@ sha2.workspace = true
 
 [features]
 boundaries = []
+view = []
 
 [dev-dependencies]
-untwist-unpack = { path = ".", features = ["boundaries"] }
+untwist-unpack = { path = ".", features = ["boundaries", "view"] }
 untwist-testing = { path = "../untwist-testing" }
 untwist-unminify = { path = "../untwist-unminify" }
 insta.workspace = true
