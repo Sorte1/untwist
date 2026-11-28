@@ -173,15 +173,15 @@ impl Classify<'_> {
 }
 
 fn quiet_init(expression: &Expression<'_>) -> bool {
-    match expression.without_parentheses() {
+    matches!(
+        expression.without_parentheses(),
         Expression::NumericLiteral(_)
-        | Expression::StringLiteral(_)
-        | Expression::BooleanLiteral(_)
-        | Expression::NullLiteral(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ArrowFunctionExpression(_) => true,
-        _ => false,
-    }
+            | Expression::StringLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrowFunctionExpression(_)
+    )
 }
 
 fn pow_declarator(declarator: &VariableDeclarator<'_>, scoping: &Scoping) -> Option<SymbolId> {
