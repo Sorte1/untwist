@@ -598,6 +598,8 @@ function parseArgs(argv) {
     keep: false,
     planOnly: false,
     rejudge: null,
+    expect: null,
+    writeExpect: null,
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -619,6 +621,8 @@ function parseArgs(argv) {
     else if (flag === "--keep") config.keep = true;
     else if (flag === "--plan") config.planOnly = true;
     else if (flag === "--rejudge") config.rejudge = resolve(value());
+    else if (flag === "--expect") config.expect = resolve(value());
+    else if (flag === "--write-expect") config.writeExpect = resolve(value());
     else throw new Error(`unknown flag ${flag}`);
   }
   return config;
@@ -643,6 +647,43 @@ function summarise(rows) {
   const skips = {};
   for (const row of rows.filter((row) => row.verdict === "skip")) skips[row.reason] = (skips[row.reason] ?? 0) + 1;
   return { total: rows.length, ran: ran.length, skips, table };
+}
+
+const LANE_NAMES = ["default", "unsafe"];
+
+function failures(rows) {
+  return rows
+    .filter((row) => row.verdict === "ran")
+    .flatMap((row) => LANE_NAMES.filter((lane) => row.lanes[lane].verdict === "fail").map((lane) => ({ key: `${row.id} ${lane}`, reason: row.lanes[lane].reason })));
+}
+
+function readExpect(file) {
+  return new Set(
+    readFileSync(file, "utf8")
+      .split("\n")
+      .map((line) => line.replace(/#.*/, "").trim())
+      .filter(Boolean)
+      .map((line) => line.split(/\s+/).slice(0, 2).join(" ")),
+  );
+}
+
+function writeExpect(file, rows) {
+  const lines = failures(rows).map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
+  const header = "# case lane reason: the sweep cases allowed to fail; any other failing case fails the sweep. Rewrite with --write-expect.\n";
+  writeFileSync(file, header + lines.map((line) => `${line}\n`).join(""));
+}
+
+function checkExpect(file, rows) {
+  const allowed = readExpect(file);
+  const failing = failures(rows);
+  const failingKeys = new Set(failing.map(({ key }) => key));
+  const ran = new Set(rows.filter((row) => row.verdict === "ran").flatMap((row) => LANE_NAMES.map((lane) => `${row.id} ${lane}`)));
+  const unexpected = failing.filter(({ key }) => !allowed.has(key));
+  const fixed = [...allowed].filter((key) => ran.has(key) && !failingKeys.has(key));
+  for (const key of fixed) process.stderr.write(`now passes (remove from EXPECT): ${key}\n`);
+  for (const { key, reason } of unexpected) process.stderr.write(`REGRESSION: ${key} ${reason ?? ""}\n`);
+  process.stderr.write(`expect: ${failing.length} failing, ${unexpected.length} not in ${file}, ${fixed.length} listed now pass\n`);
+  return unexpected.length === 0;
 }
 
 function rejudge(dir) {
@@ -712,6 +753,8 @@ async function main() {
   const summary = { ...summarise(rows), seconds: Math.round((performance.now() - started) / 1000), jobs: config.jobs, untwist: config.untwist, node: process.version };
   writeFileSync(join(config.out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  if (config.writeExpect) writeExpect(config.writeExpect, rows);
+  if (config.expect && !checkExpect(config.expect, rows)) process.exitCode = 1;
 }
 
 if (isMainThread && process.argv[2] === "--obfuscate") {

@@ -230,6 +230,14 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  binaries:
+    needs: verify
+    permissions:
+      contents: read
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: ${{ github.ref_name }}
+
   web:
     needs: [verify, crates, npm, libraries]
     permissions:
@@ -243,7 +251,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
   github-release:
-    needs: [verify, crates, npm, libraries, web]
+    needs: [verify, crates, npm, libraries, binaries, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -254,6 +262,12 @@ jobs:
         with:
           name: libraries
           path: ${{ runner.temp }}/library-release
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/binaries
 
       - name: Create the GitHub release from the CHANGELOG section
         env:
@@ -282,3 +296,18 @@ jobs:
           cd "$RUNNER_TEMP/library-release"
           sha256sum -c ./*.tar.gz.sha256
           gh release upload "$TAG" ./*.tar.gz ./*.tar.gz.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+
+      - name: Attach the CLI binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/binaries"
+          sha256sum -c ./*.sha256
+          count=$(find . -maxdepth 1 \( -name '*.tar.gz' -o -name '*.zip' \) | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::expected 5 CLI archives, found $count"
+            exit 1
+          fi
+          gh release upload "$TAG" ./*.tar.gz ./*.zip ./*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
