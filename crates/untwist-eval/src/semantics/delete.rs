@@ -34,6 +34,9 @@ impl<'a> Interp<'a> {
                 .refused_write(Bail::Refused)
                 .map(|()| Value::Bool(false));
         }
+        if self.watch == crate::interp::sink::Watch::Fresh {
+            self.fresh_write(obj);
+        }
         crate::state::note_delete(obj, &key);
         obj.borrow_mut().props.shift_remove(&key);
         clear_deleted_array_slot(obj, &key);

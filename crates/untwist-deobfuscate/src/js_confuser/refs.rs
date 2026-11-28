@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::semantic::AnnexBWrites;
 use untwist_eval::fold::{const_from_literal, Const};
 
 #[derive(Clone, Copy)]
@@ -59,6 +60,7 @@ pub(super) struct Refs<'p> {
     pub(super) in_tests: FxHashMap<SymbolId, Vec<(Span, String)>>,
     pub(super) index_reads: FxHashMap<SymbolId, Vec<(Span, f64)>>,
     pub(super) has_with: bool,
+    overwritten: FxHashSet<SymbolId>,
     excluded: FxHashSet<Span>,
 }
 
@@ -71,8 +73,12 @@ impl Refs<'_> {
         self.calls.get(&symbol).map_or(&[], Vec::as_slice)
     }
 
+    pub(super) fn declared_once(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
+        scoping.symbol_redeclarations(symbol).is_empty() && !self.overwritten.contains(&symbol)
+    }
+
     pub(super) fn stable(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
-        scoping.symbol_redeclarations(symbol).is_empty() && self.of(symbol).iter().all(|r| !r.write)
+        self.declared_once(symbol, scoping) && self.of(symbol).iter().all(|r| !r.write)
     }
 }
 
@@ -112,6 +118,10 @@ pub(super) fn scan<'p>(program: &Program<'p>, scoping: &Scoping) -> Refs<'p> {
     };
     scan.visit_program(program);
     let mut refs = scan.refs;
+    refs.overwritten = AnnexBWrites::of(program, scoping)
+        .shared_bindings()
+        .map(|(_, target)| target)
+        .collect();
     let excluded = std::mem::take(&mut refs.excluded);
     for reads in refs.index_reads.values_mut() {
         reads.retain(|(span, _)| !excluded.contains(span));
@@ -458,7 +468,7 @@ pub(super) fn no_op_helpers(
             };
             if !simple_params(&function.params)
                 || !body.directives.is_empty()
-                || !scoping.symbol_redeclarations(*symbol).is_empty()
+                || !refs.declared_once(*symbol, scoping)
             {
                 return false;
             }

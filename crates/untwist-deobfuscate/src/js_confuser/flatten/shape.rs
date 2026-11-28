@@ -6,7 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 
-use super::super::ast::{member, Ctx, Key};
+use super::super::ast::{member, Ctx, Key, PatternParts};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Use {
@@ -93,7 +93,7 @@ fn hazardous(function: &Function<'_>, allowed_arguments: usize) -> bool {
     hazards.found || hazards.arguments != allowed_arguments
 }
 
-fn strict_head(cx: &Ctx<'_>, body: &FunctionBody<'_>) -> Option<SymbolId> {
+fn strict_head(cx: &Ctx<'_>, function: &Function<'_>, body: &FunctionBody<'_>) -> Option<SymbolId> {
     let [directive] = body.directives.as_slice() else {
         return None;
     };
@@ -110,14 +110,43 @@ fn strict_head(cx: &Ctx<'_>, body: &FunctionBody<'_>) -> Option<SymbolId> {
     else {
         return None;
     };
-    let [Some(object), Some(BindingPattern::ArrayPattern(_))] = pattern.elements.as_slice() else {
+    let [Some(object), Some(head)] = pattern.elements.as_slice() else {
         return None;
     };
+    if !matches!(head, BindingPattern::ArrayPattern(_)) {
+        return None;
+    }
     (declaration.kind == VariableDeclarationKind::Var
         && pattern.rest.is_none()
         && is_arguments(cx, init))
     .then_some(())?;
-    binding(object)
+    let object = binding(object)?;
+    head_moves(cx, function, object, head).then_some(object)
+}
+
+fn head_moves(
+    cx: &Ctx<'_>,
+    function: &Function<'_>,
+    object: SymbolId,
+    head: &BindingPattern<'_>,
+) -> bool {
+    let parts = PatternParts::of(head);
+    let once = parts
+        .bindings
+        .iter()
+        .all(|(_, symbol)| symbol.is_some_and(|s| cx.scoping.symbol_redeclarations(s).is_empty()));
+    if !once || !parts.distinct() {
+        return false;
+    }
+    if !parts.defaults {
+        return true;
+    }
+    let Some(scope) = function.scope_id.get() else {
+        return false;
+    };
+    cx.scoping.get_bindings(scope).iter().all(|(_, symbol)| {
+        *symbol == object || parts.bindings.iter().any(|(_, s)| *s == Some(*symbol))
+    })
 }
 
 pub(super) fn flat(cx: &Ctx<'_>, statement: &Statement<'_>) -> Option<Flat> {
@@ -130,7 +159,7 @@ pub(super) fn flat(cx: &Ctx<'_>, statement: &Statement<'_>) -> Option<Flat> {
     let symbol = function.id.as_ref()?.symbol_id.get()?;
     let body = function.body.as_ref()?;
     let (object, strict) = match function.params.items.as_slice() {
-        [] => (strict_head(cx, body)?, true),
+        [] => (strict_head(cx, function, body)?, true),
         [object, params] => {
             if object.initializer.is_some()
                 || params.initializer.is_some()

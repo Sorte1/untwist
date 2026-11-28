@@ -96,6 +96,9 @@ impl<'a> Interp<'a> {
             return Err(Bail::hostile_global(name).into());
         }
         crate::object::refuse_proto_write(&key)?;
+        if self.watch == crate::interp::sink::Watch::Fresh {
+            self.fresh_write(obj);
+        }
         match write_property(self, obj, key, value) {
             Ok(()) => Ok(()),
             Err(bail) => self.refused_write(bail),

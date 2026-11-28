@@ -2,7 +2,7 @@ use untwist::{Options, Pipeline};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 25] = [
+const KEPT: [(&str, &str); 45] = [
     ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
     ("kept-moved-getter-passed.js", "TextDecoder"),
     ("patched-cff-array.js", "_cff_sum"),
@@ -28,6 +28,26 @@ const KEPT: [(&str, &str); 25] = [
     ("kept-flat-escape.js", "_flat_peek("),
     ("kept-flat-shadowed.js", "_flat_name("),
     ("patched-flat-iterator.js", "_flat_twice("),
+    ("kept-line-separator-comment.js", "TAMPERED"),
+    ("kept-block-function-calculator.js", "__p_c("),
+    ("kept-block-function-getter.js", "_MAIN_STR("),
+    ("kept-block-function-flat.js", "_flat_bump("),
+    ("kept-block-function-dispatcher.js", "_dispatcher_0("),
+    ("kept-block-function-integrity-target.js", "TAMPERED"),
+    ("patched-integrity-guard-default.js", "TAMPERED"),
+    ("kept-integrity-guard-param-local.js", "TAMPERED"),
+    ("kept-integrity-target-in-block.js", "TAMPERED"),
+    ("kept-dispatcher-head-default.js", "_dispatcher_0("),
+    ("kept-flat-head-redeclared.js", "_flat_bump("),
+    ("kept-flat-head-duplicate.js", "_flat_bump("),
+    ("kept-flat-head-default-body-var.js", "_flat_bump("),
+    ("patched-flat-arguments-iterator.js", "_flat_bump("),
+    ("kept-dispatcher-cache-late.js", "_dispatcher_0("),
+    ("kept-dispatcher-length-redeclared.js", "_dispatcher_0("),
+    ("kept-custom-strict-scope.js", "_STR_1("),
+    ("kept-custom-class-scope.js", "_STR_1("),
+    ("kept-custom-builtin-write.js", "_MAIN_STR("),
+    ("patched-custom-partial-delete.js", "_MAIN_STR("),
 ];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -50,7 +70,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 36);
+    assert_eq!(fixtures.len(), 56);
     fixtures
 }
 

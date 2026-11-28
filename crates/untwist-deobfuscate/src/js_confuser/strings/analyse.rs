@@ -19,6 +19,7 @@ use crate::pure_calls::literal_data;
 
 const PRELUDE_MARK: &str = "globalThis";
 const PROGRAM_MARKS: [&str; 2] = ["return globalThis", "TextDecoder"];
+const GLOBAL_KEYS: [&str; 5] = ["TextDecoder", "Uint8Array", "Buffer", "String", "Array"];
 
 #[derive(Default)]
 pub(super) struct Plan {
@@ -235,7 +236,7 @@ impl Env<'_, '_> {
             .filter(|r| r.write)
             .map(|r| r.span)
             .collect();
-        self.scoping.symbol_redeclarations(symbol).is_empty()
+        self.refs.declared_once(symbol, self.scoping)
             && matches!(writes.as_slice(), [only] if inside(own, *only))
             && count_refs(self.refs, own, symbol) == 2
     }
@@ -253,11 +254,12 @@ impl Env<'_, '_> {
                 .all(|call| !call.spread && call.args.len() <= moved.first_param)
     }
 
-    fn sandbox(&self, bytes: bool) -> Sandbox<'_> {
+    fn sandbox(&self, bytes: bool, decoder: SymbolId) -> Sandbox<'_> {
+        let scope = self.scoping.symbol_scope_id(decoder);
         Sandbox {
             source: self.program.source_text,
             scoping: self.scoping,
-            strict: self.strict,
+            strict: self.strict || self.scoping.scope_flags(scope).is_strict_mode(),
             array: self.array.map(|a| (a.symbol, a.init)),
             helpers: self.helpers,
             bytes: bytes.then_some(self.prelude.buffer_to_string),
@@ -350,7 +352,7 @@ fn decode_calls(
     bytes: bool,
 ) -> (Vec<(Span, String)>, bool) {
     let calls = env.refs.calls_of(pair.getter);
-    let sandbox = env.sandbox(bytes);
+    let sandbox = env.sandbox(bytes, pair.decoder);
     let name = env.scoping.symbol_name(pair.decoder);
     let outside: Vec<SymbolId> = match &pair.decoding {
         Decoding::Evaluated(_) => outside_symbols(env.refs, env.scoping, pair.statements[0])
@@ -384,7 +386,10 @@ fn decode_calls(
     let own = if pair.moved.is_some() { 2 } else { 0 };
     let refs_total = env.refs.of(pair.getter).len() - own.min(env.refs.of(pair.getter).len());
     let complete = every && refs_total == calls.len() && refs_total == folds.len();
-    (folds, complete)
+    match (&pair.decoding, complete) {
+        (Decoding::Evaluated(_), false) => (Vec::new(), false),
+        _ => (folds, complete),
+    }
 }
 
 fn locate_prelude(
@@ -456,6 +461,9 @@ pub(super) fn analyse(
     else {
         return Err("its getGlobal and bufferToString prelude is not the js-confuser template");
     };
+    if GLOBAL_KEYS.iter().any(|key| is_foreign_global(key)) {
+        return Err("another input replaces a built-in the prelude reads from the global object");
+    }
     let env = Env {
         program,
         scoping,
@@ -529,7 +537,7 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
     let Some(packed) = packed else {
         return Err("no packed string was found");
     };
-    let packed_writes_ok = scoping.symbol_redeclarations(packed.symbol).is_empty()
+    let packed_writes_ok = refs.declared_once(packed.symbol, scoping)
         && refs
             .of(packed.symbol)
             .iter()

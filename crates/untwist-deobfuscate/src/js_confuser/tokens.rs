@@ -132,7 +132,7 @@ impl Lexer {
                     self.at += 1;
                 }
                 (Some('/'), Some('/')) => {
-                    while self.peek(0).is_some_and(|c| c != '\n' && c != '\r') {
+                    while self.peek(0).is_some_and(|c| !is_line_terminator(c)) {
                         self.at += 1;
                     }
                 }

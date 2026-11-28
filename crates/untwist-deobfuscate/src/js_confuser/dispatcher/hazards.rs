@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
+use untwist_core::semantic::declared_in_block;
 
 struct Hazards<'s> {
     scoping: &'s Scoping,
@@ -46,6 +47,9 @@ impl<'a> VisitJs<'a> for Hazards<'_> {
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.found |= self.depth == 0
+            && it.is_declaration()
+            && declared_in_block(self.scoping, it.scope_id.get());
         self.depth += 1;
         walk_js::walk_function(self, it, flags);
         self.depth -= 1;

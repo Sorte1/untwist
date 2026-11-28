@@ -77,7 +77,7 @@ fn declarations(
 ) -> Option<Vec<Span>> {
     let mut spans = Vec::new();
     let (mut cache, mut payload) = (false, false);
-    for statement in statements {
+    for (at, statement) in statements.iter().enumerate() {
         let Statement::VariableDeclaration(declaration) = statement else {
             continue;
         };
@@ -98,7 +98,12 @@ fn declarations(
         }
         for (declarator, symbol) in declaration.declarations.iter().zip(&symbols) {
             match *symbol == Some(machine.cache) {
-                true if !cache && creates_null_object(cx, declarator.init.as_ref()) => cache = true,
+                true if !cache
+                    && creates_null_object(cx, declarator.init.as_ref())
+                    && statements[..at].iter().all(runs_no_code) =>
+                {
+                    cache = true
+                }
                 false if !payload && declarator.init.is_none() => payload = true,
                 _ => return None,
             }
@@ -106,6 +111,17 @@ fn declarations(
         spans.push(declaration.span);
     }
     (cache && payload).then_some(spans)
+}
+
+fn runs_no_code(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_) => true,
+        Statement::VariableDeclaration(declaration) => {
+            declaration.kind == VariableDeclarationKind::Var
+                && declaration.declarations.iter().all(|d| d.init.is_none())
+        }
+        _ => false,
+    }
 }
 
 impl Lists<'_> {
@@ -165,10 +181,6 @@ fn sorted(mut spans: Vec<Span>) -> Vec<Span> {
     spans
 }
 
-fn stable(symbol: SymbolId, scoping: &Scoping) -> bool {
-    scoping.symbol_redeclarations(symbol).is_empty()
-}
-
 fn accounted(refs: &Refs<'_>, symbol: SymbolId, expected: Vec<Span>) -> bool {
     let found: Vec<Span> = refs.of(symbol).iter().map(|r| r.span).collect();
     sorted(found) == sorted(expected)
@@ -211,7 +223,7 @@ fn check(
     let machine = &candidate.machine;
     let sites = sites::scan(program, Ctx { scoping }, machine);
     let symbols = [machine.dispatcher, machine.payload, machine.cache];
-    if !symbols.iter().all(|s| stable(*s, scoping)) {
+    if !symbols.iter().all(|s| refs.declared_once(*s, scoping)) {
         return Err("its names are declared twice");
     }
     if refs.of(machine.dispatcher).iter().any(|r| r.write)
@@ -247,7 +259,7 @@ fn check(
         .filter(|s| s.kind == Kind::NonCall)
         .map(|s| s.key.clone())
         .collect();
-    let stub = stubs.contains(&machine.setter);
+    let stub = stubs.contains(&machine.setter) && refs.stable(machine.setter, scoping);
     if non_call_kept(machine, &non_call, stub, scoping) {
         return Err("a function it hands out as a value has a different name or length than the function it would become");
     }
