@@ -19,7 +19,11 @@ pub fn is_name(expr: &Expression<'_>, name: &str) -> bool {
 }
 
 pub fn is_global_name(text: &str) -> bool {
-    text.len() > NAME_PREFIX.len() && text.starts_with(NAME_PREFIX)
+    text.len() > NAME_PREFIX.len()
+        && text.starts_with(NAME_PREFIX)
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$')
 }
 
 fn string_is(expr: &Expression<'_>, text: &str) -> bool {

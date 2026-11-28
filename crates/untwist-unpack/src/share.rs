@@ -106,6 +106,10 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Free<'_> {
         };
         self.closed &= fits;
     }
+
+    fn visit_tagged_template_expression(&mut self, _it: &TaggedTemplateExpression<'a>) {
+        self.closed = false;
+    }
 }
 
 fn closed(scoping: &Scoping, statement: &Statement<'_>) -> bool {
