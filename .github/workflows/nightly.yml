@@ -1,0 +1,206 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: 22.23.1
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nightly
+
+      - name: Build untwist and xtask
+        run: cargo build --release --locked -p untwist-cli -p xtask
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: nightly-bin
+          path: |
+            target/release/untwist
+            target/release/xtask
+          if-no-files-found: error
+          retention-days: 3
+
+  binaries:
+    uses: ./.github/workflows/binaries.yml
+    with:
+      version: nightly
+
+  obf-options:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [fixtures/obfuscator-io, fixtures/obfuscator-versions, fixtures/js-confuser]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nightly-bin
+          path: ${{ runner.temp }}/bin
+
+      - name: obf-options against EXPECT and BASELINE
+        env:
+          DIR: ${{ matrix.dir }}
+        run: |
+          set -euo pipefail
+          chmod +x "$RUNNER_TEMP/bin/untwist" "$RUNNER_TEMP/bin/xtask"
+          "$RUNNER_TEMP/bin/xtask" obf-options --dir "$DIR" --untwist "$RUNNER_TEMP/bin/untwist" --jobs 4 --baseline "$RUNNER_TEMP/BASELINE"
+          diff -u <(grep -v '^#' "$DIR/BASELINE") <(grep -v '^#' "$RUNNER_TEMP/BASELINE")
+
+  obfuscator-sweep:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nightly-bin
+          path: ${{ runner.temp }}/bin
+
+      - name: Install the pinned obfuscator
+        run: npm ci --prefix tools/obfuscated --ignore-scripts --no-audit --no-fund
+
+      - name: Option sweep against EXPECT
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/untwist"
+          node tools/obfuscated/sweep.mjs --untwist "$RUNNER_TEMP/bin/untwist" --jobs 4 --out "$RUNNER_TEMP/sweep" --expect tools/obfuscated/EXPECT
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: obfuscator-sweep
+          path: |
+            ${{ runner.temp }}/sweep/summary.json
+            ${{ runner.temp }}/sweep/results.jsonl
+            ${{ runner.temp }}/sweep/cases/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  bla-sweep:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nightly-bin
+          path: ${{ runner.temp }}/bin
+
+      - name: Sandbox with bubblewrap and node in /usr/bin
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo install -m 755 "$(command -v node)" /usr/bin/node
+          bwrap --unshare-all --die-with-parent --ro-bind /usr /usr --symlink usr/lib64 /lib64 --symlink usr/lib /lib --symlink usr/bin /bin --proc /proc --dev /dev node --version
+
+      - name: Install the pinned bla-agents
+        run: npm ci --prefix tools/bla-sweep --ignore-scripts --no-audit --no-fund
+
+      - name: BLA sweep against EXPECT
+        run: |
+          chmod +x "$RUNNER_TEMP/bin/untwist"
+          node tools/bla-sweep/sweep.mjs --untwist "$RUNNER_TEMP/bin/untwist" --jobs 4 --out "$RUNNER_TEMP/bla-sweep"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: bla-sweep
+          path: |
+            ${{ runner.temp }}/bla-sweep/summary.json
+            ${{ runner.temp }}/bla-sweep/results.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  restore:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        tool: [svelte-restore, solid-restore]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: nightly-bin
+          path: ${{ runner.temp }}/bin
+
+      - name: The harness's run-slot wrapper runs the command as is
+        run: |
+          mkdir -p "$RUNNER_TEMP/path"
+          printf '#!/bin/sh\nexec "$@"\n' > "$RUNNER_TEMP/path/untwist-run-slot"
+          chmod +x "$RUNNER_TEMP/path/untwist-run-slot" "$RUNNER_TEMP/bin/untwist"
+          echo "$RUNNER_TEMP/path" >> "$GITHUB_PATH"
+
+      - name: Install the pinned compilers and jsdom
+        run: npm ci --prefix "tools/$TOOL" --ignore-scripts --no-audit --no-fund
+        env:
+          TOOL: ${{ matrix.tool }}
+
+      - name: Round trip, no case that passes in EXPECT may fail
+        env:
+          TOOL: ${{ matrix.tool }}
+        run: |
+          set -euo pipefail
+          UNTWIST="$RUNNER_TEMP/bin/untwist" node "tools/$TOOL/harness.mjs" | tee "$RUNNER_TEMP/harness.out"
+          awk '$3 == "pass" { print $1, $2 }' "$RUNNER_TEMP/harness.out" | sort > "$RUNNER_TEMP/passed"
+          grep -v '^#' "tools/$TOOL/EXPECT" | sort > "$RUNNER_TEMP/expected"
+          lost=$(comm -23 "$RUNNER_TEMP/expected" "$RUNNER_TEMP/passed")
+          gained=$(comm -13 "$RUNNER_TEMP/expected" "$RUNNER_TEMP/passed")
+          if [ -n "$gained" ]; then
+            echo "now pass (add to tools/$TOOL/EXPECT):"
+            echo "$gained"
+          fi
+          if [ -n "$lost" ]; then
+            echo "::error::cases in tools/$TOOL/EXPECT no longer pass"
+            echo "$lost"
+            exit 1
+          fi

@@ -17,7 +17,11 @@ modes and three output forms, and checks that each cell runs, decodes, unpacks a
 more residue in `--unsafe` than in the default lane. `cargo xtask obf-options` and
 `cargo xtask obf-options --dir fixtures/obfuscator-versions` check the option and version
 matrices; write `--baseline` to a scratch file and compare it with the dir's `BASELINE`. All
-three need a release build and node and are not run by CI. Each must end with 0 failed and
+three need a release build and node and are not run by CI on pull requests; the nightly
+workflow (`.github/workflows/nightly.yml`) runs `obf-options` on the three matrices with their
+`BASELINE`s, the option sweep against `tools/obfuscated/EXPECT`, the BLA sweep against its
+`EXPECT`, the Svelte and Solid restore harnesses against their `EXPECT`s and the binaries build.
+Check that its last run on `main` passed before tagging. Each must end with 0 failed and
 0 unexpected-pass, and a `BASELINE` that moved is refreshed in its own PR.
 
 ## Steps
@@ -45,8 +49,13 @@ The tag runs `.github/workflows/release.yml`:
      going is waited for, up to 90 minutes.
 2. **crates** publishes every publishable crate with `cargo publish --workspace`.
 3. **npm** builds the wasm package and publishes `untwist` with provenance.
-4. **web** deploys the site to production.
-5. **github-release** creates the GitHub release with the CHANGELOG section as its notes.
+4. **binaries** builds the CLI (`.github/workflows/binaries.yml`) for x86_64 and aarch64 Linux
+   (glibc, built on Ubuntu 22.04), x86_64 and aarch64 macOS and x86_64 Windows, and runs each
+   one that the runner can execute on a small input.
+5. **web** deploys the site to production.
+6. **github-release** creates the GitHub release with the CHANGELOG section as its notes and
+   attaches the library collection and the five CLI archives (`untwist-vX.Y.Z-<target>.tar.gz`,
+   `.zip` for Windows) with their `.sha256` files.
 
 The publish jobs skip a version that is already published, so a failed run can be rerun.
 
