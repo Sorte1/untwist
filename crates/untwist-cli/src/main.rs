@@ -12,6 +12,7 @@ mod rescue;
 mod stdout;
 #[cfg(unix)]
 mod supervisor;
+mod view_split;
 mod wasm_supply;
 pub(crate) mod worker;
 
@@ -171,7 +172,7 @@ enum ResolvedOutput {
     },
 }
 
-fn is_protected_dir(dir: &Path) -> Result<bool> {
+pub(crate) fn is_protected_dir(dir: &Path) -> Result<bool> {
     let Ok(canonical) = dir.canonicalize() else {
         return Ok(false);
     };
@@ -284,6 +285,7 @@ fn resolve_output(err: &mut dyn Write, args: &Args, result: &Output) -> Result<R
             path: Some(report.first.unwrap_or_else(|| dir.join(DEOBFUSCATED))),
             files: report.files,
             unwritten_modules: report.unwritten_modules,
+            view_split: None,
         },
         failed,
     })
@@ -432,21 +434,26 @@ fn run_on(args: &Args, session: &mut Session<'_>, sources: &[String]) -> Result<
         .report
         .or_else(|| args.verbose.then_some(ReportFormat::Text));
 
-    let (written, write_failed) = match resolve_output(err, args, &result)? {
+    let (mut written, write_failed) = match resolve_output(err, args, &result)? {
         ResolvedOutput::Conflict => return Ok(2),
         ResolvedOutput::Refused => return Ok(1),
         ResolvedOutput::Written { written, failed } => (written, failed),
         ResolvedOutput::None => (output::Written::default(), false),
     };
+    let view_failed = view_split::emit(err, args, &result, &mut written)?;
 
     print_stdout(session.out, (report, args.limits()), &result, &written)?;
     let err = &mut *session.err;
     if matches!(report, Some(ReportFormat::Text)) {
         err.write_all(output::text_report(&result, args.limits()).as_bytes())
             .context(STDERR)?;
+        if let Some(split) = &written.view_split {
+            err.write_all(view_split::summary(split).as_bytes())
+                .context(STDERR)?;
+        }
     }
     Ok(match exit_code(&result) {
-        0 if write_failed => 1,
+        0 if write_failed || view_failed => 1,
         code => code,
     })
 }

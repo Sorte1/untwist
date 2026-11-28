@@ -12,6 +12,8 @@ mod report;
 mod split_hint;
 mod stats;
 mod types;
+#[cfg(feature = "view-split")]
+mod view_split;
 mod wasm;
 mod wasm_graph;
 mod write;
@@ -56,6 +58,12 @@ pub use untwist_core::source_map::{self, Coverage, OwnedSourceMap};
 #[cfg(feature = "modern")]
 pub use untwist_rename::modern::{
     parse_baseline as parse_modern_baseline, Baseline as ModernBaseline,
+};
+#[cfg(feature = "view-split")]
+pub use view_split::{
+    banner as view_split_banner, Origin as ViewOrigin, UnitKind as ViewUnitKind, UnitLibrary,
+    ViewSplit, ViewUnit, INDEX_JSON as VIEW_INDEX_JSON, INDEX_MD as VIEW_INDEX_MD,
+    UNITS_DIR as VIEW_UNITS_DIR,
 };
 #[cfg(feature = "modern")]
 pub mod modern_report {

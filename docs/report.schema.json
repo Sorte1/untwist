@@ -28,6 +28,7 @@
     "wasm": { "type": "array", "items": { "$ref": "#/$defs/wasm_file" } },
     "wasm_unresolved": { "type": "array", "items": { "$ref": "#/$defs/wasm_reference" } },
     "budget": { "$ref": "#/$defs/budget" },
+    "view_split": { "$ref": "#/$defs/view_split" },
     "refusal_span": { "type": "array", "items": { "type": "string" } }
   },
   "$defs": {
@@ -253,6 +254,50 @@
             }
           }
         }
+      }
+    },
+    "view_split": {
+      "type": "object",
+      "required": ["output", "shape", "lines", "bytes", "library_units", "unmatched_units", "units"],
+      "additionalProperties": false,
+      "properties": {
+        "output": { "type": "string" },
+        "shape": { "enum": ["module-table", "statements"] },
+        "lines": { "$ref": "#/$defs/count" },
+        "bytes": { "$ref": "#/$defs/count" },
+        "library_units": { "$ref": "#/$defs/count" },
+        "unmatched_units": { "$ref": "#/$defs/count" },
+        "units": { "type": "array", "items": { "$ref": "#/$defs/view_unit" } }
+      }
+    },
+    "view_unit": {
+      "type": "object",
+      "required": ["index", "kind", "origin", "start_line", "end_line", "start_byte", "end_byte", "file"],
+      "additionalProperties": false,
+      "properties": {
+        "index": { "type": "integer", "minimum": 1 },
+        "kind": { "enum": ["runtime", "prelude", "module", "segment", "epilogue"] },
+        "origin": { "enum": ["bundler", "library", "unmatched"] },
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "library": {
+          "type": "object",
+          "required": ["package", "range", "coverage_percent", "functions"],
+          "additionalProperties": false,
+          "properties": {
+            "package": { "type": "string" },
+            "range": { "type": "string" },
+            "file": { "type": "string" },
+            "coverage_percent": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "functions": { "$ref": "#/$defs/count" }
+          }
+        },
+        "matched_functions": { "$ref": "#/$defs/count" },
+        "start_line": { "type": "integer", "minimum": 1 },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "start_byte": { "$ref": "#/$defs/count" },
+        "end_byte": { "$ref": "#/$defs/count" },
+        "file": { "type": "string" }
       }
     }
   }

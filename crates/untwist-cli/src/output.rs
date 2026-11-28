@@ -46,6 +46,8 @@ struct OutputJson<'a> {
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     wasm_unresolved: &'a [untwist::WasmReference],
     budget: BudgetJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view_split: Option<&'a untwist::ViewSplit>,
     #[cfg(feature = "test-hooks")]
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     refusal_span: &'a [String],
@@ -142,6 +144,7 @@ pub struct Written {
     pub path: Option<PathBuf>,
     pub files: Vec<String>,
     pub unwritten_modules: Vec<usize>,
+    pub view_split: Option<untwist::ViewSplit>,
 }
 
 pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json::Result<String> {
@@ -181,6 +184,7 @@ pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json
         wasm: &output.wasm,
         wasm_unresolved: &output.wasm_unresolved,
         budget: budget_json(output, limits),
+        view_split: written.view_split.as_ref(),
         #[cfg(feature = "test-hooks")]
         refusal_span: &output.refusal_spans,
     };

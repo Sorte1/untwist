@@ -37,6 +37,8 @@ pub mod strict;
 pub mod systemjs;
 pub mod turbopack;
 pub mod umd;
+#[cfg(feature = "view")]
+pub mod view;
 pub mod wasm;
 pub mod webpack;
 
