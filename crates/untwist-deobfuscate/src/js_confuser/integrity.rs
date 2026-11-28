@@ -9,7 +9,9 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
-use untwist_core::semantic::{has_module_syntax, is_foreign_global, may_call_eval};
+use untwist_core::semantic::{
+    declared_in_block, has_module_syntax, is_foreign_global, may_call_eval,
+};
 use untwist_eval::fold::{const_to_expression, Const};
 
 use super::names::{names, Names};
@@ -148,8 +150,24 @@ fn cached_hash<'k, 'a>(
     (assign.operator == AssignmentOperator::Assign && same_target).then_some((owner, key, call))
 }
 
+fn plain_params<'k>(function: &'k Function<'_>) -> Option<Vec<&'k str>> {
+    if function.params.rest.is_some() {
+        return None;
+    }
+    function
+        .params
+        .items
+        .iter()
+        .map(|param| match (&param.pattern, &param.initializer) {
+            (BindingPattern::BindingIdentifier(id), None) => Some(id.name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn guard(function: &Function<'_>, hash: SymbolId, scoping: &Scoping) -> Option<Guard> {
     let own = function.id.as_ref()?.symbol_id.get()?;
+    let params = plain_params(function)?;
     let body = function.body.as_ref()?;
     let [Statement::VariableDeclaration(cache), Statement::IfStatement(check)] =
         body.statements.as_slice()
@@ -162,6 +180,9 @@ fn guard(function: &Function<'_>, hash: SymbolId, scoping: &Scoping) -> Option<G
     let BindingPattern::BindingIdentifier(local) = &declarator.id else {
         return None;
     };
+    if params.contains(&local.name.as_str()) {
+        return None;
+    }
     let (owner, key, call) = cached_hash(declarator.init.as_ref()?, scoping)?;
     let [Argument::Identifier(target), Argument::NumericLiteral(seed)] = call.arguments.as_slice()
     else {
@@ -248,22 +269,26 @@ struct Plan {
     watched: Vec<SymbolId>,
 }
 
-fn function_spans(program: &Program<'_>) -> rustc_hash::FxHashMap<SymbolId, Span> {
-    struct Spans {
+fn function_spans(
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> rustc_hash::FxHashMap<SymbolId, Span> {
+    struct Spans<'s> {
+        scoping: &'s Scoping,
         out: rustc_hash::FxHashMap<SymbolId, Span>,
     }
-    impl<'a> VisitJs<'a> for Spans {
+    impl<'a> VisitJs<'a> for Spans<'_> {
         fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-            if let (true, Some(symbol)) = (
-                it.is_declaration(),
-                it.id.as_ref().and_then(|id| id.symbol_id.get()),
-            ) {
+            let direct = it.is_declaration() && !declared_in_block(self.scoping, it.scope_id.get());
+            if let (true, Some(symbol)) = (direct, it.id.as_ref().and_then(|id| id.symbol_id.get()))
+            {
                 self.out.insert(symbol, it.span);
             }
             walk_js::walk_function(self, it, flags);
         }
     }
     let mut spans = Spans {
+        scoping,
         out: rustc_hash::FxHashMap::default(),
     };
     spans.visit_program(program);
@@ -314,7 +339,7 @@ fn analyse(
     {
         return Err("code before its hash functions may call a checked function");
     }
-    let functions = function_spans(program);
+    let functions = function_spans(program, scoping);
     let mut plan = Plan::default();
     for found in &guards.found {
         let Some(target) = functions.get(&found.target) else {
@@ -334,6 +359,7 @@ fn analyse(
             || mentions != KEY_MENTIONS
             || !cyrb_seed
             || refs.of(found.local).len() != 1
+            || !refs.declared_once(found.local, scoping)
         {
             return Err("a checked function or its cache key is used elsewhere");
         }

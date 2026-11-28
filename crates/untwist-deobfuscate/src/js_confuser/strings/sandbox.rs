@@ -38,7 +38,7 @@ fn run(text: &str) -> Option<Const> {
     if !parsed.diagnostics.is_empty() {
         return None;
     }
-    untwist_eval::closed_script_value(&parsed.program, EVAL_FUEL, EVAL_HEAP)
+    untwist_eval::closed_script_value_untouched(&parsed.program, EVAL_FUEL, EVAL_HEAP)
 }
 
 fn text_of(source: &str, span: Span) -> &str {

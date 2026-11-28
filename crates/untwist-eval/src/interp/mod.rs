@@ -1,6 +1,7 @@
 mod arguments;
 pub(crate) use arguments::needs_arguments_object;
 mod call;
+mod fresh;
 pub(crate) use call::{detach_when_scope_ends, function_expression_name};
 pub mod lexical;
 mod shared;
@@ -62,6 +63,7 @@ pub struct Interp<'a> {
     regexes: shared::SharedRegexes,
     sources: shared::SharedSources,
     pub(crate) sink: Option<Box<sink::SinkState<'a>>>,
+    pub(crate) fresh: Option<Box<fresh::FreshWatch>>,
     pub(crate) watch: sink::Watch,
 }
 
@@ -123,6 +125,7 @@ impl<'a> Interp<'a> {
             regexes: shared::SharedRegexes::default(),
             sources: shared::SharedSources::default(),
             sink: None,
+            fresh: None,
             watch: sink::Watch::Off,
         }
     }
@@ -328,6 +331,23 @@ pub fn closed_script_value(
     lexical::refuse_program_dead_zones(program).ok()?;
     let value =
         crate::builtins::regexp::refusing_regexps(|| run_script(&mut interp, program)).ok()?;
+    crate::fold::value_to_const(&value)
+}
+
+pub fn closed_script_value_untouched(
+    program: &Program<'_>,
+    fuel: u64,
+    heap: u64,
+) -> Option<crate::fold::Const> {
+    let mut interp = Interp::new(program.source_text, Budget::new(fuel));
+    interp.set_heap(Some(HeapLedger::new(heap)));
+    lexical::refuse_program_dead_zones(program).ok()?;
+    interp.watch_fresh_objects();
+    let value =
+        crate::builtins::regexp::refusing_regexps(|| run_script(&mut interp, program)).ok()?;
+    if interp.touched_old_object() {
+        return None;
+    }
     crate::fold::value_to_const(&value)
 }
 

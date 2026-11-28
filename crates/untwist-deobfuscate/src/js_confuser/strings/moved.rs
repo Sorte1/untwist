@@ -84,7 +84,7 @@ pub(super) fn written_once(symbol: SymbolId, refs: &Refs<'_>, scoping: &Scoping)
     let flags = scoping.symbol_flags(symbol);
     if scoping.symbol_scope_id(symbol) != root
         || !flags.contains(SymbolFlags::FunctionScopedVariable)
-        || !scoping.symbol_redeclarations(symbol).is_empty()
+        || !refs.declared_once(symbol, scoping)
     {
         return None;
     }

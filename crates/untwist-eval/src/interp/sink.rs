@@ -48,6 +48,7 @@ pub(crate) enum Watch {
     Off,
     Note,
     Confine,
+    Fresh,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -247,7 +248,7 @@ impl<'a> SinkState<'a> {
     }
 }
 
-fn reader_natives(interp: &Interp<'_>) -> FxHashSet<NativeId> {
+pub(super) fn reader_natives(interp: &Interp<'_>) -> FxHashSet<NativeId> {
     let protos = [
         interp.realm.array_prototype(),
         interp.realm.object_prototype(),
@@ -324,7 +325,15 @@ impl<'a> Interp<'a> {
 
     #[cold]
     #[inline(never)]
-    pub(crate) fn watched_native(&mut self, id: NativeId, this: &Value<'a>) -> Eval<'a, ()> {
+    pub(crate) fn watched_native(
+        &mut self,
+        id: NativeId,
+        this: &Value<'a>,
+        args: &[Value<'a>],
+    ) -> Eval<'a, ()> {
+        if self.watch == Watch::Fresh {
+            return self.fresh_native(id, this, args);
+        }
         let Some(state) = self.sink.as_ref() else {
             return Err(Bail::Unsupported(&CONFINED_NATIVE).into());
         };
@@ -338,6 +347,9 @@ impl<'a> Interp<'a> {
     #[cold]
     #[inline(never)]
     pub(crate) fn watched_closure(&mut self, closure: &Closure<'a>) -> Eval<'a, ()> {
+        if self.watch == Watch::Fresh {
+            return Ok(());
+        }
         let start = match closure.code {
             FnCode::Function(function) => function.span().start,
             FnCode::Arrow(arrow) => arrow.span().start,
@@ -381,7 +393,7 @@ impl<'a> Interp<'a> {
                 self.mark_dirty();
                 Ok(())
             }
-            (false, Watch::Confine) => Err(Bail::Unsupported(why).into()),
+            (false, Watch::Confine | Watch::Fresh) => Err(Bail::Unsupported(why).into()),
         }
     }
 

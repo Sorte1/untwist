@@ -92,7 +92,7 @@ impl<'a> Interp<'a> {
         args: &[Value<'a>],
     ) -> Eval<'a, Value<'a>> {
         if self.watch != Watch::Off {
-            self.watched_native(id, &this)?;
+            self.watched_native(id, &this, args)?;
         }
         let table = self.realm.natives();
         let Some((function, shape)) = table.get(id) else {

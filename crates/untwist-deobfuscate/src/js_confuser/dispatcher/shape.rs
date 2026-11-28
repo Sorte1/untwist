@@ -27,6 +27,7 @@ pub(super) const NON_CALL: usize = 1;
 pub(super) const AS_OBJECT: usize = 2;
 pub(super) const PROPERTY: usize = 3;
 
+use super::super::ast::PatternParts;
 pub(super) use super::super::ast::{member, property_key, string, Ctx, Key};
 
 fn indexed(cx: &Ctx<'_>, expr: &Expression<'_>, object: SymbolId, index: SymbolId) -> bool {
@@ -419,7 +420,9 @@ fn entry(
                 };
                 let payload = cx.symbol(init)?;
                 found.payload(payload, id.span)?;
-                if pattern.elements.iter().any(Option::is_none) {
+                if pattern.elements.iter().any(Option::is_none)
+                    || PatternParts::of(&declarator.id).defaults
+                {
                     return None;
                 }
                 rest = &rest[1..];

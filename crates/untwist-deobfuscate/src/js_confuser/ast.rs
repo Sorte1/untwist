@@ -1,4 +1,5 @@
 use oxc_ast::ast::*;
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
@@ -72,5 +73,45 @@ pub(in crate::js_confuser) fn member<'k, 'a>(
             None => Some((&m.object, Key::Expr(&m.expression))),
         },
         _ => None,
+    }
+}
+
+#[derive(Default)]
+pub(in crate::js_confuser) struct PatternParts {
+    pub(in crate::js_confuser) bindings: Vec<(String, Option<SymbolId>)>,
+    pub(in crate::js_confuser) defaults: bool,
+}
+
+impl PatternParts {
+    pub(in crate::js_confuser) fn of(pattern: &BindingPattern<'_>) -> Self {
+        let mut parts = Self::default();
+        parts.visit_binding_pattern(pattern);
+        parts
+    }
+
+    pub(in crate::js_confuser) fn distinct(&self) -> bool {
+        self.bindings
+            .iter()
+            .enumerate()
+            .all(|(at, (name, _))| self.bindings[..at].iter().all(|(seen, _)| seen != name))
+    }
+}
+
+impl<'a> VisitJs<'a> for PatternParts {
+    fn visit_expression(&mut self, _it: &Expression<'a>) {}
+
+    fn visit_assignment_pattern(&mut self, it: &AssignmentPattern<'a>) {
+        self.defaults = true;
+        self.visit_binding_pattern(&it.left);
+    }
+
+    fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+        self.defaults |= it.computed;
+        self.visit_binding_pattern(&it.value);
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.bindings
+            .push((it.name.to_string(), it.symbol_id.get()));
     }
 }

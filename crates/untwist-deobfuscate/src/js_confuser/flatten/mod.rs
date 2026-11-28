@@ -108,7 +108,7 @@ fn flats<'k, 'a>(
 
 fn single_use(refs: &super::refs::Refs<'_>, symbol: SymbolId, scoping: &Scoping) -> bool {
     let uses = refs.of(symbol);
-    uses.len() == 1 && !uses[0].write && scoping.symbol_redeclarations(symbol).is_empty()
+    uses.len() == 1 && !uses[0].write && refs.declared_once(symbol, scoping)
 }
 
 fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analysis {
@@ -291,12 +291,12 @@ impl<'a> Pass<'a> for InlineFlatten {
             cx.note("js-confuser flatten kept: a name in the flattened body would bind differently in its wrapper", None);
             return;
         }
-        let calls = analysis.plans.iter().any(|p| p.calls);
+        let relies = analysis.plans.iter().any(|p| p.calls || p.strict);
         if !cx.opts.unsafe_transforms
-            && calls
+            && relies
             && !unpatched_outside(&trial, &restored, &RELIED_ON, &[])
         {
-            cx.note("js-confuser flatten kept: the program may replace a standard built-in the flattened calls use (Array, Symbol)", None);
+            cx.note("js-confuser flatten kept: the program may replace a standard built-in the flattened calls or argument unpacking use (Array, Symbol)", None);
             return;
         }
         let removed: Vec<&str> = analysis.plans.iter().map(|p| p.name.as_str()).collect();
