@@ -11,6 +11,7 @@ use super::address::{self, Filter};
 use super::{printable, url};
 
 const MEBIBYTE: u64 = 1024 * 1024;
+const KEEP_ALIVE: &str = "keep-alive";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -103,6 +104,25 @@ fn reason(error: ureq::Error) -> String {
     error.to_string()
 }
 
+fn agent(config: Config, filter: Filter) -> ureq::Agent {
+    let resolver = CheckedResolver {
+        inner: DefaultResolver::default(),
+        filter,
+    };
+    ureq::Agent::with_parts(config, DefaultConnector::default(), resolver)
+}
+
+fn closes_after(response: &ureq::http::Response<ureq::Body>) -> bool {
+    let kept = response
+        .headers()
+        .get_all(ureq::http::header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|token| token.trim().eq_ignore_ascii_case(KEEP_ALIVE));
+    response.version() == ureq::http::Version::HTTP_10 && !kept
+}
+
 enum Reply {
     Body(Vec<u8>),
     Redirect(String),
@@ -110,6 +130,8 @@ enum Reply {
 
 pub struct Fetcher {
     agent: ureq::Agent,
+    config: Config,
+    filter: Filter,
     limits: Limits,
     started: Instant,
     attempts: usize,
@@ -126,12 +148,10 @@ impl Fetcher {
     }
 
     fn with(config: Config, filter: Filter, limits: Limits) -> Self {
-        let resolver = CheckedResolver {
-            inner: DefaultResolver::default(),
-            filter,
-        };
         Self {
-            agent: ureq::Agent::with_parts(config, DefaultConnector::default(), resolver),
+            agent: agent(config.clone(), filter),
+            config,
+            filter,
             limits,
             started: Instant::now(),
             attempts: 0,
@@ -202,6 +222,9 @@ impl Fetcher {
             .build()
             .call()
             .map_err(reason)?;
+        if closes_after(&response) {
+            self.agent = agent(self.config.clone(), self.filter);
+        }
         let status = response.status();
         if status.is_redirection() {
             let location = response.headers().get("location");
@@ -503,5 +526,40 @@ mod tests {
             reason_of(fetcher.fetch(&format!("{}/a.wasm", server.origin), &mut Vec::new()));
 
         assert!(reason.contains("404"), "{reason}");
+    }
+
+    fn serve_http10(body: &'static [u8], length: bool) -> Server {
+        serve(move |stream| {
+            let declared = match length {
+                true => format!("Content-Length: {}\r\n", body.len()),
+                false => String::new(),
+            };
+            let head = format!("HTTP/1.0 200 OK\r\nServer: SimpleHTTP/0.6\r\n{declared}\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            for piece in body.chunks(3) {
+                let _ = stream.write_all(piece);
+                let _ = stream.flush();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    }
+
+    #[test]
+    fn an_http_1_0_server_that_closes_after_each_response_serves_every_fetch() {
+        for length in [true, false] {
+            let server = serve_http10(b"0123456789abcdef", length);
+            let mut fetcher = local(limits());
+
+            let bodies: Vec<_> = (0..4)
+                .map(|index| {
+                    fetcher.fetch(&format!("{}/{index}.bin", server.origin), &mut Vec::new())
+                })
+                .collect();
+
+            for body in bodies {
+                assert_eq!(body.unwrap(), b"0123456789abcdef", "length {length}");
+            }
+            assert_eq!(server.hits.load(Ordering::SeqCst), 4);
+        }
     }
 }

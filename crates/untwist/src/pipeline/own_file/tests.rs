@@ -1,0 +1,171 @@
+use oxc_allocator::Allocator;
+use oxc_span::SourceType;
+use untwist_core::parse::parse_with;
+
+use super::may_read_own_file;
+
+fn reads(text: &str) -> bool {
+    let alloc = Allocator::default();
+    let kind = match text.starts_with("import ") {
+        true => SourceType::mjs(),
+        false => SourceType::script(),
+    };
+    let parsed = parse_with(&alloc, text, kind);
+    may_read_own_file(&parsed.program)
+}
+
+#[test]
+fn a_self_hash_reads_its_own_file() {
+    assert!(reads(
+        "var t = require('fs').readFileSync(__filename); require('crypto').createHash('sha256').update(t);"
+    ));
+    assert!(reads(
+        "if (require('fs').readFileSync(process.argv[1], 'utf8').length !== 912) throw 0;"
+    ));
+    assert!(reads(
+        "import { readFileSync } from 'fs'; const s = readFileSync(new URL(import.meta.url)); check(s);"
+    ));
+    assert!(reads(
+        "var s = require('fs').readFileSync(require.main.filename) + ''; if (s.indexOf('x') < 0) throw 0;"
+    ));
+    assert!(reads(
+        "if (require('fs').statSync(module.filename).size != 4096) process.exit(1);"
+    ));
+    assert!(reads(
+        "var self = typeof __filename === 'string' ? __filename : null; var p = self; var fd = fs.openSync(p, 'r'); fs.readSync(fd, buf);"
+    ));
+    assert!(reads(
+        "var raw = function (p) { return fs.openSync(p, 'r'); }; var at = __filename; raw(at);"
+    ));
+    assert!(reads(
+        "var o = {}; o.path = __filename; var t = require('fs').readFileSync(o.path); h = t.length;  if (h ^ 7) {} module.exports = t;"
+    ));
+    assert!(reads("fetch(import.meta.url).then(r => r.text());"));
+    assert!(reads(
+        "require('vm').runInThisContext(String(require('fs').readFileSync(__filename)));"
+    ));
+}
+
+#[test]
+fn derived_names_of_its_own_path_still_name_it() {
+    assert!(reads(
+        "const self = require('url').fileURLToPath(import.meta.url); const t = fs.readFileSync(self, 'utf8'); verify(t);"
+    ));
+    assert!(reads(
+        "const t = fs.readFileSync(path.join(__dirname, path.basename(__filename))); verify(t);"
+    ));
+    assert!(reads(
+        "const t = fs.readFileSync(require.main['filename']); verify(t);"
+    ));
+    assert!(reads(
+        "const [, script] = process.argv; verify(fs.readFileSync(script));"
+    ));
+    assert!(reads(
+        "const { filename } = require.main; verify(fs.readFileSync(filename));"
+    ));
+    assert!(reads(
+        "fetch(new URL('', import.meta.url).href).then(r => r.text()).then(t => verify(t));"
+    ));
+    assert!(reads(
+        "require('child_process').exec('sha256sum ' + __filename, (e, out) => verify(out));"
+    ));
+}
+
+#[test]
+fn a_hash_loop_over_its_own_text_compares_the_text() {
+    assert!(reads(
+        "var t = fs.readFileSync(__filename, 'utf8'); var h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; if (h === 5) go();"
+    ));
+    assert!(reads(
+        "fs.readFile(__filename, 'utf8', function (e, text) { if (text.includes('x')) go(); });"
+    ));
+}
+
+#[test]
+fn a_copy_of_its_own_file_is_a_read() {
+    assert!(reads("require('fs').copyFileSync(__filename, '/tmp/x');"));
+}
+
+#[test]
+fn naming_its_own_path_without_reading_it_is_not_a_read() {
+    assert!(!reads("console.log(__filename); require('fs');"));
+    assert!(!reads(
+        "require('fs').readFileSync(require('path').dirname(__filename) + '/data.json');"
+    ));
+    assert!(!reads(
+        "require('fs').readFileSync(__dirname + '/data.json');"
+    ));
+    assert!(!reads("require('fs').readFileSync(process.argv[2]);"));
+    assert!(!reads(
+        "var [input] = process.argv.slice(2); require('fs').readFileSync(input);"
+    ));
+    assert!(!reads(
+        "if (process.argv.length > 2) require('fs').readFileSync('x');"
+    ));
+    assert!(!reads(
+        "typeof __filename === 'string' && require('fs').readFileSync('a.txt');"
+    ));
+    assert!(!reads(
+        "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url); require('fs').readFileSync('a');"
+    ));
+}
+
+#[test]
+fn a_path_resolved_against_its_own_url_is_another_file() {
+    assert!(!reads(
+        "var u = new URL(`/assets/draco_decoder.wasm`, `` + import.meta.url).toString(); fetch(u).then(r => r.arrayBuffer()).then(b => use(b));"
+    ));
+    assert!(!reads(
+        "fetch(new URL('./worker.js', import.meta.url)).then(r => r.text()).then(t => use(t));"
+    ));
+    assert!(!reads(
+        "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });"
+    ));
+    assert!(!reads(
+        "const t = fs.readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), 'data.json'), 'utf8'); use(JSON.parse(t));"
+    ));
+    assert!(!reads(
+        "const t = fs.readFileSync(__filename + '.map', 'utf8'); use(t);"
+    ));
+    assert!(!reads(
+        "const t = fs.readFileSync(fileURLToPath(new URL('../package.json', import.meta.url))); use(t);"
+    ));
+    assert!(!reads(
+        "var loader = { load: function (url) { return fetch(url); } }; loader.load(new URL('a.bin', import.meta.url).href).then(b => use(b));"
+    ));
+}
+
+#[test]
+fn reading_its_own_file_without_looking_at_the_text_is_not_a_read() {
+    assert!(!reads("require('fs').readFileSync(__filename);"));
+    assert!(!reads("var unused = require('fs').statSync(__filename);"));
+    assert!(!reads(
+        "try { require('fs').statSync(__filename); } catch (e) {}"
+    ));
+    assert!(!reads(
+        "require('child_process').spawn(process.execPath, [__filename], { stdio: 'inherit' }).on('exit', c => process.exit(c));"
+    ));
+}
+
+#[test]
+fn a_binding_that_only_shares_a_name_is_another_value() {
+    assert!(!reads(
+        "var s = (e, t, r) => () => { if (r) throw r[0]; }; fs.readFile(__filename, (e, r) => {});"
+    ));
+    assert!(!reads(
+        "function load(module) { var t = fs.readFileSync(module.filename); check(t); }"
+    ));
+    assert!(!reads(
+        "function f(__filename) { check(fs.readFileSync(__filename)); }"
+    ));
+    assert!(reads(
+        "var __filename = fileURLToPath(import.meta.url); check(fs.readFileSync(__filename));"
+    ));
+}
+
+#[test]
+fn running_its_own_text_is_not_a_read() {
+    assert!(!reads(
+        "require('vm').runInThisContext(require('fs').readFileSync(__filename, 'utf8'));"
+    ));
+}
