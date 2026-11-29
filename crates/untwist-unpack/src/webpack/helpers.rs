@@ -1,9 +1,9 @@
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::model::{body_key, Bodies, Helper, Runtime};
 use crate::webpack::guard::{dirname_helper, dirname_movable, dirname_suffix, guarded, DIRNAME};
@@ -309,6 +309,8 @@ struct DynamicScope {
 }
 
 impl<'a> VisitJs<'a> for DynamicScope {
+    untwist_core::hooks!(visit_call_expression, visit_with_statement);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == "eval")
         {

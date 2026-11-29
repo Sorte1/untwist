@@ -2,12 +2,13 @@ use oxc_allocator::GetAllocator;
 use oxc_allocator::{Allocator, CloneIn, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{SourceType, SPAN};
 use oxc_str::Ident;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::shorthand::walk_target_keeping_key;
 use untwist_core::print::{print, PrintStyle};
+use untwist_core::visit_js::VisitJs;
 
 use crate::model::Runtime;
 use crate::webpack::forms::FORMS;
@@ -22,6 +23,8 @@ struct Bound {
 }
 
 impl<'a> VisitJs<'a> for Bound {
+    untwist_core::hooks!(visit_binding_identifier);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.names.insert(it.name.to_string());
     }

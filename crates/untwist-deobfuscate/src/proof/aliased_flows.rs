@@ -155,7 +155,7 @@ impl<'s, 'p> FlowScan<'s, 'p> {
                     scoping: self.scoping,
                     found: Vec::new(),
                 };
-                identifiers.visit_assignment_target(target);
+                untwist_core::visit_js::VisitJs::visit_assignment_target(&mut identifiers, target);
                 for symbol in identifiers.found {
                     self.flow(Target::Pattern(symbol), value);
                 }
@@ -235,7 +235,9 @@ struct TargetIdentifiers<'s> {
     found: Vec<SymbolId>,
 }
 
-impl<'a> VisitJs<'a> for TargetIdentifiers<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for TargetIdentifiers<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_expression);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id
@@ -576,7 +578,13 @@ struct ReturnsValue {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for ReturnsValue {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ReturnsValue {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_return_statement
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -598,7 +606,7 @@ fn constructor_returns(class: &Class<'_>) -> bool {
             let mut returns = ReturnsValue::default();
             if let Some(body) = &method.value.body {
                 for stmt in &body.statements {
-                    returns.visit_statement(stmt);
+                    untwist_core::visit_js::VisitJs::visit_statement(&mut returns, stmt);
                 }
             }
             returns.found
@@ -642,7 +650,10 @@ impl FlowScan<'_, '_> {
                         scoping: self.scoping,
                         found: Vec::new(),
                     };
-                    identifiers.visit_assignment_target(target);
+                    untwist_core::visit_js::VisitJs::visit_assignment_target(
+                        &mut identifiers,
+                        target,
+                    );
                     identifiers.found
                 }
                 None => Vec::new(),

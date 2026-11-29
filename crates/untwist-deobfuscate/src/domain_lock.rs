@@ -1,6 +1,6 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use untwist_core::ast_util::naming_slot::without_unnamed;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 #[derive(Default)]
 struct KeyLoops {
@@ -9,6 +9,8 @@ struct KeyLoops {
 }
 
 impl<'a> VisitJs<'a> for KeyLoops {
+    untwist_core::hooks!(visit_for_in_statement);
+
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
         if it.right.without_parentheses().is_member_expression() {
             self.over_member += 1;

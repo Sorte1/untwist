@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::{
     AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator, UpdateOperator,
@@ -7,6 +6,7 @@ use oxc_syntax::operator::{
 use untwist_core::ast_util::global::is_global_reference;
 use untwist_core::ast_util::matcher::{call_parts, iife, statement_iife};
 use untwist_core::ast_util::prop::{identifier_name, member_parts};
+use untwist_core::visit_js::VisitJs;
 
 use super::legacy::{is_countdown, literal_arithmetic};
 use crate::mutants::minified_rotators_trusted;
@@ -182,6 +182,8 @@ pub(super) fn cookie_globals_unshadowed(stmt: &Statement<'_>, scoping: &Scoping)
         sound: bool,
     }
     impl<'a> VisitJs<'a> for Globals<'_> {
+        untwist_core::hooks!(visit_identifier_reference);
+
         fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
             let resolved = it.reference_id.get().is_some_and(|reference| {
                 self.scoping.get_reference(reference).symbol_id().is_some()

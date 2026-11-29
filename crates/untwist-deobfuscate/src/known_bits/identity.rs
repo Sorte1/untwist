@@ -3,13 +3,13 @@ use oxc_ast::ast::{
     Function, FunctionBody, IdentifierReference, Program, Statement, StaticBlock,
     VariableDeclaration, VariableDeclarationKind,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::ContentEq;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::resolved;
 use super::value::Val;
@@ -317,6 +317,17 @@ impl Plain<'_, '_> {
 }
 
 impl<'a> VisitJs<'a> for Plain<'_, '_> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_function_body,
+        visit_block_statement,
+        visit_static_block,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_variable_declaration,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.is_declaration() {
             if let Some(scope) = it.scope_id.get() {

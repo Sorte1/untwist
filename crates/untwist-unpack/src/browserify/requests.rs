@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
@@ -7,6 +6,7 @@ use rustc_hash::FxHashSet;
 use untwist_core::ast_util::prop::number_key;
 use untwist_core::host_globals::NODE_BUILTIN_MODULES;
 use untwist_core::semantic::closed_eval_names;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::browserify::detect::{module_entries, runs_like_a_file, ModuleEntry, INHERITED_KEYS};
 use crate::browserify::link::FALSY_IDS;
@@ -117,6 +117,8 @@ fn request(arguments: &[Argument<'_>]) -> Option<String> {
 }
 
 impl<'a> VisitJs<'a> for Calls<'_> {
+    untwist_core::hooks!(visit_call_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if self.found.is_none() && self.is_require(&it.callee) {
             self.found = self.judge(request(&it.arguments));
@@ -147,6 +149,8 @@ impl OuterRequire<'_> {
 }
 
 impl<'a> VisitJs<'a> for OuterRequire<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_call_expression);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == REQUIRE && !self.bound_inside(it);
     }

@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::BinaryOperator;
@@ -7,6 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::prop::member_parts;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::collect::reference_symbol;
 use crate::prototype_methods::{declared_methods, is_instance_prototype};
@@ -236,6 +236,19 @@ fn is_text_taking_call(callee: &Expression<'_>) -> bool {
 }
 
 impl<'a> VisitJs<'a> for SinkFinder<'_> {
+    untwist_core::hooks!(
+        visit_binary_expression,
+        visit_assignment_expression,
+        visit_template_literal,
+        visit_call_expression,
+        visit_new_expression,
+        visit_static_member_expression,
+        visit_method_definition,
+        visit_variable_declarator,
+        visit_function,
+        visit_class
+    );
+
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
         if it.operator == BinaryOperator::Addition {
             self.sink(&it.left);
@@ -359,6 +372,14 @@ impl PinWalker<'_> {
 }
 
 impl<'a> VisitJs<'a> for PinWalker<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_binding_identifier,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if self.depth > 0 {
             if let Some(symbol) = reference_symbol(it, self.scoping) {

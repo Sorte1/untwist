@@ -1,6 +1,5 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::AssignmentOperator;
@@ -8,6 +7,7 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use untwist_core::ast_util::prop::{identifier_name, member_parts};
 use untwist_core::ast_util::respan::SYNTHETIC_BASE;
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::VisitJs;
 
 use super::array_declaration;
 use super::checksum::parsed_statement;
@@ -200,6 +200,8 @@ impl<'s> Mentions<'s> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_binding_identifier);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.references += usize::from(resolved(self.scoping, it) == Some(self.symbol));
     }

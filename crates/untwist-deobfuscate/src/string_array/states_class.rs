@@ -86,7 +86,9 @@ struct Contained<'s> {
     sealed: bool,
 }
 
-impl<'a> VisitJs<'a> for Contained<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Contained<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let ok = match resolve(self.scoping, it) {
             None => false,
@@ -106,7 +108,7 @@ fn contained(function: &Function<'_>, scoping: &Scoping) -> bool {
         within: function.span,
         sealed: true,
     };
-    scan.visit_function(function, ScopeFlags::Function);
+    untwist_core::visit_js::VisitJs::visit_function(&mut scan, function, ScopeFlags::Function);
     scan.sealed
 }
 
@@ -327,49 +329,62 @@ impl Reads<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Reads<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Reads<'_> {
+    untwist_core::hooks!(
+        visit_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_for_statement,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_while_statement,
+        visit_do_while_statement,
+        visit_labeled_statement,
+        visit_identifier_reference
+    );
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if it.span().start == self.inside.start && !self.run_seen {
             self.run_seen = true;
             self.outside |= !self.at_home();
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.enter_function(it.span);
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.leave_function();
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.enter_function(it.span);
-        walk_js::walk_arrow_function_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         self.leave_function();
     }
 
     fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-        self.in_loop(|scan| walk_js::walk_for_statement(scan, it));
+        self.in_loop(|scan| untwist_core::visit_js::walk_js::walk_for_statement(scan, it));
     }
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
-        self.in_loop(|scan| walk_js::walk_for_in_statement(scan, it));
+        self.in_loop(|scan| untwist_core::visit_js::walk_js::walk_for_in_statement(scan, it));
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
-        self.in_loop(|scan| walk_js::walk_for_of_statement(scan, it));
+        self.in_loop(|scan| untwist_core::visit_js::walk_js::walk_for_of_statement(scan, it));
     }
 
     fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
-        self.in_loop(|scan| walk_js::walk_while_statement(scan, it));
+        self.in_loop(|scan| untwist_core::visit_js::walk_js::walk_while_statement(scan, it));
     }
 
     fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
-        self.in_loop(|scan| walk_js::walk_do_while_statement(scan, it));
+        self.in_loop(|scan| untwist_core::visit_js::walk_js::walk_do_while_statement(scan, it));
     }
 
     fn visit_labeled_statement(&mut self, it: &LabeledStatement<'a>) {
-        self.in_loop(|scan| walk_js::walk_labeled_statement(scan, it));
+        self.in_loop(|scan| untwist_core::visit_js::walk_js::walk_labeled_statement(scan, it));
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -391,11 +406,13 @@ fn home_of(program: &Program<'_>, declared: Span) -> Option<Span> {
         declared: Span,
         found: Option<Span>,
     }
-    impl<'a> VisitJs<'a> for Home {
+    impl<'a> untwist_core::visit_js::VisitJs<'a> for Home {
+        untwist_core::hooks!(visit_function);
+
         fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
             if it.span.start <= self.declared.start && self.declared.end <= it.span.end {
                 self.found = Some(it.span);
-                walk_js::walk_function(self, it, flags);
+                untwist_core::visit_js::walk_js::walk_function(self, it, flags);
             }
         }
     }
@@ -403,7 +420,7 @@ fn home_of(program: &Program<'_>, declared: Span) -> Option<Span> {
         declared,
         found: None,
     };
-    home.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut home, program);
     home.found
 }
 
@@ -422,7 +439,7 @@ fn read_only_inside(program: &Program<'_>, scoping: &Scoping, run: &Run) -> bool
         run_seen: false,
         outside: false,
     };
-    reads.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut reads, program);
     reads.run_seen && !reads.outside
 }
 

@@ -1,6 +1,5 @@
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
@@ -10,6 +9,7 @@ use untwist_core::ast_util::edit::StmtEdits;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::{patched_by_another_input, scan, Reliance};
 use untwist_core::semantic::{has_module_syntax, is_commonjs, scope_hazard};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 pub const PASS: &str = "unread-decoys";
 
@@ -34,6 +34,8 @@ struct Reads<'s> {
 }
 
 impl<'a> VisitJs<'a> for Reads<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id

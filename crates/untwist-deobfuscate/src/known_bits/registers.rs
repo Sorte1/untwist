@@ -2,11 +2,11 @@ use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentTarget, ComputedMemberExpression, Expression,
     Function, IdentifierReference, SimpleAssignmentTarget, UnaryExpression, VariableDeclarator,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::resolved;
 
@@ -97,6 +97,15 @@ fn is_unsigned(expr: &Expression<'_>) -> bool {
 }
 
 impl<'a> VisitJs<'a> for Registers<'_> {
+    untwist_core::hooks!(
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_computed_member_expression,
+        visit_identifier_reference
+    );
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let length = it.init.as_ref().and_then(|init| self.fresh_length(init));
         let symbol = it

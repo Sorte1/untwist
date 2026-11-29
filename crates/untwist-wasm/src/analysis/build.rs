@@ -1,8 +1,8 @@
 use oxc_allocator::Allocator;
-use oxc_ast_visit::VisitJs;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_semantic::{ScopeFlags, Scoping, SemanticBuilder};
 use oxc_span::SourceType;
+use untwist_core::visit_js::VisitJs;
 
 use super::collect::Collector;
 use super::index::{Index, Occurrence, Problem, Scope, NONE};

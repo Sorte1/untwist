@@ -1,8 +1,8 @@
 use std::cell::Cell;
 
+use crate::visit_js::VisitJs;
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::{BindingIdentifier, IdentifierReference, Program};
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::{Scoping, SemanticBuilder, Stats};
 
 use super::Semantics;
@@ -20,6 +20,12 @@ struct Cells {
 }
 
 impl<'a> VisitJs<'a> for Cells {
+    crate::hooks!(
+        enter_scope,
+        visit_binding_identifier,
+        visit_identifier_reference
+    );
+
     fn enter_scope(&mut self, _flags: ScopeFlags, scope_id: &Cell<Option<ScopeId>>) {
         self.scopes.push(scope_id.get());
     }
@@ -94,6 +100,12 @@ struct Restore {
 }
 
 impl<'a> VisitJs<'a> for Restore {
+    crate::hooks!(
+        enter_scope,
+        visit_binding_identifier,
+        visit_identifier_reference
+    );
+
     fn enter_scope(&mut self, _flags: ScopeFlags, scope_id: &Cell<Option<ScopeId>>) {
         scope_id.set(self.cells.scopes.get(self.scope).copied().flatten());
         self.scope += 1;

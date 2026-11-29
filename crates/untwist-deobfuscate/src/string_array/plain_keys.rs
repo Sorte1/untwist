@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
@@ -7,6 +6,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::ast_util::search::statements_at;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::legacy::decoder_function;
 
@@ -139,6 +139,8 @@ struct Calls<'s> {
 }
 
 impl<'a> VisitJs<'a> for Calls<'_> {
+    untwist_core::hooks!(visit_call_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let calls_decoder = match it.callee.without_parentheses() {
             Expression::Identifier(id) => {

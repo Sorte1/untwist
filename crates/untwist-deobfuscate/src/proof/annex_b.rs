@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
@@ -7,6 +6,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::program_is_strict;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use untwist_core::semantic::{block_function_symbols, declaring_block};
 
@@ -36,6 +36,14 @@ impl Strictness<'_> {
 }
 
 impl<'a> VisitJs<'a> for Strictness<'_> {
+    untwist_core::hooks!(
+        visit_program,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_static_block
+    );
+
     fn visit_program(&mut self, it: &Program<'a>) {
         self.strict = program_is_strict(it);
         self.mark(it.scope_id.get(), self.strict);

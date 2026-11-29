@@ -252,7 +252,7 @@ pub(super) fn quiet(
         scoping,
         loud: false,
     };
-    scan.visit_expression(init);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut scan, init);
     !scan.loud
 }
 
@@ -263,7 +263,9 @@ struct Quiet<'l, 'f, 's> {
     loud: bool,
 }
 
-impl<'a> VisitJs<'a> for Quiet<'_, '_, '_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Quiet<'_, '_, '_> {
+    untwist_core::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.loud {
             return;
@@ -281,9 +283,11 @@ impl<'a> VisitJs<'a> for Quiet<'_, '_, '_> {
             Expression::ParenthesizedExpression(_)
             | Expression::BinaryExpression(_)
             | Expression::LogicalExpression(_)
-            | Expression::ConditionalExpression(_) => walk_js::walk_expression(self, it),
+            | Expression::ConditionalExpression(_) => {
+                untwist_core::visit_js::walk_js::walk_expression(self, it)
+            }
             Expression::UnaryExpression(unary) if !unary.operator.is_delete() => {
-                walk_js::walk_expression(self, it);
+                untwist_core::visit_js::walk_js::walk_expression(self, it);
             }
             Expression::ComputedMemberExpression(_) => {
                 if latch_read(it, self.latches, self.scoping).is_none() {

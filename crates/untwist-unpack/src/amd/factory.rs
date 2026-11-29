@@ -1,7 +1,6 @@
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_str::Ident;
@@ -9,6 +8,7 @@ use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use rustc_hash::FxHashSet;
 use untwist_core::parse::parse_program;
 use untwist_core::pass::{Note, NoteKind};
+use untwist_core::visit_js::VisitJs;
 
 use crate::closed::{Allowed, Check};
 use crate::esbuild::build::has_use_strict;
@@ -148,8 +148,8 @@ fn closed_and_shaped(scoping: &Scoping, callback: &Callback<'_, '_>) -> bool {
         loose: false,
     };
     let mut scan = Scan::new(&mut sound);
-    scan.visit_formal_parameters(callback.params);
-    scan.visit_function_body(callback.body);
+    oxc_ast_visit::VisitJs::visit_formal_parameters(&mut scan, callback.params);
+    oxc_ast_visit::VisitJs::visit_function_body(&mut scan, callback.body);
     let ends_in_return = matches!(
         callback.body.statements.last(),
         Some(Statement::ReturnStatement(_))
@@ -196,6 +196,8 @@ struct Redeclared<'n> {
 }
 
 impl<'a> VisitJs<'a> for Redeclared<'_> {
+    untwist_core::hooks!(visit_function, visit_arrow_function_expression, visit_class);
+
     fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
         self.found |= it.is_declaration()
             && it

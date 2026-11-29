@@ -173,7 +173,9 @@ struct BatchWriteScan<'s> {
     spans: FxHashMap<SymbolId, Vec<Span>>,
 }
 
-impl<'a> VisitJs<'a> for BatchWriteScan<'_> {
+impl<'a> crate::visit_js::VisitJs<'a> for BatchWriteScan<'_> {
+    crate::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::AssignmentExpression(assignment) = it {
             if assignment.operator == AssignmentOperator::Assign {
@@ -188,7 +190,7 @@ impl<'a> VisitJs<'a> for BatchWriteScan<'_> {
                 }
             }
         }
-        walk_js::walk_expression(self, it);
+        crate::visit_js::walk_js::walk_expression(self, it);
     }
 }
 
@@ -202,7 +204,7 @@ pub fn write_spans(
         symbols,
         spans: FxHashMap::default(),
     };
-    scan.visit_program(program);
+    crate::visit_js::VisitJs::visit_program(&mut scan, program);
     scan.spans
 }
 

@@ -1,6 +1,6 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_syntax::operator::BinaryOperator;
+use untwist_core::visit_js::VisitJs;
 
 use super::flow::{Flow, Key, Params};
 use super::scan::{Mode, Scan};

@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::matcher::{call_parts, const_member};
 use crate::webpack::esm_proof::marks_exports;
@@ -35,6 +35,16 @@ impl Body<'_> {
 }
 
 impl<'a> VisitJs<'a> for Body<'a> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_binding_identifier,
+        visit_identifier_reference,
+        visit_this_expression,
+        visit_return_statement,
+        visit_new_target
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if let (true, true, Some(id)) = (self.own_level(), it.is_declaration(), &it.id) {
             self.declared.insert(id.name.as_str());
@@ -87,6 +97,8 @@ struct Names<'a> {
 }
 
 impl<'a> VisitJs<'a> for Names<'a> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.read.insert(it.name.as_str());
     }

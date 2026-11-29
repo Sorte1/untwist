@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::roles::reflective_access;
 
@@ -46,6 +46,15 @@ impl RunnerRoute {
 }
 
 impl<'a> VisitJs<'a> for RunnerRoute {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_identifier_name,
+        visit_string_literal,
+        visit_template_literal,
+        visit_template_element,
+        visit_computed_member_expression
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= names_a_route(&it.name);
     }

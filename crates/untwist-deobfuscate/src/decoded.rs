@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::{Expression, IdentifierReference, Program, ThisExpression};
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
@@ -12,6 +11,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::ExprEdits;
 use untwist_core::pass::{CodeTextSeen, Cx, Interest, Pass};
+use untwist_core::visit_js::VisitJs;
 use untwist_eval::bail::{Bail, EvalResult};
 use untwist_eval::decode::{is_decoded_string, Decoded as DecodedValue, InterpEvaluator};
 use untwist_eval::object::PROTOTYPE_LINKS;
@@ -115,6 +115,8 @@ struct RootTouchPredictor<'s> {
 }
 
 impl<'a> VisitJs<'a> for RootTouchPredictor<'_> {
+    untwist_core::hooks!(visit_this_expression, visit_identifier_reference);
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found = true;
     }

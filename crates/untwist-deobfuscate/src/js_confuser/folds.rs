@@ -1,6 +1,5 @@
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
@@ -11,6 +10,7 @@ use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{has_module_syntax, may_call_eval};
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{const_to_expression, fold_binary, Const};
 
 use super::refs::{
@@ -312,6 +312,8 @@ struct DeadBranches<'k> {
 }
 
 impl<'a> VisitJs<'a> for DeadBranches<'_> {
+    untwist_core::hooks!(visit_if_statement, visit_function);
+
     fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
         match it.test.without_parentheses() {
             test if self.falsy.contains(&test.span()) => self.dead.push(it.consequent.span()),

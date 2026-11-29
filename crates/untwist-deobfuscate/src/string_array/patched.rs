@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::search::statements_at;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::mutants::legacy_rotation_patches_trusted;
 use crate::notes;
@@ -20,6 +20,12 @@ struct PatchScan<'a> {
 }
 
 impl<'a> VisitJs<'a> for PatchScan<'a> {
+    untwist_core::hooks!(
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_call_expression
+    );
+
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         match it {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {

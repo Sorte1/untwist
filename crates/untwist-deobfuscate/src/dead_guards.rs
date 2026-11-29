@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::Span;
 use oxc_syntax::operator::BinaryOperator;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::decode::Decoded;
 use untwist_eval::value::JsString;
 
@@ -84,6 +84,13 @@ impl Enclosing<'_> {
 }
 
 impl<'a> VisitJs<'a> for Enclosing<'_> {
+    untwist_core::hooks!(
+        visit_if_statement,
+        visit_conditional_expression,
+        visit_call_expression,
+        visit_identifier_reference
+    );
+
     fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
         let Some(parts) = comparison(&it.test) else {
             walk_js::walk_if_statement(self, it);

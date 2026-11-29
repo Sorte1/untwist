@@ -1,7 +1,7 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_str::{Ident, Str};
@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::prop::number_key;
 use untwist_core::pass::{Note, NoteKind};
 use untwist_core::semantic::build_scoping;
+use untwist_core::visit_js::VisitJs;
 
 use crate::browserify::detect::INHERITED_KEYS;
 use crate::browserify::notes;
@@ -178,6 +179,8 @@ struct NameUse<'n> {
 }
 
 impl<'a> VisitJs<'a> for NameUse<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == self.name;
     }
@@ -215,6 +218,12 @@ impl Uses<'_> {
 }
 
 impl<'a> VisitJs<'a> for Uses<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_binding_identifier,
+        visit_call_expression
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.total += usize::from(it.name == self.name);
         self.mentions_require |= it.name == REQUIRE;
@@ -227,7 +236,7 @@ impl<'a> VisitJs<'a> for Uses<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.linked += usize::from(self.links(it));
-        oxc_ast_visit::walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 }
 
@@ -262,6 +271,12 @@ struct Returns {
 }
 
 impl<'a> VisitJs<'a> for Returns {
+    untwist_core::hooks!(
+        visit_return_statement,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_return_statement(&mut self, _it: &ReturnStatement<'a>) {
         self.found = true;
     }

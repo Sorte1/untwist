@@ -1,6 +1,6 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
@@ -9,6 +9,7 @@ use untwist_core::ast_util::matcher::iife;
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::ast_util::respan::SYNTHETIC_BASE;
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::VisitJs;
 
 use super::checksum::parsed_statement;
 use super::cookie_wrap::wrap_inlined_cookie;
@@ -116,6 +117,8 @@ struct Counted<'s> {
 }
 
 impl<'a> VisitJs<'a> for Counted<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id
@@ -445,6 +448,13 @@ struct OwnFrame {
 }
 
 impl<'a> VisitJs<'a> for OwnFrame {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_expression,
+        visit_identifier_reference,
+        visit_function
+    );
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found |= self.depth == 0;
     }
@@ -453,7 +463,7 @@ impl<'a> VisitJs<'a> for OwnFrame {
         if matches!(it, Expression::NewTarget(_)) {
             self.found |= self.depth == 0;
         }
-        oxc_ast_visit::walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -462,7 +472,7 @@ impl<'a> VisitJs<'a> for OwnFrame {
 
     fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
         self.depth += 1;
-        oxc_ast_visit::walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.depth -= 1;
     }
 }

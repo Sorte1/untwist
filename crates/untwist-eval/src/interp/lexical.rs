@@ -191,21 +191,33 @@ struct BoundNames<'a> {
     names: Vec<Lexical<'a>>,
 }
 
-impl<'a> VisitJs<'a> for BoundNames<'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for BoundNames<'a> {
+    untwist_core::hooks!(
+        visit_expression,
+        visit_statement,
+        visit_binding_pattern,
+        visit_assignment_target,
+        visit_binding_identifier
+    );
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        stack::maybe_grow_dyn(&mut || walk_js::walk_expression(self, it));
+        stack::maybe_grow_dyn(&mut || untwist_core::visit_js::walk_js::walk_expression(self, it));
     }
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
-        stack::maybe_grow_dyn(&mut || walk_js::walk_statement(self, it));
+        stack::maybe_grow_dyn(&mut || untwist_core::visit_js::walk_js::walk_statement(self, it));
     }
 
     fn visit_binding_pattern(&mut self, it: &BindingPattern<'a>) {
-        stack::maybe_grow_dyn(&mut || walk_js::walk_binding_pattern(self, it));
+        stack::maybe_grow_dyn(&mut || {
+            untwist_core::visit_js::walk_js::walk_binding_pattern(self, it)
+        });
     }
 
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
-        stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
+        stack::maybe_grow_dyn(&mut || {
+            untwist_core::visit_js::walk_js::walk_assignment_target(self, it)
+        });
     }
 
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
@@ -224,7 +236,7 @@ fn head_reads_its_bindings<'a>(left: &ForStatementLeft<'a>, right: &Expression<'
         return false;
     }
     let mut bound = BoundNames::default();
-    bound.visit_variable_declaration(declaration);
+    untwist_core::visit_js::VisitJs::visit_variable_declaration(&mut bound, declaration);
     let mut visitor = EarlyReference::new(&bound.names, true);
     visitor.visit_expression(right);
     visitor.found()

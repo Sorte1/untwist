@@ -1,7 +1,7 @@
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_ast::ast::{
     ArrowFunctionExpression, BindingIdentifier, CatchClause, Function, IdentifierReference, Program,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_str::Ident;
@@ -319,6 +319,14 @@ impl Resolve<'_> {
 }
 
 impl<'a> VisitJs<'a> for Resolve<'_> {
+    crate::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_catch_clause,
+        visit_binding_identifier,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.framed(it.scope_id.get(), it.params.span, |walk| {
             walk_js::walk_function(walk, it, flags);

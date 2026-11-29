@@ -1,6 +1,6 @@
 use oxc_allocator::{Allocator, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
@@ -32,12 +32,14 @@ struct CalledOnly<'n> {
     read: FxHashSet<String>,
 }
 
-impl<'a> VisitJs<'a> for CalledOnly<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for CalledOnly<'_> {
+    untwist_core::hooks!(visit_call_expression, visit_identifier_reference);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let direct = matches!(&it.callee, Expression::Identifier(callee)
             if !it.optional && self.names.contains(callee.name.as_str()));
         if !direct {
-            walk_js::walk_call_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_call_expression(self, it);
             return;
         }
         for argument in &it.arguments {
@@ -63,11 +65,11 @@ fn read_otherwise(
     };
     for (id, module) in &bundle.modules {
         if id != key {
-            scan.visit_program(module.program());
+            untwist_core::visit_js::VisitJs::visit_program(&mut scan, module.program());
         }
     }
     for statement in own_statements(runtime) {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
     }
     scan.read
 }
@@ -89,7 +91,9 @@ impl Free<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Free<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Free<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(reference) = it.reference_id.get() else {
             self.closed = false;
@@ -118,7 +122,11 @@ fn closed(scoping: &Scoping, statement: &Statement<'_>) -> bool {
             let Some(mut scan) = free(function.scope_id.get(), None) else {
                 return false;
             };
-            scan.visit_function(function, ScopeFlags::Function);
+            untwist_core::visit_js::VisitJs::visit_function(
+                &mut scan,
+                function,
+                ScopeFlags::Function,
+            );
             scan.closed
         }
         Statement::VariableDeclaration(declaration) => {
@@ -131,14 +139,20 @@ fn closed(scoping: &Scoping, statement: &Statement<'_>) -> bool {
                     let Some(mut scan) = free(function.scope_id.get(), own) else {
                         return false;
                     };
-                    scan.visit_function(function, ScopeFlags::Function);
+                    untwist_core::visit_js::VisitJs::visit_function(
+                        &mut scan,
+                        function,
+                        ScopeFlags::Function,
+                    );
                     scan.closed
                 }
                 Some(Expression::ArrowFunctionExpression(arrow)) => {
                     let Some(mut scan) = free(arrow.scope_id.get(), None) else {
                         return false;
                     };
-                    scan.visit_arrow_function_expression(arrow);
+                    untwist_core::visit_js::VisitJs::visit_arrow_function_expression(
+                        &mut scan, arrow,
+                    );
                     scan.closed
                 }
                 _ => false,
@@ -313,12 +327,14 @@ impl Uses<'_, '_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Uses<'_, '_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Uses<'_, '_> {
+    untwist_core::hooks!(visit_call_expression, visit_identifier_reference);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let direct = !it.optional
             && matches!(&it.callee, Expression::Identifier(callee) if self.target(callee));
         if !direct {
-            walk_js::walk_call_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_call_expression(self, it);
             return;
         }
         for argument in &it.arguments {
@@ -351,7 +367,7 @@ fn only_called(program: &Program<'_>, names: &FxHashSet<String>, runtime: bool) 
                 any.visit_statement(statement);
                 uses.otherwise |= any.found;
             }
-            (false, _) => uses.visit_statement(statement),
+            (false, _) => untwist_core::visit_js::VisitJs::visit_statement(&mut uses, statement),
         }
     }
     !uses.otherwise

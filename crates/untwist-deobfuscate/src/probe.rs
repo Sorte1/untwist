@@ -1,5 +1,5 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 type Test<'t, 'a> = &'t dyn Fn(&Expression<'a>) -> bool;
 
@@ -9,6 +9,8 @@ struct Probe<'t, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Probe<'_, 'a> {
+    untwist_core::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.hit {
             return;

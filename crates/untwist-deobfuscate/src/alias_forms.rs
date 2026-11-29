@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
@@ -7,6 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::literal::is_safe_literal;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 #[derive(Hash)]
 pub struct ObjectAlias {
@@ -135,6 +135,8 @@ impl MemberReads<'_> {
 }
 
 impl<'a> VisitJs<'a> for MemberReads<'_> {
+    untwist_core::hooks!(visit_expression, visit_unary_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::StaticMemberExpression(member) = it {
             if let Some(symbol) = self.object_symbol(member) {
@@ -193,6 +195,8 @@ struct ThisScan {
 }
 
 impl<'a> VisitJs<'a> for ThisScan {
+    untwist_core::hooks!(visit_function, visit_class, visit_this_expression);
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
     fn visit_class(&mut self, _it: &Class<'a>) {}
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
@@ -216,6 +220,8 @@ struct DecoderBodies<'d> {
 }
 
 impl<'a> VisitJs<'a> for DecoderBodies<'_> {
+    untwist_core::hooks!(visit_function);
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         let symbol = it.id.as_ref().and_then(|id| id.symbol_id.get());
         if symbol.is_some_and(|symbol| self.decoders.contains(&symbol)) {

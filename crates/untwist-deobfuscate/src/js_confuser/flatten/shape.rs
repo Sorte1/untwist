@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::super::ast::{member, Ctx, Key, PatternParts};
 
@@ -58,6 +58,14 @@ struct Hazards {
 }
 
 impl<'a> VisitJs<'a> for Hazards {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_identifier_reference,
+        visit_function
+    );
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found |= self.depth == 0;
     }

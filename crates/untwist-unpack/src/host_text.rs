@@ -1,10 +1,10 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, SourceType, Span};
 use rustc_hash::FxHashSet;
 use untwist_core::parse::{has_error, parse_with};
 use untwist_core::semantic::build_scoping;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::esbuild::layout::require_creators;
 use crate::host_keys::{key_builtins_intact, key_builtins_trusted, trust_key_builtins};
@@ -89,6 +89,14 @@ struct TextUses {
 }
 
 impl<'a> VisitJs<'a> for TextUses {
+    untwist_core::hooks!(
+        visit_import_expression,
+        visit_import_meta,
+        visit_identifier_reference,
+        visit_static_member_expression,
+        visit_computed_member_expression
+    );
+
     fn visit_import_expression(&mut self, _it: &ImportExpression<'a>) {
         self.found = true;
     }
@@ -200,6 +208,8 @@ struct Creators<'n> {
 }
 
 impl<'a> VisitJs<'a> for Creators<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.count += usize::from(self.names.contains(&it.name.as_str()));
     }

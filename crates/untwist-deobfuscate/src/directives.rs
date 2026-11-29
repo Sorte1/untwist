@@ -170,7 +170,9 @@ struct WithScan {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for WithScan {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for WithScan {
+    untwist_core::hooks!(visit_with_statement);
+
     fn visit_with_statement(&mut self, _it: &WithStatement<'a>) {
         self.found = true;
     }
@@ -179,7 +181,7 @@ impl<'a> VisitJs<'a> for WithScan {
 fn holds_with(statements: &[Statement<'_>]) -> bool {
     let mut scan = WithScan::default();
     for statement in statements {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
         if scan.found {
             return true;
         }
@@ -340,7 +342,19 @@ struct OwnLevel<'p> {
     declares_parameter: bool,
 }
 
-impl<'a> VisitJs<'a> for OwnLevel<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for OwnLevel<'_> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_return_statement,
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_import_meta,
+        visit_identifier_reference,
+        visit_binding_identifier
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
         if it.r#type != FunctionType::FunctionDeclaration {
             return;
@@ -356,13 +370,13 @@ impl<'a> VisitJs<'a> for OwnLevel<'_> {
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         let returns_before = self.returns;
-        walk_js::walk_arrow_function_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         self.returns = returns_before;
     }
 
     fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
         self.returns = true;
-        walk_js::walk_return_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_return_statement(self, it);
     }
 
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
@@ -403,7 +417,7 @@ fn scan_own_level<'p>(body: &FunctionBody<'_>, parameters: &'p [&'p str]) -> Own
         ..OwnLevel::default()
     };
     for statement in &body.statements {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
     }
     scan
 }
@@ -413,7 +427,9 @@ struct NamesShell {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for NamesShell {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for NamesShell {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if it.name == ANONYMOUS {
             self.found = true;
@@ -424,7 +440,7 @@ impl<'a> VisitJs<'a> for NamesShell {
 fn references_anonymous(body: &FunctionBody<'_>) -> bool {
     let mut scan = NamesShell::default();
     for statement in &body.statements {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
         if scan.found {
             return true;
         }
@@ -507,7 +523,9 @@ struct ReadNames<'a> {
     calls_eval: bool,
 }
 
-impl<'a> VisitJs<'a> for ReadNames<'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ReadNames<'a> {
+    untwist_core::hooks!(visit_identifier_reference, visit_call_expression);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.names.insert(it.name.as_str());
     }
@@ -517,14 +535,14 @@ impl<'a> VisitJs<'a> for ReadNames<'a> {
         {
             self.calls_eval = true;
         }
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 }
 
 fn read_names<'a>(body: &FunctionBody<'a>) -> ReadNames<'a> {
     let mut scan = ReadNames::default();
     for statement in &body.statements {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
     }
     scan
 }

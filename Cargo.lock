@@ -2063,6 +2063,7 @@ dependencies = [
  "oxc_traverse",
  "rustc-hash",
  "ryu-js",
+ "syn 2.0.119",
  "untwist-core",
 ]
 

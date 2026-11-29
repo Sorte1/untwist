@@ -115,13 +115,15 @@ impl Intervals<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Intervals<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Intervals<'_> {
+    untwist_core::hooks!(visit_statements);
+
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         for stmt in it {
             if self.is_interval_shell(stmt) || self.is_interval_statement(stmt) {
                 self.spans.push(stmt.span());
             } else {
-                walk_js::walk_statement(self, stmt);
+                untwist_core::visit_js::walk_js::walk_statement(self, stmt);
             }
         }
     }
@@ -245,7 +247,7 @@ fn plan_beside(
         scoping,
         spans: Vec::new(),
     };
-    intervals.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut intervals, program);
     let provisional = !unsafe_lane && !intervals.spans.is_empty();
     if provisional && crate::self_defending::partial_removals_forbidden() {
         return Plan::KeptWithController;

@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 const GLOBAL_NAMES: [&str; 6] = ["globalThis", "global", "self", "window", "Function", "eval"];
 
@@ -46,6 +46,17 @@ impl Reach<'_, '_> {
 }
 
 impl<'a> VisitJs<'a> for Reach<'_, '_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_static_member_expression,
+        visit_computed_member_expression,
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_binary_expression,
+        visit_property_key,
+        visit_function
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= self.global_name(it);
     }

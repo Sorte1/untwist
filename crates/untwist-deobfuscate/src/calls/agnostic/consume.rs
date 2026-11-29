@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::fresh::Bound;
 use super::live::{iife_returned, opaque_branch};
@@ -82,6 +82,13 @@ impl ParamUse<'_> {
 }
 
 impl<'a> VisitJs<'a> for ParamUse<'_> {
+    untwist_core::hooks!(
+        visit_if_statement,
+        visit_call_expression,
+        visit_identifier_reference,
+        visit_simple_assignment_target
+    );
+
     fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
         match opaque_branch(it) {
             Some(taken) => {

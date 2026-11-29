@@ -4,11 +4,11 @@ use oxc_ast::ast::{
     MemberExpression, ReturnStatement, Statement, VariableDeclaration, VariableDeclarationKind,
     VariableDeclarator,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::Span;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::prim::fold_constant;
 use super::{ContainerRef, GateRef, GateTest, KeyRecipe, KeyTerm};
@@ -26,6 +26,14 @@ struct PatternNames<'a> {
 }
 
 impl<'a> VisitJs<'a> for PatternNames<'a> {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_expression,
+        visit_statement,
+        visit_binding_identifier
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }
@@ -62,6 +70,19 @@ struct OwnNames<'a> {
 }
 
 impl<'a> VisitJs<'a> for OwnNames<'a> {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_expression,
+        visit_statement,
+        visit_binding_identifier,
+        visit_variable_declaration,
+        visit_catch_clause,
+        visit_class,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }

@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use untwist_core::semantic::declared_in_block;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 struct Hazards<'s> {
     scoping: &'s Scoping,
@@ -12,6 +12,15 @@ struct Hazards<'s> {
 }
 
 impl<'a> VisitJs<'a> for Hazards<'_> {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_identifier_reference,
+        visit_binding_identifier,
+        visit_function
+    );
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found |= self.depth == 0;
     }

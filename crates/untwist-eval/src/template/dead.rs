@@ -2,9 +2,9 @@ use oxc_ast::ast::{
     Argument, AssignmentTarget, BindingPattern, CallExpression, Expression, MemberExpression,
     NewExpression, Statement,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::terms::{context, wrapper_body, wrapper_params, Context};
 use crate::stack;
@@ -17,6 +17,15 @@ struct Calls {
 }
 
 impl<'a> VisitJs<'a> for Calls {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_expression,
+        visit_statement,
+        visit_call_expression,
+        visit_new_expression
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }

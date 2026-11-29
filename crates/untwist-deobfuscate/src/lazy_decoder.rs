@@ -216,7 +216,7 @@ fn inner_is_stateless(
         indexed: FxHashSet::default(),
         stateful: false,
     };
-    scan.visit_function(inner, ScopeFlags::Function);
+    untwist_core::visit_js::VisitJs::visit_function(&mut scan, inner, ScopeFlags::Function);
     !scan.stateful
 }
 
@@ -252,7 +252,19 @@ impl InnerScan<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for InnerScan<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for InnerScan<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_computed_member_expression,
+        visit_static_member_expression,
+        visit_assignment_expression,
+        visit_update_expression,
+        visit_unary_expression,
+        visit_call_expression,
+        visit_for_in_statement,
+        visit_for_of_statement
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(reference) = it.reference_id.get() else {
             self.stateful = true;
@@ -278,12 +290,12 @@ impl<'a> VisitJs<'a> for InnerScan<'_> {
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
         self.note_object(&it.object);
-        walk_js::walk_computed_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_computed_member_expression(self, it);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         self.note_object(&it.object);
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -292,12 +304,12 @@ impl<'a> VisitJs<'a> for InnerScan<'_> {
         } else if !matches!(it.left, AssignmentTarget::AssignmentTargetIdentifier(_)) {
             self.stateful = true;
         }
-        walk_js::walk_assignment_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
     }
 
     fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
         self.stateful |= self.target_is_array(&it.argument);
-        walk_js::walk_update_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_update_expression(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
@@ -308,7 +320,7 @@ impl<'a> VisitJs<'a> for InnerScan<'_> {
                 .as_member_expression()
                 .is_some_and(|member| self.member_object_is_array(member));
         }
-        walk_js::walk_unary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
@@ -317,17 +329,17 @@ impl<'a> VisitJs<'a> for InnerScan<'_> {
             .without_parentheses()
             .as_member_expression()
             .is_some_and(|member| self.member_object_is_array(member));
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
         self.stateful |= !matches!(it.left, ForStatementLeft::VariableDeclaration(_));
-        walk_js::walk_for_in_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_for_in_statement(self, it);
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.stateful |= !matches!(it.left, ForStatementLeft::VariableDeclaration(_));
-        walk_js::walk_for_of_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_for_of_statement(self, it);
     }
 }
 

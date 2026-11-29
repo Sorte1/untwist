@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::values::method_name;
 use crate::collect::reference_symbol;
@@ -37,6 +37,8 @@ struct Mentions<'s> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if reference_symbol(it, self.scoping) == Some(self.symbol) {
             self.found = true;

@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::flow::{Flow, Params, Source};
 use super::paths::Paths;
@@ -84,6 +84,34 @@ impl<'k, 'a, 's> Scan<'k, 'a, 's> {
 }
 
 impl<'a> VisitJs<'a> for Scan<'_, 'a, '_> {
+    untwist_core::hooks!(
+        visit_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_identifier_reference,
+        visit_unary_expression,
+        visit_call_expression,
+        visit_new_expression,
+        visit_tagged_template_expression,
+        visit_binary_expression,
+        visit_if_statement,
+        visit_while_statement,
+        visit_do_while_statement,
+        visit_for_statement,
+        visit_conditional_expression,
+        visit_logical_expression,
+        visit_switch_statement,
+        visit_return_statement,
+        visit_throw_statement,
+        visit_yield_expression,
+        visit_assignment_expression,
+        visit_variable_declarator,
+        visit_object_property,
+        visit_for_of_statement,
+        visit_for_in_statement
+    );
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Mode::Mentions(params) = self.mode {
             if self.found {

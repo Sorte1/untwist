@@ -3,10 +3,10 @@ use oxc_ast::ast::{
     Statement,
 };
 use oxc_ast::AstKind;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::{Scoping, Semantic};
 use oxc_syntax::operator::BinaryOperator;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::module::{Signature, ValueType};
 
@@ -234,6 +234,13 @@ struct ResizeVisit<'s> {
 }
 
 impl<'a> VisitJs<'a> for ResizeVisit<'_> {
+    untwist_core::hooks!(
+        visit_assignment_expression,
+        visit_for_statement,
+        visit_numeric_literal,
+        visit_function
+    );
+
     fn visit_assignment_expression(&mut self, it: &oxc_ast::ast::AssignmentExpression<'a>) {
         let shifted = match it.operator {
             AssignmentOperator::ShiftRightZeroFill => is_zero(&it.right),

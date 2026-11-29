@@ -67,7 +67,20 @@ struct BreaksOut {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for BreaksOut {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for BreaksOut {
+    untwist_core::hooks!(
+        visit_break_statement,
+        visit_for_statement,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_while_statement,
+        visit_do_while_statement,
+        visit_switch_statement,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_break_statement(&mut self, it: &BreakStatement<'a>) {
         self.found |= it.label.is_none();
     }
@@ -99,7 +112,7 @@ fn is_guarded_try(stmt: &Statement<'_>) -> bool {
         return false;
     };
     let mut breaks = BreaksOut::default();
-    breaks.visit_block_statement(&statement.block);
+    untwist_core::visit_js::VisitJs::visit_block_statement(&mut breaks, &statement.block);
     breaks.found && block_has_push_shift(&statement.block) && block_has_push_shift(&handler.body)
 }
 
@@ -149,7 +162,9 @@ struct RotatedArray {
     units: FxHashSet<usize>,
 }
 
-impl<'a> VisitJs<'a> for RotatedArray {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for RotatedArray {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if let Some(unit) = string_array_unit(it.name.as_str()) {
             self.units.insert(unit);
@@ -162,7 +177,7 @@ pub fn rotator_unit(stmt: &Statement<'_>) -> Option<usize> {
         return None;
     }
     let mut probe = RotatedArray::default();
-    probe.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut probe, stmt);
     let mut units = probe.units.into_iter();
     let unit = units.next()?;
     units.next().is_none().then_some(unit)

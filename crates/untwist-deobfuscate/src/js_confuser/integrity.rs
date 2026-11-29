@@ -1,6 +1,5 @@
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator};
@@ -12,6 +11,7 @@ use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{
     declared_in_block, has_module_syntax, is_foreign_global, may_call_eval,
 };
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{const_to_expression, Const};
 
 use super::names::{names, Names};
@@ -222,6 +222,8 @@ struct Guards<'s> {
 }
 
 impl<'a> VisitJs<'a> for Guards<'_> {
+    untwist_core::hooks!(visit_function);
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.is_declaration() {
             if let Some(found) = guard(it, self.hash, self.scoping) {
@@ -278,6 +280,8 @@ fn function_spans(
         out: rustc_hash::FxHashMap<SymbolId, Span>,
     }
     impl<'a> VisitJs<'a> for Spans<'_> {
+        untwist_core::hooks!(visit_function);
+
         fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
             let direct = it.is_declaration() && !declared_in_block(self.scoping, it.scope_id.get());
             if let (true, Some(symbol)) = (direct, it.id.as_ref().and_then(|id| id.symbol_id.get()))

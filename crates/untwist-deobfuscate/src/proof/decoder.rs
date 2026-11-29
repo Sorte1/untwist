@@ -92,7 +92,9 @@ struct FunctionAliases<'s, 'd> {
     scan: &'d mut DecoderScan<'s>,
 }
 
-impl<'a> VisitJs<'a> for FunctionAliases<'_, '_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for FunctionAliases<'_, '_> {
+    untwist_core::hooks!(visit_variable_declarator);
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(Expression::Identifier(init))) = (
             &it.id,
@@ -104,7 +106,7 @@ impl<'a> VisitJs<'a> for FunctionAliases<'_, '_> {
                 }
             }
         }
-        walk_js::walk_variable_declarator(self, it);
+        untwist_core::visit_js::walk_js::walk_variable_declarator(self, it);
     }
 }
 
@@ -211,7 +213,9 @@ struct MentionsArray<'d, 's> {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for MentionsArray<'_, '_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for MentionsArray<'_, '_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = self.scan.resolve(it).flatten();
         self.found |= symbol.is_some_and(|symbol| {
@@ -249,7 +253,7 @@ fn kill_of<'k, 'a>(
 
 fn mentions_array(scan: &DecoderScan<'_>, expr: &Expression<'_>) -> bool {
     let mut mentions = MentionsArray { scan, found: false };
-    mentions.visit_expression(expr);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut mentions, expr);
     mentions.found
 }
 
@@ -305,21 +309,36 @@ impl AliasOrder<'_, '_, '_, '_> {
     }
 }
 
-impl<'a> VisitJs<'a> for AliasOrder<'_, '_, '_, 'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for AliasOrder<'_, '_, '_, 'a> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_computed_member_expression,
+        visit_static_member_expression,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        self.nest(|order| walk_js::walk_function(order, it, flags));
+        self.nest(|order| untwist_core::visit_js::walk_js::walk_function(order, it, flags));
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.nest(|order| walk_js::walk_arrow_function_expression(order, it));
+        self.nest(|order| {
+            untwist_core::visit_js::walk_js::walk_arrow_function_expression(order, it)
+        });
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
-        self.nest(|order| walk_js::walk_class(order, it));
+        self.nest(|order| untwist_core::visit_js::walk_js::walk_class(order, it));
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        walk_js::walk_variable_declarator(self, it);
+        untwist_core::visit_js::walk_js::walk_variable_declarator(self, it);
         let BindingPattern::BindingIdentifier(id) = &it.id else {
             return;
         };
@@ -332,11 +351,11 @@ impl<'a> VisitJs<'a> for AliasOrder<'_, '_, '_, 'a> {
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         let AssignmentTarget::AssignmentTargetIdentifier(target) = &it.left else {
-            walk_js::walk_assignment_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
             return;
         };
         if self.scan.resolve(target).flatten() != Some(self.symbol) {
-            walk_js::walk_assignment_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
             return;
         }
         self.visit_expression(&it.right);
@@ -352,7 +371,7 @@ impl<'a> VisitJs<'a> for AliasOrder<'_, '_, '_, 'a> {
 
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         self.in_target = it.as_member_expression().is_some();
-        walk_js::walk_simple_assignment_target(self, it);
+        untwist_core::visit_js::walk_js::walk_simple_assignment_target(self, it);
         self.in_target = false;
     }
 
@@ -378,7 +397,7 @@ impl<'a> VisitJs<'a> for AliasOrder<'_, '_, '_, 'a> {
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         self.in_target = false;
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -432,8 +451,8 @@ fn reused_alias_is_read_only(
         killed: None,
         uses: Vec::new(),
     };
-    order.visit_formal_parameters(&function.params);
-    order.visit_function_body(body);
+    untwist_core::visit_js::VisitJs::visit_formal_parameters(&mut order, &function.params);
+    untwist_core::visit_js::VisitJs::visit_function_body(&mut order, body);
     let writes = order
         .uses
         .iter()
@@ -476,7 +495,11 @@ pub fn decoder_refusal(
     array_symbol: Option<SymbolId>,
 ) -> Option<Refusal> {
     let mut scan = DecoderScan::new(scoping, decoder, array_symbol);
-    FunctionAliases { scan: &mut scan }.visit_function(decoder.function, ScopeFlags::Function);
+    untwist_core::visit_js::VisitJs::visit_function(
+        &mut FunctionAliases { scan: &mut scan },
+        decoder.function,
+        ScopeFlags::Function,
+    );
     scan.visit_function(decoder.function, ScopeFlags::Function);
     if scan.fail.is_some() {
         return scan.fail;
@@ -509,10 +532,16 @@ struct UsedScan<'s, 'a> {
     used: UsedNames<'a>,
 }
 
-impl<'a> VisitJs<'a> for UsedScan<'_, 'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for UsedScan<'_, 'a> {
+    untwist_core::hooks!(
+        visit_static_member_expression,
+        visit_computed_member_expression,
+        visit_identifier_reference
+    );
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         self.used.note(it.property.name.as_str());
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
@@ -521,7 +550,7 @@ impl<'a> VisitJs<'a> for UsedScan<'_, 'a> {
                 self.used.note(key);
             }
         }
-        walk_js::walk_computed_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_computed_member_expression(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -545,10 +574,14 @@ pub fn used_names<'a>(
         used: UsedNames::default(),
     };
     for decoder in decoders {
-        scan.visit_function(decoder.function, ScopeFlags::Function);
+        untwist_core::visit_js::VisitJs::visit_function(
+            &mut scan,
+            decoder.function,
+            ScopeFlags::Function,
+        );
     }
     if let Some(rotator) = nested_rotator.filter(|_| !nested_rotator_builtins_trusted()) {
-        scan.visit_expression(rotator);
+        untwist_core::visit_js::VisitJs::visit_expression(&mut scan, rotator);
     }
     scan.used.names.shrink_to_fit();
     scan.used
@@ -559,6 +592,6 @@ pub fn statement_used_names<'a>(scoping: &Scoping, statement: &Statement<'a>) ->
         scoping,
         used: UsedNames::default(),
     };
-    scan.visit_statement(statement);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
     scan.used
 }

@@ -1,8 +1,8 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+use crate::visit_js::VisitJs;
 use oxc_ast::ast::{Function, IdentifierReference, ImportMeta, NewTarget, Program};
-use oxc_ast_visit::VisitJs;
 use oxc_syntax::scope::ScopeFlags;
 
 const ARGUMENTS: &str = "arguments";
@@ -48,6 +48,13 @@ struct WrapperReads {
 }
 
 impl<'a> VisitJs<'a> for WrapperReads {
+    crate::hooks!(
+        visit_function,
+        visit_identifier_reference,
+        visit_new_target,
+        visit_import_meta
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {

@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
@@ -8,6 +7,7 @@ use untwist_core::ast_util::readonly::{scan_object_uses, ObjectUses};
 use untwist_core::semantic::builtins::{unpatched_in_every_input, Reliance};
 use untwist_core::semantic::is_constant_binding;
 use untwist_core::semantic::AnnexBWrites;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use std::sync::OnceLock;
 
@@ -77,6 +77,12 @@ struct ReceiverUses {
 }
 
 impl<'a> VisitJs<'a> for ReceiverUses {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_super,
+        visit_identifier_reference
+    );
+
     fn visit_this_expression(&mut self, _: &ThisExpression) {
         self.found = true;
     }
@@ -131,6 +137,12 @@ impl Callees<'_> {
 }
 
 impl<'a> VisitJs<'a> for Callees<'_> {
+    untwist_core::hooks!(
+        visit_call_expression,
+        visit_new_expression,
+        visit_tagged_template_expression
+    );
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.record(&it.callee);
         walk_js::walk_call_expression(self, it);
@@ -213,6 +225,8 @@ struct BuiltinTouch<'s> {
 }
 
 impl<'a> VisitJs<'a> for BuiltinTouch<'_> {
+    untwist_core::hooks!(visit_expression, visit_identifier_reference);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         match it {
             Expression::BooleanLiteral(_)

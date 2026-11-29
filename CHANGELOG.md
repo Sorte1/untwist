@@ -126,6 +126,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The wasm build is 2.18 MB smaller (18,998,095 to 16,814,806 bytes; gzip 5.73 to 5.37 MB, brotli 3.71 to 3.53 MB): 234 cold `VisitJs` visitors share one
+  monomorphised walker (`untwist_core::visit_js`, cargo feature `shared-walker`, on in `untwist-wasm`) that calls a visitor only for the
+  node kinds it overrides, listed with `hooks!` and checked against the impl by `tests/visit_hooks.rs`. Hot visitors keep oxc's walker; the
+  native build is unchanged. Output, stack depth per nesting unit and Krunker / app timings in wasm are unchanged (within 2%).
 - The core-js fingerprint table (4 MB) is a cargo feature of the CLI, `libraries-corejs`, on by default, so release builds and `cargo install untwist-cli` name core-js as in 0.6.0 with an empty library cache. A binary built with `--no-default-features` leaves it out: core-js (and core-js-pure) is then named only with a library collection that holds the `core-js` package (`untwist libraries update`, `--libraries DIR` or a URL), and without one core-js code is not annotated or named, its unpacked modules are not placed under `node_modules/core-js/`, the report lists no core-js, and `--modern` stops with "core-js fingerprints are not available". With the package in the collection the output is the same as with the built-in table. The Babel, swc, tslib and regenerator-runtime helper tables are always built in. The Rust library and the wasm build are unchanged.
 - `cargo xtask library-collection pack` adds the hand-written core-js and helper tables as curated packages (`"curated": true` in `collection.json`, the table bytes and string keys unchanged, none of the generated-row filters). A curated shard matches like a built-in table (no cluster or shared-shape rule) and is skipped when the same table is already built in; `--no-curated` leaves them out.
 

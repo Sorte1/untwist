@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::VisitJs;
 
 use super::paths::{callee_name, Paths};
 use super::scan::{Mode, Scan};

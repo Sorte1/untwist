@@ -16,7 +16,6 @@ use oxc_ast::ast::{
     Expression, IdentifierReference, Program, Statement, VariableDeclaration,
     VariableDeclarationKind,
 };
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
@@ -27,6 +26,7 @@ use untwist_core::semantic::builtins::{patched_by_another_input, scan, scan_outs
 use untwist_core::semantic::{
     has_module_syntax, may_call_eval, other_inputs_given, top_level_is_local,
 };
+use untwist_core::visit_js::VisitJs;
 
 use crate::init_order::{
     read_before_declaration, read_before_local_declaration, read_during_initialiser,
@@ -527,6 +527,8 @@ struct ReadsAny<'k, 's> {
 }
 
 impl<'a> VisitJs<'a> for ReadsAny<'_, '_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |=
             resolved(it, self.scoping).is_some_and(|symbol| self.approved.contains_key(&symbol));

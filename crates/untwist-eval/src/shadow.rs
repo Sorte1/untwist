@@ -98,7 +98,7 @@ impl<'a> Shadows<'a> {
                     scan.shadows.keep(&mut scan.names, id.name.as_str());
                 }
             }
-            scan.visit_statement(statement);
+            untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
         }
         let mut names = scan.names;
         self.block(statements, &mut names);
@@ -117,9 +117,17 @@ struct VarScan<'s, 'a> {
     names: Vec<&'a str>,
 }
 
-impl<'a> VisitJs<'a> for VarScan<'_, 'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for VarScan<'_, 'a> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_function,
+        visit_class,
+        visit_variable_declaration
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
-        stack::maybe_grow_dyn(&mut || walk_js::walk_statement(self, it));
+        stack::maybe_grow_dyn(&mut || untwist_core::visit_js::walk_js::walk_statement(self, it));
     }
 
     fn visit_expression(&mut self, _it: &Expression<'a>) {}
