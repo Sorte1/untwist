@@ -66,8 +66,23 @@ fn family_inputs(family: &str, limit: Option<usize>) -> Vec<(String, String)> {
         .collect()
 }
 
+fn premised() -> bool {
+    std::env::var_os("UNTWIST_TYPES_PREMISED").is_some()
+}
+
+fn lane() -> untwist_types::Lane {
+    match premised() {
+        true => untwist_types::Lane::Premised,
+        false => untwist_types::Lane::Proven,
+    }
+}
+
 fn outputs(source: &str) -> Vec<(String, String)> {
-    let output = Pipeline::new(Options::default()).run(source);
+    let options = Options {
+        unsafe_transforms: premised(),
+        ..Options::default()
+    };
+    let output = Pipeline::new(options).run(source);
     let mut texts: Vec<(String, String)> = output
         .codes
         .iter()
@@ -180,14 +195,15 @@ fn coverage_and_tsc_pairs_over_the_fixture_corpus() {
         let mut stats = TypeStats::default();
         for (label, source) in family_inputs(family, limit) {
             for (name, code) in outputs(&source) {
-                if let (Some(out), Some(declared)) = (&out, untwist_types::declarations(&code)) {
+                let declared = untwist_types::declarations_lane(&code, None, lane());
+                if let (Some(out), Some(declared)) = (&out, declared) {
                     let dir = out.join("dts").join("annotated");
                     std::fs::create_dir_all(&dir).unwrap();
                     let file = typed_name(family, &label, &name, "d.ts");
                     std::fs::write(dir.join(file), declared).unwrap();
                 }
                 for mode in [Mode::Ts, Mode::Jsdoc] {
-                    let typed = annotate(&code, mode);
+                    let typed = untwist_types::annotate_lane(&code, mode, None, lane());
                     if mode == Mode::Ts {
                         stats.absorb(typed.stats);
                     }

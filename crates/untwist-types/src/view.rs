@@ -167,6 +167,13 @@ impl<'e, 'f, 'a> Viewer<'e, 'f, 'a> {
                 None => View::Unknown,
             };
         }
+        if key == "length" && self.env.holds_array(&member.object) {
+            return View::Known(Ty::number());
+        }
+        if let Some(shape) = self.env.shape(&member.object) {
+            return builtins::find(Owner::Shape(shape), key, false)
+                .map_or(View::Unknown, |row| View::Known(row.lib.ty()));
+        }
         match self.view_at(&member.object, depth) {
             View::Any => View::Any,
             View::Known(ty) if key == "length" && ty.only(Kind::String) => {
@@ -205,6 +212,10 @@ impl<'e, 'f, 'a> Viewer<'e, 'f, 'a> {
                         Some(row) => View::Known(row.lib.ty()),
                         None => View::Unknown,
                     };
+                }
+                if let Some(shape) = self.env.shape(&member.object) {
+                    return builtins::find(Owner::Shape(shape), key, true)
+                        .map_or(View::Unknown, |row| View::Known(row.lib.ty()));
                 }
                 match self.view(&member.object) {
                     View::Any => View::Any,
@@ -334,13 +345,7 @@ impl<'e, 'f, 'a> Viewer<'e, 'f, 'a> {
 }
 
 pub fn static_name(root: &str) -> &'static str {
-    builtins::ROWS
-        .iter()
-        .find_map(|row| match row.owner {
-            Owner::Static(name) if name == root => Some(name),
-            _ => None,
-        })
-        .unwrap_or("")
+    builtins::static_root(root)
 }
 
 pub fn binary_view(operator: BinaryOperator, left: &View, right: &View) -> View {

@@ -450,17 +450,28 @@ that every value the position can hold, on every run, has that type; everything 
 was. `number` includes `NaN` and `-0`, a literal type is never `NaN` or `-0`, and no annotation is
 ever `any` or `unknown`.
 
-What it proves today is only what needs no premise about the rest of the realm: literals and the
-closed set of values a local binding is written with, the results of operators, function returns
-(an `async` function's as `Promise<…>`), and the parameters of a strict function (module code,
-class code or code under `"use strict"`) whose every call is visible. `.caller`, `.arguments` and
-the stack-trace API never hand out a strict function, so no code outside the run can call one with
-other values. A function is never treated that way when it is exported, reads `arguments`, is
-called with a spread, or is reached any other way, and no function at all when any input or module
-of the run can read a function's frame (`.caller`, `.arguments`, stack-trace functions, a `with`
-statement, or code text that could). A sloppy function's parameters stay untyped, and so do the
-results of built-ins such as `Math.floor`, `parseInt` or `"".slice`: both would rest on proving
-that no code in the realm patches a built-in or reaches a frame, which this version does not try.
+What it proves: literals and the closed set of values a local binding is written with, the results
+of operators, function returns (an `async` function's as `Promise<…>`), the parameters of a
+function whose every call is visible, and the results of built-ins such as `Math.floor`,
+`parseInt`, `"".slice`, `[].join`, `/x/.test`, `new Date().getTime()`, `new Map().size` or
+`Object.keys(o).length`. A built-in result is typed only when the built-ins scan proves that no code
+in the run patches the built-ins it relies on (a whole prototype for arrays, typed arrays, maps,
+sets, dates and regular expressions), the run loads no code it does not hold and names no global
+outside a short allow-list, and, for a method of an array, map, set, date or regular expression,
+the object is made right there or held by a binding that is never written and only ever used
+through methods that hand it to no other code (`.length` of an array needs only that the binding
+holds an array). A strict function (module code, class code or code under `"use strict"`) takes
+its parameter types from its visible calls: `.caller`, `.arguments` and the stack-trace API never
+hand one out. A sloppy function does too when, beyond that, the run loads no outside code, has no
+`this` that can be the global object, and reads no frame through any value; a write through its
+mapped `arguments` (`arguments[0] = v`, `arguments[1]++`) joins that value into the parameter,
+and any other use of `arguments` than `.length` or a read at a literal index leaves its parameters
+untyped. A function is never treated that way when it is exported, is called with a spread, or is
+reached any other way, and no function at all when any input or module of the run can read a
+function's frame (`.caller`, `.arguments`, stack-trace functions, a `with` statement, or code text
+that could). Under `--unsafe` the types take that lane's premises: built-ins are not patched and
+no code outside the run reads a frame, so built-in results and sloppy parameters are typed also
+when the run names host globals or loads other code.
 A direct `eval` (also through a local binding named `eval`) leaves untyped every binding it can
 reach, and in sloppy code it also turns off the types that rest on global names it could shadow
 (`undefined`, `NaN`, `Infinity`); a constant-string `eval` that only reads leaves out only the
@@ -468,7 +479,8 @@ names it reads. A `with` statement leaves the file untyped, and so does an objec
 computed key is `Symbol.<name>` (tsc 7.0.2 reports the type errors around such an object only in
 part, and differently from run to run, until a type is written); an operator result is typed only
 when every operand is a proven primitive. Script-level `var`s, exported
-bindings, objects, arrays, classes and the DOM get no types.
+bindings, objects, arrays, classes and the DOM get no types; an array, map or date is used
+only to type the results read from it.
 
 Every proven type is written, also when TypeScript would infer it anyway, unless writing it would
 give the TypeScript checker a new error (for example a literal type compared with a value outside

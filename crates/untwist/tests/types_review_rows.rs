@@ -580,3 +580,43 @@ fn every_seventh_review_probe_runs_alike_and_holds_its_types() {
     assert!(annotated >= 30, "{annotated}");
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
+
+#[test]
+fn every_phase_two_probe_holds_its_types_when_node_runs_it() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../untwist-types/tests/probes/types2");
+    let work = tempfile::tempdir().unwrap();
+    let mut failures = Vec::new();
+    let mut ran = 0;
+    for file in std::fs::read_dir(&root).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        let source = std::fs::read_to_string(&path).unwrap();
+        let expected = node_run(&node, work.path(), &format!("plain-{name}"), &source);
+        let mut lanes = vec![("proven", untwist_types::instrumented(&source))];
+        if name.starts_with("p-") {
+            lanes.push((
+                "premised",
+                untwist_types::instrumented_lane(&source, None, untwist_types::Lane::Premised),
+            ));
+        }
+        for (lane, code) in lanes {
+            let code = code.unwrap_or_else(|| source.clone());
+            let observed = node_run(&node, work.path(), &format!("{lane}-{name}"), &code);
+            ran += 1;
+            if observed.stderr.contains("__UT_FAIL") {
+                failures.push(format!("{name} {lane}: a type did not hold\n{code}"));
+            }
+            if observed.stdout != expected.stdout {
+                failures.push(format!(
+                    "{name} {lane}: printed {:?}, node printed {:?}",
+                    observed.stdout, expected.stdout
+                ));
+            }
+        }
+    }
+    assert!(ran >= 10, "{ran}");
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}

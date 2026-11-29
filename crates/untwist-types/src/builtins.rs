@@ -1,5 +1,6 @@
 use untwist_core::semantic::builtins::Reliance;
 
+use crate::shapes::Shape;
 use crate::ty::{Kind, Ty};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +39,7 @@ pub enum Owner {
     Global,
     Static(&'static str),
     Proto(Kind),
+    Shape(Shape),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -79,6 +81,38 @@ const STRING: Owner = Owner::Static("String");
 const STR: Owner = Owner::Proto(Kind::String);
 const NUM: Owner = Owner::Proto(Kind::Number);
 const BOOL: Owner = Owner::Proto(Kind::Boolean);
+const OBJECT: Owner = Owner::Static("Object");
+const DATE: Owner = Owner::Static("Date");
+const ARRAY: Owner = Owner::Shape(Shape::Array);
+const TYPED: Owner = Owner::Shape(Shape::TypedArray);
+const REGEXP: Owner = Owner::Shape(Shape::RegExp);
+const DATE_OF: Owner = Owner::Shape(Shape::Date);
+const MAP: Owner = Owner::Shape(Shape::Map);
+const SET: Owner = Owner::Shape(Shape::Set);
+const WEAK_MAP: Owner = Owner::Shape(Shape::WeakMap);
+const WEAK_SET: Owner = Owner::Shape(Shape::WeakSet);
+
+const fn flag(owner: Owner, key: &'static str) -> Row {
+    Row {
+        owner,
+        key,
+        proof: Out::Bool,
+        lib: Out::Bool,
+        params: &[],
+        call: false,
+    }
+}
+
+const fn text(owner: Owner, key: &'static str) -> Row {
+    Row {
+        owner,
+        key,
+        proof: Out::Str,
+        lib: Out::Str,
+        params: &[],
+        call: false,
+    }
+}
 
 const N: &[Param] = &[Param::Num];
 const NN: &[Param] = &[Param::Num, Param::Num];
@@ -87,6 +121,14 @@ const SN: &[Param] = &[Param::Str, Param::Num];
 const A: &[Param] = &[Param::Any];
 const AA: &[Param] = &[Param::Any, Param::Any];
 const NONE: &[Param] = &[];
+const MANY_A: &[Param] = &[
+    Param::Any,
+    Param::Any,
+    Param::Any,
+    Param::Any,
+    Param::Any,
+    Param::Any,
+];
 const MANY_N: &[Param] = &[
     Param::Num,
     Param::Num,
@@ -219,30 +261,152 @@ pub const ROWS: &[Row] = &[
     call(NUM, "valueOf", Out::Num, NONE),
     call(BOOL, "toString", Out::Str, NONE),
     call(BOOL, "valueOf", Out::Bool, NONE),
+    call(G, "Date", Out::Str, NONE),
+    call(STRING, "fromCodePoint", Out::Str, MANY_N),
+    call(DATE, "parse", Out::Num, S),
+    call(DATE, "UTC", Out::Num, MANY_N),
+    call(OBJECT, "hasOwn", Out::Bool, AA),
+    call(OBJECT, "isFrozen", Out::Bool, A),
+    call(OBJECT, "isSealed", Out::Bool, A),
+    call(OBJECT, "isExtensible", Out::Bool, A),
+    call(STR, "search", Out::Num, &[Param::Pattern]),
+    call(STR, "normalize", Out::Str, S),
+    call(STR, "toLocaleUpperCase", Out::Str, NONE),
+    call(STR, "toLocaleLowerCase", Out::Str, NONE),
+    call(STR, "isWellFormed", Out::Bool, NONE),
+    call(STR, "toWellFormed", Out::Str, NONE),
+    call(ARRAY, "join", Out::Str, A),
+    call(ARRAY, "indexOf", Out::Num, AA),
+    call(ARRAY, "lastIndexOf", Out::Num, AA),
+    call(ARRAY, "includes", Out::Bool, AA),
+    call(ARRAY, "push", Out::Num, MANY_A),
+    call(ARRAY, "unshift", Out::Num, MANY_A),
+    call(ARRAY, "findIndex", Out::Num, AA),
+    call(ARRAY, "findLastIndex", Out::Num, AA),
+    call(ARRAY, "some", Out::Bool, AA),
+    call(ARRAY, "every", Out::Bool, AA),
+    call(ARRAY, "toString", Out::Str, NONE),
+    call(ARRAY, "toLocaleString", Out::Str, NONE),
+    read(ARRAY, "length"),
+    call(TYPED, "join", Out::Str, A),
+    call(TYPED, "indexOf", Out::Num, AA),
+    call(TYPED, "lastIndexOf", Out::Num, AA),
+    call(TYPED, "includes", Out::Bool, AA),
+    call(TYPED, "findIndex", Out::Num, AA),
+    call(TYPED, "findLastIndex", Out::Num, AA),
+    call(TYPED, "some", Out::Bool, AA),
+    call(TYPED, "every", Out::Bool, AA),
+    call(TYPED, "toString", Out::Str, NONE),
+    call(TYPED, "toLocaleString", Out::Str, NONE),
+    read(TYPED, "length"),
+    read(TYPED, "byteLength"),
+    read(TYPED, "byteOffset"),
+    read(Owner::Shape(Shape::ArrayBuffer), "byteLength"),
+    call(REGEXP, "test", Out::Bool, A),
+    call(REGEXP, "toString", Out::Str, NONE),
+    text(REGEXP, "source"),
+    text(REGEXP, "flags"),
+    flag(REGEXP, "global"),
+    flag(REGEXP, "ignoreCase"),
+    flag(REGEXP, "multiline"),
+    flag(REGEXP, "sticky"),
+    flag(REGEXP, "unicode"),
+    flag(REGEXP, "dotAll"),
+    flag(REGEXP, "hasIndices"),
+    call(MAP, "has", Out::Bool, A),
+    call(MAP, "delete", Out::Bool, A),
+    read(MAP, "size"),
+    call(SET, "has", Out::Bool, A),
+    call(SET, "delete", Out::Bool, A),
+    read(SET, "size"),
+    call(WEAK_MAP, "has", Out::Bool, A),
+    call(WEAK_MAP, "delete", Out::Bool, A),
+    call(WEAK_SET, "has", Out::Bool, A),
+    call(WEAK_SET, "delete", Out::Bool, A),
+    call(DATE_OF, "getTime", Out::Num, NONE),
+    call(DATE_OF, "valueOf", Out::Num, NONE),
+    call(DATE_OF, "getFullYear", Out::Num, NONE),
+    call(DATE_OF, "getMonth", Out::Num, NONE),
+    call(DATE_OF, "getDate", Out::Num, NONE),
+    call(DATE_OF, "getDay", Out::Num, NONE),
+    call(DATE_OF, "getHours", Out::Num, NONE),
+    call(DATE_OF, "getMinutes", Out::Num, NONE),
+    call(DATE_OF, "getSeconds", Out::Num, NONE),
+    call(DATE_OF, "getMilliseconds", Out::Num, NONE),
+    call(DATE_OF, "getTimezoneOffset", Out::Num, NONE),
+    call(DATE_OF, "getUTCFullYear", Out::Num, NONE),
+    call(DATE_OF, "getUTCMonth", Out::Num, NONE),
+    call(DATE_OF, "getUTCDate", Out::Num, NONE),
+    call(DATE_OF, "getUTCDay", Out::Num, NONE),
+    call(DATE_OF, "getUTCHours", Out::Num, NONE),
+    call(DATE_OF, "getUTCMinutes", Out::Num, NONE),
+    call(DATE_OF, "getUTCSeconds", Out::Num, NONE),
+    call(DATE_OF, "getUTCMilliseconds", Out::Num, NONE),
+    call(DATE_OF, "setTime", Out::Num, N),
+    call(DATE_OF, "setMilliseconds", Out::Num, N),
+    call(DATE_OF, "setSeconds", Out::Num, MANY_N),
+    call(DATE_OF, "setMinutes", Out::Num, MANY_N),
+    call(DATE_OF, "setHours", Out::Num, MANY_N),
+    call(DATE_OF, "setDate", Out::Num, N),
+    call(DATE_OF, "setMonth", Out::Num, MANY_N),
+    call(DATE_OF, "setFullYear", Out::Num, MANY_N),
+    call(DATE_OF, "setUTCMilliseconds", Out::Num, N),
+    call(DATE_OF, "setUTCSeconds", Out::Num, MANY_N),
+    call(DATE_OF, "setUTCMinutes", Out::Num, MANY_N),
+    call(DATE_OF, "setUTCHours", Out::Num, MANY_N),
+    call(DATE_OF, "setUTCDate", Out::Num, N),
+    call(DATE_OF, "setUTCMonth", Out::Num, MANY_N),
+    call(DATE_OF, "setUTCFullYear", Out::Num, MANY_N),
+    call(DATE_OF, "toISOString", Out::Str, NONE),
+    call(DATE_OF, "toString", Out::Str, NONE),
+    call(DATE_OF, "toDateString", Out::Str, NONE),
+    call(DATE_OF, "toTimeString", Out::Str, NONE),
+    call(DATE_OF, "toUTCString", Out::Str, NONE),
+    call(DATE_OF, "toLocaleString", Out::Str, AA),
+    call(DATE_OF, "toLocaleDateString", Out::Str, AA),
+    call(DATE_OF, "toLocaleTimeString", Out::Str, AA),
+];
+
+const ROOTS: &[&str] = &[
+    "Math",
+    "JSON",
+    "Number",
+    "String",
+    "Boolean",
+    "Array",
+    "Object",
+    "Date",
+    "RegExp",
+    "Map",
+    "Set",
+    "WeakMap",
+    "WeakSet",
+    "ArrayBuffer",
+    "parseInt",
+    "parseFloat",
+    "isNaN",
+    "isFinite",
+    "encodeURIComponent",
+    "encodeURI",
+    "decodeURIComponent",
+    "decodeURI",
+    "escape",
+    "unescape",
+    "Int8Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "Int16Array",
+    "Uint16Array",
+    "Int32Array",
+    "Uint32Array",
+    "Float32Array",
+    "Float64Array",
+    "BigInt64Array",
+    "BigUint64Array",
 ];
 
 pub const RELIANCE: Reliance = Reliance {
-    roots: &[
-        "Math",
-        "JSON",
-        "Number",
-        "String",
-        "Boolean",
-        "Array",
-        "Object",
-        "Date",
-        "RegExp",
-        "parseInt",
-        "parseFloat",
-        "isNaN",
-        "isFinite",
-        "encodeURIComponent",
-        "encodeURI",
-        "decodeURIComponent",
-        "decodeURI",
-        "escape",
-        "unescape",
-    ],
+    roots: ROOTS,
     members: &[
         (
             "Math",
@@ -277,7 +441,7 @@ pub const RELIANCE: Reliance = Reliance {
                 "valueOf",
             ],
         ),
-        ("String", false, &["fromCharCode"]),
+        ("String", false, &["fromCharCode", "fromCodePoint"]),
         (
             "String",
             true,
@@ -308,20 +472,45 @@ pub const RELIANCE: Reliance = Reliance {
                 "valueOf",
                 "replace",
                 "replaceAll",
+                "split",
+                "search",
+                "normalize",
+                "toLocaleUpperCase",
+                "toLocaleLowerCase",
+                "isWellFormed",
+                "toWellFormed",
             ],
         ),
         ("Boolean", false, &[]),
         ("Boolean", true, &["toString", "valueOf"]),
-        ("Array", false, &["isArray"]),
-        ("Array", true, &[]),
-        ("Object", false, &["is"]),
-        ("Object", true, &[]),
-        ("Date", false, &["now"]),
-        ("Date", true, &[]),
+        ("Array", false, &["isArray", "from", "of"]),
+        (
+            "Object",
+            false,
+            &[
+                "is",
+                "keys",
+                "values",
+                "entries",
+                "getOwnPropertyNames",
+                "hasOwn",
+                "isFrozen",
+                "isSealed",
+                "isExtensible",
+            ],
+        ),
+        ("Date", false, &["now", "parse", "UTC"]),
         ("RegExp", false, &[]),
-        ("RegExp", true, &[]),
     ],
 };
+
+pub fn static_root(name: &str) -> &'static str {
+    ROOTS
+        .iter()
+        .find(|root| **root == name)
+        .copied()
+        .unwrap_or("")
+}
 
 pub fn find(owner: Owner, key: &str, called: bool) -> Option<&'static Row> {
     ROWS.iter()
@@ -339,6 +528,7 @@ pub const ANY_ARGUMENT_CALLEES: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shapes::TYPED_ARRAYS;
 
     #[test]
     fn every_row_key_is_relied_on_when_its_owner_is_a_built_in() {
@@ -349,7 +539,7 @@ mod tests {
                 Owner::Proto(Kind::String) => ("String", true),
                 Owner::Proto(Kind::Number) => ("Number", true),
                 Owner::Proto(Kind::Boolean) => ("Boolean", true),
-                Owner::Proto(_) => continue,
+                Owner::Proto(_) | Owner::Shape(_) => continue,
             };
             if !row.call || matches!(row.owner, Owner::Proto(_)) && row.key == "length" {
                 continue;
@@ -367,6 +557,29 @@ mod tests {
                 if prototype { ".prototype" } else { "" },
                 row.key
             );
+        }
+    }
+
+    #[test]
+    fn every_shape_prototype_is_relied_on_whole() {
+        let roots = [
+            "Array",
+            "Object",
+            "Date",
+            "RegExp",
+            "Map",
+            "Set",
+            "WeakMap",
+            "WeakSet",
+            "ArrayBuffer",
+        ];
+        for root in roots.iter().chain(TYPED_ARRAYS) {
+            assert!(RELIANCE.roots.contains(root), "{root}");
+            let listed = RELIANCE
+                .members
+                .iter()
+                .any(|(owner, prototype, _)| owner == root && *prototype);
+            assert!(!listed, "{root}.prototype must be relied on for every key");
         }
     }
 

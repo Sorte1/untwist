@@ -59,7 +59,15 @@ struct Typed {
 }
 
 #[cfg(feature = "types")]
-fn realm_of(output: &Output) -> Realm {
+fn lane_of(unsafe_transforms: bool) -> untwist_types::Lane {
+    match unsafe_transforms {
+        true => untwist_types::Lane::Premised,
+        false => untwist_types::Lane::Proven,
+    }
+}
+
+#[cfg(feature = "types")]
+fn realm_of(output: &Output, unsafe_transforms: bool) -> Realm {
     let mut texts: Vec<untwist_types::RunText<'_>> = output
         .codes
         .iter()
@@ -81,21 +89,23 @@ fn realm_of(output: &Output) -> Realm {
             known.push(untwist_types::normalized("", &module.path).unwrap_or_default());
         }
     }
-    (texts.len() > 1).then(|| untwist_types::realm_in(&texts, &known))
+    (texts.len() > 1)
+        .then(|| untwist_types::realm_in_lane(&texts, &known, lane_of(unsafe_transforms)))
 }
 
 #[cfg(not(feature = "types"))]
-fn realm_of(_output: &Output) -> Realm {
+fn realm_of(_output: &Output, _unsafe_transforms: bool) -> Realm {
     None
 }
 
 #[cfg(feature = "types")]
 fn typed(
     code: &mut String,
-    (mode, assert, realm): (TypesMode, bool, Realm),
+    (mode, assert, realm, unsafe_transforms): (TypesMode, bool, Realm, bool),
     report: &mut TypesReport,
     notes: &mut Vec<Note>,
 ) -> Typed {
+    let lane = lane_of(unsafe_transforms);
     let typed_mode = match mode {
         TypesMode::Ts => untwist_types::Mode::Ts,
         TypesMode::Jsdoc => untwist_types::Mode::Jsdoc,
@@ -103,10 +113,10 @@ fn typed(
     let held = std::mem::take(code);
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         if assert {
-            let checked = untwist_types::instrumented(&held);
+            let checked = untwist_types::instrumented_lane(&held, realm, lane);
             return (checked, None, untwist_types::TypeStats::default(), false);
         }
-        let out = untwist_types::annotate_in(&held, typed_mode, realm);
+        let out = untwist_types::annotate_lane(&held, typed_mode, realm, lane);
         (Some(out.code), out.refused, out.stats, out.jsx)
     }));
     match ran {
@@ -138,7 +148,7 @@ fn typed(
 #[cfg(not(feature = "types"))]
 fn typed(
     _code: &mut String,
-    _: (TypesMode, bool, Realm),
+    _: (TypesMode, bool, Realm, bool),
     _report: &mut TypesReport,
     notes: &mut Vec<Note>,
 ) -> Typed {
@@ -150,14 +160,15 @@ fn typed(
 }
 
 #[cfg(feature = "types")]
-fn declarations(code: &str, realm: Realm) -> Option<String> {
-    std::panic::catch_unwind(|| untwist_types::declarations_in(code, realm))
+fn declarations(code: &str, realm: Realm, unsafe_transforms: bool) -> Option<String> {
+    let lane = lane_of(unsafe_transforms);
+    std::panic::catch_unwind(|| untwist_types::declarations_lane(code, realm, lane))
         .ok()
         .flatten()
 }
 
 #[cfg(not(feature = "types"))]
-fn declarations(_code: &str, _realm: Realm) -> Option<String> {
+fn declarations(_code: &str, _realm: Realm, _unsafe_transforms: bool) -> Option<String> {
     None
 }
 
@@ -174,8 +185,9 @@ impl Pipeline {
         let started = Instant::now();
         let assert = self.options.hooks().types_assert;
         let mut report = TypesReport::new(mode);
-        let realm = realm_of(output);
-        let how = (mode, assert, realm);
+        let unsafe_transforms = self.options.unsafe_transforms;
+        let realm = realm_of(output, unsafe_transforms);
+        let how = (mode, assert, realm, unsafe_transforms);
         let untyped = crate::types::Untyped {
             codes: output.codes.clone(),
             modules: output
@@ -203,7 +215,7 @@ impl Pipeline {
                 let declares = mode == TypesMode::Jsdoc && !assert;
                 report.declarations.push(
                     declares
-                        .then(|| declarations(&module.code, realm))
+                        .then(|| declarations(&module.code, realm, unsafe_transforms))
                         .flatten(),
                 );
                 report.jsx_modules.push(done.jsx);

@@ -76,6 +76,9 @@ README lists them in full; in short:
   changed them;
 - a top-level `var` of a whole-program eval layer may become a script binding
   (`LAYER_NEEDS_UNSAFE`);
+- `--types` takes the first and the frame premises too: built-in results are typed and sloppy
+  functions take their parameter types from their visible calls although the program names host
+  globals or loads other code;
 - the heuristic passes run: `template-literals`, `jsx` and `jsx-new`, and `fold-pure-calls` on a
   pure helper passed around as a value.
 
