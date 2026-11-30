@@ -241,7 +241,7 @@ impl Plain<'_, '_> {
                 if let Some(symbol) = id
                     .symbol_id
                     .get()
-                    .filter(|_| plain_typed(init, self.scoping, 0))
+                    .filter(|_| plain_typed(init, (self.scoping, self.local), 0))
                 {
                     self.consts
                         .entry(symbol)
@@ -274,7 +274,7 @@ impl Plain<'_, '_> {
             let typed = declarator
                 .init
                 .as_ref()
-                .is_none_or(|init| plain_typed(init, self.scoping, 0));
+                .is_none_or(|init| plain_typed(init, (self.scoping, self.local), 0));
             let root = self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
             let fixed = self.scoping.symbol_redeclarations(symbol).is_empty()
                 && !self.annex_b.may_write(symbol)
@@ -396,7 +396,7 @@ impl<'a> VisitJs<'a> for Plain<'_, '_> {
     }
 }
 
-fn number_typed(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
+fn number_typed(expr: &Expression<'_>, (scoping, local): (&Scoping, bool), depth: u32) -> bool {
     if depth > MAX_DEPTH {
         return false;
     }
@@ -406,7 +406,7 @@ fn number_typed(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
         Expression::UnaryExpression(unary) => match unary.operator {
             UnaryOperator::UnaryPlus => true,
             UnaryOperator::UnaryNegation | UnaryOperator::BitwiseNot => {
-                number_typed(&unary.argument, scoping, depth)
+                number_typed(&unary.argument, (scoping, local), depth)
             }
             _ => false,
         },
@@ -422,21 +422,25 @@ fn number_typed(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
             | BinaryOperator::Division
             | BinaryOperator::Remainder
             | BinaryOperator::Exponential => {
-                number_typed(&binary.left, scoping, depth)
-                    || number_typed(&binary.right, scoping, depth)
+                number_typed(&binary.left, (scoping, local), depth)
+                    || number_typed(&binary.right, (scoping, local), depth)
             }
             _ => false,
         },
         Expression::ConditionalExpression(conditional) => {
-            (number_typed(&conditional.consequent, scoping, depth)
-                || guards_number(&conditional.test, &conditional.consequent, scoping))
-                && number_typed(&conditional.alternate, scoping, depth)
+            (number_typed(&conditional.consequent, (scoping, local), depth)
+                || guards_number(&conditional.test, &conditional.consequent, (scoping, local)))
+                && number_typed(&conditional.alternate, (scoping, local), depth)
         }
         _ => false,
     }
 }
 
-fn guards_number(test: &Expression<'_>, consequent: &Expression<'_>, scoping: &Scoping) -> bool {
+fn guards_number(
+    test: &Expression<'_>,
+    consequent: &Expression<'_>,
+    (scoping, local): (&Scoping, bool),
+) -> bool {
     let Expression::BinaryExpression(binary) = test.without_parentheses() else {
         return false;
     };
@@ -459,7 +463,8 @@ fn guards_number(test: &Expression<'_>, consequent: &Expression<'_>, scoping: &S
         && kind.value == "number"
         && checked.name == chosen.name
         && resolved(checked, scoping).is_some_and(|symbol| {
-            scoping.symbol_scope_id(symbol) != scoping.root_scope_id()
+            local
+                || scoping.symbol_scope_id(symbol) != scoping.root_scope_id()
                 || scoping.symbol_flags(symbol).is_block_scoped()
         })
 }
@@ -468,8 +473,8 @@ pub(super) fn binds_a_wrapper_value(name: &str, root: bool) -> bool {
     name == "arguments" || (root && WRAPPER_NAMES.contains(&name))
 }
 
-fn plain_typed(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
-    if number_typed(expr, scoping, depth) {
+fn plain_typed(expr: &Expression<'_>, (scoping, local): (&Scoping, bool), depth: u32) -> bool {
+    if number_typed(expr, (scoping, local), depth) {
         return true;
     }
     match expr.without_parentheses() {
@@ -490,8 +495,8 @@ fn plain_typed(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
         }
         Expression::ConditionalExpression(conditional) => {
             depth < MAX_DEPTH
-                && plain_typed(&conditional.consequent, scoping, depth + 1)
-                && plain_typed(&conditional.alternate, scoping, depth + 1)
+                && plain_typed(&conditional.consequent, (scoping, local), depth + 1)
+                && plain_typed(&conditional.alternate, (scoping, local), depth + 1)
         }
         _ => false,
     }

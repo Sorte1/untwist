@@ -29,11 +29,18 @@ fn lane(source: &str, unsafe_transforms: bool, commonjs_goal: bool) -> String {
 }
 
 fn rows() -> Vec<(String, String)> {
-    ROWS.split("=== ")
-        .filter(|row| !row.trim().is_empty())
-        .filter_map(|row| row.split_once('\n'))
-        .map(|(label, program)| (label.trim().to_string(), program.to_string()))
-        .collect()
+    let mut rows: Vec<(String, String)> = Vec::new();
+    for line in ROWS.lines() {
+        match (line.strip_prefix("=== "), rows.last_mut()) {
+            (Some(label), _) => rows.push((label.to_string(), String::new())),
+            (None, Some((_, program))) => {
+                program.push_str(line);
+                program.push('\n');
+            }
+            (None, None) => {}
+        }
+    }
+    rows
 }
 
 fn two_scripts(setup: &str, reader: &str) -> String {
