@@ -1548,21 +1548,35 @@
 - **An input that may read its own file is passed through unchanged.** The reference deobfuscator
   rewrites it, and a program that hashes or prints its own bytes then sees other bytes: BLA's
   `selfSeal` reads `__filename`, hashes it and throws `integrity check failed`. Untwist passes an
-  input through in both lanes, with the note `this input may read its own file ...`, when its own
-  path reaches a call that reads a file. The own path is `__filename`, `import.meta`,
-  `require.main`, `module.filename`, `process.mainModule`, `process.argv` other than
-  `process.argv[n]` for a literal `n` other than 1, `process.argv.slice(n)` for `n` of 2 or more
-  and `process.argv.length`, and every variable or property (matched by name) whose value holds one
-  of those outside a `typeof`, a `dirname(...)` call or a nested function. A call reads a file when
-  its callee is named `readFileSync`, `readFile`, `openSync`, `open`, `createReadStream`, `stat`,
-  `statSync`, `lstat`, `lstatSync`, `watch`, `watchFile`, `copyFile`, `copyFileSync`, `cpSync`,
-  `exec`, `execSync`, `execFile`, `execFileSync`, `spawn`, `spawnSync`, `fork` or `fetch`, or names a
-  function that passes one of its parameters to such a call, found again until nothing changes.
-  `vm.runInThisContext(fs.readFileSync(__filename, ...))`, which runs its own text again, does not
-  count. Both lanes assume no code reaches its own file another way: a path spelled out,
-  `__dirname` joined with its own name, the CommonJS wrapper's `arguments`, `process` taken as a
-  value, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
-  `tools/bla-sweep` (`self-seal`).
+  input through in both lanes, with the note `this input may read its own file ...`, when it reads
+  its own file and the bytes it reads may reach anything. The own path is `__filename`,
+  `import.meta.url`, `import.meta.filename`, `require.main.filename`, `module.filename`,
+  `process.mainModule.filename`, the script entry of `process.argv` (`process.argv[1]`, a non-literal
+  index, `process.argv.at(1)`, `process.argv.slice(1)[0]`, an array pattern over it, also through a `process`
+  imported from `node:process` or required), a form of the same path (`String`,
+  `fileURLToPath`, `pathToFileURL`, `new URL(path)` with the global or an imported `URL`, `normalize`,
+  `realpathSync`, `path.resolve`, `join`, `basename` or `relative` whose last segment other than `.`
+  is the own path, a string method such as `replace`, `slice` or `trim` called on it), and every
+  variable or property whose value holds one of those, matched by symbol. A read is a call named
+  `readFileSync`, `readFile`, `openSync`, `open`, `createReadStream`, `stat`, `statSync`, `lstat`,
+  `lstatSync`, `watch`, `watchFile` or `fetch` (also through a destructured alias or `.call`) whose
+  first argument is the own path, or a function that passes one of its parameters to such a call,
+  found again until nothing changes. What it gives (and every binding that holds it, a callback
+  parameter included) counts as seen wherever it goes except a statement of its own, a `typeof` or
+  `void`, and a variable that is never read: a call argument, a method call on it (`.pipe`, `.on`,
+  `.forEach`, `.split`), a member read, a loop over it, a destructuring assignment, a class field, a
+  parameter default, a return, a comparison, a test, a property write and an export all count. A copy
+  (`copyFile`, `copyFileSync`, `cpSync`) and a command (`exec`, `execSync`, `execFile`,
+  `execFileSync`, `spawn`, `spawnSync`, `fork`) whose arguments name the own path count at once,
+  since the command's output may be inherited; running node on the own path again
+  (`spawn(process.execPath, [__filename])`, `fork(__filename)`) does not.
+  `vm.runInThisContext(fs.readFileSync(__filename, ...))`, which runs its own text again as a
+  script, does not count for an input read as a script or CommonJS; it does for an input taken as
+  CommonJS (named `.cjs`), whose top-level bindings the rewrite makes local while the second run
+  reads them as globals. Both lanes assume no code reaches its own file another way: a path spelled
+  out, `__dirname` joined with its own name, the CommonJS wrapper's `arguments`, `process` taken as a
+  value (`const { argv } = process`), or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
+  `crates/untwist/tests/own_file_rows.rs`, `tools/bla-sweep` (`self-seal`).
 - **`--unsafe` output behaves like the source where a protection fires on the input.** The
   unsafe lane assumes protections never fire, so it removes them even where they do fire on the
   input, and the output then prints what the unprotected source prints. Three shapes do this on

@@ -4,10 +4,30 @@ use oxc_ast::ast::*;
 use untwist_core::visit_js::VisitJs;
 
 use super::flow::{Key, Params, Reader};
-use super::paths::Paths;
+use super::paths::{callee_name, text_of, Paths, PROCESS, REQUIRE, URL};
 use super::scan::{Mode, Scan};
+use super::{COPIES, PATH_READS};
 
 const THEN: &str = "then";
+const URL_MODULES: [&str; 2] = ["url", "node:url"];
+const PROCESS_MODULES: [&str; 2] = ["process", "node:process"];
+
+fn required(value: &Expression<'_>) -> Option<String> {
+    let Expression::CallExpression(call) = value.without_parentheses() else {
+        return None;
+    };
+    if callee_name(&call.callee) != Some(REQUIRE) {
+        return None;
+    }
+    match call.arguments.as_slice() {
+        [argument] => argument.as_expression().and_then(text_of),
+        _ => None,
+    }
+}
+
+fn is_read(name: &str) -> bool {
+    PATH_READS.contains(&name) || COPIES.contains(&name)
+}
 
 fn function_params<'k, 'a>(expression: &'k Expression<'a>) -> Option<&'k FormalParameters<'a>> {
     match expression.without_parentheses() {
@@ -99,7 +119,91 @@ impl<'a> Scan<'_, 'a, '_> {
         }
     }
 
+    fn alias(&mut self, key: Key<'a>, name: &'static str) {
+        if !self.flow.aliases.contains_key(&key) {
+            self.added.aliases.insert(key, name);
+        }
+    }
+
+    fn read_alias(&mut self, key: Key<'a>) {
+        if !self.flow.readers.contains(&key) {
+            self.added.readers.insert(key);
+        }
+    }
+
+    fn module_fields(&mut self, pattern: &BindingPattern<'a>, module: &str) {
+        let BindingPattern::ObjectPattern(object) = pattern else {
+            return;
+        };
+        for property in &object.properties {
+            let Some(field) = property.key.static_name() else {
+                continue;
+            };
+            let field = field.as_js_str().as_str().unwrap_or_default().to_string();
+            let BindingPattern::BindingIdentifier(id) = &property.value else {
+                continue;
+            };
+            let key = self.flow.bound(id);
+            if URL_MODULES.contains(&module) && field == URL {
+                self.alias(key, URL);
+            }
+            if is_read(&field) {
+                self.read_alias(key);
+            }
+        }
+    }
+
+    fn required_names(&mut self, pattern: &BindingPattern<'a>, value: &Expression<'a>) {
+        if let BindingPattern::BindingIdentifier(id) = pattern {
+            let key = self.flow.bound(id);
+            if required(value).is_some_and(|module| PROCESS_MODULES.contains(&module.as_str())) {
+                self.alias(key, PROCESS);
+            }
+            if callee_name(value).is_some_and(is_read)
+                && !matches!(value.without_parentheses(), Expression::Identifier(_))
+            {
+                self.read_alias(key);
+            }
+            return;
+        }
+        if let Some(module) = required(value) {
+            self.module_fields(pattern, &module);
+        }
+    }
+
+    pub(super) fn imported(&mut self, it: &ImportDeclaration<'a>) {
+        let Some(module) = it.source.value.as_str() else {
+            return;
+        };
+        let Some(specifiers) = &it.specifiers else {
+            return;
+        };
+        for specifier in specifiers {
+            let (local, field) = match specifier {
+                ImportDeclarationSpecifier::ImportSpecifier(named) => {
+                    (&named.local, Some(named.imported.name()))
+                }
+                ImportDeclarationSpecifier::ImportDefaultSpecifier(default) => {
+                    (&default.local, None)
+                }
+                ImportDeclarationSpecifier::ImportNamespaceSpecifier(all) => (&all.local, None),
+            };
+            let key = self.flow.bound(local);
+            let field = field.map(|field| field.as_str());
+            if PROCESS_MODULES.contains(&module) && field.is_none_or(|field| field == "default") {
+                self.alias(key, PROCESS);
+            }
+            if URL_MODULES.contains(&module) && field == Some(URL) {
+                self.alias(key, URL);
+            }
+            if field.is_some_and(is_read) {
+                self.read_alias(key);
+            }
+        }
+    }
+
     pub(super) fn pattern(&mut self, pattern: &BindingPattern<'a>, value: &Expression<'a>) {
+        self.required_names(pattern, value);
         if let BindingPattern::BindingIdentifier(id) = pattern {
             return self.name(self.flow.bound(id), value);
         }

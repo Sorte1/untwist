@@ -11,7 +11,7 @@ fn reads(text: &str) -> bool {
         false => SourceType::script(),
     };
     let parsed = parse_with(&alloc, text, kind);
-    may_read_own_file(&parsed.program)
+    may_read_own_file(&parsed.program, false)
 }
 
 #[test]
@@ -168,4 +168,80 @@ fn running_its_own_text_is_not_a_read() {
     assert!(!reads(
         "require('vm').runInThisContext(require('fs').readFileSync(__filename, 'utf8'));"
     ));
+}
+
+#[test]
+fn bytes_that_leave_through_a_method_a_loop_or_a_pattern_are_seen() {
+    assert!(reads(
+        "require('fs').createReadStream(__filename).pipe(process.stdout);"
+    ));
+    assert!(reads(
+        "let n = 0; require('fs').readFileSync(__filename).forEach(() => n++); use(n);"
+    ));
+    assert!(reads(
+        "const s = require('fs').readFileSync(__filename, 'utf8'); for (const c of s) n++;"
+    ));
+    assert!(reads("const s = require('fs').readFileSync(__filename, 'utf8'); class A { static t = s.length; }"));
+    assert!(reads(
+        "const s = require('fs').readFileSync(__filename, 'utf8'); function f(a = s.length) {}"
+    ));
+    assert!(reads(
+        "let n; ({ length: n } = require('fs').readFileSync(__filename, 'utf8'));"
+    ));
+}
+
+#[test]
+fn a_command_that_names_its_own_path_is_a_read_unless_it_runs_node_on_it() {
+    assert!(reads(
+        "require('child_process').spawnSync('wc', ['-c', __filename], { stdio: 'inherit' });"
+    ));
+    assert!(reads(
+        "require('child_process').execSync('wc -c ' + __filename, { stdio: 'inherit' });"
+    ));
+    assert!(!reads(
+        "require('child_process').fork(__filename, ['child']);"
+    ));
+    assert!(reads(
+        "require('child_process').spawn(process.execPath, ['-e', 'x' + __filename], { stdio: 'inherit' });"
+    ));
+}
+
+#[test]
+fn more_forms_of_its_own_path_still_name_it() {
+    assert!(reads(
+        "use(require('fs').readFileSync(__filename.replace(/a/g, 'a')));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(process.argv.at(1)));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(process.argv.slice(1)[0]));"
+    ));
+    assert!(!reads(
+        "use(require('fs').readFileSync(process.argv.slice(2)[0]));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(path.relative(process.cwd(), __filename)));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(path.resolve(__filename, '.')));"
+    ));
+    assert!(reads(
+        "const { readFileSync: r } = require('fs'); use(r(__filename));"
+    ));
+    assert!(reads("use(fs.readFileSync.call(fs, __filename));"));
+    assert!(reads(
+        "import { URL } from 'node:url'; import { readFileSync } from 'fs'; use(readFileSync(new URL(import.meta.url)));"
+    ));
+    assert!(reads(
+        "import process from 'node:process'; import { readFileSync } from 'fs'; use(readFileSync(process.argv[1]));"
+    ));
+}
+
+#[test]
+fn a_commonjs_input_that_runs_its_own_text_reads_it() {
+    let alloc = Allocator::default();
+    let text = "require('vm').runInThisContext(require('fs').readFileSync(__filename, 'utf8'));";
+    let parsed = parse_with(&alloc, text, SourceType::script());
+    assert!(may_read_own_file(&parsed.program, true));
 }
