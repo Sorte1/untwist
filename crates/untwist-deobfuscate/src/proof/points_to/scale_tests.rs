@@ -264,3 +264,11 @@ fn unknown_keys_on_many_functions_stay_small() {
     assert!(!exhausted, "{held}");
     assert!(held < 800_000, "{held}");
 }
+
+#[test]
+fn a_built_in_method_called_on_an_unknown_global_member_reaches_a_fixpoint() {
+    let padding = " ".repeat(1_600_000);
+    let source = format!("var i = 0; list[i].slice(1);{padding}");
+    let (exhausted, held) = held(&source);
+    assert!(!exhausted, "{held}");
+}

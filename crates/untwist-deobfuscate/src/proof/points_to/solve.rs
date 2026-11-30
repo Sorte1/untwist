@@ -206,6 +206,7 @@ pub(super) struct Graph {
     wired_loads: FxHashSet<(ObjectId, Field, Node)>,
     resolved: FxHashMap<(ObjectId, Field), Node>,
     member_slots: FxHashMap<(Node, Field, bool), Node>,
+    builtin_fields: FxHashSet<(ObjectId, Node, bool)>,
     wired_stores: FxHashSet<(ObjectId, Field, Node)>,
     applied: FxHashSet<(u32, ObjectId)>,
     call_keys: FxHashSet<CallKey>,
@@ -286,6 +287,7 @@ impl Graph {
             wired_loads: FxHashSet::default(),
             resolved: FxHashMap::default(),
             member_slots: FxHashMap::default(),
+            builtin_fields: FxHashSet::default(),
             wired_stores: FxHashSet::default(),
             applied: FxHashSet::default(),
             call_keys: FxHashSet::default(),
@@ -715,6 +717,10 @@ impl Graph {
         let node = self.node();
         self.derived.insert((tag, inputs, span), node);
         (node, true)
+    }
+
+    pub(super) fn span_node(&mut self, tag: u8, span: Span) -> Node {
+        self.derived(tag, Vec::new(), span).0
     }
 
     pub(super) fn simple_site(&mut self, span: Span, arity: usize) -> SimpleSite {
@@ -1304,8 +1310,11 @@ impl Graph {
             Obj::Str(_) => {}
             Obj::Builtin(builtin) if builtin.is_primitive() => {}
             Obj::Builtin(_) => {
-                let members = self.node();
-                self.wire_load(object, Field::UNKNOWN, members);
+                let define = matches!(sub, Sub::DefineInto(_));
+                if !self.builtin_fields.insert((object, target, define)) {
+                    return;
+                }
+                let members = self.resolved(object, Field::UNKNOWN);
                 match sub {
                     Sub::DefineInto(_) => self.define_one(
                         target,

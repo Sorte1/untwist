@@ -295,6 +295,12 @@ impl Graph {
         self.field_node(object, Field::INDEX)
     }
 
+    fn spread_of(&mut self, list: Node, span: Span) -> Node {
+        let spread = self.span_node(10, span);
+        self.load(list, ELEMENTS, spread);
+        spread
+    }
+
     fn prims(&mut self, result: Option<Node>) {
         if let Some(result) = result {
             for builtin in [
@@ -646,7 +652,7 @@ impl Graph {
             Method::GetOwnPropertyDescriptor | Method::GetOwnPropertyDescriptors => {
                 let (_, descriptor) =
                     self.fresh(span, SiteKind::Descriptor, &[Builtin::ObjectProto]);
-                let value = self.node();
+                let value = self.span_node(7, span);
                 if let Some(target) = arg(0) {
                     let key = if method == Method::GetOwnPropertyDescriptor {
                         self.arg_key(arg(1)).0
@@ -717,7 +723,7 @@ impl Graph {
                     (arg(0), None, arg(1))
                 };
                 if let Some(callee) = callee {
-                    let spread = list.map(|list| self.loaded(list, Field::ELEMENTS));
+                    let spread = list.map(|list| self.spread_of(list, span));
                     self.live_call(Call {
                         callee,
                         this,
@@ -733,7 +739,7 @@ impl Graph {
                 if let (Method::ReflectConstruct, Some(new_target)) = (method, arg(2)) {
                     self.escape(new_target);
                     if let Some(result) = result {
-                        let prototype = self.node();
+                        let prototype = self.span_node(8, span);
                         self.load_named(new_target, "prototype", prototype);
                         self.proto_set(result, prototype);
                     }
@@ -781,7 +787,7 @@ impl Graph {
             Method::FnApply => {
                 if let Some(target) = this {
                     let spread = match (arg(1), call.spread) {
-                        (Some(list), _) => Some(self.loaded(list, Field::ELEMENTS)),
+                        (Some(list), _) => Some(self.spread_of(list, span)),
                         (None, spread) => spread,
                     };
                     self.live_call(Call {
@@ -885,7 +891,7 @@ impl Graph {
         let Some(pattern) = call.args.first().copied().or(call.spread) else {
             return;
         };
-        let hook = self.node();
+        let hook = self.span_node(9, call.span);
         for name in ["@@replace", "@@split", "@@match", "@@matchAll", "@@search"] {
             self.load_named(pattern, name, hook);
         }
