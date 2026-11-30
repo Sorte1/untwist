@@ -33,6 +33,11 @@ jobs:
             exit 1
           fi
 
+      - name: The release signing key is set up
+        env:
+          SIGNING_KEY: ${{ secrets.UNTWIST_RELEASE_SIGNING_KEY }}
+        run: .github/scripts/release-signing.sh check
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.23.1
@@ -93,6 +98,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
@@ -149,6 +156,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -192,6 +201,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -200,10 +211,8 @@ jobs:
       - name: Rust toolchain from rust-toolchain.toml
         run: rustup show active-toolchain || rustup toolchain install
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
       - name: Build untwist and xtask
-        run: cargo build --release -p untwist-cli -p xtask
+        run: cargo build --release --locked -p untwist-cli -p xtask
 
       - name: Install the pinned bundlers
         working-directory: tools/library-collection
@@ -238,6 +247,45 @@ jobs:
     with:
       version: ${{ github.ref_name }}
 
+  sign:
+    needs: [verify, binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/binaries
+
+      - name: Sign the checksum files of the CLI archives
+        env:
+          SIGNING_KEY: ${{ secrets.UNTWIST_RELEASE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/binaries"
+          sha256sum -c ./*.sha256
+          cd "$GITHUB_WORKSPACE"
+          .github/scripts/release-signing.sh sign "$RUNNER_TEMP/binaries"
+          count=$(find "$RUNNER_TEMP/binaries" -maxdepth 1 -name '*.sha256.sig' | wc -l)
+          if [ "$count" -ne 5 ]; then
+            echo "::error::expected 5 signatures, found $count"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signatures
+          path: ${{ runner.temp }}/binaries/*.sha256.sig
+          if-no-files-found: error
+          retention-days: 7
+
   web:
     needs: [verify, crates, npm, libraries]
     permissions:
@@ -251,7 +299,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 
   github-release:
-    needs: [verify, crates, npm, libraries, binaries, web]
+    needs: [verify, crates, npm, libraries, binaries, sign, web]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -269,6 +317,11 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/binaries
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signatures
+          path: ${{ runner.temp }}/binaries
+
       - name: Create the GitHub release from the CHANGELOG section
         env:
           GH_TOKEN: ${{ github.token }}
@@ -284,7 +337,7 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release edit "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
           else
-            gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag
+            gh release create "$TAG" --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --verify-tag --draft
           fi
 
       - name: Attach the library collection
@@ -310,7 +363,32 @@ jobs:
             echo "::error::expected 5 CLI archives, found $count"
             exit 1
           fi
-          gh release upload "$TAG" ./*.tar.gz ./*.zip ./*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+          published=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name')
+          existing="$RUNNER_TEMP/published"
+          mkdir -p "$existing"
+          upload=()
+          for file in ./*.tar.gz ./*.zip ./*.sha256 ./*.sha256.sig; do
+            name=${file#./}
+            if ! grep -qxF "$name" <<< "$published"; then
+              upload+=("$file")
+              continue
+            fi
+            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$existing" --clobber
+            if ! cmp -s "$file" "$existing/$name"; then
+              echo "::error::the release already has a different $name; published archives are never replaced, because the npm launcher and the signatures pin them. Re-run only the failed jobs, or tag a new version"
+              exit 1
+            fi
+            echo "$name is already published with the same bytes"
+          done
+          if [ "${#upload[@]}" -gt 0 ]; then
+            gh release upload "$TAG" "${upload[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+
+      - name: Publish the release once every asset is attached
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
 
   npm-mcp:
     needs: [verify, github-release]
@@ -321,6 +399,8 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

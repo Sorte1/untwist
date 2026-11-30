@@ -166,6 +166,10 @@ impl Fetcher {
             .filter(|left| !left.is_zero())
     }
 
+    pub fn deadline(&self) -> Instant {
+        self.started + self.limits.phase
+    }
+
     fn budget(&self) -> u64 {
         self.limits.total_bytes.saturating_sub(self.fetched_bytes)
     }
@@ -202,7 +206,7 @@ impl Fetcher {
                 Reply::Body(bytes) => return Ok(bytes),
                 Reply::Redirect(location) => {
                     next = url::joined(&next, &location).ok_or_else(|| {
-                        format!("it redirects to {location}, which is not an http(s) URL")
+                        "it redirects to a location that is not an http(s) URL".to_string()
                     })?;
                 }
             }

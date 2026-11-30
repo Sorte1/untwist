@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const PACKAGE = join(HERE, '..');
 const MAX_ARCHIVE = 128 * 1024 * 1024;
 const MAX_CHECKSUM = 4096;
+const DOWNLOAD_TIMEOUT_MS = 300_000;
+export const GLIBC_FLOOR = '2.34';
+export const ALLOW_UNPINNED = 'UNTWIST_MCP_ALLOW_UNPINNED';
 
 export const TARGETS = {
   'linux-x64': 'x86_64-unknown-linux-gnu',
@@ -20,16 +23,33 @@ export const TARGETS = {
   'win32-x64': 'x86_64-pc-windows-msvc',
 };
 
-export function isGlibc() {
-  if (process.platform !== 'linux') return false;
+export function glibcVersion() {
+  if (process.platform !== 'linux') return null;
   const report = process.report?.getReport?.();
-  return Boolean(report?.header?.glibcVersionRuntime);
+  return report?.header?.glibcVersionRuntime || null;
+}
+
+export function atLeast(version, floor) {
+  const parts = (text) => String(text).split('.').map((part) => Number.parseInt(part, 10) || 0);
+  const have = parts(version);
+  const need = parts(floor);
+  for (let index = 0; index < Math.max(have.length, need.length); index += 1) {
+    const difference = (have[index] ?? 0) - (need[index] ?? 0);
+    if (difference !== 0) return difference > 0;
+  }
+  return true;
 }
 
 export function targetFor(platform, arch, glibc) {
   const target = TARGETS[`${platform}-${arch}`];
   if (!target) return null;
-  if (platform === 'linux' && !glibc) return null;
+  if (platform !== 'linux') return target;
+  if (!glibc) return null;
+  if (!atLeast(glibc, GLIBC_FLOOR)) {
+    throw new Error(
+      `the untwist release builds for Linux need glibc ${GLIBC_FLOOR} or newer, but this system has glibc ${glibc}; install untwist with cargo and run \`untwist mcp\``,
+    );
+  }
   return target;
 }
 
@@ -47,7 +67,7 @@ export function memberName(tag, target) {
 
 export function checksumOf(text, name) {
   const line = text.split(/\r?\n/)[0] ?? '';
-  const fields = line.trim().split(/\s+/);
+  const fields = line.split(/[ \t]+/).filter(Boolean);
   const hash = (fields[0] ?? '').toLowerCase();
   const named = fields[1]?.replace(/^\*/, '').replace(/^\.\//, '');
   if (!/^[0-9a-f]{64}$/.test(hash) || fields.length > 2 || (named !== undefined && named !== name)) {
@@ -123,14 +143,16 @@ export function unzip(zip, member) {
   throw new Error(`the archive holds no ${member}`);
 }
 
-export async function download(url, limit, fetchImpl = fetch) {
-  const response = await fetchImpl(url, { redirect: 'follow', credentials: 'omit' });
+export async function download(url, limit, fetchImpl = fetch, timeoutMs = DOWNLOAD_TIMEOUT_MS) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const response = await fetchImpl(url, { redirect: 'follow', credentials: 'omit', signal });
   if (!response.ok) throw new Error(`${url}: http status ${response.status}`);
   const declared = Number(response.headers.get('content-length') ?? '0');
   if (declared > limit) throw new Error(`${url} is larger than ${limit} bytes`);
   const chunks = [];
   let total = 0;
   for await (const chunk of response.body) {
+    if (signal.aborted) throw new Error(`${url}: no answer within ${timeoutMs / 1000} s`);
     total += chunk.length;
     if (total > limit) throw new Error(`${url} is larger than ${limit} bytes`);
     chunks.push(chunk);
@@ -152,20 +174,30 @@ export function packaged() {
   return { tag: `v${manifest.version}`, checksums };
 }
 
+function pinnedHash(checksums, key) {
+  const hash = checksums[key];
+  if (!/^[0-9a-f]{64}$/.test(hash ?? '')) throw new Error(`checksums.json has no SHA-256 for ${key}`);
+  return hash;
+}
+
 async function expectedHash({ base, tag, name, checksums, fetchImpl }) {
-  if (checksums) {
-    const hash = checksums[name];
-    if (!/^[0-9a-f]{64}$/.test(hash ?? '')) throw new Error(`checksums.json has no SHA-256 for ${name}`);
-    return hash;
-  }
+  if (checksums) return pinnedHash(checksums, name);
   const line = await download(`${base}/${tag}/${name}.sha256`, MAX_CHECKSUM, fetchImpl);
   return checksumOf(line.toString('utf8'), name);
+}
+
+function isIntact(binary, expected) {
+  if (!existsSync(binary) || !statSync(binary).isFile()) return false;
+  return expected === null || sha256(readFileSync(binary)) === expected;
 }
 
 export async function ensure({ tag, target, cache, base = DOWNLOAD, checksums = null, fetchImpl = fetch }) {
   const dir = join(cache, tag, target);
   const binary = join(dir, isWindows(target) ? 'untwist.exe' : 'untwist');
-  if (existsSync(binary)) return binary;
+  const member = memberName(tag, target);
+  const expectedBinary = checksums ? pinnedHash(checksums, member) : null;
+  if (isIntact(binary, expectedBinary)) return binary;
+  rmSync(binary, { force: true });
   const name = archiveName(tag, target);
   const expected = await expectedHash({ base, tag, name, checksums, fetchImpl });
   const archive = await download(`${base}/${tag}/${name}`, MAX_ARCHIVE, fetchImpl);
@@ -173,8 +205,10 @@ export async function ensure({ tag, target, cache, base = DOWNLOAD, checksums = 
   if (actual !== expected) {
     throw new Error(`the SHA-256 of ${name} is ${actual}, but ${expected} was expected; nothing was installed`);
   }
-  const member = memberName(tag, target);
   const bytes = isWindows(target) ? unzip(archive, member) : untar(archive, member);
+  if (expectedBinary !== null && sha256(bytes) !== expectedBinary) {
+    throw new Error(`the SHA-256 of ${member} is ${sha256(bytes)}, but ${expectedBinary} was expected; nothing was installed`);
+  }
   mkdirSync(dir, { recursive: true });
   const staged = `${binary}.${process.pid}.partial`;
   try {
@@ -183,20 +217,30 @@ export async function ensure({ tag, target, cache, base = DOWNLOAD, checksums = 
     renameSync(staged, binary);
   } catch (error) {
     rmSync(staged, { force: true });
+    if (isIntact(binary, expectedBinary)) return binary;
     throw error;
   }
   return binary;
 }
 
+export function unpinnedAllowed(env) {
+  return env[ALLOW_UNPINNED] === '1';
+}
+
 export async function locate(env = process.env) {
   if (env.UNTWIST_MCP_BINARY) return env.UNTWIST_MCP_BINARY;
-  const target = targetFor(process.platform, process.arch, isGlibc());
+  const target = targetFor(process.platform, process.arch, glibcVersion());
   if (!target) {
     throw new Error(
       `no untwist release build for ${process.platform}-${process.arch}; install untwist with cargo and run \`untwist mcp\``,
     );
   }
   const { tag, checksums } = packaged();
+  if (!checksums && !unpinnedAllowed(env)) {
+    throw new Error(
+      `this copy of untwist-mcp has no checksums.json, so it cannot check the binary it downloads; use the published package, or set ${ALLOW_UNPINNED}=1 to trust the .sha256 file of the release`,
+    );
+  }
   return ensure({
     tag,
     target,

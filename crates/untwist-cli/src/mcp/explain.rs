@@ -63,7 +63,7 @@ fn described(entry: Entry) -> String {
         "{} ({} stage): the note text contains \"{}\"",
         entry.code,
         entry.stage,
-        untwist::printable(entry.text)
+        super::reader::clean(entry.text)
     )
 }
 
@@ -74,7 +74,7 @@ pub fn explain(query: &str) -> String {
             Some(entry) => described(entry),
             None => format!(
                 "{}: not a note code untwist knows; call explain with no queries to list them",
-                untwist::printable(query)
+                super::reader::clean(query)
             ),
         };
     }
@@ -82,7 +82,7 @@ pub fn explain(query: &str) -> String {
         Some(entry) => format!("note matches {}", described(entry)),
         None => format!(
             "no catalogued note matches {:?}",
-            untwist::printable(&query.chars().take(120).collect::<String>())
+            super::reader::clean(&query.chars().take(120).collect::<String>())
         ),
     }
 }

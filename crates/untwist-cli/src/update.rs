@@ -1,6 +1,7 @@
 pub(crate) mod install;
 pub(crate) mod release;
 pub(crate) mod schedule;
+pub(crate) mod signature;
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -52,6 +53,21 @@ impl Outcome {
     }
 }
 
+#[derive(Debug)]
+pub struct Failed {
+    pub reason: String,
+    pub skip: Option<Version>,
+}
+
+impl From<String> for Failed {
+    fn from(reason: String) -> Self {
+        Failed { reason, skip: None }
+    }
+}
+
+pub const NO_KEY: &str = "this build carries no release signing key, so it cannot check a \
+                          release; install the new version by hand";
+
 fn fetcher(source: &Source) -> Fetcher {
     Fetcher::new(source.is_loopback(), LIMITS)
 }
@@ -78,7 +94,7 @@ pub fn apply(
     running: Version,
     exe: &Path,
     log: &mut dyn Write,
-) -> Result<Outcome, String> {
+) -> Result<Outcome, Failed> {
     let mut fetcher = fetcher(source);
     let latest = latest(&mut fetcher, source, log)?;
     match release::verdict(running, latest.version) {
@@ -91,10 +107,22 @@ pub fn apply(
         }
         Verdict::Newer => {}
     }
+    let refused = |reason: String| Failed {
+        reason,
+        skip: Some(latest.version),
+    };
     let target = release::target()
-        .ok_or_else(|| "the releases have no build for this platform".to_string())?;
-    let binary = install::download(&mut fetcher, source, &latest, target, log)?;
-    install::replace(exe, &binary, latest.version)?;
+        .ok_or_else(|| refused("the releases have no build for this platform".to_string()))?;
+    let key = source.key.ok_or_else(|| refused(NO_KEY.to_string()))?;
+    install::can_stage(exe).map_err(refused)?;
+    let binary =
+        install::download(&mut fetcher, source, &key, &latest, target, log).map_err(|refusal| {
+            match refusal {
+                install::Refusal::Retry(reason) => Failed::from(reason),
+                install::Refusal::Final(reason) => refused(reason),
+            }
+        })?;
+    install::replace(exe, &binary, latest.version).map_err(refused)?;
     Ok(Outcome::Installed {
         version: latest.version,
         path: exe.to_path_buf(),
@@ -123,7 +151,8 @@ pub fn installed_exe() -> Result<PathBuf, String> {
 #[command(
     name = "untwist update",
     about = "replace this binary with the latest untwist release from GitHub, checked against \
-             the release's SHA-256 file; never installs a pre-release or an older version"
+             the release's SHA-256 file and its Ed25519 signature by the key built into this \
+             binary; never installs a pre-release or an older version"
 )]
 struct Update {
     #[arg(long, help = "only say whether a newer release exists")]
@@ -138,7 +167,10 @@ fn run(update: &Update) -> Result<String, String> {
         return check(&source, running, &mut log).map(|outcome| outcome.describe());
     }
     let exe = installed_exe()?;
-    apply(&source, running, &exe, &mut log).map(|outcome| outcome.describe())
+    install::clean_stale(&exe, schedule::STALE);
+    apply(&source, running, &exe, &mut log)
+        .map(|outcome| outcome.describe())
+        .map_err(|failed| failed.reason)
 }
 
 pub fn dispatch() -> Option<ExitCode> {
@@ -146,6 +178,7 @@ pub fn dispatch() -> Option<ExitCode> {
     if args.next()? != COMMAND {
         return None;
     }
+    crate::shadowed_command_note(COMMAND);
     let name = OsString::from(format!("untwist {COMMAND}"));
     let parsed = Update::parse_from(std::iter::once(name).chain(args));
     Some(match run(&parsed) {
@@ -202,6 +235,7 @@ pub(crate) mod tests {
             source: Source {
                 latest: format!("{origin}/latest"),
                 download: format!("{origin}/download"),
+                key: Some(signature::tests::public(&signature::tests::pair(SIGNER))),
             },
             hits,
         }
@@ -217,6 +251,8 @@ pub(crate) mod tests {
             .into_bytes()
     }
 
+    pub const SIGNER: u8 = 3;
+
     pub fn routes(tag: &str, binary: &[u8], checksum: Option<String>) -> HashMap<String, Vec<u8>> {
         let target = release::target().unwrap();
         let name = release::archive_name(tag, target);
@@ -226,14 +262,22 @@ pub(crate) mod tests {
         };
         let line = checksum.unwrap_or_else(|| untwist::libraries::sha256_hex(&archive));
         let checksum_name = format!("{name}{}", release::CHECKSUM_SUFFIX);
+        let signature_name = format!("{name}{}", signature::SIGNATURE_SUFFIX);
+        let checksum_file = format!("{line}  {name}\n").into_bytes();
+        let signed = signature::tests::pair(SIGNER).sign(&checksum_file);
         HashMap::from([
             (
                 "/latest".to_string(),
-                release_json(tag, false, &[name.clone(), checksum_name.clone()]),
+                release_json(
+                    tag,
+                    false,
+                    &[name.clone(), checksum_name.clone(), signature_name.clone()],
+                ),
             ),
+            (format!("/download/{tag}/{checksum_name}"), checksum_file),
             (
-                format!("/download/{tag}/{checksum_name}"),
-                format!("{line}  {name}\n").into_bytes(),
+                format!("/download/{tag}/{signature_name}"),
+                signed.as_ref().to_vec(),
             ),
             (format!("/download/{tag}/{name}"), archive),
         ])
@@ -300,7 +344,9 @@ pub(crate) mod tests {
         let mock = serve(routes);
         let (_dir, exe) = installed();
 
-        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new())
+            .unwrap_err()
+            .reason;
 
         assert!(refused.contains("pre-release"), "{refused}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
@@ -314,7 +360,9 @@ pub(crate) mod tests {
         let mock = serve(routes);
         let (_dir, exe) = installed();
 
-        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new())
+            .unwrap_err()
+            .reason;
 
         assert!(refused.contains("not a plain"), "{refused}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
@@ -325,11 +373,75 @@ pub(crate) mod tests {
         let mock = serve(routes("v9.0.0", &script("9.0.0"), Some("0".repeat(64))));
         let (dir, exe) = installed();
 
-        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new())
+            .unwrap_err()
+            .reason;
 
         assert!(refused.contains("checksum file says"), "{refused}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    fn signature_route(tag: &str) -> String {
+        let name = release::archive_name(tag, release::target().unwrap());
+        format!("/download/{tag}/{name}{}", signature::SIGNATURE_SUFFIX)
+    }
+
+    #[test]
+    fn a_checksum_file_signed_by_another_key_is_refused_before_the_archive_is_fetched() {
+        let mut routes = routes("v9.0.0", &script("9.0.0"), None);
+        let checksum = routes
+            .iter()
+            .find(|(path, _)| path.ends_with(release::CHECKSUM_SUFFIX))
+            .map(|(_, body)| body.clone())
+            .unwrap();
+        let forged = signature::tests::pair(SIGNER + 1).sign(&checksum);
+        routes.insert(signature_route("v9.0.0"), forged.as_ref().to_vec());
+        let mock = serve(routes);
+        let (dir, exe) = installed();
+
+        let failed = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+
+        assert!(failed.reason.contains("signature"), "{}", failed.reason);
+        assert_eq!(failed.skip, Some(version("v9.0.0")));
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+        let hits = mock.hits.lock().unwrap().clone();
+        assert!(
+            hits.iter()
+                .all(|path| !path.ends_with(".tar.gz") && !path.ends_with(".zip")),
+            "{hits:?}"
+        );
+    }
+
+    #[test]
+    fn a_release_without_a_signature_is_not_installed() {
+        let mut routes = routes("v9.0.0", &script("9.0.0"), None);
+        let name = release::archive_name("v9.0.0", release::target().unwrap());
+        let checksum = format!("{name}{}", release::CHECKSUM_SUFFIX);
+        routes.insert(
+            "/latest".into(),
+            release_json("v9.0.0", false, &[name.clone(), checksum]),
+        );
+        let mock = serve(routes);
+        let (_dir, exe) = installed();
+
+        let failed = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+
+        assert!(failed.reason.contains("has no asset"), "{}", failed.reason);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+
+    #[test]
+    fn a_build_without_a_release_key_installs_nothing() {
+        let mut mock = serve(routes("v9.0.0", &script("9.0.0"), None));
+        mock.source.key = None;
+        let (_dir, exe) = installed();
+
+        let failed = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+
+        assert_eq!(failed.reason, NO_KEY);
+        assert_eq!(*mock.hits.lock().unwrap(), ["/latest"]);
     }
 
     #[test]
@@ -339,7 +451,9 @@ pub(crate) mod tests {
         let mock = serve(routes);
         let (_dir, exe) = installed();
 
-        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new()).unwrap_err();
+        let refused = apply(&mock.source, version("v1.0.0"), &exe, &mut Vec::new())
+            .unwrap_err()
+            .reason;
 
         assert!(refused.contains("has no asset"), "{refused}");
         assert_eq!(std::fs::read(&exe).unwrap(), b"old");

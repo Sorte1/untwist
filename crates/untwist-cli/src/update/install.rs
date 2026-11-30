@@ -7,11 +7,13 @@ use std::time::{Duration, Instant};
 use untwist::libraries::sha256_hex;
 
 use super::release::{self, Release, Version, CHECKSUM_SUFFIX};
+use super::signature::{self, Key, SIGNATURE_SUFFIX};
 use crate::wasm_supply::fetch::{Failure, Fetcher};
 
 const MEBIBYTE: u64 = 1024 * 1024;
 const MAX_BINARY_BYTES: u64 = 512 * MEBIBYTE;
 const MAX_CHECKSUM_BYTES: usize = 4096;
+const MAX_SIGNATURE_BYTES: usize = 1024;
 const VERSION_CHECK: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(50);
 
@@ -39,7 +41,7 @@ pub fn expected_checksum(text: &[u8], name: &str) -> Result<String, String> {
         field.strip_prefix("./").unwrap_or(field).to_string()
     });
     let is_hex = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-    let names_the_archive = named.as_deref().is_none_or(|named| named == name);
+    let names_the_archive = named.as_deref() == Some(name);
     match is_hex && names_the_archive && fields.next().is_none() {
         true => Ok(hash),
         false => Err(refused()),
@@ -111,29 +113,93 @@ pub fn extract(archive: &[u8], name: &str, member: &str) -> Result<Vec<u8>, Stri
     }
 }
 
+#[derive(Debug)]
+pub enum Refusal {
+    Retry(String),
+    Final(String),
+}
+
 pub fn download(
     fetcher: &mut Fetcher,
     source: &release::Source,
+    key: &Key,
     latest: &Release,
     target: &str,
     log: &mut dyn Write,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Refusal> {
     let name = release::archive_name(&latest.tag, target);
     let checksum = format!("{name}{CHECKSUM_SUFFIX}");
-    for wanted in [&name, &checksum] {
+    let signed = format!("{name}{SIGNATURE_SUFFIX}");
+    for wanted in [&name, &checksum, &signed] {
         if !latest.assets.iter().any(|asset| asset == wanted) {
-            return Err(format!("release {} has no asset {wanted}", latest.tag));
+            return Err(Refusal::Retry(format!(
+                "release {} has no asset {wanted}",
+                latest.tag
+            )));
         }
     }
-    let line = fetch(fetcher, &source.asset_url(&latest.tag, &checksum), log)?;
-    let expected = expected_checksum(&line, &name)?;
-    let archive = fetch(fetcher, &source.asset_url(&latest.tag, &name), log)?;
-    verified(&archive, &expected, &name)?;
+    let line =
+        fetch(fetcher, &source.asset_url(&latest.tag, &checksum), log).map_err(Refusal::Retry)?;
+    let sig =
+        fetch(fetcher, &source.asset_url(&latest.tag, &signed), log).map_err(Refusal::Retry)?;
+    if sig.len() > MAX_SIGNATURE_BYTES {
+        return Err(Refusal::Final(format!("{signed} is not a signature")));
+    }
+    signature::verify(key, &line, &sig, &checksum).map_err(Refusal::Final)?;
+    let expected = expected_checksum(&line, &name).map_err(Refusal::Final)?;
+    let archive =
+        fetch(fetcher, &source.asset_url(&latest.tag, &name), log).map_err(Refusal::Retry)?;
+    verified(&archive, &expected, &name).map_err(Refusal::Final)?;
     extract(
         &archive,
         &name,
         &release::binary_member(&latest.tag, target),
     )
+    .map_err(Refusal::Final)
+}
+
+pub fn can_stage(exe: &Path) -> Result<(), String> {
+    let staged = staging_path(exe)?;
+    write_staged(&staged, b"").map_err(|error| {
+        format!(
+            "cannot write next to {} ({error}); update it the way it was installed",
+            exe.display()
+        )
+    })?;
+    fs::remove_file(&staged).map_err(|error| format!("remove {}: {error}", staged.display()))
+}
+
+pub fn clean_stale(exe: &Path, age: Duration) {
+    let (Some(dir), Some(file)) = (exe.parent(), exe.file_name().and_then(|name| name.to_str()))
+    else {
+        return;
+    };
+    let staged = format!(".{file}.update-");
+    let old = format!("{file}.old");
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !name.starts_with(&staged) && !name.starts_with(&old) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .filter(|meta| meta.is_file())
+            .and_then(|meta| {
+                meta.modified()
+                    .ok()
+                    .and_then(|modified| modified.elapsed().ok())
+            });
+        if stale.is_some_and(|elapsed| elapsed >= age) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn staging_path(exe: &Path) -> Result<PathBuf, String> {
@@ -293,7 +359,6 @@ pub(crate) mod tests {
             format!("{hash} *{name}"),
             format!("{hash}  ./{name}"),
             format!("{}  {name}", hash.to_uppercase()),
-            hash.clone(),
         ] {
             assert_eq!(
                 expected_checksum(line.as_bytes(), name),
@@ -304,6 +369,8 @@ pub(crate) mod tests {
         for line in [
             format!("{hash}  other.tar.gz"),
             format!("{hash}  {name} extra"),
+            hash.clone(),
+            format!("\u{feff}{hash}  {name}"),
             "abc  x".to_string(),
             String::new(),
             format!("{}  {name}", "g".repeat(64)),
@@ -332,6 +399,50 @@ pub(crate) mod tests {
         assert_eq!(extract(&archive, "a.zip", member).unwrap(), b"windows");
         assert!(extract(b"not an archive", "a.zip", member).is_err());
         assert!(extract(b"not an archive", "a.tar.gz", member).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stale_staged_and_old_files_are_removed_and_fresh_ones_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("untwist");
+        fs::write(&exe, b"bin").unwrap();
+        for name in [
+            ".untwist.update-1-2",
+            "untwist.old",
+            "untwist.old-7",
+            "other",
+        ] {
+            fs::write(dir.path().join(name), b"x").unwrap();
+        }
+
+        clean_stale(&exe, Duration::from_secs(3600));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+        clean_stale(&exe, Duration::ZERO);
+
+        let mut left: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["other", "untwist"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_is_tried_before_anything_is_downloaded() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("untwist");
+        fs::write(&exe, b"bin").unwrap();
+        assert!(can_stage(&exe).is_ok());
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
+        let refused = can_stage(&exe);
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        if unsafe { libc::geteuid() } != 0 {
+            assert!(refused.unwrap_err().contains("cannot write next to"));
+        }
     }
 
     #[cfg(unix)]

@@ -777,3 +777,35 @@ fn the_help_describes_every_public_flag_and_no_internal_one() {
         );
     }
 }
+
+#[test]
+fn a_worker_started_by_another_untwist_version_exits_without_reading_its_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("in.js");
+    std::fs::write(&input, "var a=!0;").unwrap();
+
+    let out = bin()
+        .arg(&input)
+        .env("UNTWIST_INTERNAL_WORKER", "1")
+        .env("UNTWIST_INTERNAL_VERSION", "0.0.0-another")
+        .output()
+        .unwrap();
+
+    assert_eq!(out.status.code(), Some(87));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn a_file_named_like_a_command_gets_a_note() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("update"), "var a=!0;").unwrap();
+
+    let out = bin()
+        .current_dir(dir.path())
+        .args(["update", "--help"])
+        .output()
+        .unwrap();
+
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("pass ./update"), "{stderr}");
+}

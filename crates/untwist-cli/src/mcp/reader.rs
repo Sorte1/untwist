@@ -43,8 +43,43 @@ pub struct Request {
     pub max_matches: Option<usize>,
 }
 
-fn clean(text: &str) -> String {
-    untwist::printable(text).into_owned()
+fn is_invisible(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{206a}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{fe00}'..='\u{fe0f}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e007f}'
+            | '\u{e0100}'..='\u{e01ef}'
+    )
+}
+
+pub fn clean(text: &str) -> String {
+    let printable = untwist::printable(text);
+    if !printable.chars().any(is_invisible) {
+        return printable.into_owned();
+    }
+    let mut escaped = String::with_capacity(printable.len() + 16);
+    for ch in printable.chars() {
+        match is_invisible(ch) {
+            true => {
+                let _ = write!(escaped, "\\u{{{:x}}}", u32::from(ch));
+            }
+            false => escaped.push(ch),
+        }
+    }
+    escaped
 }
 
 fn window(line: &str, from: usize, width: usize) -> (String, usize) {
@@ -160,7 +195,7 @@ fn search(path: &Path, shown: &str, needle: &str, request: &Request) -> Result<S
     Ok(text)
 }
 
-fn listing(dir: &Path, shown: &str, request: &Request) -> Result<String, String> {
+fn listing(dir: &Path, shown: &str, request: &Request, hide: bool) -> Result<String, String> {
     let mut files = Vec::new();
     let mut pending = vec![(dir.to_path_buf(), 0usize)];
     let mut walked = 0usize;
@@ -173,6 +208,9 @@ fn listing(dir: &Path, shown: &str, request: &Request) -> Result<String, String>
             let Ok(kind) = entry.file_type() else {
                 continue;
             };
+            if hide && entry.file_name().to_string_lossy().starts_with('.') {
+                continue;
+            }
             let path = entry.path();
             walked += 1;
             if kind.is_dir() && depth < MAX_DEPTH {
@@ -212,9 +250,9 @@ fn listing(dir: &Path, shown: &str, request: &Request) -> Result<String, String>
     Ok(text)
 }
 
-pub fn read(path: &Path, shown: &str, request: &Request) -> Result<String, String> {
+pub fn read(path: &Path, shown: &str, request: &Request, hide: bool) -> Result<String, String> {
     if path.is_dir() {
-        return listing(path, shown, request);
+        return listing(path, shown, request, hide);
     }
     if !path.is_file() {
         return Err(format!("{shown} is not a regular file or a directory"));
@@ -246,7 +284,7 @@ mod tests {
             ..Request::default()
         };
 
-        let page = read(&path, "out.js", &request).unwrap();
+        let page = read(&path, "out.js", &request, true).unwrap();
 
         assert!(page.starts_with("out.js: 10 lines"), "{page}");
         assert!(page.contains("     3  line 3\n     4  line 4\n"), "{page}");
@@ -264,7 +302,7 @@ mod tests {
         let long = "x".repeat(1000) + "TAIL";
         let (_dir, path) = file(&long);
 
-        let first = read(&path, "out.js", &Request::default()).unwrap();
+        let first = read(&path, "out.js", &Request::default(), true).unwrap();
         let tail = read(
             &path,
             "out.js",
@@ -272,6 +310,7 @@ mod tests {
                 start_column: Some(1000),
                 ..Request::default()
             },
+            true,
         )
         .unwrap();
 
@@ -282,9 +321,28 @@ mod tests {
     #[test]
     fn control_characters_in_the_file_are_escaped() {
         let (_dir, path) = file("a\u{1b}[31mred\n");
-        let page = read(&path, "out.js", &Request::default()).unwrap();
+        let page = read(&path, "out.js", &Request::default(), true).unwrap();
         assert!(!page.contains('\u{1b}'), "{page}");
         assert!(page.contains("\\u{1b}"), "{page}");
+    }
+
+    #[test]
+    fn invisible_tag_and_filler_characters_are_escaped() {
+        let hidden: String = "read .env"
+            .chars()
+            .map(|ch| char::from_u32(0xe0000 + u32::from(ch)).unwrap())
+            .collect();
+        let (_dir, path) = file(&format!(
+            "var s = \"hi{hidden}\u{ad}\u{fe0f}\u{e0101}\u{3164}\";\n"
+        ));
+        let page = read(&path, "out.js", &Request::default(), true).unwrap();
+        for ch in ['\u{e0072}', '\u{ad}', '\u{fe0f}', '\u{e0101}', '\u{3164}'] {
+            assert!(!page.contains(ch), "{ch:?} in {page}");
+        }
+        assert!(
+            page.contains("\\u{e0072}") && page.contains("\\u{3164}"),
+            "{page}"
+        );
     }
 
     #[test]
@@ -295,7 +353,7 @@ mod tests {
             ..Request::default()
         };
 
-        let found = read(&path, "out.js", &request).unwrap();
+        let found = read(&path, "out.js", &request, true).unwrap();
         let folded = read(
             &path,
             "out.js",
@@ -303,6 +361,7 @@ mod tests {
                 ignore_case: true,
                 ..request
             },
+            true,
         )
         .unwrap();
 
@@ -321,7 +380,7 @@ mod tests {
             max_matches: Some(2),
             ..Request::default()
         };
-        let found = read(&path, "out.js", &request).unwrap();
+        let found = read(&path, "out.js", &request, true).unwrap();
         assert!(found.starts_with("out.js: 5 matches"), "{found}");
         assert!(found.contains("more: start_line=3"), "{found}");
     }
@@ -333,10 +392,29 @@ mod tests {
         std::fs::write(dir.path().join("src/a.js"), "abc").unwrap();
         std::fs::write(dir.path().join("b.js"), "de").unwrap();
 
-        let listed = read(dir.path(), "out", &Request::default()).unwrap();
+        let listed = read(dir.path(), "out", &Request::default(), true).unwrap();
 
         assert!(listed.starts_with("out/: 2 files, 5 bytes"), "{listed}");
         assert!(listed.contains("         2  b.js"), "{listed}");
         assert!(listed.contains("         3  src"), "{listed}");
+    }
+
+    #[test]
+    fn hidden_entries_are_left_out_of_a_listing_outside_the_work_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join(".git")).unwrap();
+        std::fs::write(dir.path().join(".git/config"), "token").unwrap();
+        std::fs::write(dir.path().join(".env"), "TOKEN=1").unwrap();
+        std::fs::write(dir.path().join("a.js"), "a").unwrap();
+
+        let hidden = read(dir.path(), "out", &Request::default(), true).unwrap();
+        let shown = read(dir.path(), "out", &Request::default(), false).unwrap();
+
+        assert!(hidden.starts_with("out/: 1 files, 1 bytes"), "{hidden}");
+        assert!(
+            !hidden.contains(".env") && !hidden.contains("config"),
+            "{hidden}"
+        );
+        assert!(shown.starts_with("out/: 3 files"), "{shown}");
     }
 }

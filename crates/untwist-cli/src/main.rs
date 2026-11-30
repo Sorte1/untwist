@@ -523,6 +523,15 @@ fn supervised(args: &Args, _: hooks::SupervisorHook) -> u8 {
     in_process(args, None, true, Isolation::default())
 }
 
+pub(crate) fn shadowed_command_note(command: &str) {
+    if std::path::Path::new(command).exists() {
+        eprintln!(
+            "note: `untwist {command}` runs the {command} command; to read the file named \
+             {command} instead, pass ./{command}"
+        );
+    }
+}
+
 #[global_allocator]
 static ALLOCATOR: budget::Counting = budget::counting();
 
@@ -538,6 +547,9 @@ pub(crate) fn main_with(parsed: &dyn Fn(), finished: &dyn Fn()) -> ExitCode {
         return code;
     }
     let role = hooks::role(worker::is_worker(), hooks::supervisor_hook());
+    if role == Role::Worker && worker::is_foreign(std::env::var_os(worker::VERSION)) {
+        return ExitCode::from(worker::FOREIGN);
+    }
     if !matches!(role, Role::Supervisor(_)) {
         raise_glibc_dynamic_mmap_and_trim_thresholds_by_freeing_one_untouched_block();
     }

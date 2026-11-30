@@ -9,6 +9,7 @@ const MAX_STDOUT: u64 = 64 * MEBIBYTE;
 const MAX_STDERR: u64 = MEBIBYTE;
 const GRACE: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(25);
+const SPAWN_ATTEMPTS: usize = 40;
 
 pub struct Finished {
     pub code: Option<i32>,
@@ -63,6 +64,25 @@ fn kill(child: &mut Child) {
     let _ = child.kill();
 }
 
+fn spawned(command: &mut Command) -> std::io::Result<Child> {
+    let mut attempts = 1;
+    loop {
+        match command.spawn() {
+            Err(error)
+                if attempts < SPAWN_ATTEMPTS
+                    && matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::ExecutableFileBusy
+                    ) =>
+            {
+                attempts += 1;
+                std::thread::sleep(POLL);
+            }
+            other => return other,
+        }
+    }
+}
+
 pub fn run(
     engine: &Path,
     args: &[OsString],
@@ -77,9 +97,8 @@ pub fn run(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     own_group(&mut command);
-    let mut child = command
-        .spawn()
-        .map_err(|error| format!("start {}: {error}", engine.display()))?;
+    let mut child =
+        spawned(&mut command).map_err(|error| format!("start {}: {error}", engine.display()))?;
     let stdout = reader(child.stdout.take(), MAX_STDOUT);
     let stderr = reader(child.stderr.take(), MAX_STDERR);
     let started = Instant::now();

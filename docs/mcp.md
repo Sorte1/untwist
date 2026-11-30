@@ -62,8 +62,8 @@ Desktop hosts often start servers in a directory you do not expect, so give `--w
 
 | Option | Meaning |
 | --- | --- |
-| `--workspace DIR` | The only directory the tools read and write (default: the current directory). The home directory and a filesystem root are refused as workspaces. A path outside it, a `..` that climbs out of it, a symbolic link that leads out of it, and a hidden name (`.env`, `.ssh/`, `.git/`) outside the work directory are refused. |
-| `--work-dir DIR` | Where results are written, inside the workspace (default: `.untwist-mcp`). |
+| `--workspace DIR` | The only directory the tools read and write (default: the current directory). The home directory and a filesystem root are refused as workspaces. A path outside it, a `..` that climbs out of it, a symbolic link that leads out of it or into a hidden name, and a hidden name (`.env`, `.ssh/`, `.git/`) outside the work directory are refused; directory listings leave hidden names out. A hard link cannot be told apart from the file it links to, so a hard link to a hidden file under another name is readable: keep secrets out of the workspace. |
+| `--work-dir DIR` | Where results are written, inside the workspace (default: `.untwist-mcp`). It and every directory between it and the workspace must be real directories (a symbolic link is refused, so a checked-out `.untwist-mcp -> .git` link cannot redirect the results), and it may not sit under a hidden directory. |
 | `--no-auto-update` | Do not check for new releases (see [Auto-update](#auto-update)). |
 
 ## Tools
@@ -89,21 +89,36 @@ Inputs given by path are copied into the run directory before the engine reads t
 
 Every file the tools write or read holds text from the program under analysis. The server's
 instructions say so, every piece of such text in a result (file lines, notes, module paths, engine
-messages, fetched URLs) sits between `begin/end untrusted content <nonce>` markers with a fresh
-random nonce, and control characters are escaped, but the text can still try to steer an agent;
-treat it as data. Keep secrets out of the workspace: an agent that is talked into it can read any
+messages, fetched URLs, the reason a fetch failed) sits between `begin/end untrusted content
+<nonce>` markers with a fresh random nonce, and control characters and invisible format characters
+(Unicode tag characters, variation selectors, soft hyphens, Hangul fillers) are escaped as
+`\u{...}`, so a person reading the transcript sees what the agent saw. A workspace file name
+shown outside the markers (the `input:` line, the head of a `read_output` answer) has every
+character other than letters, digits and `-_./@+` replaced by `_`. The text can still try to
+steer an agent; treat it as data. Keep secrets out of the workspace: an agent that is talked into it can read any
 file there that is not hidden and pass it to `fetch`.
 
 ## Auto-update
 
 By default the server checks GitHub Releases for `Sorte1/untwist` when it starts and every 24
-hours. When the latest release is newer than the running version, it downloads the archive for
-this platform, checks it against the `.sha256` file published with the release, extracts the
-`untwist` binary, checks that it reports the expected version, and moves it over the running
-binary in one rename (on Windows the old binary is renamed to `untwist.exe.old` first). The next
-tool result says so: tool runs use the new binary from then on, and restarting the MCP server (or
-the host) moves the server itself to the new version. A pre-release, a draft or an older version
-is never installed. The check is skipped for a binary inside a cargo `target` directory.
+hours. When the latest release is newer than the running version, it first checks that it can
+write next to its binary, then downloads the release's `.sha256` file and its `.sha256.sig`
+signature and checks the signature against the Ed25519 release key compiled into the running
+binary (see [Release signing](#release-signing)); only then does it download the archive, check it
+against the signed SHA-256, extract the `untwist` binary, check that it reports the expected
+version, and move it over the running binary in one rename (on Windows the old binary is renamed
+to `untwist.exe.old` first). The next tool result says so: tool runs use the new binary from then
+on, and restarting the MCP server (or the host) moves the server itself to the new version. An
+engine run that started before the swap and has to start another worker finds a different
+version at the path and finishes in its own process instead. A pre-release, a draft or an older
+version is never installed. The check is skipped for a binary inside a cargo `target` directory.
+A release that fails a check (a bad signature or checksum, a binary that does not start, a
+directory the server cannot write) is not downloaded again until the server restarts. Staged
+`.untwist.update-*` files and `untwist.exe.old*` files older than a day are removed on start.
+
+An update replaces the binary with the release build for this platform, also when the running
+binary was built by `cargo install` with other features; install with `--no-auto-update` (or turn
+it off below) to keep a custom build.
 
 Turn it off with any of:
 
@@ -113,38 +128,63 @@ Turn it off with any of:
   `%APPDATA%\untwist\mcp.json` on Windows)
 
 The same update runs by hand with `untwist update`; `untwist update --check` only says whether a
-newer release exists.
+newer release exists. `untwist update` and `untwist mcp` are commands, so a file named `update`
+or `mcp` is read with `untwist ./update`; the CLI prints a note when such a file exists.
 
-The checksum guards against a damaged or truncated download; it is published by the same release,
-so it does not guard against a compromised GitHub account. Turn auto-update off where that matters
-and update deliberately.
+### Release signing
+
+The release workflow signs each archive's `.sha256` file with an Ed25519 key whose private half is
+a repository secret (`UNTWIST_RELEASE_SIGNING_KEY`) and is not stored in GitHub releases; its
+public half is `crates/untwist-cli/release-key.pub` and is compiled into the binary. A release
+uploaded with a stolen GitHub token or by a compromised workflow without that secret cannot pass
+the check, and the signed file names the archive, so an older signed release cannot stand in for
+a newer one. The signature does not help against someone who holds the secret. A binary built
+without a key (the key file is empty, as in a checkout before the key was set up) never installs
+updates and says so on stderr. `RELEASING.md` describes creating, storing and rotating the key.
+
+To check an archive by hand:
+
+```sh
+printf '302a300506032b6570032100%s' "$(cat crates/untwist-cli/release-key.pub)" | xxd -r -p > release-key.der
+openssl pkeyutl -verify -pubin -keyform DER -inkey release-key.der -rawin \
+  -in untwist-vX.Y.Z-<target>.tar.gz.sha256 -sigfile untwist-vX.Y.Z-<target>.tar.gz.sha256.sig
+sha256sum -c untwist-vX.Y.Z-<target>.tar.gz.sha256
+```
 
 ## The npx launcher
 
 The `untwist-mcp` npm package has no code of its own beyond a launcher. Run with
 `npx -y untwist-mcp@latest`, it downloads the release archive of its own version for this
-platform, checks it against the SHA-256 recorded in the package when it was published, caches
-the binary (`$XDG_CACHE_HOME/untwist-mcp`, `~/Library/Caches/untwist-mcp` on macOS,
-`%LOCALAPPDATA%\untwist-mcp` on Windows, or `UNTWIST_MCP_CACHE`) and runs `untwist mcp` with the
-arguments given. Since `@latest` resolves to the newest package and every release publishes one,
-it starts the newest release each time the host starts the server. The launcher turns the
-binary's own auto-update off (unless `UNTWIST_MCP_AUTO_UPDATE` is set), so the cached binary
-stays the one whose checksum the package recorded.
+platform, checks it against the SHA-256 recorded in the package when it was published (the
+package is published with npm provenance), checks the extracted binary against its own recorded
+SHA-256, caches the binary (`$XDG_CACHE_HOME/untwist-mcp`, `~/Library/Caches/untwist-mcp` on
+macOS, `%LOCALAPPDATA%\untwist-mcp` on Windows, or `UNTWIST_MCP_CACHE`) and runs `untwist mcp`
+with the arguments given. The cached binary is hashed again on every start and downloaded again
+when it does not match. Downloads time out after 300 seconds. Since `@latest` resolves to the
+newest package and every release publishes one, it starts the newest release each time the host
+starts the server. The launcher turns the binary's own auto-update off (unless
+`UNTWIST_MCP_AUTO_UPDATE` is set; a binary that updated itself is then replaced by the recorded
+one on the next start), so the cached binary stays the one whose checksum the package recorded.
+A launcher without `checksums.json` (run from a checkout) refuses to start unless
+`UNTWIST_MCP_ALLOW_UNPINNED=1` is set, which falls back to the release's `.sha256` file.
 `UNTWIST_MCP_BINARY=/path/to/untwist` runs a binary you already have.
 
-Builds exist for x86_64 and aarch64 Linux (glibc), x86_64 and aarch64 macOS and x86_64 Windows.
+Builds exist for x86_64 and aarch64 Linux (glibc 2.34 or newer), x86_64 and aarch64 macOS and
+x86_64 Windows.
 
 ## Network use
 
 The server uses the network only for:
 
 1. **The update check**, unless turned off: `api.github.com` for the latest release and, when it is
-   newer, `github.com` release downloads.
+   newer, `github.com` release downloads (the checksum and signature first, the archive only when
+   they check out).
 2. **The `fetch` tool**, only for the URL passed in that call and the scripts its page names. It
    sends no cookies and no credentials (a URL with a user name or password is refused), refuses
    addresses on loopback, private, link-local, shared and other reserved ranges (also after a
    redirect, checked on every resolved address), follows at most 5 redirects, and stops at 32 MiB
-   per file, 128 MiB and 64 scripts per call, and 180 seconds.
+   per file, 128 MiB and 64 scripts per call, and 180 seconds; the search for script tags in the
+   page is linear in its size and stops at the same deadline.
 3. **`libraries update`**, which downloads the library collection from `untwist.dev`.
 
 The npx launcher downloads the release archive from GitHub on its first run for a version.

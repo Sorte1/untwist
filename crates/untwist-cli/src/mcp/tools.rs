@@ -105,7 +105,7 @@ fn stage(context: &Context, kind: &str, input: &Input) -> Result<Staged, String>
             Ok(Staged {
                 dir,
                 input: staged,
-                shown_input: context.workspace.shown(&source),
+                shown_input: context.workspace.named(&source),
             })
         }
     }
@@ -208,7 +208,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 }
 
 fn cut(text: &str, limit: usize) -> String {
-    let clean = untwist::printable(text);
+    let clean = reader::clean(text);
     let count = clean.chars().count();
     match count > limit {
         true => format!(
@@ -216,7 +216,7 @@ fn cut(text: &str, limit: usize) -> String {
             clean.chars().take(limit).collect::<String>(),
             count - limit
         ),
-        false => clean.into_owned(),
+        false => clean,
     }
 }
 
@@ -303,8 +303,8 @@ fn libraries_line(report: &Value) -> Option<String> {
             let modules = entry.get("modules").and_then(Value::as_u64).unwrap_or(0);
             Some(format!(
                 "{} {} ({modules} modules)",
-                untwist::printable(library),
-                untwist::printable(range)
+                reader::clean(library),
+                reader::clean(range)
             ))
         })
         .collect();
@@ -486,7 +486,7 @@ fn bundle_line(report: &Value, text: &mut String) {
     let _ = writeln!(
         text,
         "bundle: {} with {modules} modules (unpack lists them)",
-        untwist::printable(kind)
+        reader::clean(kind)
     );
 }
 
@@ -557,7 +557,7 @@ fn modules_block(context: &Context, ran: &Ran, report: &Value, text: &mut String
     let _ = writeln!(
         text,
         "bundler: {}; {} modules under {} (path, bytes, id):",
-        untwist::printable(kind),
+        reader::clean(kind),
         modules.len(),
         context.workspace.shown(&ran.out)
     );
@@ -573,8 +573,8 @@ fn modules_block(context: &Context, ran: &Ran, report: &Value, text: &mut String
         let _ = writeln!(
             body,
             "  {}  {bytes}  {}{entry}",
-            untwist::printable(path),
-            untwist::printable(id)
+            reader::clean(path),
+            reader::clean(id)
         );
     }
     fence_into(text, &body);
@@ -623,7 +623,8 @@ pub fn read_output(context: &Context, params: ReadParams) -> Result<String, Stri
         ignore_case: params.ignore_case.unwrap_or(false),
         max_matches: params.max_matches,
     };
-    reader::read(&path, &context.workspace.shown(&path), &request)
+    let hide = !path.starts_with(context.workspace.work());
+    reader::read(&path, &context.workspace.named(&path), &request, hide)
 }
 
 pub fn explain(params: ExplainParams) -> Result<String, String> {
