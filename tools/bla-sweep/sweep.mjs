@@ -181,9 +181,11 @@ async function runCase(item, originals, config) {
   const head = { id: item.id, intensity: item.intensity, variant: item.variant };
   if (gen.refused) return { ...head, generator: "refused", reason: gen.refused };
   const original = originals.get(item.source);
-  const protectedCode = readFileSync(gen.file, "utf8");
+  const protectedBytes = readFileSync(gen.file);
+  const protectedCode = protectedBytes.toString("utf8");
+  const sha256 = createHash("sha256").update(protectedBytes).digest("hex");
   const protectedRun = await runNode(gen.file, config);
-  const row = { ...head, sha256: gen.protectedSha256, bytes: Buffer.byteLength(protectedCode), predicates: [...protectedCode.matchAll(PREDICATE)].length };
+  const row = { ...head, sha256, bytes: protectedBytes.length, predicates: [...protectedCode.matchAll(PREDICATE)].length };
   if (!same(protectedRun, original.run)) return { ...row, generator: "broken", reason: `protected prints ${JSON.stringify(protectedRun.stdout.slice(0, 160))} exit ${protectedRun.status} ${protectedRun.error}` };
   const expect = { original: original.run, originalNames: original.names, protectedNames: identifiers(protectedCode) ?? new Set() };
   const lanes = {};
@@ -251,8 +253,9 @@ function compare(rows) {
   for (const row of rows) {
     if (row.lanes) for (const name of LANES) if (row.lanes[name].verdict === "WRONG") problems.push(`${row.id} ${name}: WRONG ${row.lanes[name].reason}`);
     const want = expected.get(row.id);
-    const digest = digests.get(row.id);
-    if (digest && row.sha256 && digest[0] !== row.sha256) problems.push(`${row.id}: generator output ${row.sha256} differs from DIGESTS ${digest[0]}`);
+    const digest = digests.get(row.id)?.[0] ?? "missing";
+    const sha256 = row.sha256 ?? "-";
+    if (digest !== sha256) problems.push(`${row.id}: generator output ${sha256} differs from DIGESTS ${digest}`);
     if (!want) {
       problems.push(`${row.id}: not in EXPECT`);
       continue;

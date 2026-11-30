@@ -1,0 +1,139 @@
+=== annexb-var
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+function judged() {
+  var v = 1;
+  { function v() {} }
+  v.valueOf = shifty.valueOf;
+  if ((v | 1) >>> 0 < (v ^ 1) >>> 0) { return "T"; } return "F";
+}
+console.log(judged());
+=== annexb-if
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+function judged(k) {
+  var v = 1;
+  if (k) function v() {}
+  if (k) v.valueOf = shifty.valueOf;
+  const never = (v | 1) >>> 0 < (v ^ 1) >>> 0;
+  if (!never) return "F";
+  return "T";
+}
+console.log(judged(1));
+=== annexb-noinit
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+function judged() {
+  var v;
+  try { throw 0; } catch (e) { function v() {} }
+  v.valueOf = shifty.valueOf;
+  if ((v | 1) >>> 0 < (v ^ 1) >>> 0) { return "T"; }
+  return "F";
+}
+console.log(judged());
+=== annexb-top
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+var v = 1;
+{ function v() {} }
+v.valueOf = shifty.valueOf;
+if ((v | 1) >>> 0 < (v ^ 1) >>> 0) { console.log("T"); } else { console.log("F"); }
+=== annexb-strict
+"use strict";
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+function judged() {
+  var v = 1;
+  { function v() {} }
+  if ((v | 1) >>> 0 < (v ^ 1) >>> 0) { return "T"; }
+  return "F";
+}
+console.log(judged());
+=== var-arguments
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+function judged() {
+  arguments.valueOf = shifty.valueOf;
+  if ((arguments | 1) >>> 0 < (arguments ^ 1) >>> 0) { return "T"; }
+  var arguments;
+  return "F";
+}
+console.log(judged());
+=== var-exports
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+var exports;
+exports.valueOf = shifty.valueOf;
+if ((exports | 1) >>> 0 < (exports ^ 1) >>> 0) { console.log("T"); } else { console.log("F"); }
+=== var-module
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+var module, require;
+module.valueOf = shifty.valueOf;
+function judged() {
+  const never = (module | 1) >>> 0 < (module ^ 1) >>> 0;
+  if (!never) return "F";
+  return "T";
+}
+console.log(judged());
+=== exports-plain-init
+let calls = 0; const shifty = { valueOf() { calls += 1; return calls === 1 ? 0 : 7; } };
+module.valueOf = shifty.valueOf;
+if ((module | 1) >>> 0 < (module ^ 1) >>> 0) { console.log("T"); } else { console.log("F"); }
+var module = 1;
+=== exports-counter
+var n = 0;
+exports.valueOf = function () { return n++; };
+console.log(check());
+var exports = 0xeb | 1;
+function check() {
+  if ((Math.imul(534532529, Math.imul(2260162385, exports | 27) - Math.imul(2260162385, exports & 27) + 2031794264 | 0) + 3163730728 | 0) !== (exports ^ 27 | 0)) {
+    return "never";
+  }
+  return "fine";
+}
+console.log(check());
+=== latch-this-valueof
+var state = { latch: new Uint32Array([941630986, 1497904724]), valueOf: function () { this.latch[0] = 5; return 0; } };
+var seed = (state & 0) ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-call-in-seed
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+function trap() { state.latch[0] = 5; return 0; }
+var seed = (trap() & 0) ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-call-in-seed2
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+function trap() { state.latch[0] = 5; return 0; }
+var seed = 3306043218 ^ (state.latch[0] ^ state.latch[1] ^ 94) & 255 | (trap() === 0 ? 1 : 0);
+function check() {
+  if ((seed & 6) === (seed & 2 | 4)) { return "A"; }
+  return "B";
+}
+console.log(check(), seed & 255);
+=== latch-method
+var state = { latch: new Uint32Array([941630986, 1497904724]), bump() { this.latch[0] = 5; return 0; } };
+var seed = (state.bump() & 0) ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== length-call-in-seed
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+function word(a) { return a; }
+function trap() { Object.defineProperty(word, "length", { value: -1 }); return 0; }
+var seed = (trap() & 0) ^ 3306043218 & -2 | (word.length >= 0 ? 1 : 0);
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed & 1);
+=== plain-control
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+var seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);

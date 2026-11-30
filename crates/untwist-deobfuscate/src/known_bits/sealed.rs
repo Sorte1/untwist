@@ -4,7 +4,7 @@ use oxc_ast::ast::{
 };
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
-use oxc_syntax::operator::{BinaryOperator, LogicalOperator};
+use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -15,7 +15,7 @@ pub(super) type Latches = FxHashMap<(SymbolId, String), Vec<u32>>;
 
 pub(super) fn record_latches(
     declaration: &VariableDeclaration<'_>,
-    scoping: &Scoping,
+    (scoping, fixed): (&Scoping, &dyn Fn(SymbolId) -> bool),
     latches: &mut Latches,
 ) {
     for declarator in &declaration.declarations {
@@ -28,7 +28,7 @@ pub(super) fn record_latches(
         ) else {
             continue;
         };
-        let Some(holder) = id.symbol_id.get().filter(|symbol| fixed(*symbol, scoping)) else {
+        let Some(holder) = id.symbol_id.get().filter(|symbol| fixed(*symbol)) else {
             continue;
         };
         let mut found: Vec<(String, Vec<u32>)> = Vec::new();
@@ -240,15 +240,20 @@ impl<'a> VisitJs<'a> for Bindings<'_> {
     }
 }
 
+pub(super) struct Known<'k> {
+    pub(super) functions: &'k dyn Fn(SymbolId) -> bool,
+    pub(super) numbers: &'k dyn Fn(SymbolId) -> bool,
+}
+
 pub(super) fn quiet(
     init: &Expression<'_>,
     latches: &Latches,
-    functions: &dyn Fn(SymbolId) -> bool,
+    known: &Known<'_>,
     scoping: &Scoping,
 ) -> bool {
     let mut scan = Quiet {
         latches,
-        functions,
+        known,
         scoping,
         loud: false,
     };
@@ -256,9 +261,9 @@ pub(super) fn quiet(
     !scan.loud
 }
 
-struct Quiet<'l, 'f, 's> {
+struct Quiet<'l, 'k, 's> {
     latches: &'l Latches,
-    functions: &'f dyn Fn(SymbolId) -> bool,
+    known: &'k Known<'k>,
     scoping: &'s Scoping,
     loud: bool,
 }
@@ -276,10 +281,13 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Quiet<'_, '_, '_> {
             | Expression::BooleanLiteral(_)
             | Expression::NullLiteral(_) => {}
             Expression::Identifier(id) => {
-                if resolved(id, self.scoping).is_none() {
+                if !resolved(id, self.scoping).is_some_and(|symbol| (self.known.numbers)(symbol)) {
                     self.loud = true;
                 }
             }
+            Expression::UnaryExpression(unary)
+                if unary.operator == UnaryOperator::Typeof
+                    && matches!(unary.argument, Expression::Identifier(_)) => {}
             Expression::ParenthesizedExpression(_)
             | Expression::BinaryExpression(_)
             | Expression::LogicalExpression(_)
@@ -295,7 +303,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Quiet<'_, '_, '_> {
                 }
             }
             Expression::StaticMemberExpression(_) => {
-                if !is_function_length(it, self.functions, self.scoping) {
+                if !is_function_length(it, self.known.functions, self.scoping) {
                     self.loud = true;
                 }
             }

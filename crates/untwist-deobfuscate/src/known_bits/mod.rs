@@ -555,7 +555,7 @@ struct Lax<'k, 's, 'r, 'p> {
 
 impl Lax<'_, '_, '_, '_> {
     fn is_function(&self, symbol: SymbolId) -> bool {
-        self.roots.is_top_function(symbol)
+        self.roots.is_top_function(symbol) && self.roots.fixed(symbol, self.scoping)
     }
 
     fn sealed_part(&self, part: &Expression<'_>) -> Option<bool> {
@@ -714,7 +714,12 @@ impl SeedScan<'_, '_> {
             let Some(symbol) = id.symbol_id.get() else {
                 continue;
             };
-            if written(symbol, self.scoping) || self.digest(symbol, init, declaration.span) {
+            let wrapped = declaration.kind == VariableDeclarationKind::Var
+                && identity::binds_a_wrapper_value(&id.name, true);
+            if wrapped
+                || written(symbol, self.scoping)
+                || self.digest(symbol, init, declaration.span)
+            {
                 continue;
             }
             if is_seed_shape(init, self.local) {
@@ -722,7 +727,8 @@ impl SeedScan<'_, '_> {
             }
         }
         if self.sealing {
-            sealed::record_latches(declaration, self.scoping, &mut self.latches);
+            let fixed = |symbol: SymbolId| self.roots.fixed(symbol, self.scoping);
+            sealed::record_latches(declaration, (self.scoping, &fixed), &mut self.latches);
         }
     }
 
@@ -756,32 +762,38 @@ impl SeedScan<'_, '_> {
         declaration: &VariableDeclaration<'_>,
         sealed: bool,
     ) {
-        let lax = Lax {
-            computed: &self.computed,
-            scoping: self.scoping,
-            roots: &self.roots,
-            seed: declaration.span,
-            latches: &self.latches,
-            sealed,
-        };
-        let Some(value) = abstract_value(init, &lax).filter(|value| value.bits.known() != 0) else {
-            return;
-        };
         let inits = || {
             declaration
                 .declarations
                 .iter()
                 .map(|declarator| declarator.init.as_ref())
         };
+        let functions = |symbol: SymbolId| {
+            self.roots.is_top_function(symbol) && self.roots.fixed(symbol, self.scoping)
+        };
+        let numbers = |symbol: SymbolId| self.computed.contains_key(&symbol);
+        let known = sealed::Known {
+            functions: &functions,
+            numbers: &numbers,
+        };
+        let quiet = |init: &Expression<'_>| {
+            sealed && sealed::quiet(init, &self.latches, &known, self.scoping)
+        };
+        let lax = Lax {
+            computed: &self.computed,
+            scoping: self.scoping,
+            roots: &self.roots,
+            seed: declaration.span,
+            latches: &self.latches,
+            sealed: inits().all(|init| init.is_none_or(quiet)),
+        };
+        let Some(value) = abstract_value(init, &lax).filter(|value| value.bits.known() != 0) else {
+            return;
+        };
         let inert = self.alone
             && inits().all(|init| init.is_some_and(|init| inert::runs_no_code(init, &lax)));
-        let functions = |symbol: SymbolId| self.roots.is_top_function(symbol);
-        let closed = inits().all(|init| {
-            init.is_some_and(|init| {
-                is_closed_number(init, 0)
-                    || (sealed && sealed::quiet(init, &self.latches, &functions, self.scoping))
-            })
-        });
+        let closed =
+            inits().all(|init| init.is_some_and(|init| is_closed_number(init, 0) || quiet(init)));
         let seed = Seed {
             statement: declaration.span,
             value,

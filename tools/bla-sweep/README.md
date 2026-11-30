@@ -21,8 +21,8 @@ CommonJS fixtures, four library bundles from `fixtures/libraries` and `sources/l
 the four intensities (stealth, balanced, maximum, bankrupt) by four variants (`default`,
 `no-honey-map`, `llm-directives`, `self-seal`), plus `encrypt-strings` for `license.cjs`: 276
 cases. Each case has a fixed seed (`untwist-bla27/<case>`), so bla-agents writes the same bytes
-every time; `DIGESTS` holds the SHA-256 of every protected file and the sweep fails when one
-changes. Untwist runs with `--source-type commonjs`, which is how node runs these files.
+every time; `DIGESTS` holds the SHA-256 of every protected file, which the sweep computes itself
+from the file (not from the generator's report), and the sweep fails when one changes or is missing. Untwist runs with `--source-type commonjs`, which is how node runs these files.
 
 Each lane gets one verdict per case, recorded in `EXPECT`:
 
