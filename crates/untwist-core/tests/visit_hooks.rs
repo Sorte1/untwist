@@ -18,6 +18,7 @@ struct Found {
 struct Impls {
     found: Vec<Found>,
     imports_shared: bool,
+    aliases_shared: bool,
 }
 
 fn names_shared(tree: &syn::UseTree, under_visit_js: bool) -> bool {
@@ -32,6 +33,32 @@ fn names_shared(tree: &syn::UseTree, under_visit_js: bool) -> bool {
             .any(|item| names_shared(item, under_visit_js)),
         syn::UseTree::Rename(_) | syn::UseTree::Glob(_) => false,
     }
+}
+
+fn aliases_shared(tree: &syn::UseTree, under_visit_js: bool) -> bool {
+    match tree {
+        syn::UseTree::Path(path) => {
+            aliases_shared(&path.tree, under_visit_js || path.ident == "visit_js")
+        }
+        syn::UseTree::Rename(rename) => {
+            rename.ident == "visit_js" || (under_visit_js && rename.ident == "VisitJs")
+        }
+        syn::UseTree::Glob(_) => under_visit_js,
+        syn::UseTree::Group(group) => group
+            .items
+            .iter()
+            .any(|item| aliases_shared(item, under_visit_js)),
+        syn::UseTree::Name(_) => false,
+    }
+}
+
+fn hooks_calls(text: &str) -> usize {
+    text.match_indices("hooks!")
+        .filter(|(at, _)| {
+            let before = text[..*at].chars().next_back();
+            !before.is_some_and(|ch| ch.is_alphanumeric() || ch == '_')
+        })
+        .count()
 }
 
 fn hooked(item: &ImplItem) -> Option<BTreeSet<String>> {
@@ -52,6 +79,7 @@ fn hooked(item: &ImplItem) -> Option<BTreeSet<String>> {
 impl<'ast> Visit<'ast> for Impls {
     fn visit_item_use(&mut self, it: &'ast syn::ItemUse) {
         self.imports_shared |= names_shared(&it.tree, false);
+        self.aliases_shared |= aliases_shared(&it.tree, false);
     }
 
     fn visit_item_impl(&mut self, it: &'ast ItemImpl) {
@@ -131,9 +159,18 @@ fn every_shared_walker_visitor_lists_exactly_the_methods_it_overrides() {
     }
     files.sort();
     let mut checked = 0;
+    let mut hooked_impls = 0;
+    let mut hooks_written = 0;
     let mut wrong = Vec::new();
     for file in &files {
         let text = std::fs::read_to_string(file).expect("reading a source file");
+        let walker = file.components().any(|part| part.as_os_str() == "visit_js");
+        if !walker {
+            hooks_written += hooks_calls(&text);
+            if text.contains("const HOOKS") {
+                wrong.push(format!("{}: writes const HOOKS by hand", file.display()));
+            }
+        }
         if !text.contains("VisitJs") {
             continue;
         }
@@ -141,8 +178,10 @@ fn every_shared_walker_visitor_lists_exactly_the_methods_it_overrides() {
         let mut impls = Impls::default();
         impls.visit_file(&parsed);
         let imports_shared = impls.imports_shared;
+        let aliased = impls.aliases_shared;
         for found in impls.found {
-            let shared = found.qualified || (found.bare && imports_shared);
+            hooked_impls += usize::from(found.hooks.is_some() && !walker);
+            let shared = found.qualified || (found.bare && imports_shared) || aliased;
             if !shared && found.hooks.is_none() {
                 continue;
             }
@@ -160,5 +199,9 @@ fn every_shared_walker_visitor_lists_exactly_the_methods_it_overrides() {
         }
     }
     assert!(checked > 100, "only {checked} VisitJs impls found");
+    assert_eq!(
+        hooks_written, hooked_impls,
+        "a hooks! call sits where the check cannot read its impl (inside a macro?)"
+    );
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
