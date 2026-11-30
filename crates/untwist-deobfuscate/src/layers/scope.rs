@@ -6,7 +6,7 @@ use untwist_core::parse::{has_error, parse_with, SourceType};
 use untwist_core::semantic::program_is_strict;
 
 use super::eval::var_names;
-use super::loader::Syntax;
+use super::loader::{names_a_bound_global, Syntax};
 use super::observe::observes_globals;
 
 pub const MODULE_NAMES: [&str; 5] = ["require", "module", "exports", "__filename", "__dirname"];
@@ -47,7 +47,8 @@ pub fn reaches_module_scope(text: &str, outer: &[String], runs: Runs) -> bool {
         && (free.reaches_globals()
             || declared
                 .iter()
-                .any(|name| MODULE_NAMES.contains(&name.as_str()))
+                .map(String::as_str)
+                .any(names_a_bound_global)
             || observes_globals(program))
 }
 

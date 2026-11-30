@@ -643,6 +643,7 @@ impl Pipeline {
             snapshots: &mut result.snapshots,
             trail,
             untidied,
+            shell: stripped || scoped,
         };
         let own_globals = !nested_root && !site.program.source_type.is_module();
         let shared = reservation.shared.cloned().map(|shared| match own_globals {

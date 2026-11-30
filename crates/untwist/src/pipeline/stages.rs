@@ -60,6 +60,7 @@ pub(super) struct StageCx<'a, 'r> {
     pub(super) snapshots: &'r mut Snapshots,
     pub(super) trail: &'r mut Trail<'a>,
     pub(super) untidied: &'r mut Option<Program<'a>>,
+    pub(super) shell: bool,
 }
 
 impl StageCx<'_, '_> {
