@@ -92,7 +92,7 @@ impl Free<'_> {
 }
 
 impl<'a> untwist_core::visit_js::VisitJs<'a> for Free<'_> {
-    untwist_core::hooks!(visit_identifier_reference);
+    untwist_core::hooks!(visit_identifier_reference, visit_tagged_template_expression);
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(reference) = it.reference_id.get() else {
