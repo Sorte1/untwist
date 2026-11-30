@@ -216,7 +216,7 @@ fn units(drafts: Vec<Draft>, lines: &Lines) -> Vec<ViewUnit> {
 }
 
 impl ViewSplit {
-    pub fn of(code: &str, output: &str) -> Option<ViewSplit> {
+    pub fn of(code: &str, output: &str, banners: bool) -> Option<ViewSplit> {
         if code.is_empty() || !admits_reparse(code) {
             return None;
         }
@@ -225,7 +225,7 @@ impl ViewSplit {
         if has_error(&parsed.diagnostics) {
             return None;
         }
-        let plan = view::plan(&parsed.program)?;
+        let plan = view::plan_labelled(&parsed.program, banners)?;
         let shape = plan.shape;
         let lines = Lines::of(code);
         let units = units(drafts(plan, &lines), &lines);

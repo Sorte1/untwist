@@ -66,6 +66,10 @@ fn parse((from, at): (u32, u32), comment: &str) -> Option<Banner> {
     })
 }
 
+pub(super) fn is_banner(comment: &str) -> bool {
+    parse((0, 0), comment).is_some()
+}
+
 fn banners(program: &Program<'_>) -> Vec<Banner> {
     let mut found: Vec<Banner> = program
         .comments
