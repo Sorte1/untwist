@@ -10,6 +10,7 @@ use super::harness::{argv, codes, passed_through, untwist, Rows, Run, Scratch, M
 const MIB: u64 = 1 << 20;
 const GIB: u64 = 1 << 30;
 const BUDGET_SPENT: &str = "heap budget is spent";
+const DECODERS_FOUND: &str = "find-decoders: string array decoders found:";
 const AMPLIFIED_SITES: usize = 1_000;
 const A_GIB_OF_ROOM: usize = 1 << 30;
 
@@ -145,14 +146,27 @@ pub fn two_units_share_one_budget(rows: &mut Rows, scratch: &Scratch) {
     let run = json_run(scratch, "m9.js", &format!("{first}{second}{calls}"), &[]);
     let code = code_of(&run);
     rows.check(
-        "the first unit's retained value leaves too little for the second",
+        "the first unit's retained value leaves the second to the next round",
         run.code() == Some(0)
             && !run.died()
             && !code.contains("dec1(0)")
-            && code.contains("dec2(0)")
-            && budget_notes(&run.json()) == 1,
+            && !code.contains("dec2(0)")
+            && decoder_rounds(&run.json()) == [2, 1],
         || run.summary(),
     );
+}
+
+fn decoder_rounds(json: &Value) -> Vec<usize> {
+    json.get("notes")
+        .and_then(Value::as_array)
+        .map_or(Vec::new(), |notes| {
+            notes
+                .iter()
+                .filter_map(Value::as_str)
+                .filter_map(|note| note.strip_prefix(DECODERS_FOUND))
+                .filter_map(|count| count.trim().parse().ok())
+                .collect()
+        })
 }
 
 fn shared_reserve_inputs(scratch: &Scratch) -> Vec<PathBuf> {
