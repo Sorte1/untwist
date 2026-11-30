@@ -160,6 +160,14 @@ pub(super) fn xor_decode(strings: &[u16], key: f64, start: f64, length: f64) -> 
     Some(out)
 }
 
+pub(super) fn js_sum(values: &[f64]) -> f64 {
+    let mut sum = 0.0;
+    for value in values {
+        sum += value;
+    }
+    sum
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,12 +205,4 @@ mod tests {
         assert!(xor_decode(&strings, 1.0, 2.0, 5.0).is_none());
         assert!(xor_decode(&strings, 1.5, 0.0, 1.0).is_none());
     }
-}
-
-pub(super) fn js_sum(values: &[f64]) -> f64 {
-    let mut sum = 0.0;
-    for value in values {
-        sum += value;
-    }
-    sum
 }
