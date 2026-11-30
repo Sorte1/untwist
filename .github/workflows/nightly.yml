@@ -204,3 +204,41 @@ jobs:
             echo "$lost"
             exit 1
           fi
+
+  release-only-list:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Every release-only test target is in a group
+        run: .github/scripts/release-only.sh check
+
+  release-only:
+    needs: release-only-list
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ matrix.group == 'depth' && 330 || 150 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [untwist, eval, passes, depth]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-only-${{ matrix.group }}
+
+      - name: Release-only tests
+        env:
+          GROUP: ${{ matrix.group }}
+          RUST_TEST_THREADS: "4"
+          CARGO_BUILD_JOBS: "2"
+        run: .github/scripts/release-only.sh run "$GROUP"
