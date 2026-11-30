@@ -3,7 +3,9 @@ use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use rustc_hash::FxHashMap;
-use untwist_deobfuscate::mutants::drop_world_constructors_for_tests;
+use untwist_deobfuscate::mutants::{
+    drop_world_constructors_for_tests, keep_escaped_objects_for_tests,
+};
 use untwist_deobfuscate::proof::points_to_sites;
 
 const STORES_THROUGH_A_FOREIGN_CONSTRUCTOR: &[&str] = &[
@@ -30,11 +32,13 @@ fn constructors_read_off_foreign_values_are_patch_sites_only_while_the_rule_hold
         .map(|source| site_count(source))
         .collect();
     drop_world_constructors_for_tests(true);
+    keep_escaped_objects_for_tests(true);
     let dropped: Vec<usize> = STORES_THROUGH_A_FOREIGN_CONSTRUCTOR
         .iter()
         .map(|source| site_count(source))
         .collect();
     drop_world_constructors_for_tests(false);
+    keep_escaped_objects_for_tests(false);
     for ((source, kept), dropped) in STORES_THROUGH_A_FOREIGN_CONSTRUCTOR
         .iter()
         .zip(kept)
