@@ -5,7 +5,7 @@ use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
-use oxc_syntax::symbol::SymbolId;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::ast_util::inline::{inline_function_call, param_names, returned_expression};
@@ -248,37 +248,53 @@ pub(crate) fn arguments_hold_a_scope(arguments: &AVec<'_, Argument<'_>>) -> bool
 
 const ALWAYS_DECLARED: [&str; 3] = ["undefined", "NaN", "Infinity"];
 
-fn reads_an_undeclared_name(expr: &Expression<'_>, scoping: &Scoping) -> bool {
+fn may_be_in_its_dead_zone(scoping: &Scoping, symbol: SymbolId) -> bool {
+    let flags = scoping.symbol_flags(symbol);
+    flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
+        && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable)
+}
+
+fn reads_an_undeclared_name(expr: &Expression<'_>, view: &SiteView<'_>, scoping: &Scoping) -> bool {
     match expr.without_parentheses() {
         Expression::Identifier(id) => {
-            let resolved = id
+            let symbol = id
                 .reference_id
                 .get()
-                .and_then(|reference| scoping.get_reference(reference).symbol_id())
-                .is_some();
-            !resolved && !ALWAYS_DECLARED.contains(&id.name.as_str())
+                .and_then(|reference| scoping.get_reference(reference).symbol_id());
+            match symbol {
+                None => !ALWAYS_DECLARED.contains(&id.name.as_str()),
+                Some(symbol) => {
+                    may_be_in_its_dead_zone(scoping, symbol) && !view.holds_a_primitive(id)
+                }
+            }
         }
         Expression::UnaryExpression(unary)
             if unary.operator == UnaryOperator::Typeof
                 && matches!(
                     unary.argument.without_parentheses(),
-                    Expression::Identifier(_)
+                    Expression::Identifier(id) if id
+                        .reference_id
+                        .get()
+                        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+                        .is_none()
                 ) =>
         {
             false
         }
-        Expression::UnaryExpression(unary) => reads_an_undeclared_name(&unary.argument, scoping),
+        Expression::UnaryExpression(unary) => {
+            reads_an_undeclared_name(&unary.argument, view, scoping)
+        }
         Expression::BinaryExpression(binary) => {
-            reads_an_undeclared_name(&binary.left, scoping)
-                || reads_an_undeclared_name(&binary.right, scoping)
+            reads_an_undeclared_name(&binary.left, view, scoping)
+                || reads_an_undeclared_name(&binary.right, view, scoping)
         }
         Expression::CallExpression(call) => {
-            reads_an_undeclared_name(&call.callee, scoping)
+            reads_an_undeclared_name(&call.callee, view, scoping)
                 || call
                     .arguments
                     .iter()
                     .filter_map(Argument::as_expression)
-                    .any(|argument| reads_an_undeclared_name(argument, scoping))
+                    .any(|argument| reads_an_undeclared_name(argument, view, scoping))
         }
         _ => false,
     }
@@ -286,13 +302,14 @@ fn reads_an_undeclared_name(expr: &Expression<'_>, scoping: &Scoping) -> bool {
 
 fn arguments_read_an_undeclared_name(
     arguments: &AVec<'_, Argument<'_>>,
+    view: &SiteView<'_>,
     scoping: &Scoping,
 ) -> bool {
     arguments
         .iter()
         .filter_map(Argument::as_expression)
         .filter(|expression| is_substitutable_argument(expression))
-        .any(|expression| reads_an_undeclared_name(expression, scoping))
+        .any(|expression| reads_an_undeclared_name(expression, view, scoping))
 }
 
 struct WrapperSearch<'p, 's> {
@@ -512,7 +529,9 @@ impl<'p, 'a> Round<'_, 'p, 'a, '_> {
             return Outcome::Kept(notes::wrapper_site_scoped_argument());
         }
         let unsafe_lane = self.cx.opts.unsafe_transforms;
-        if unsafe_lane && arguments_read_an_undeclared_name(site.arguments, self.cx.scoping()) {
+        if unsafe_lane
+            && arguments_read_an_undeclared_name(site.arguments, &self.view, self.cx.scoping())
+        {
             return Outcome::Kept(notes::wrapper_site_undeclared_argument());
         }
         let (inlined, refusal) = if arguments_are_substitutable(site.arguments) {

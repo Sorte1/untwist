@@ -11,15 +11,16 @@ use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 
 mod bound;
+mod pattern;
 
 use bound::{handed_out_guarded, settle_bound};
+use pattern::pattern_tests;
 
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 const ESCAPE_BREAK: char = '\n';
 const CHAIN_CALLS: usize = 3;
 const ESCAPED_BAIT: &str = "window";
 const SELF_READ: &str = "charCodeAt";
-const PATTERN_TEST: &str = "test";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceReaders {
@@ -31,7 +32,7 @@ pub enum SourceReaders {
 pub fn reads_source(program: &Program<'_>) -> bool {
     let mut readers = Readers::new(None);
     readers.visit_program(program);
-    readers.any()
+    readers.any() || pattern_tests(program, None, Printed { text: None }).0
 }
 
 pub fn source_readers(code: &str) -> SourceReaders {
@@ -41,18 +42,30 @@ pub fn source_readers(code: &str) -> SourceReaders {
         return SourceReaders::Unguarded;
     }
     let program = &parsed.program;
+    let printed = Printed { text: Some(code) };
     let mut readers = Readers::new(Some(code));
     readers.visit_program(program);
-    if !readers.any() {
+    let (tested, _) = pattern_tests(program, None, printed);
+    if !readers.any() && !tested {
         return SourceReaders::None;
     }
     if readers.broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() {
+    if readers.bound.is_empty() && !tested {
         return SourceReaders::Guarded;
     }
     let semantic = SemanticBuilder::new().build(program).semantic;
+    let (tested, tested_broken) = pattern_tests(program, Some(semantic.scoping()), printed);
+    if tested_broken {
+        return SourceReaders::Unguarded;
+    }
+    if readers.bound.is_empty() {
+        return match readers.any() || tested {
+            true => SourceReaders::Guarded,
+            false => SourceReaders::None,
+        };
+    }
     let mut readers = Readers::new(Some(code));
     readers.visit_program(program);
     if settle_bound(program, semantic.scoping(), &readers.bound, code) {
@@ -159,27 +172,10 @@ impl<'a> VisitJs<'a> for SelfText<'_, '_> {
     }
 }
 
-fn tests_its_own_text(function: &Function<'_>, name: &str) -> bool {
-    let mut test = SelfChain {
-        name,
-        found: false,
-        by_pattern: true,
-        shadowed: false,
-    };
-    test.visit_formal_parameters(&function.params);
-    if let Some(body) = &function.body {
-        test.visit_function_body(body);
-    }
-    test.found && !test.shadowed
-}
-
 fn reads_its_own_text(function: &Function<'_>, name: &str, printed: Printed<'_>) -> bool {
     let Some(body) = &function.body else {
         return false;
     };
-    if tests_its_own_text(function, name) {
-        return true;
-    }
     let mut text = SelfText {
         name,
         printed,
@@ -269,8 +265,6 @@ fn reader_controller<'k, 'a>(init: &'k Expression<'a>, own: &str) -> Option<&'k 
     let mut chain = SelfChain {
         name: own,
         found: false,
-        by_pattern: false,
-        shadowed: false,
     };
     callback.visit_with(&mut chain);
     chain.found.then_some(controller)
@@ -357,8 +351,6 @@ impl<'a> VisitJs<'a> for Readers<'_> {
 struct SelfChain<'n> {
     name: &'n str,
     found: bool,
-    by_pattern: bool,
-    shadowed: bool,
 }
 
 fn names(expr: &Expression<'_>, name: &str) -> bool {
@@ -393,21 +385,9 @@ fn reads_itself(call: &CallExpression<'_>, name: &str) -> bool {
     }
 }
 
-fn tests_itself(call: &CallExpression<'_>, name: &str) -> bool {
-    member_parts(&call.callee).is_some_and(|(_, key)| key == PATTERN_TEST) && passes(call, name)
-}
-
 impl<'a> VisitJs<'a> for SelfChain<'_> {
-    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-        self.shadowed |= self.by_pattern && it.name == self.name;
-    }
-
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        let found = match self.by_pattern {
-            true => tests_itself(it, self.name),
-            false => reads_itself(it, self.name),
-        };
-        if found {
+        if reads_itself(it, self.name) {
             self.found = true;
             return;
         }

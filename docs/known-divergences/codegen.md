@@ -168,10 +168,18 @@ fixture that then joins the differential.
   in place, as terser leaves it) passes the input through. The bait functions themselves
   (a parameterless function whose whole body is `return "dev"`, `"window"` or `"newState"`, the
   words obfuscator.io's checks read) are printed on one line wherever they stand.
-  A function bound to a name whose body (nested functions included) tests a pattern against that
-  name (`re.test(f)`, `re["test"](f)`), as js-confuser's self-defending lock does with
-  `new RegExp("\n")`, is a reader of its own text too: when the output prints it across lines,
-  the input is passed through unchanged with the same note. The js-confuser pass removes such a
+  A function or class whose own text reaches a pattern test inside its body (nested functions
+  included) is a reader of its own text too, as js-confuser's self-defending lock does with
+  `new RegExp("\n")`: the name it is bound to (a declaration, a named function expression, a
+  `var`, `let` or `const` declarator, a destructuring pattern or an assignment whose value holds
+  the function), an alias of that name (`var h = f`, `h = "" + f`), or `String(f)`, `f.toString()`,
+  `f + ""` or a template of it, passed to a `test`, `exec`, `call` or `apply` call or to a call
+  whose key is not a literal (`re[k](f)`, `re[dec(1)](f)`, as js-confuser writes the lock once
+  `duplicateLiteralsRemoval`, `stringConcealing` or a preset hides the `test` key), or used as the
+  receiver of a string method such as `search`, `match` or `indexOf`, or of a call whose key is not
+  a literal. Optional calls count the same. The argument must resolve to that binding: a nested
+  parameter or variable of the same name is not the function. When the output prints such a
+  function across lines, the input is passed through unchanged with the same note. The js-confuser pass removes such a
   lock only when the built-in scan is clean; a lock it keeps would otherwise hang after a pretty
   print (`fixtures/js-confuser/lock-self-defending--classes-1.js` in the default lane, found by
   the v0.7.0 fuzz differential).
