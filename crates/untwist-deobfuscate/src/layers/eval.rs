@@ -7,7 +7,7 @@ use oxc_semantic::Scoping;
 use untwist_core::semantic::{declared_lexically_by_another_input, program_is_strict};
 
 use super::decode::{argument_refusal, fold_text, outer_call, refuse, sloppy_script};
-use super::loader::Syntax;
+use super::loader::{names_a_bound_global, Syntax};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::observe::observes_globals;
 use super::probe::Probe;
@@ -87,7 +87,13 @@ pub fn verdict(
         return Err(Refusal::Shape);
     }
     if unsafe_transforms {
-        if found.var && deletes_a_name(program, &found.var_names) {
+        let strict_global = program_is_strict(program)
+            && found
+                .var_names
+                .iter()
+                .map(String::as_str)
+                .any(names_a_bound_global);
+        if strict_global || found.var && deletes_a_name(program, &found.var_names) {
             return Err(Refusal::Shape);
         }
         if shared && (program_is_strict(program) || found.lexical && found.functions) {

@@ -1,11 +1,12 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     Argument, ArrowFunctionExpression, AssignmentExpression, AssignmentTarget,
-    AssignmentTargetPropertyProperty, BindingIdentifier, BindingPattern, BindingProperty,
-    CallExpression, Class, ComputedMemberExpression, Expression, ForInStatement, ForOfStatement,
-    Function, IdentifierReference, ImportExpression, ObjectProperty, Program, PropertyKey,
-    SimpleAssignmentTarget, Statement, StaticMemberExpression, StringLiteral, TemplateElement,
-    ThisExpression, UnaryExpression, UpdateExpression, VariableDeclarator, WithStatement,
+    AssignmentTargetPropertyIdentifier, AssignmentTargetPropertyProperty, BindingIdentifier,
+    BindingPattern, BindingProperty, CallExpression, Class, ComputedMemberExpression, Expression,
+    ForInStatement, ForOfStatement, ForStatementLeft, Function, IdentifierReference,
+    ImportExpression, ObjectProperty, Program, PropertyKey, SimpleAssignmentTarget, Statement,
+    StaticMemberExpression, StringLiteral, TemplateElement, ThisExpression, UnaryExpression,
+    UpdateExpression, VariableDeclarator, WithStatement,
 };
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::{Semantic, SemanticBuilder};
@@ -23,7 +24,7 @@ use super::decode::sloppy_script;
 use super::eval::{declared_names, var_names_in, verdict};
 use super::function::{joined, pooled};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
-use super::scope::{declared_by, is_direct_eval, reaches_module_scope, Runs};
+use super::scope::{declared_by, is_direct_eval, reaches_module_scope, Runs, MODULE_NAMES};
 
 const POOL_CAP: usize = 64;
 
@@ -229,7 +230,15 @@ fn probed(site: &Site<'_, '_>, parts: &Parts<'_, '_>, cx: &DecodeCx) -> Probed {
 fn prefix_var_is_a_global(site: &Site<'_, '_>) -> bool {
     var_names_in(site.prefix)
         .iter()
-        .any(|name| is_host_global_property(name) || is_foreign_global(name))
+        .map(String::as_str)
+        .any(names_a_bound_global)
+}
+
+pub(super) fn names_a_bound_global(name: &str) -> bool {
+    is_host_global_property(name)
+        || is_foreign_global(name)
+        || name == "arguments"
+        || MODULE_NAMES.contains(&name)
 }
 
 fn scope_refusal(
@@ -456,6 +465,13 @@ impl Syntax {
         }
     }
 
+    fn written_head<'a>(&mut self, left: &ForStatementLeft<'a>) {
+        let start = self.bindings.len();
+        self.visit_for_statement_left(left);
+        let written = self.bindings[start..].to_vec();
+        self.loose.extend(written);
+    }
+
     fn quietly(&mut self, quiet: bool, visit: impl FnOnce(&mut Self)) {
         let was = std::mem::replace(&mut self.quiet, quiet);
         visit(self);
@@ -614,12 +630,26 @@ impl<'a> Visit<'a> for Syntax {
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
         self.unwatched = true;
-        walk::walk_for_in_statement(self, it);
+        self.written_head(&it.left);
+        self.visit_expression(&it.right);
+        self.visit_statement(&it.body);
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.unwatched = true;
-        walk::walk_for_of_statement(self, it);
+        self.written_head(&it.left);
+        self.visit_expression(&it.right);
+        self.visit_statement(&it.body);
+    }
+
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        it: &AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        if !self.quiet {
+            self.loose.push(it.binding.name.to_string());
+        }
+        walk::walk_assignment_target_property_identifier(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -649,10 +679,11 @@ fn deleted_name(argument: &Expression<'_>) -> Option<String> {
     if let Expression::Identifier(id) = argument {
         return Some(id.name.to_string());
     }
-    let object = argument
-        .as_member_expression()?
-        .object()
-        .without_parentheses();
+    let member = match argument {
+        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+        other => other.as_member_expression(),
+    };
+    let object = member?.object().without_parentheses();
     match object {
         Expression::ThisExpression(_) => Some(String::new()),
         Expression::Identifier(id) if REFLECTIVE.contains(&id.name.as_str()) => Some(String::new()),

@@ -23,7 +23,7 @@ fn a_loader_text_keeps_the_scope_function_or_eval_gives_it_as_commonjs_and_as_a_
         return;
     };
     let programs = rows(ROWS);
-    assert_eq!(programs.len(), 43);
+    assert_eq!(programs.len(), 61);
     let safe = Options::default();
     let unsafe_transforms = Options {
         unsafe_transforms: true,
@@ -66,4 +66,16 @@ fn a_direct_eval_loader_that_reads_module_bindings_is_still_peeled() {
         "{}",
         out.code()
     );
+}
+
+#[test]
+fn the_loader_peels_an_explicit_commonjs_input() {
+    let source =
+        "var E = [].constructor.constructor(\"return eval\")(); E(\"console.log(1 + 1)\");";
+    let out = Pipeline::new(Options {
+        commonjs_goal: true,
+        ..Options::default()
+    })
+    .run(source);
+    assert!(out.code().contains("console.log(2)"), "{}", out.code());
 }
