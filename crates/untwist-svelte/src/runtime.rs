@@ -566,6 +566,32 @@ fn last_printed(
         .max()
 }
 
+fn early_reads(
+    home: ScopeId,
+    fence: Option<u32>,
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> Vec<u32> {
+    let Some(fence) = fence else {
+        return Vec::new();
+    };
+    let mut reads: Vec<u32> = scoping
+        .get_bindings(home)
+        .values()
+        .filter(|symbol| scoping.symbol_span(**symbol).start <= fence)
+        .flat_map(|symbol| scoping.get_resolved_references(*symbol))
+        .map(|reference| oxc_span::GetSpan::span(&nodes.kind(reference.node_id())).start)
+        .collect();
+    reads.sort_unstable();
+    reads
+}
+
+fn reads_early(helper: SymbolId, early: &[u32], scoping: &Scoping, nodes: &AstNodes<'_>) -> bool {
+    let span = oxc_span::GetSpan::span(&nodes.kind(scoping.symbol_declaration(helper)));
+    let from = early.partition_point(|at| *at < span.start);
+    early.get(from).is_some_and(|at| *at < span.end)
+}
+
 fn last_rooted(
     candidates: &FxHashMap<&str, Vec<SymbolId>>,
     home: ScopeId,
@@ -583,10 +609,14 @@ fn last_rooted(
         })
         .collect();
     spans.sort_unstable_by_key(|(span, _)| span.start);
+    let early = early_reads(home, fence, scoping, nodes);
     let mut rooted: Option<u32> = None;
     for helper in scoping.get_bindings(home).values() {
-        let late = fence.is_some_and(|fence| scoping.symbol_span(*helper).start > fence);
-        if symbols.contains(helper) || late {
+        let user = fence.is_some_and(|fence| {
+            scoping.symbol_span(*helper).start > fence
+                && !reads_early(*helper, &early, scoping, nodes)
+        });
+        if symbols.contains(helper) || user {
             continue;
         }
         for reference in scoping.get_resolved_references(*helper) {
