@@ -21,7 +21,7 @@ use crate::call_checks::{call_checks_apply, is_plain_function};
 use crate::init_order::try_scan_init_order;
 use crate::mutants::wrapper_guards_dropped;
 use crate::notes;
-use crate::primitive_names::PrimitiveNames;
+use crate::primitive_names::{runs_in_the_declaring_function, PrimitiveNames};
 use crate::probe::{expression_contains, holds_own_scope};
 use crate::proof::refuse_annex_b_bindings;
 use crate::proof::{kept_in_its_block, placed_in_its_block};
@@ -248,68 +248,121 @@ pub(crate) fn arguments_hold_a_scope(arguments: &AVec<'_, Argument<'_>>) -> bool
 
 const ALWAYS_DECLARED: [&str; 3] = ["undefined", "NaN", "Infinity"];
 
-fn may_be_in_its_dead_zone(scoping: &Scoping, symbol: SymbolId) -> bool {
-    let flags = scoping.symbol_flags(symbol);
-    flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
-        && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable)
+#[derive(Default)]
+struct LexicalEnds {
+    ends: FxHashMap<SymbolId, u32>,
+    end: u32,
 }
 
-fn reads_an_undeclared_name(expr: &Expression<'_>, view: &SiteView<'_>, scoping: &Scoping) -> bool {
-    match expr.without_parentheses() {
-        Expression::Identifier(id) => {
-            let symbol = id
-                .reference_id
-                .get()
-                .and_then(|reference| scoping.get_reference(reference).symbol_id());
-            match symbol {
-                None => !ALWAYS_DECLARED.contains(&id.name.as_str()),
-                Some(symbol) => {
-                    may_be_in_its_dead_zone(scoping, symbol) && !view.holds_a_primitive(id)
-                }
+impl<'a> VisitJs<'a> for LexicalEnds {
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind.is_lexical() {
+            for declarator in &it.declarations {
+                self.end = declarator.span.end;
+                self.visit_binding_pattern(&declarator.id);
+                self.end = 0;
             }
         }
-        Expression::UnaryExpression(unary)
-            if unary.operator == UnaryOperator::Typeof
-                && matches!(
-                    unary.argument.without_parentheses(),
-                    Expression::Identifier(id) if id
-                        .reference_id
-                        .get()
-                        .and_then(|reference| scoping.get_reference(reference).symbol_id())
-                        .is_none()
-                ) =>
-        {
-            false
+        walk_js::walk_variable_declaration(self, it);
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if let (Some(symbol), true) = (it.symbol_id.get(), self.end > 0) {
+            self.ends.insert(symbol, self.end);
         }
-        Expression::UnaryExpression(unary) => {
-            reads_an_undeclared_name(&unary.argument, view, scoping)
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        if let (Some(symbol), true) = (
+            it.id.as_ref().and_then(|id| id.symbol_id.get()),
+            it.is_declaration(),
+        ) {
+            self.ends.insert(symbol, it.span.end);
         }
-        Expression::BinaryExpression(binary) => {
-            reads_an_undeclared_name(&binary.left, view, scoping)
-                || reads_an_undeclared_name(&binary.right, view, scoping)
-        }
-        Expression::CallExpression(call) => {
-            reads_an_undeclared_name(&call.callee, view, scoping)
-                || call
-                    .arguments
-                    .iter()
-                    .filter_map(Argument::as_expression)
-                    .any(|argument| reads_an_undeclared_name(argument, view, scoping))
-        }
-        _ => false,
+        walk_js::walk_class(self, it);
     }
 }
 
-fn arguments_read_an_undeclared_name(
-    arguments: &AVec<'_, Argument<'_>>,
-    view: &SiteView<'_>,
-    scoping: &Scoping,
-) -> bool {
-    arguments
-        .iter()
-        .filter_map(Argument::as_expression)
-        .filter(|expression| is_substitutable_argument(expression))
-        .any(|expression| reads_an_undeclared_name(expression, view, scoping))
+fn lexical_ends(program: &Program<'_>) -> FxHashMap<SymbolId, u32> {
+    let mut ends = LexicalEnds::default();
+    ends.visit_program(program);
+    ends.ends
+}
+
+struct Declared<'r> {
+    scoping: &'r Scoping,
+    lexical: &'r FxHashMap<SymbolId, u32>,
+}
+
+impl Declared<'_> {
+    fn may_be_in_its_dead_zone(&self, id: &IdentifierReference<'_>, symbol: SymbolId) -> bool {
+        let scoping = self.scoping;
+        let flags = scoping.symbol_flags(symbol);
+        let lexical = flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
+            && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable);
+        if !lexical {
+            return false;
+        }
+        let Some(reference) = id.reference_id.get() else {
+            return true;
+        };
+        let after = self
+            .lexical
+            .get(&symbol)
+            .is_some_and(|end| *end <= id.span.start);
+        !(after
+            && runs_in_the_declaring_function(
+                scoping,
+                scoping.symbol_scope_id(symbol),
+                scoping.get_reference(reference).scope_id(),
+            ))
+    }
+
+    fn reads_an_undeclared_name(&self, expr: &Expression<'_>) -> bool {
+        let scoping = self.scoping;
+        let resolved = |id: &IdentifierReference<'_>| {
+            id.reference_id
+                .get()
+                .and_then(|reference| scoping.get_reference(reference).symbol_id())
+        };
+        match expr.without_parentheses() {
+            Expression::Identifier(id) => match resolved(id) {
+                None => !ALWAYS_DECLARED.contains(&id.name.as_str()),
+                Some(symbol) => self.may_be_in_its_dead_zone(id, symbol),
+            },
+            Expression::UnaryExpression(unary)
+                if unary.operator == UnaryOperator::Typeof
+                    && matches!(
+                        unary.argument.without_parentheses(),
+                        Expression::Identifier(id) if resolved(id).is_none()
+                    ) =>
+            {
+                false
+            }
+            Expression::UnaryExpression(unary) => self.reads_an_undeclared_name(&unary.argument),
+            Expression::BinaryExpression(binary) => {
+                self.reads_an_undeclared_name(&binary.left)
+                    || self.reads_an_undeclared_name(&binary.right)
+            }
+            Expression::CallExpression(call) => {
+                self.reads_an_undeclared_name(&call.callee)
+                    || call
+                        .arguments
+                        .iter()
+                        .filter_map(Argument::as_expression)
+                        .any(|argument| self.reads_an_undeclared_name(argument))
+            }
+            _ => false,
+        }
+    }
+
+    fn any_argument(&self, arguments: &AVec<'_, Argument<'_>>) -> bool {
+        arguments
+            .iter()
+            .filter_map(Argument::as_expression)
+            .filter(|expression| is_substitutable_argument(expression))
+            .any(|expression| self.reads_an_undeclared_name(expression))
+    }
 }
 
 struct WrapperSearch<'p, 's> {
@@ -464,6 +517,7 @@ struct Round<'r, 'p, 'a, 'x> {
     view: SiteView<'r>,
     checked: bool,
     speculated: &'r FxHashMap<SymbolId, Vec<Span>>,
+    lexical: &'r FxHashMap<SymbolId, u32>,
     cx: &'r Cx<'a, 'x>,
 }
 
@@ -529,9 +583,11 @@ impl<'p, 'a> Round<'_, 'p, 'a, '_> {
             return Outcome::Kept(notes::wrapper_site_scoped_argument());
         }
         let unsafe_lane = self.cx.opts.unsafe_transforms;
-        if unsafe_lane
-            && arguments_read_an_undeclared_name(site.arguments, &self.view, self.cx.scoping())
-        {
+        let declared = Declared {
+            scoping: self.cx.scoping(),
+            lexical: self.lexical,
+        };
+        if unsafe_lane && declared.any_argument(site.arguments) {
             return Outcome::Kept(notes::wrapper_site_undeclared_argument());
         }
         let (inlined, refusal) = if arguments_are_substitutable(site.arguments) {
@@ -814,12 +870,17 @@ fn plan_round<'p, 'a>(
             chain.add(shape, function);
         }
     }
+    let lexical = match cx.opts.unsafe_transforms {
+        true => lexical_ends(program),
+        false => FxHashMap::default(),
+    };
     let round = Round {
         sites: &sites,
         chain: &chain,
         view: SiteView::new(cx.scoping(), &primitives),
         checked,
         speculated: &speculated,
+        lexical: &lexical,
         cx,
     };
     let mut plan = RoundPlan {

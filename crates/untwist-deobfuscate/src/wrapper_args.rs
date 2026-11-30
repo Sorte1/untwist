@@ -256,7 +256,7 @@ impl<'s> SiteView<'s> {
         }
     }
 
-    pub fn holds_a_primitive(&self, id: &IdentifierReference<'_>) -> bool {
+    fn holds_a_primitive(&self, id: &IdentifierReference<'_>) -> bool {
         let Binding::Bound(symbol) = self.binding(id) else {
             return false;
         };
