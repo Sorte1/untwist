@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use untwist::libraries::{self, Collection, Shard, ShardSource, INDEX};
+use untwist::printable;
 
 use crate::library_cache;
 
@@ -102,8 +103,9 @@ fn attach_collection(path: &Path, err: &mut dyn Write) -> Result<()> {
         Err(error) => {
             writeln!(
                 err,
-                "warning: library collection {}: {error}; using the built-in tables",
-                root.display()
+                "warning: library collection {}: {}; using the built-in tables",
+                root.display(),
+                printable(&error.to_string())
             )?;
             return Ok(());
         }
@@ -168,14 +170,22 @@ pub fn require_core_js(modern: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn warn_failures(err: &mut dyn Write) -> std::io::Result<()> {
+pub fn warn_failures(err: &mut dyn Write, modern: bool) -> std::io::Result<()> {
     let Some(status) = libraries::collection_status() else {
         return Ok(());
     };
     for failure in &status.failures {
         writeln!(
             err,
-            "warning: library collection: {failure}; that package is skipped"
+            "warning: library collection: {}; that package is skipped",
+            printable(failure)
+        )?;
+    }
+    if modern && libraries::listed_but_unloaded(CORE_JS) {
+        writeln!(
+            err,
+            "warning: --modern: the collection lists core-js but its fingerprints did not load, \
+             so no core-js module was recognised and no polyfill was removed"
         )?;
     }
     Ok(())

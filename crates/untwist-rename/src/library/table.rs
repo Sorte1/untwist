@@ -4,6 +4,7 @@ use super::hash::mix;
 
 pub const HEADER: &str = "#untwist-library-table";
 pub const FORMAT: &str = "v2";
+pub const COMPLETE_CHECKED: &str = "complete-checked";
 const UNKNOWN: &str = "-";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -336,8 +337,12 @@ impl Table {
     }
 
     pub fn write(&self, id: &str) -> String {
+        let checked = match self.rows.iter().any(|row| row.role == Role::Complete) {
+            true => format!("\t{COMPLETE_CHECKED}"),
+            false => String::new(),
+        };
         let mut text = format!(
-            "{HEADER}\t{FORMAT}\t{id}\n#strings\t{}\n",
+            "{HEADER}\t{FORMAT}\t{id}{checked}\n#strings\t{}\n",
             self.strings.len()
         );
         for string in &self.strings {
@@ -375,6 +380,7 @@ impl Table {
         if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
             return None;
         }
+        let checked = header.nth(1) == Some(COMPLETE_CHECKED);
         let count = |line: Option<&str>, tag: &str| -> Option<usize> {
             let (found, count) = line?.split_once('\t')?;
             (found == tag).then(|| count.parse().ok()).flatten()
@@ -394,7 +400,14 @@ impl Table {
         let rows_count = count(lines.next(), "#rows")?;
         let mut rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
         for line in lines.take(rows_count) {
-            rows.push(parse_row(line)?);
+            let row = parse_row(line)?;
+            rows.push(match (row.role, checked) {
+                (Role::Complete, false) => Row {
+                    role: Role::Module,
+                    ..row
+                },
+                _ => row,
+            });
         }
         Some(Self::assemble(strings, lists, rows))
     }
@@ -492,3 +505,46 @@ pub(super) fn builtin_tables() -> (Vec<String>, Table) {
 }
 
 pub use super::registry::{current, load, loaded_ids};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn complete_row() -> RowData {
+        RowData {
+            loose: 7,
+            exact: 9,
+            label: "ieee754".to_string(),
+            versions: "1.2.1".to_string(),
+            module: "index.js".to_string(),
+            role: Role::Complete,
+            own: Some("ieee754/index.js".to_string()),
+            inner: Vec::new(),
+            outer: Vec::new(),
+            specific: 3,
+        }
+    }
+
+    #[test]
+    fn complete_rows_survive_only_in_a_table_marked_checked() {
+        let text = Table::from_rows(&[complete_row()]).write("t");
+        assert!(text.starts_with(&format!("{HEADER}\t{FORMAT}\tt\t{COMPLETE_CHECKED}\n")));
+        let checked = Table::parse(&text).expect("the table parses");
+        assert_eq!(checked.rows[0].role, Role::Complete);
+        let unmarked = text.replacen(&format!("\t{COMPLETE_CHECKED}"), "", 1);
+        let old = Table::parse(&unmarked).expect("the old table parses");
+        assert_eq!(old.rows[0].role, Role::Module);
+        assert_eq!(old.own(&old.rows[0]), Some("ieee754/index.js"));
+    }
+
+    #[test]
+    fn a_table_without_complete_rows_keeps_the_old_header() {
+        let row = RowData {
+            role: Role::Module,
+            own: None,
+            ..complete_row()
+        };
+        let text = Table::from_rows(&[row]).write("t");
+        assert!(text.starts_with(&format!("{HEADER}\t{FORMAT}\tt\n")));
+    }
+}

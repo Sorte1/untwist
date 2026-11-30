@@ -42,6 +42,8 @@ const BUNDLE: &str = "!(function (e) {
 ]);
 ";
 
+static REGISTRY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn run(imports: bool) -> Output {
     Pipeline::new(Options {
         library_imports: imports,
@@ -81,6 +83,9 @@ fn module_code(output: &Output, index: usize) -> String {
 
 #[test]
 fn a_whole_module_match_becomes_a_require_of_the_pinned_package() {
+    let _registry = REGISTRY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let plain = run(false);
     assert!(plain.library_imports.is_none());
     let bundle = plain.bundle.as_ref().expect("the bundle unpacks");
@@ -130,4 +135,156 @@ fn a_whole_module_match_becomes_a_require_of_the_pinned_package() {
     output.write_to(dir.path()).expect("the tree is written");
     let written = std::fs::read_to_string(dir.path().join("package.json")).expect("package.json");
     assert_eq!(written, manifest);
+}
+
+const NAMED: &str = r#"(() => {
+  var __webpack_modules__ = {
+    "./main.js"(__unused_webpack_module, __unused_webpack_exports, __webpack_require__) {
+      const pad = __webpack_require__("./node_modules/pad/index.js");
+      const shout = __webpack_require__("./node_modules/shout/index.js");
+      console.log(pad("7", 3, "0"), shout("hi"));
+    },
+    "./node_modules/pad/index.js"(module) {
+      module.exports = function pad(value, size, ch) {
+        var text = "" + value;
+        for (var left = size - text.length; left > 0; left--) {
+          text = ch + text;
+        }
+        return text;
+      };
+    },
+    "./node_modules/shout/index.js"(module) {
+      module.exports = function shout(text) {
+        return String(text).toUpperCase() + "!";
+      };
+    }
+  };
+  const __webpack_module_cache__ = {};
+  function __webpack_require__(moduleId) {
+    const cachedModule = __webpack_module_cache__[moduleId];
+    if (cachedModule !== undefined) {
+      return cachedModule.exports;
+    }
+    const module = __webpack_module_cache__[moduleId] = {
+      exports: {}
+    };
+    __webpack_modules__[moduleId](module, module.exports, __webpack_require__);
+    return module.exports;
+  }
+  __webpack_require__("./main.js");
+})();
+"#;
+
+fn run_named(imports: bool) -> Output {
+    Pipeline::new(Options {
+        library_imports: imports,
+        unsafe_transforms: true,
+        ..Options::default()
+    })
+    .run(NAMED)
+}
+
+fn named_code(output: &Output, path: &str) -> String {
+    output
+        .bundle
+        .as_ref()
+        .expect("a bundle")
+        .modules
+        .iter()
+        .find(|module| module.path == path)
+        .unwrap_or_else(|| panic!("no module {path}"))
+        .code
+        .clone()
+}
+
+fn load_named_rows(packages: &[&str]) {
+    let plain = run_named(false);
+    let rows: Vec<RowData> = packages
+        .iter()
+        .map(|package| {
+            program_row(
+                &named_code(&plain, &format!("node_modules/{package}/index.js")),
+                package,
+                "index.js",
+                &format!("{package}/index.js"),
+            )
+        })
+        .collect();
+    let text = Table::from_rows(&rows).write(&format!("named-{}", packages.join("-")));
+    libraries::load(LibraryTables::from_text(&text).expect("the test table"));
+}
+
+#[test]
+fn a_module_npm_installs_is_not_written_and_every_node_modules_file_must_be_replaced() {
+    let _registry = REGISTRY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    load_named_rows(&["pad"]);
+    let partial = run_named(true);
+    let report = partial.library_imports.clone().expect("an imports report");
+    assert!(report.replaced.is_empty(), "{report:?}");
+    assert!(report.pins.is_empty(), "{report:?}");
+    assert_eq!(report.kept.len(), 1, "{report:?}");
+    assert_eq!(report.kept[0].reason, KeptReason::NodeModules);
+
+    load_named_rows(&["pad", "shout"]);
+    let output = run_named(true);
+    let report = output.library_imports.clone().expect("an imports report");
+    assert_eq!(report.replaced.len(), 2, "{report:?}");
+    assert!(report.replaced.iter().all(|replaced| !replaced.shim));
+    assert_eq!(report.pins.len(), 2, "{report:?}");
+    let dir = tempfile::tempdir().expect("a temp dir");
+    output.write_to(dir.path()).expect("the tree is written");
+    assert!(dir.path().join("package.json").is_file());
+    assert!(!dir.path().join("node_modules").exists());
+}
+
+#[test]
+fn a_module_that_requires_another_package_is_kept() {
+    let _registry = REGISTRY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let bundle = NAMED
+        .replace(
+            "\"./node_modules/pad/index.js\"(module) {",
+            "\"./node_modules/pad/index.js\"(module, exports, require) {\n      const loud = require(\"./node_modules/shout/index.js\");",
+        )
+        ;
+    let run = |imports: bool| {
+        Pipeline::new(Options {
+            library_imports: imports,
+            unsafe_transforms: true,
+            ..Options::default()
+        })
+        .run(&bundle)
+    };
+    let plain = run(false);
+    let rows: Vec<RowData> = ["pad", "shout"]
+        .iter()
+        .map(|package| {
+            program_row(
+                &named_code(&plain, &format!("node_modules/{package}/index.js")),
+                package,
+                "index.js",
+                &format!("{package}/index.js"),
+            )
+        })
+        .collect();
+    let text = Table::from_rows(&rows).write("cross-package");
+    libraries::load(LibraryTables::from_text(&text).expect("the test table"));
+    let report = run(true).library_imports.expect("an imports report");
+    assert!(report.replaced.is_empty(), "{report:?}");
+    let reasons: Vec<(&str, KeptReason)> = report
+        .kept
+        .iter()
+        .map(|kept| (kept.package.as_str(), kept.reason))
+        .collect();
+    assert!(
+        reasons.contains(&("pad", KeptReason::Dependency)),
+        "{reasons:?}"
+    );
+    assert!(
+        reasons.contains(&("shout", KeptReason::NodeModules)),
+        "{reasons:?}"
+    );
 }

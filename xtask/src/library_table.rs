@@ -161,7 +161,7 @@ pub(crate) fn read_manifest(path: &Path) -> Result<Manifest> {
             obfuscated: text(&build["obfuscator"]) != "none",
             minified: text(&build["minifier"]) != "none",
             names: string_map(&build["names"]),
-            complete: string_map(&build["complete"]),
+            complete: string_map(&build["complete_files"]),
         })
         .collect();
     let packages = value["packages"]

@@ -52,6 +52,11 @@ pub fn dispatch() -> Option<ExitCode> {
     if args.next()? != COMMAND {
         return None;
     }
+    if std::path::Path::new(COMMAND).exists() {
+        eprintln!(
+            "note: `untwist {COMMAND}` runs the {COMMAND} command; to read the file of that name, pass ./{COMMAND}"
+        );
+    }
     let name = OsString::from(format!("untwist {COMMAND}"));
     let parsed = Libraries::parse_from(std::iter::once(name).chain(args));
     Some(match run(&parsed.action) {

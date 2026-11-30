@@ -430,7 +430,7 @@ fn run_on(args: &Args, session: &mut Session<'_>, sources: &[String]) -> Result<
     wasm_supply::settle(args, &mut result, err)?;
     report_diagnostics(err, &result).context(STDERR)?;
     report_wasm(err, &result).context(STDERR)?;
-    libraries::warn_failures(err).context(STDERR)?;
+    libraries::warn_failures(err, args.modern.is_some()).context(STDERR)?;
 
     let report = args
         .report

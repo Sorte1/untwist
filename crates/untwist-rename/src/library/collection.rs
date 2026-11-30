@@ -263,13 +263,16 @@ pub fn exact_bloom_id(bloom_id: &str) -> String {
     format!("{bloom_id}{EXACT_BLOOM}")
 }
 
+const SHARD_DIR: &str = "shards/";
+
 fn safe_file(file: &str) -> bool {
-    !file.is_empty()
-        && !file.starts_with('/')
-        && !file.contains('\\')
-        && file
-            .split('/')
-            .all(|part| !part.is_empty() && part != "." && part != "..")
+    file.strip_prefix(SHARD_DIR).is_some_and(|name| {
+        !name.is_empty()
+            && name != "."
+            && name != ".."
+            && !name.contains(['/', '\\'])
+            && !name.chars().any(char::is_control)
+    })
 }
 
 fn check_file(file: &str, sha256: &str) -> Result<(), CollectionError> {
@@ -278,7 +281,7 @@ fn check_file(file: &str, sha256: &str) -> Result<(), CollectionError> {
         (true, true) => Ok(()),
         (false, _) => Err(CollectionError::Shard {
             file: file.to_string(),
-            reason: "the path leaves the collection".to_string(),
+            reason: "the path is not a file name under shards/".to_string(),
         }),
         (true, false) => Err(CollectionError::Shard {
             file: file.to_string(),
@@ -382,6 +385,13 @@ impl Collection {
         self.shard_blooms[package][shard]
             .as_ref()
             .or(self.blooms[package].as_ref())
+    }
+
+    pub fn has_filters(&self) -> bool {
+        self.blooms
+            .iter()
+            .chain(self.shard_blooms.iter().flatten())
+            .any(Option::is_some)
     }
 
     pub fn has_exact_filters(&self) -> bool {
