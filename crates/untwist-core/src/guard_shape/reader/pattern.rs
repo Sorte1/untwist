@@ -12,7 +12,9 @@ use crate::ast_util::prop::literal_key;
 
 use super::Printed;
 
-const TESTS_AN_ARGUMENT: [&str; 4] = ["test", "exec", "call", "apply"];
+const PATTERN_TESTS: [&str; 2] = ["test", "exec"];
+const BORROWS: [&str; 2] = ["call", "apply"];
+const REGEXP: &str = "RegExp";
 const READS_ITS_RECEIVER: [&str; 11] = [
     "match",
     "matchAll",
@@ -53,6 +55,8 @@ pub(super) struct PatternTests<'s, 't> {
     printed: Printed<'t>,
     frames: Vec<Frame>,
     pending: Option<Vec<Own>>,
+    patterns: Vec<Own>,
+    testers: Vec<Own>,
     pub(super) found: bool,
     pub(super) broken: bool,
 }
@@ -67,6 +71,8 @@ pub(super) fn pattern_tests(
         printed,
         frames: Vec::new(),
         pending: None,
+        patterns: Vec::new(),
+        testers: Vec::new(),
         found: false,
         broken: false,
     };
@@ -107,31 +113,59 @@ impl PatternTests<'_, '_> {
         }
     }
 
-    fn matching_frames(&self, id: &IdentifierReference<'_>, key: Option<&Key<'_>>) -> Vec<usize> {
-        let name = id.name.as_str();
+    fn names_it(&self, own: &Own, id: &IdentifierReference<'_>, key: Option<&Key<'_>>) -> bool {
         let symbol = self.scoping.map(|scoping| {
             id.reference_id
                 .get()
                 .and_then(|reference| scoping.get_reference(reference).symbol_id())
         });
-        let keyed = |own: &Own| match (key, &own.key) {
+        let keyed = match (key, &own.key) {
             (None, Slot::Binding) => true,
             (None, _) | (Some(_), Slot::Binding) => false,
             (Some(Key::Unknown), _) | (Some(_), Slot::Any) => true,
             (Some(Key::Named(key)), Slot::Named(own)) => key.as_ref() == own.as_str(),
         };
+        own.name == id.name.as_str() && symbol.is_none_or(|symbol| own.symbol == symbol) && keyed
+    }
+
+    fn matching_frames(&self, id: &IdentifierReference<'_>, key: Option<&Key<'_>>) -> Vec<usize> {
         self.frames
             .iter()
             .enumerate()
-            .filter(|(_, frame)| {
-                frame.names.iter().any(|own| {
-                    own.name == name
-                        && symbol.is_none_or(|symbol| own.symbol == symbol)
-                        && keyed(own)
-                })
-            })
+            .filter(|(_, frame)| frame.names.iter().any(|own| self.names_it(own, id, key)))
             .map(|(index, _)| index)
             .collect()
+    }
+
+    fn listed(&self, list: &[Own], expr: &Expression<'_>) -> bool {
+        match expr.without_parentheses() {
+            Expression::Identifier(id) => list.iter().any(|own| self.names_it(own, id, None)),
+            member => Self::keyed_member(member)
+                .is_some_and(|(id, key)| list.iter().any(|own| self.names_it(own, id, Some(&key)))),
+        }
+    }
+
+    fn is_pattern(&self, expr: &Expression<'_>) -> bool {
+        match expr.without_parentheses() {
+            Expression::RegExpLiteral(_) => true,
+            Expression::NewExpression(new) => match new.callee.without_parentheses() {
+                Expression::Identifier(id) => id.name == REGEXP,
+                callee => matches!(callee, Expression::CallExpression(_)),
+            },
+            Expression::CallExpression(call) => matches!(
+                call.callee.without_parentheses(),
+                Expression::Identifier(id) if id.name == REGEXP
+            ),
+            other => self.listed(&self.patterns, other),
+        }
+    }
+
+    fn is_tester(&self, expr: &Expression<'_>) -> bool {
+        match callee_parts(expr) {
+            Some((_, Key::Named(key))) => PATTERN_TESTS.contains(&key.as_ref()),
+            Some((object, Key::Unknown)) => self.is_pattern(object),
+            None => self.listed(&self.testers, expr),
+        }
     }
 
     fn keyed_member<'k, 'a>(
@@ -215,21 +249,33 @@ impl PatternTests<'_, '_> {
         let Some((object, key)) = callee_parts(&call.callee) else {
             return Vec::new();
         };
-        let mut frames = match &key {
-            Key::Unknown => self.carried_arguments(call),
-            Key::Named(key) if TESTS_AN_ARGUMENT.contains(&key.as_ref()) => {
-                self.carried_arguments(call)
-            }
-            Key::Named(_) => Vec::new(),
+        let tests = match &key {
+            Key::Unknown => self.is_pattern(object),
+            Key::Named(key) if PATTERN_TESTS.contains(&key.as_ref()) => true,
+            Key::Named(key) if BORROWS.contains(&key.as_ref()) => self.is_tester(object),
+            Key::Named(_) => false,
         };
-        let reads_receiver = match &key {
-            Key::Unknown => true,
-            Key::Named(key) => READS_ITS_RECEIVER.contains(&key.as_ref()),
+        let mut frames = match tests {
+            true => self.carried_arguments(call),
+            false => Vec::new(),
         };
-        if reads_receiver {
-            frames.extend(self.carried(object));
+        let receiver = object.without_parentheses();
+        if matches!(&key, Key::Named(key) if READS_ITS_RECEIVER.contains(&key.as_ref()))
+            && receiver.as_member_expression().is_none()
+        {
+            frames.extend(self.carried(receiver));
         }
         frames
+    }
+
+    fn note_value(&mut self, names: &[Own], value: &Expression<'_>) {
+        if self.is_pattern(value) {
+            self.patterns.extend(names.iter().cloned());
+        }
+        if self.is_tester(value) {
+            self.testers.extend(names.iter().cloned());
+        }
+        self.alias(names, value);
     }
 
     fn alias(&mut self, names: &[Own], value: &Expression<'_>) {
@@ -367,7 +413,7 @@ impl<'a> VisitJs<'a> for PatternTests<'_, '_> {
             return;
         };
         let names = Self::bound_names(&it.id);
-        self.alias(&names, init);
+        self.note_value(&names, init);
         self.visit_binding_pattern(&it.id);
         self.with_pending(names, |tests| tests.visit_expression(init));
     }
@@ -378,7 +424,7 @@ impl<'a> VisitJs<'a> for PatternTests<'_, '_> {
             return;
         }
         let names = self.target_names(&it.left);
-        self.alias(&names, &it.right);
+        self.note_value(&names, &it.right);
         self.visit_assignment_target(&it.left);
         self.with_pending(names, |tests| tests.visit_expression(&it.right));
     }
