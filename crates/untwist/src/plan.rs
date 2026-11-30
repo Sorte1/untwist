@@ -484,7 +484,16 @@ impl Planner<'_> {
             return Vec::new();
         };
         let mut planned = Vec::with_capacity(bundle.modules.len());
+        let installed = |path: &str| {
+            result
+                .library_imports
+                .as_ref()
+                .is_some_and(|report| report.left_to_install(path))
+        };
         for (index, module) in bundle.modules.iter().enumerate() {
+            if installed(&module.path) {
+                continue;
+            }
             planned.extend(self.admit_mapped(
                 dir,
                 Candidate {

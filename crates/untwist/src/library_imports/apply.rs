@@ -22,12 +22,14 @@ const MODULE_STATE: [&str; 4] = [
     "module.parent",
 ];
 const BUNDLE_STATE: [&str; 2] = ["require.cache", "module.hot"];
+const ARGUMENTS: &str = "arguments";
 
 struct Candidate {
     index: usize,
     whole: WholeModule,
     specifier: String,
     requires: Vec<usize>,
+    shim: bool,
 }
 
 #[derive(Default)]
@@ -35,6 +37,8 @@ struct Requires {
     literal: Vec<String>,
     dynamic: bool,
     esm: bool,
+    functions: usize,
+    wrapper_arguments: bool,
 }
 
 impl<'a> Visit<'a> for Requires {
@@ -68,6 +72,22 @@ impl<'a> Visit<'a> for Requires {
         self.esm = true;
         walk::walk_import_expression(self, it);
     }
+
+    fn visit_function(
+        &mut self,
+        it: &oxc_ast::ast::Function<'a>,
+        flags: oxc_syntax::scope::ScopeFlags,
+    ) {
+        self.functions += 1;
+        walk::walk_function(self, it, flags);
+        self.functions -= 1;
+    }
+
+    fn visit_identifier_reference(&mut self, it: &oxc_ast::ast::IdentifierReference<'a>) {
+        if self.functions == 0 && it.name == ARGUMENTS {
+            self.wrapper_arguments = true;
+        }
+    }
 }
 
 fn normalize(base: &str, specifier: &str) -> Option<String> {
@@ -96,6 +116,30 @@ fn package_path(specifier: &str) -> Option<String> {
             .split('/')
             .all(|part| !part.is_empty() && part != "." && part != "..");
     plain.then(|| format!("{NODE_MODULES}{specifier}"))
+}
+
+fn installs_at(module: &str, whole: &WholeModule, specifier: &str) -> bool {
+    let row_file = specifier
+        .strip_prefix(whole.label.as_str())
+        .and_then(|rest| rest.strip_prefix('/'));
+    let same_file = row_file.is_some_and(|file| {
+        file == whole.module
+            || [SCRIPT_SUFFIX, ".cjs"]
+                .iter()
+                .any(|suffix| file.strip_suffix(suffix) == Some(whole.module.as_str()))
+    });
+    same_file && module.strip_prefix(NODE_MODULES) == Some(specifier)
+}
+
+fn placement(module: &str, whole: &WholeModule, specifier: &str) -> Option<bool> {
+    match (
+        installs_at(module, whole, specifier),
+        module.starts_with(NODE_MODULES),
+    ) {
+        (true, _) => Some(false),
+        (false, true) => None,
+        (false, false) => Some(true),
+    }
 }
 
 fn resolve(paths: &BTreeMap<&str, usize>, base: &str, specifier: &str) -> Option<usize> {
@@ -147,7 +191,11 @@ fn scan_module(bundle: &BundleOutput, paths: &BTreeMap<&str, usize>, index: usiz
     if requires.esm {
         return kept(KeptReason::Format);
     }
-    let bundler_state = MODULE_STATE.iter().any(|name| module.code.contains(name));
+    let Some(shim) = placement(&module.path, &first, &specifier) else {
+        return kept(KeptReason::Location);
+    };
+    let bundler_state =
+        requires.wrapper_arguments || MODULE_STATE.iter().any(|name| module.code.contains(name));
     let resolved: Option<Vec<usize>> = requires
         .literal
         .iter()
@@ -159,6 +207,7 @@ fn scan_module(bundle: &BundleOutput, paths: &BTreeMap<&str, usize>, index: usiz
             whole: first,
             specifier,
             requires,
+            shim,
         }),
         _ => kept(KeptReason::SideEffects),
     }
@@ -169,6 +218,44 @@ fn highest(ranges: &Ranges) -> Option<String> {
         .iter()
         .map(|(_, high)| high.clone())
         .max_by(|a, b| version_key(a).cmp(&version_key(b)))
+}
+
+fn same_package(
+    candidates: Vec<Candidate>,
+    kept: &mut Vec<Kept>,
+    bundle: &BundleOutput,
+) -> Vec<Candidate> {
+    let labels: BTreeMap<usize, String> = candidates
+        .iter()
+        .map(|candidate| (candidate.index, candidate.whole.label.clone()))
+        .collect();
+    let (own, foreign): (Vec<Candidate>, Vec<Candidate>) =
+        candidates.into_iter().partition(|candidate| {
+            candidate.requires.iter().all(|dep| {
+                labels
+                    .get(dep)
+                    .is_none_or(|label| *label == candidate.whole.label)
+            })
+        });
+    kept.extend(foreign.into_iter().map(|candidate| Kept {
+        module: bundle.modules[candidate.index].path.clone(),
+        package: candidate.whole.label,
+        reason: KeptReason::Dependency,
+    }));
+    own
+}
+
+fn every_installed_file_replaced(settled: &[(Candidate, String)], bundle: &BundleOutput) -> bool {
+    let installed: BTreeSet<usize> = settled
+        .iter()
+        .filter(|(candidate, _)| !candidate.shim)
+        .map(|(candidate, _)| candidate.index)
+        .collect();
+    bundle
+        .modules
+        .iter()
+        .enumerate()
+        .all(|(index, module)| !module.path.starts_with(NODE_MODULES) || installed.contains(&index))
 }
 
 fn settle(
@@ -258,7 +345,15 @@ pub fn apply(bundle: &mut BundleOutput) -> ImportsReport {
             Scan::Candidate(candidate) => candidates.push(candidate),
         }
     }
-    let settled = settle(candidates, &mut kept, bundle);
+    let candidates = same_package(candidates, &mut kept, bundle);
+    let mut settled = settle(candidates, &mut kept, bundle);
+    if !every_installed_file_replaced(&settled, bundle) {
+        kept.extend(settled.drain(..).map(|(candidate, _)| Kept {
+            module: bundle.modules[candidate.index].path.clone(),
+            package: candidate.whole.label,
+            reason: KeptReason::NodeModules,
+        }));
+    }
     let mut report = ImportsReport {
         kept,
         ..ImportsReport::default()
@@ -275,6 +370,7 @@ pub fn apply(bundle: &mut BundleOutput) -> ImportsReport {
             package: candidate.whole.label,
             version,
             specifier: candidate.specifier,
+            shim: candidate.shim,
         });
     }
     report.kept.sort_by(|a, b| a.module.cmp(&b.module));
@@ -302,6 +398,66 @@ mod tests {
         assert_eq!(package_path("../x"), None);
         assert_eq!(package_path("node:fs"), None);
         assert_eq!(package_path("a//b"), None);
+    }
+
+    fn reads_wrapper_arguments(code: &str) -> bool {
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, code);
+        let mut requires = Requires::default();
+        requires.visit_program(&parsed.program);
+        requires.wrapper_arguments
+    }
+
+    #[test]
+    fn only_arguments_outside_every_function_reads_the_module_wrapper() {
+        assert!(reads_wrapper_arguments(
+            "module.exports = arguments.length;"
+        ));
+        assert!(reads_wrapper_arguments(
+            "module.exports = () => arguments[0];"
+        ));
+        assert!(!reads_wrapper_arguments(
+            "module.exports = function () { return arguments.length; };"
+        ));
+        assert!(!reads_wrapper_arguments(
+            "class A { m() { return () => arguments; } }"
+        ));
+    }
+
+    fn whole(label: &str, module: &str) -> WholeModule {
+        WholeModule {
+            label: label.to_string(),
+            ranges: Vec::new(),
+            module: module.to_string(),
+            specifier: None,
+        }
+    }
+
+    #[test]
+    fn a_module_is_left_to_npm_only_at_the_path_its_specifier_installs() {
+        let row = whole("qs", "lib/formats");
+        let specifier = "qs/lib/formats.js";
+        assert_eq!(
+            placement("node_modules/qs/lib/formats.js", &row, specifier),
+            Some(false)
+        );
+        assert_eq!(
+            placement("node_modules/qs/lib/utils.js", &row, specifier),
+            None
+        );
+        assert_eq!(
+            placement("node_modules/qs/lib/formats.js", &row, "qs"),
+            None
+        );
+        assert_eq!(placement("vendor/formats.js", &row, specifier), Some(true));
+        assert_eq!(
+            placement(
+                "node_modules/qs/lib/formats.js",
+                &whole("qs", "lib/utils"),
+                specifier
+            ),
+            None
+        );
     }
 
     #[test]

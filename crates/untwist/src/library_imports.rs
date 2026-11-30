@@ -15,6 +15,9 @@ pub enum KeptReason {
     SideEffects,
     Format,
     Ambiguous,
+    Dependency,
+    Location,
+    NodeModules,
 }
 
 impl KeptReason {
@@ -23,6 +26,9 @@ impl KeptReason {
             KeptReason::SideEffects => "side-effects",
             KeptReason::Format => "format",
             KeptReason::Ambiguous => "ambiguous",
+            KeptReason::Dependency => "dependency",
+            KeptReason::Location => "location",
+            KeptReason::NodeModules => "node-modules",
         }
     }
 }
@@ -33,6 +39,7 @@ pub struct Replaced {
     pub package: String,
     pub version: String,
     pub specifier: String,
+    pub shim: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -50,6 +57,12 @@ pub struct ImportsReport {
 }
 
 impl ImportsReport {
+    pub fn left_to_install(&self, path: &str) -> bool {
+        self.replaced
+            .iter()
+            .any(|replaced| !replaced.shim && replaced.module == path)
+    }
+
     pub fn package_json(&self) -> Option<String> {
         if self.pins.is_empty() {
             return None;

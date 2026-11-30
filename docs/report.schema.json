@@ -129,13 +129,14 @@
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["module", "package", "version", "specifier"],
+            "required": ["module", "package", "version", "specifier", "shim"],
             "additionalProperties": false,
             "properties": {
               "module": { "type": "string" },
               "package": { "type": "string" },
               "version": { "type": "string" },
-              "specifier": { "type": "string" }
+              "specifier": { "type": "string" },
+              "shim": { "type": "boolean" }
             }
           }
         },
@@ -148,7 +149,7 @@
             "properties": {
               "module": { "type": "string" },
               "package": { "type": "string" },
-              "reason": { "enum": ["side-effects", "format", "ambiguous"] }
+              "reason": { "enum": ["side-effects", "format", "ambiguous", "dependency", "location", "node-modules"] }
             }
           }
         },

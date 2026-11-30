@@ -182,34 +182,45 @@ async function bundleWebpack(entry, production) {
       (error, stats) => (error || stats.hasErrors() ? fail(error ?? new Error(stats.toString("errors-only"))) : done(stats)),
     ),
   );
-  const complete = production ? {} : completeModules(stats.toJson({ all: false, modules: true, usedExports: true, providedExports: true, nestedModules: false }).modules ?? []);
-  return { code: readFileSync(join(out, "out.js"), "utf8"), map: readFileSync(join(out, "out.js.map"), "utf8"), complete };
+  const completeFiles = production ? {} : completeModules(stats.toJson({ all: false, modules: true, usedExports: true, providedExports: true, nestedModules: false }).modules ?? []);
+  return { code: readFileSync(join(out, "out.js"), "utf8"), map: readFileSync(join(out, "out.js.map"), "utf8"), completeFiles };
 }
 
-function exportTarget(value) {
-  if (typeof value === "string") return value;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  for (const condition of ["require", "node", "default"]) {
-    const found = exportTarget(value[condition]);
-    if (found) return found;
+const BUNDLER_SUBSTITUTED = /\b(?:process|global|__dirname|__filename|define|import\.meta|__webpack_\w+|__non_webpack_require__|__resourceQuery|__system_context__)\b|\btypeof\s+(?:require|module|exports)\b|\brequire\b(?!\s*\(\s*["'])|\bmodule\b(?!\.exports\b)/;
+const nodeRequire = createRequire(join(INSTALL, "package.json"));
+
+function resolvesTo(specifier, file) {
+  try {
+    return nodeRequire.resolve(specifier) === file;
+  } catch {
+    return false;
   }
-  return null;
+}
+
+function exportKeys(data) {
+  if (data.exports === undefined || data.exports === null) return [];
+  const exports = typeof data.exports === "string" || Array.isArray(data.exports) || Object.keys(data.exports).some((key) => !key.startsWith(".")) ? { ".": data.exports } : data.exports;
+  return Object.keys(exports).filter((key) => !key.includes("*"));
 }
 
 function importSpecifier(packageName, file) {
+  const path = join(INSTALL, "node_modules", packageName, file);
   let data;
   try {
     data = JSON.parse(readFileSync(join(INSTALL, "node_modules", packageName, "package.json"), "utf8"));
   } catch {
     return null;
   }
-  if (data.exports === undefined) return `${packageName}/${file}`;
-  const exports = typeof data.exports === "string" || Array.isArray(data.exports) || Object.keys(data.exports).some((key) => !key.startsWith(".")) ? { ".": data.exports } : data.exports;
-  for (const [key, value] of Object.entries(exports)) {
-    if (key.includes("*") || exportTarget(value) !== `./${file}`) continue;
-    return key === "." ? packageName : `${packageName}/${key.slice(2)}`;
+  const candidates = [`${packageName}/${file}`, ...exportKeys(data).map((key) => (key === "." ? packageName : `${packageName}/${key.slice(2)}`))];
+  return candidates.find((specifier) => resolvesTo(specifier, path)) ?? null;
+}
+
+function runsAsBundled(packageName, file) {
+  try {
+    return !BUNDLER_SUBSTITUTED.test(readFileSync(join(INSTALL, "node_modules", packageName, file), "utf8"));
+  } catch {
+    return false;
   }
-  return null;
 }
 
 function completeModules(modules) {
@@ -221,7 +232,7 @@ function completeModules(modules) {
     const provided = module.providedExports;
     const used = module.usedExports;
     const whole = used === true || (Array.isArray(used) && Array.isArray(provided) && provided.every((key) => used.includes(key)));
-    if (!whole) continue;
+    if (!whole || !runsAsBundled(found[1], found[2])) continue;
     const specifier = importSpecifier(found[1], found[2]);
     if (specifier) complete[name] = specifier;
   }
@@ -292,7 +303,7 @@ for (const bundler of bundlers) {
     }
     const file = `${safe}.${bundler}.${minifier}.js`;
     writeFileSync(join(OUT, file), code.replace(/\n\/\/# sourceMappingURL=[^\n]*\s*$/, "\n"));
-    builds.push({ file, version, dir: "", bundler, minifier, obfuscator: "none", names, complete: bundled.complete ?? {}, sha: sha(code) });
+    builds.push({ file, version, dir: "", bundler, minifier, obfuscator: "none", names, complete_files: bundled.completeFiles ?? {}, sha: sha(code) });
   }
 }
 rmSync(scratch, { recursive: true, force: true });
