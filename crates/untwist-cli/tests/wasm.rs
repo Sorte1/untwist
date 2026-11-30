@@ -474,7 +474,8 @@ fn a_redirect_to_another_scheme_is_not_followed() {
     assert_eq!(json["wasm_unresolved"][0]["url"], server.url.as_str());
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("redirects to file:///etc/app.wasm"),
+        stderr.contains("redirects to a location that is not an http(s) URL")
+            && !stderr.contains("/etc/app.wasm"),
         "{stderr}"
     );
 }
