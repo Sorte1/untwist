@@ -140,6 +140,13 @@ impl Uses<'_> {
         resolved(expression, self.scoping) == Some(self.symbol)
     }
 
+    fn member_of_symbol(&self, expression: &Expression<'_>) -> bool {
+        expression
+            .without_parentheses()
+            .as_member_expression()
+            .is_some_and(|member| self.is_symbol(member.object()))
+    }
+
     fn quiet_reference(&mut self) {
         self.seen += 1;
     }
@@ -171,7 +178,13 @@ impl<'a> Visit<'a> for Uses<'_> {
                 return;
             }
         }
+        self.escaped |= self.member_of_symbol(&it.callee);
         walk::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.escaped |= self.member_of_symbol(&it.tag);
+        walk::walk_tagged_template_expression(self, it);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
