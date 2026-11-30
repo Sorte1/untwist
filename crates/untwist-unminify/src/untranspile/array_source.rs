@@ -192,6 +192,13 @@ impl<'a> Visit<'a> for Uses<'_> {
     }
 
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+        if let SimpleAssignmentTarget::StaticMemberExpression(member) = it {
+            if self.is_symbol(&member.object) {
+                self.quiet_reference();
+                self.escaped |= member.property.name != "length";
+                return;
+            }
+        }
         if let SimpleAssignmentTarget::ComputedMemberExpression(member) = it {
             if self.is_symbol(&member.object) {
                 self.quiet_reference();

@@ -59,7 +59,11 @@
   a code runner (`eval`, `Function`, `Reflect`, a timer) and the built-in scan shows that no input
   replaces anything on `Math`; the name check keeps the scan, which costs a whole-program walk, off
   the many programs it would refuse anyway. `--unsafe` assumes `Math` is not replaced.
-  `x = x ** e` and `o.p = o.p ** e` (with `o` a plain name) then become `x **= e` and `o.p **= e`.
+  `x = x ** e` and `o.p = o.p ** e` (with `o` a declared binding, not a global that an accessor
+  could serve) then become `x **= e` and `o.p **= e`. A `Math` call counts as never a BigInt only
+  for `Math`'s own functions (`Math.constructor` is `Object`). The alias must be preceded only by
+  literal or function initialisers, and no rewrite is made in a program with a `with` statement or
+  a direct `eval`, in either lane.
 - **Babel's array loops become `for...of` only with `--unsafe`.** `for (var _i = 0, _a = s; _i <
   _a.length; _i++) { var v = _a[_i]; … }` and loose mode's `for (var _it =
   _createForOfIteratorHelperLoose(s), _step; !(_step = _it()).done;) { var v = _step.value; … }`

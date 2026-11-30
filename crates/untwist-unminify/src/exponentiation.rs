@@ -8,7 +8,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
 use untwist_core::semantic::builtins::{intact, patched_by_another_input, Reliance};
-use untwist_core::semantic::has_module_syntax;
+use untwist_core::semantic::{has_module_syntax, scope_hazard};
 
 static RELIED_ON: Reliance = Reliance {
     roots: &["Math"],
@@ -17,6 +17,12 @@ static RELIED_ON: Reliance = Reliance {
 
 const MATH_CONSTANTS: [&str; 8] = [
     "E", "LN10", "LN2", "LOG10E", "LOG2E", "PI", "SQRT1_2", "SQRT2",
+];
+const MATH_FUNCTIONS: [&str; 36] = [
+    "abs", "acos", "acosh", "asin", "asinh", "atan", "atan2", "atanh", "cbrt", "ceil", "clz32",
+    "cos", "cosh", "exp", "expm1", "f16round", "floor", "fround", "hypot", "imul", "log", "log10",
+    "log1p", "log2", "max", "min", "pow", "random", "round", "sign", "sin", "sinh", "sqrt", "tan",
+    "tanh", "trunc",
 ];
 const NUMERIC_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 const REALM_NAMES: [&str; 14] = [
@@ -39,6 +45,7 @@ const REALM_NAMES: [&str; 14] = [
 #[derive(Default)]
 pub struct Exponentiation {
     unpatched: Option<bool>,
+    hazard: bool,
     aliases: FxHashSet<SymbolId>,
 }
 
@@ -112,7 +119,8 @@ struct Classify<'s> {
 impl Classify<'_> {
     fn math_call(&self, call: &CallExpression<'_>) -> bool {
         !call.optional
-            && (math_member(&call.callee, self.scoping).is_some()
+            && (math_member(&call.callee, self.scoping)
+                .is_some_and(|name| MATH_FUNCTIONS.contains(&name))
                 || symbol_of(&call.callee, self.scoping)
                     .is_some_and(|symbol| self.aliases.contains(&symbol)))
     }
@@ -164,20 +172,16 @@ impl Classify<'_> {
     }
 }
 
-fn quiet_init(expression: &Expression<'_>, scoping: &Scoping) -> bool {
-    match expression.without_parentheses() {
+fn quiet_init(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression.without_parentheses(),
         Expression::NumericLiteral(_)
-        | Expression::StringLiteral(_)
-        | Expression::BooleanLiteral(_)
-        | Expression::NullLiteral(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ArrowFunctionExpression(_) => true,
-        Expression::Identifier(id) => unresolved(id, scoping),
-        Expression::StaticMemberExpression(member) => {
-            !member.optional && quiet_init(&member.object, scoping)
-        }
-        _ => false,
-    }
+            | Expression::StringLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrowFunctionExpression(_)
+    )
 }
 
 fn pow_declarator(declarator: &VariableDeclarator<'_>, scoping: &Scoping) -> Option<SymbolId> {
@@ -216,10 +220,7 @@ impl Aliases<'_> {
                         if let Some(symbol) = pow_declarator(declarator, self.scoping) {
                             self.found.insert(symbol);
                         } else if !matches!(declarator.id, BindingPattern::BindingIdentifier(_))
-                            || !declarator
-                                .init
-                                .as_ref()
-                                .is_none_or(|init| quiet_init(init, self.scoping))
+                            || !declarator.init.as_ref().is_none_or(quiet_init)
                         {
                             return;
                         }
@@ -304,16 +305,27 @@ fn find_aliases(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<SymbolId>
         .collect()
 }
 
+fn same_binding(
+    left: &IdentifierReference<'_>,
+    right: &IdentifierReference<'_>,
+    scoping: &Scoping,
+) -> bool {
+    let symbol = |id: &IdentifierReference<'_>| {
+        id.reference_id
+            .get()
+            .map(|reference| scoping.get_reference(reference).symbol_id())
+    };
+    left.name == right.name
+        && match (symbol(left), symbol(right)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+}
+
 fn same_target(target: &AssignmentTarget<'_>, read: &Expression<'_>, scoping: &Scoping) -> bool {
     match (target, read.without_parentheses()) {
         (AssignmentTarget::AssignmentTargetIdentifier(left), Expression::Identifier(right)) => {
-            left.name == right.name
-                && match (left.reference_id.get(), right.reference_id.get()) {
-                    (Some(a), Some(b)) => {
-                        scoping.get_reference(a).symbol_id() == scoping.get_reference(b).symbol_id()
-                    }
-                    _ => false,
-                }
+            same_binding(left, right, scoping)
         }
         (
             AssignmentTarget::StaticMemberExpression(left),
@@ -325,12 +337,7 @@ fn same_target(target: &AssignmentTarget<'_>, read: &Expression<'_>, scoping: &S
                 && matches!(
                     (left.object.without_parentheses(), right.object.without_parentheses()),
                     (Expression::Identifier(a), Expression::Identifier(b))
-                        if a.name == b.name
-                            && match (a.reference_id.get(), b.reference_id.get()) {
-                                (Some(x), Some(y)) => scoping.get_reference(x).symbol_id()
-                                    == scoping.get_reference(y).symbol_id(),
-                                _ => false,
-                            }
+                        if !unresolved(a, scoping) && same_binding(a, b, scoping)
                 )
         }
         _ => false,
@@ -366,7 +373,7 @@ impl Exponentiation {
             return false;
         };
         let numeric = classify.numeric(base) || classify.numeric(exponent);
-        if call.optional || !callee || !numeric || !self.holds(cx) {
+        if self.hazard || call.optional || !callee || !numeric || !self.holds(cx) {
             return false;
         }
         let Expression::CallExpression(call) = node else {
@@ -391,11 +398,11 @@ impl Exponentiation {
         true
     }
 
-    fn compound<'a>(node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) -> bool {
+    fn compound<'a>(&self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) -> bool {
         let Expression::AssignmentExpression(assign) = node else {
             return false;
         };
-        if assign.operator != AssignmentOperator::Assign {
+        if self.hazard || assign.operator != AssignmentOperator::Assign {
             return false;
         }
         let Expression::BinaryExpression(binary) = &assign.right else {
@@ -438,13 +445,14 @@ impl<'a> Pass<'a> for Exponentiation {
                 && intact(program, scoping, module, &RELIED_ON);
             self.unpatched = Some(proven);
         }
+        self.hazard = scope_hazard(cx.scoping()).is_some();
         self.aliases = find_aliases(program, cx.scoping());
     }
 
     fn exit_expression(&mut self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
         let changed = match node {
             Expression::CallExpression(_) => self.rewrite_call(node, cx),
-            Expression::AssignmentExpression(_) => Self::compound(node, cx),
+            Expression::AssignmentExpression(_) => self.compound(node, cx),
             _ => false,
         };
         if changed {

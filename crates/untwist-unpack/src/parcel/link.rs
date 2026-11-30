@@ -202,12 +202,18 @@ struct Helpers {
     index: FxHashMap<String, usize>,
 }
 
-fn used(program: &Program<'_>, runtime: &Helpers, is_entry: bool) -> Vec<String> {
+fn used(
+    program: &Program<'_>,
+    runtime: &Helpers,
+    is_entry: bool,
+    own: Option<&[String]>,
+) -> Vec<String> {
     if is_entry {
         let scoping = build_scoping(program).scoping;
         return runtime
             .names
             .iter()
+            .filter(|name| own.is_none_or(|own| own.contains(name)))
             .filter(|name| {
                 scoping
                     .get_root_binding(Ident::from(name.as_str()))
@@ -255,7 +261,8 @@ fn link_module<'a>(
         };
         rewrite.visit_program(program);
     }
-    let names = used(program, runtime, is_entry);
+    let own = module.own_helpers.clone();
+    let names = used(module.program(), runtime, is_entry, own.as_deref());
     module.dependencies = deps;
     runtime_import(alloc, module, &names)
 }

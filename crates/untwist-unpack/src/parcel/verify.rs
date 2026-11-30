@@ -9,7 +9,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
-use untwist_core::semantic::build_scoping;
+use untwist_core::semantic::{build_scoping, AnnexBWrites};
 
 use super::callee::{global_object, GLOBAL_NAMES};
 use super::layout::{definition_head, Def, DefFunction, Hoisted, Layout, Registry};
@@ -524,12 +524,33 @@ fn candidate_symbols(
         .collect()
 }
 
+fn annex_b_clear(
+    source: &Program<'_>,
+    scoping: &Scoping,
+    layout: &Hoisted<'_, '_>,
+    candidates: &FxHashMap<String, usize>,
+) -> bool {
+    let writes = AnnexBWrites::of(source, scoping);
+    let root = scoping.root_scope_id();
+    let fixed = [layout.require, layout.register]
+        .into_iter()
+        .flatten()
+        .map(|id| id.name.as_str())
+        .chain(layout.stores.iter().flatten().map(String::as_str))
+        .chain(layout.object.as_deref());
+    let protected: FxHashSet<&str> = fixed.chain(candidates.keys().map(String::as_str)).collect();
+    writes.functions().iter().all(|function| {
+        function.var_scope != root || !protected.contains(scoping.symbol_name(function.function))
+    })
+}
+
 fn hoisted(
     scoping: &Scoping,
-    top: &[Statement<'_>],
+    source: &Program<'_>,
     layout: &Hoisted<'_, '_>,
     view: Option<&ParcelView>,
 ) -> bool {
+    let top = &source.body;
     let symbol = |id: Option<&BindingIdentifier<'_>>| match id {
         Some(id) => id.symbol_id.get().map(Some),
         None => Some(None),
@@ -549,6 +570,9 @@ fn hoisted(
         layout.register.map_or("", |id| id.name.as_str()),
     ];
     let candidates = candidates(top, layout);
+    if !annex_b_clear(source, scoping, layout, &candidates) {
+        return false;
+    }
     let helpers = candidate_symbols(top, &candidates);
     let mut context = Context {
         scoping,
@@ -668,21 +692,24 @@ fn stores_sound(scoping: &Scoping, top: &[Statement<'_>], layout: &Hoisted<'_, '
             None => untwist_core::visit_js::VisitJs::visit_statement(&mut inside, &top[at]),
         }
         scoping.symbol_redeclarations(symbol).is_empty()
-            && empty_declarator(top, symbol)
+            && empty_declarator(&top[..at], symbol)
             && inside.count == scoping.get_resolved_reference_ids(symbol).len()
     })
 }
 
 fn object_sound(scoping: &Scoping, top: &[Statement<'_>], layout: &Hoisted<'_, '_>) -> bool {
+    let unbound = GLOBAL_NAMES
+        .iter()
+        .all(|name| root_symbol(scoping, name).is_none());
     let Some(object) = layout.object.as_deref() else {
-        return GLOBAL_NAMES
-            .iter()
-            .all(|name| root_symbol(scoping, name).is_none());
+        return unbound;
     };
-    match root_symbol(scoping, object) {
-        Some(symbol) => unwritten(scoping, symbol) && global_declarator(top, symbol),
-        None => object == GLOBAL_NAMES[0],
-    }
+    let before = &top[..layout.definition.unwrap_or(top.len())];
+    unbound
+        && match root_symbol(scoping, object) {
+            Some(symbol) => unwritten(scoping, symbol) && global_declarator(before, symbol),
+            None => object == GLOBAL_NAMES[0],
+        }
 }
 
 fn runtime_sound(scoping: &Scoping, top: &[Statement<'_>], layout: &Hoisted<'_, '_>) -> bool {
@@ -713,6 +740,6 @@ pub fn verify(source: &Program<'_>, layout: &Layout<'_, '_>, view: Option<&Parce
     let scoping = build_scoping(source).scoping;
     match layout {
         Layout::Registry(registry_layout) => registry(&scoping, registry_layout, view),
-        Layout::Hoisted(hoisted_layout) => hoisted(&scoping, &source.body, hoisted_layout, view),
+        Layout::Hoisted(hoisted_layout) => hoisted(&scoping, source, hoisted_layout, view),
     }
 }
