@@ -182,6 +182,16 @@ const SHAPE_FIXTURES: &[(&str, &str, &str)] = &[
     ),
     (
         "untranspile-helpers",
+        "for-of/loose-helper/unsafe",
+        "fixtures/untranspile/matrix/babel-7.12/ie11-loose/for-of-closures.js",
+    ),
+    (
+        "untranspile-helpers",
+        "for-of/array-index/unsafe",
+        "fixtures/untranspile/babel/destructure.7.29.js",
+    ),
+    (
+        "untranspile-helpers",
         "class/super-property/unsafe",
         "fixtures/untranspile/matrix/babel-7.29/ie11/class-extends.js",
     ),
