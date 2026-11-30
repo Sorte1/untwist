@@ -2,7 +2,7 @@ use untwist::{Options, Pipeline};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 45] = [
+const KEPT: [(&str, &str); 70] = [
     ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
     ("kept-moved-getter-passed.js", "TextDecoder"),
     ("patched-cff-array.js", "_cff_sum"),
@@ -48,6 +48,31 @@ const KEPT: [(&str, &str); 45] = [
     ("kept-custom-class-scope.js", "_STR_1("),
     ("kept-custom-builtin-write.js", "_MAIN_STR("),
     ("patched-custom-partial-delete.js", "_MAIN_STR("),
+    ("kept-dispatcher-length-inherited.js", "_dispatcher_0("),
+    ("kept-dispatcher-proto-key.js", "_dispatcher_0("),
+    ("kept-dispatcher-stub-in-if.js", "_dispatcher_0("),
+    ("kept-moved-prelude-side-effect.js", "TextDecoder"),
+    ("kept-moved-prelude-order.js", "TextDecoder"),
+    ("kept-decoder-early-return.js", "TextDecoder"),
+    ("kept-byte-sink-number.js", "TextDecoder"),
+    ("kept-custom-helper-state.js", "_STR"),
+    ("patched-literal-array-global-write.js", "TextDecoder"),
+    ("patched-helper-global-write.js", "TextDecoder"),
+    ("patched-custom-kept-decoder-builtin.js", "_MAIN_STR("),
+    ("kept-own-text-decoder.js", "_MAIN_STR("),
+    ("kept-cff-arrow-arguments.js", "_cff_sum"),
+    ("kept-cff-new-target.js", "_cff_sum"),
+    ("kept-cff-return-this.js", "_cff_sum"),
+    ("kept-cff-nested-return.js", "_cff_sum"),
+    ("kept-cff-case-var.js", "_cff_sum"),
+    ("kept-cff-case-let.js", "_cff_sum"),
+    ("kept-cff-root-reset.js", "_cff_sum"),
+    ("kept-cff-scope-init-twice.js", "_cff_sum"),
+    ("kept-cff-scope-init-late.js", "_cff_sum"),
+    ("kept-cff-sequence-written.js", "_cff_sum"),
+    ("kept-cff-strings-written.js", "_cff_sum"),
+    ("kept-flat-head-default-later.js", "_flat_bump("),
+    ("kept-integrity-target-in-if.js", "TAMPERED"),
 ];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -70,7 +95,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 56);
+    assert_eq!(fixtures.len(), 86);
     fixtures
 }
 
@@ -230,5 +255,17 @@ fn a_flattened_control_flow_machine_is_undone_in_both_lanes() {
         assert!(!code.contains("_cff_sum"), "{code}");
         assert!(!code.contains("_main("), "{code}");
         assert!(code.contains("\"many \""), "{code}");
+    }
+}
+
+#[test]
+fn a_dispatched_call_used_as_a_callee_decodes_and_keeps_its_wrapper_as_this() {
+    let fixtures = fixtures();
+    for name in ["dispatcher-callee-this.js", "pair-dispatcher-callee-this.js"] {
+        let source = named(&fixtures, name);
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert!(!code.contains("_dispatcher_0"), "{name}:\n{code}");
+            assert!(code.contains("}.") && code.contains(": fn_"), "{name}:\n{code}");
+        }
     }
 }

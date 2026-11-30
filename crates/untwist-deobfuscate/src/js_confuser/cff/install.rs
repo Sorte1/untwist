@@ -86,6 +86,7 @@ impl<'a> Installer<'_, 'a> {
             failed: false,
             expected: &mut self.expected,
             skip: self.skip.to_vec(),
+            branch_depth: 0,
         };
         let built = build.emit(&plan.out, None, false);
         let mut replacement = build.finish(built, &plan.roots);

@@ -29,10 +29,12 @@ const PROTOTYPE_KEYS: [&str; 12] = [
     "__lookupSetter__",
 ];
 
-const RESERVED: [&str; 12] = [
+const RESERVED: [&str; 14] = [
     "arguments",
     "eval",
     "undefined",
+    "NaN",
+    "Infinity",
     "let",
     "static",
     "yield",
@@ -97,7 +99,11 @@ fn identifier_like(name: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
         && !RESERVED.contains(&name)
         && !oxc_syntax::keyword::is_reserved_keyword(name)
-        && !untwist_core::semantic::is_shared_global(name)
+        && unclaimed(name)
+}
+
+fn unclaimed(name: &str) -> bool {
+    !untwist_core::semantic::is_shared_global(name)
         && !untwist_core::semantic::is_foreign_global(name)
 }
 
@@ -124,7 +130,7 @@ impl Lifted {
         };
         let mut name = base.clone();
         let mut counter = 1;
-        while self.used.contains(&name) {
+        while self.used.contains(&name) || !unclaimed(&name) {
             counter += 1;
             name = format!("{base}_{counter}");
         }
@@ -186,6 +192,7 @@ pub(super) struct Build<'b, 'k, 'a> {
     pub(super) failed: bool,
     pub(super) expected: &'b mut Expected,
     pub(super) skip: Vec<SymbolId>,
+    pub(super) branch_depth: usize,
 }
 
 pub(super) struct Frame<'f> {
@@ -286,6 +293,15 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
         }
     }
 
+    fn init_allowed(&self, key: &str, inits: &mut FxHashSet<String>) -> bool {
+        let plan = self.plan;
+        self.branch_depth == 0
+            && !plan.roots.iter().any(|root| root == key)
+            && !plan.wrappers.values().any(|wrap| wrap.fresh == key)
+            && !self.lifted.by_scope.contains_key(key)
+            && inits.insert(key.to_string())
+    }
+
     fn rewrite_statement(&mut self, statement: &Statement<'a>, frame: &Frame<'_>) -> Statement<'a> {
         let mut clone = statement.clone_in(self.alloc);
         let mut rewriter = Rewriter {
@@ -360,6 +376,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
         wrapped: bool,
     ) -> Vec<Built<'a>> {
         let mut built = Vec::new();
+        let mut inits = FxHashSet::default();
         for item in out {
             if self.failed {
                 break;
@@ -371,6 +388,10 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
                     };
                     let values = self.plan.vectors[*v].clone();
                     if let Some(key) = self.init_key(statement, &values) {
+                        if !self.init_allowed(&key, &mut inits) {
+                            self.failed = true;
+                            break;
+                        }
                         built.push(Built::Init(key));
                         continue;
                     }
@@ -418,8 +439,10 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
                     let before = self.lifted.created.len();
                     let test = self.rewrite_expression(&it.test, &frame);
                     let refs = self.created_since(before);
+                    self.branch_depth += 1;
                     let then = self.emit(then, rest, wrapped);
                     let other = self.emit(other, rest, wrapped);
+                    self.branch_depth -= 1;
                     built.push(Built::If(test, then, other, refs));
                 }
             }
@@ -588,7 +611,9 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
     pub(super) fn wrapper_body(&mut self, span: Span) -> Option<AVec<'a, Statement<'a>>> {
         let plan = self.plan;
         let wrap = plan.wrappers.get(&span)?;
+        let depth = std::mem::take(&mut self.branch_depth);
         let built = self.emit(&wrap.out, Some((&wrap.rest, wrap.rest_symbol)), true);
+        self.branch_depth = depth;
         let fresh = [wrap.fresh.clone()];
         Some(self.finish(built, &fresh))
     }

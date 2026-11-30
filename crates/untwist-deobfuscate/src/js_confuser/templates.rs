@@ -31,6 +31,8 @@ const BUFFER_TO_STRING: [&str; 1] = [include_str!("templates/buffer-to-string-mi
 
 const MOVED_GET_GLOBALS: [&str; 1] = [include_str!("templates/getglobal-moved.txt")];
 
+const MOVED_ASSIGNMENTS: [&str; 1] = [include_str!("templates/assignments-moved.txt")];
+
 const GET_GLOBALS: [&str; 3] = [
     include_str!("templates/getglobal-plain.txt"),
     include_str!("templates/getglobal-minify.txt"),
@@ -135,6 +137,10 @@ pub fn matches_buffer_to_string(source: &str, span: Span, names: &Names) -> bool
 
 pub fn matches_moved_get_global(source: &str, span: Span, names: &Names) -> bool {
     listed(&MOVED_GET_GLOBALS, dotted_text(source, span, names))
+}
+
+pub fn matches_moved_assignments(source: &str, span: Span, names: &Names) -> bool {
+    listed(&MOVED_ASSIGNMENTS, dotted_text(source, span, names))
 }
 
 pub(super) fn decoder_shape(source: &str, span: Span, names: &Names) -> Option<(String, Vec<u16>)> {

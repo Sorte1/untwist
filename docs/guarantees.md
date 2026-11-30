@@ -87,6 +87,8 @@ README lists them in full; in short:
 - `--types` takes the first and the frame premises too: built-in results are typed and sloppy
   functions take their parameter types from their visible calls although the program names host
   globals or loads other code;
+- no code reads the `name` of an anonymous function or class, so one may take the name of the
+  binding or property it is assigned to;
 - the heuristic passes run: `template-literals`, `jsx` and `jsx-new`, and `fold-pure-calls` on a
   pure helper passed around as a value.
 

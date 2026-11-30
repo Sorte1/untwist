@@ -9,7 +9,7 @@ use super::super::refs::{inside, Refs};
 
 const EVAL_FUEL: u64 = 1_000_000;
 const EVAL_HEAP: u64 = 1 << 22;
-const BYTE_SINK: &str = "(a){var s=\"\";for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!==\"number\"||v!==(v&255))throw 0;s+=v+\",\"}return s}";
+const BYTE_SINK: &str = "(a){if(typeof a!==\"object\"||a===null)throw 0;var s=\"\";for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!==\"number\"||v!==(v&255))throw 0;s+=v+\",\"}return s}";
 
 pub(super) struct Sandbox<'k> {
     pub(super) source: &'k str,
@@ -106,9 +106,10 @@ impl Sandbox<'_> {
         match self.bytes {
             None => Some(value),
             Some(_) => {
-                let bytes: Vec<u8> = value.strip_suffix(',').map_or(Some(Vec::new()), |list| {
-                    list.split(',').map(|b| b.parse::<u8>().ok()).collect()
-                })?;
+                let bytes: Vec<u8> = match value.strip_suffix(',') {
+                    Some(list) => list.split(',').map(|b| b.parse::<u8>().ok()).collect(),
+                    None => value.is_empty().then(Vec::new),
+                }?;
                 base91::utf8(&bytes)
             }
         }

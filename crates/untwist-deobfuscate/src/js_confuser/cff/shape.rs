@@ -106,18 +106,24 @@ pub(super) fn helpers(
         let read = outside_symbol(refs, scoping, statement.span());
         match kind {
             CffHelper::Sum => sum = Some(symbol),
-            CffHelper::Slice => slice = Some((symbol, read?)),
-            CffHelper::Xor => xor = Some((symbol, read?)),
+            CffHelper::Slice => slice = Some((symbol, read?, statement.span())),
+            CffHelper::Xor => xor = Some((symbol, read?, statement.span())),
             CffHelper::Hash => {}
         }
         symbols.push(symbol);
         statements.push(statement.span());
     }
     let vars = top_vars(program);
-    let var_of = |symbol: SymbolId| vars.iter().find(|v| v.symbol == symbol);
+    let var_of = |symbol: SymbolId, helper: Span| {
+        let read_by_helper_only = refs.stable(symbol, scoping)
+            && refs.of(symbol).iter().all(|r| inside(helper, r.span));
+        vars.iter()
+            .find(|v| v.symbol == symbol)
+            .filter(|_| read_by_helper_only)
+    };
     let sequence = match slice {
-        Some((_, array)) => {
-            let declared = var_of(array)?;
+        Some((_, array, helper)) => {
+            let declared = var_of(array, helper)?;
             symbols.push(array);
             statements.push(declared.statement);
             numbers(declared.init)?
@@ -125,8 +131,8 @@ pub(super) fn helpers(
         None => Vec::new(),
     };
     let strings = match xor {
-        Some((_, text)) => {
-            let declared = var_of(text)?;
+        Some((_, text, helper)) => {
+            let declared = var_of(text, helper)?;
             symbols.push(text);
             statements.push(declared.statement);
             match declared.init {
@@ -140,8 +146,8 @@ pub(super) fn helpers(
     statements.dedup();
     Some(Helpers {
         sum: sum?,
-        slice: slice.map(|(s, _)| s),
-        xor: xor.map(|(s, _)| s),
+        slice: slice.map(|(s, _, _)| s),
+        xor: xor.map(|(s, _, _)| s),
         sequence,
         strings,
         symbols,

@@ -9,7 +9,7 @@ use rustc_hash::FxHashMap;
 
 use super::super::resolution::Spans;
 use super::shape::Main;
-use super::value::{StateEnv, Val};
+use super::value::{js_sum, StateEnv, Val};
 
 const MAX_STEPS: usize = 200_000;
 const MAX_NODES: usize = 20_000;
@@ -48,6 +48,7 @@ pub(super) struct Walker<'m, 'k, 'a> {
     pub(super) spans: &'m Spans,
     pub(super) sum: SymbolId,
     pub(super) vectors: Vec<Vec<f64>>,
+    pub(super) wrapped: bool,
     interned: FxHashMap<Vec<u64>, usize>,
     steps: usize,
 }
@@ -58,7 +59,10 @@ struct Probe {
     loops: usize,
     switches: usize,
     functions: usize,
+    this_scopes: usize,
     escapes: bool,
+    returns: bool,
+    declares: bool,
     nested_states: bool,
     writes_states: bool,
     reads_this: bool,
@@ -136,9 +140,28 @@ impl<'a> VisitJs<'a> for ProbeVisit<'_> {
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if it.is_declaration() && self.probe.functions == 0 {
+            self.probe.declares = true;
+        }
         self.probe.functions += 1;
+        self.probe.this_scopes += 1;
         walk_js::walk_function(self, it, flags);
+        self.probe.this_scopes -= 1;
         self.probe.functions -= 1;
+    }
+
+    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+        if self.probe.functions == 0 {
+            self.probe.returns = true;
+        }
+        walk_js::walk_return_statement(self, it);
+    }
+
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind == VariableDeclarationKind::Var && self.probe.functions == 0 {
+            self.probe.declares = true;
+        }
+        walk_js::walk_variable_declaration(self, it);
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
@@ -154,19 +177,19 @@ impl<'a> VisitJs<'a> for ProbeVisit<'_> {
     }
 
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
-        if self.probe.functions == 0 {
+        if self.probe.this_scopes == 0 {
             self.probe.reads_this = true;
         }
     }
 
     fn visit_new_target(&mut self, _it: &NewTarget) {
-        if self.probe.functions == 0 {
+        if self.probe.this_scopes == 0 {
             self.probe.reads_this = true;
         }
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        if it.name == "arguments" && self.probe.functions == 0 {
+        if it.name == "arguments" && self.probe.this_scopes == 0 {
             self.probe.reads_this = true;
         }
         if !self.probe.is_states(self.scoping, it) {
@@ -222,6 +245,7 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
             spans,
             sum,
             vectors: Vec::new(),
+            wrapped: false,
             interned: FxHashMap::default(),
             steps: 0,
         }
@@ -324,6 +348,9 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
                 at += 1;
                 continue;
             }
+            if statement.is_declaration() {
+                return None;
+            }
             match statement {
                 Statement::BreakStatement(it) if self.switch_break(it) => {
                     return Some(Seq {
@@ -332,6 +359,10 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
                     });
                 }
                 Statement::ReturnStatement(it) if !updated => {
+                    let probe = self.probe(statement);
+                    if probe.reads_this || probe.nested_states || probe.writes_states {
+                        return None;
+                    }
                     let id = self.intern(&values);
                     return Some(Seq {
                         items,
@@ -356,8 +387,9 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
                         continue;
                     }
                     let probe = self.probe(statement);
-                    if probe.escapes || probe.writes_states {
-                        if updated || probe.nested_states || probe.reads_this {
+                    let returns = probe.returns && !self.wrapped;
+                    if probe.escapes || probe.writes_states || returns {
+                        if updated || probe.nested_states || probe.reads_this || probe.declares {
                             return None;
                         }
                         let rest: Vec<&'k Statement<'a>> = list[at + 1..].to_vec();
@@ -398,6 +430,8 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
             || probe.writes_states
             || probe.nested_states
             || probe.reads_this
+            || (probe.returns && !self.wrapped)
+            || probe.declares
         {
             return None;
         }
@@ -407,7 +441,7 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
     }
 
     fn find_case(&self, values: &[f64]) -> Option<usize> {
-        let sum: f64 = values.iter().sum();
+        let sum = js_sum(values);
         let mut default = None;
         for (index, case) in self.main.cases.iter().enumerate() {
             let Some(test) = &case.test else {

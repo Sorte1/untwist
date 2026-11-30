@@ -8,7 +8,9 @@ use untwist_eval::fold::Const;
 
 use super::super::names::Names;
 use super::super::refs::{inside, literal_value, Refs};
-use super::super::templates::{matches_buffer_to_string, matches_moved_get_global};
+use super::super::templates::{
+    matches_buffer_to_string, matches_moved_assignments, matches_moved_get_global,
+};
 use super::pairs::{function_symbol, text_of};
 use super::sandbox::{outside_symbols, Sandbox};
 use crate::pure_calls::literal_data;
@@ -286,6 +288,9 @@ pub(super) fn find_moved_prelude(
         let Some(parts) = assignments(&body[index + 1], sandbox.helpers, scoping) else {
             continue;
         };
+        if !matches_moved_assignments(program.source_text, body[index + 1].span(), names) {
+            continue;
+        }
         let mut assigned = FxHashMap::default();
         for part in parts {
             let AssignmentTarget::AssignmentTargetIdentifier(target) = &part.left else {

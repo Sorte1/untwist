@@ -117,6 +117,7 @@ cff-1--control-1.js	cff-1	tools/obfuscated/sources/control.js	691525633	js-confu
 cff-1--strings-1.js	cff-1	tools/obfuscated/sources/strings.js	915779961	js-confuser@2.1.3	node	{"controlFlowFlattening":true}	e1fa5b882774ea1e8c9ff4f7636dfc8a98d57c14df4fd634772535ea47222601
 cff-1--mixed-1.js	cff-1	tools/obfuscated/sources/mixed.js	594513525	js-confuser@2.1.3	node	{"controlFlowFlattening":true}	0e04b334a9153b8ab14722dae2dc817c7d43a3fd2942fa2c60ddbd8687766306
 cff-1--numbers-1.js	cff-1	tools/js-confuser/sources/numbers.js	318841550	js-confuser@2.1.3	node	{"controlFlowFlattening":true}	bcad6e4ed461cb58b584a47b054b6a43eee349ab3475482e2ba933f76221e190
+cff-1--arrow-arguments-1.js	cff-1	tools/js-confuser/sources/arrow-arguments.js	677198369	js-confuser@2.1.3	residue-only:obfuscated-differs	{"controlFlowFlattening":true}	d4ce3eb58bfdb471886e2efd4ddf0b507380b46b417a5af1dc23839e5be92a19
 global-concealing--empty-log-1.js	global-concealing	tools/obfuscated/sources/empty-log.js	132200564	js-confuser@2.1.3	node	{"globalConcealing":true}	447b043d406e10110ec7b1b2bab5ab7a3f02609860ca1f2adfe1282eb3e80010
 global-concealing--greeting-1.js	global-concealing	tools/obfuscated/sources/greeting.js	342718106	js-confuser@2.1.3	node	{"globalConcealing":true}	140b06c8ab17954f3349112f07660a7c2e40a7852a10e2191ef6665e9082b9b5
 global-concealing--functions-1.js	global-concealing	tools/obfuscated/sources/functions.js	618010078	js-confuser@2.1.3	node	{"globalConcealing":true}	8d275b6d578f4bf9328a88e9adf0874ff8e28b404e20899380be6d6e7f779a98
@@ -189,6 +190,7 @@ dispatcher--control-1.js	dispatcher	tools/obfuscated/sources/control.js	61600853
 dispatcher--strings-1.js	dispatcher	tools/obfuscated/sources/strings.js	533505574	js-confuser@2.1.3	node	{"dispatcher":true}	20965916ff661c90e05f148b95d1d15362331e118e9e0b0ec93ee8c5b5cd235b
 dispatcher--mixed-1.js	dispatcher	tools/obfuscated/sources/mixed.js	232499829	js-confuser@2.1.3	node	{"dispatcher":true}	bcd96ccb4275d030acb2b8ff4d1508d503c96be98bf76f14e94e96cb8a2e3728
 dispatcher--numbers-1.js	dispatcher	tools/js-confuser/sources/numbers.js	552875742	js-confuser@2.1.3	node	{"dispatcher":true}	864d48478e305de0ab37faf34a2b7a60ddbb1c2ab54e785d92a5fd6b10c92d56
+dispatcher--callee-this-1.js	dispatcher	tools/js-confuser/sources/callee-this.js	560878149	js-confuser@2.1.3	residue-only:obfuscated-differs	{"dispatcher":true}	01ad3bc96c40c9e053b2c6a85f21e7642766dbf4e66304d662884711098082b1
 dispatcher-no-length--empty-log-1.js	dispatcher-no-length	tools/obfuscated/sources/empty-log.js	458465224	js-confuser@2.1.3	node	{"dispatcher":true,"preserveFunctionLength":false}	f33e073f8d3c503a8fd2d3312a323adefbbec028d09a1c80588ca22b8904bf9f
 dispatcher-no-length--greeting-1.js	dispatcher-no-length	tools/obfuscated/sources/greeting.js	911609163	js-confuser@2.1.3	node	{"dispatcher":true,"preserveFunctionLength":false}	47693968ac33d1e3d129a93ab7e7e8aae981a82be20830ffab8308997ac967a9
 dispatcher-no-length--functions-1.js	dispatcher-no-length	tools/obfuscated/sources/functions.js	415647563	js-confuser@2.1.3	node	{"dispatcher":true,"preserveFunctionLength":false}	fd450aeadac873607cc385096b80022fe3181ea342236e81f84e0c71d24282b5

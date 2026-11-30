@@ -277,13 +277,36 @@ fn function_spans(
 ) -> rustc_hash::FxHashMap<SymbolId, Span> {
     struct Spans<'s> {
         scoping: &'s Scoping,
+        listed: rustc_hash::FxHashSet<Span>,
         out: rustc_hash::FxHashMap<SymbolId, Span>,
     }
+    impl Spans<'_> {
+        fn list(&mut self, statements: &[Statement<'_>]) {
+            self.listed.extend(
+                statements
+                    .iter()
+                    .filter(|s| matches!(s, Statement::FunctionDeclaration(_)))
+                    .map(GetSpan::span),
+            );
+        }
+    }
     impl<'a> VisitJs<'a> for Spans<'_> {
-        untwist_core::hooks!(visit_function);
+        untwist_core::hooks!(visit_program, visit_function_body, visit_function);
+
+        fn visit_program(&mut self, it: &Program<'a>) {
+            self.list(&it.body);
+            walk_js::walk_program(self, it);
+        }
+
+        fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+            self.list(&it.statements);
+            walk_js::walk_function_body(self, it);
+        }
 
         fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-            let direct = it.is_declaration() && !declared_in_block(self.scoping, it.scope_id.get());
+            let direct = it.is_declaration()
+                && self.listed.contains(&it.span)
+                && !declared_in_block(self.scoping, it.scope_id.get());
             if let (true, Some(symbol)) = (direct, it.id.as_ref().and_then(|id| id.symbol_id.get()))
             {
                 self.out.insert(symbol, it.span);
@@ -293,6 +316,7 @@ fn function_spans(
     }
     let mut spans = Spans {
         scoping,
+        listed: rustc_hash::FxHashSet::default(),
         out: rustc_hash::FxHashMap::default(),
     };
     spans.visit_program(program);

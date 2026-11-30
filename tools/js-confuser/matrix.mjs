@@ -20,7 +20,8 @@ const MAX_BYTES = 400_000;
 const SEED_TRIES = 6;
 
 const PROGRAMS = ["empty-log", "greeting", "functions", "objects", "classes", "control", "strings", "mixed", "numbers"];
-const OWN = new Set(["numbers"]);
+const EXTRA = { dispatcher: ["callee-this"], "cff-1": ["arrow-arguments"] };
+const OWN = new Set(["numbers", ...Object.values(EXTRA).flat()]);
 const sourceOf = (program) => join(OWN.has(program) ? OWN_SOURCES : SHARED_SOURCES, `${program}.js`);
 const HOSTILE = ["domainLock", "startDate", "endDate"];
 const NEEDS_A_SOURCE_FUNCTION = ["countermeasures"];
@@ -196,7 +197,7 @@ async function main() {
   const version = JSON.parse(readFileSync(require.resolve(`${PACKAGE}/package.json`), "utf8")).version;
   const texts = {};
   const expected = {};
-  for (const program of PROGRAMS) {
+  for (const program of [...PROGRAMS, ...Object.values(EXTRA).flat()]) {
     const file = sourceOf(program);
     texts[program] = readFileSync(file, "utf8");
     expected[program] = runOriginal(file);
@@ -210,7 +211,7 @@ async function main() {
   let bytes = 0;
   try {
     for (const [cell, options] of Object.entries(CELLS)) {
-      for (const program of PROGRAMS) {
+      for (const program of [...PROGRAMS, ...(EXTRA[cell] ?? [])]) {
         const name = `${cell}--${program}-1.js`;
         const { seed, code } = await smallest(cell, program, texts[program], options);
         writeFileSync(join(OUT, name), code);
