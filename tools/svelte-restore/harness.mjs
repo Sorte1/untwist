@@ -261,6 +261,7 @@ async function writeFixtures(names) {
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(FIXTURES, "bundle.iife.js"), await rollupBuild(["Parent"], dir, false));
   writeFileSync(join(FIXTURES, "bundle.late.iife.js"), await rollupBuild(["NSnap3", "NEffect2", "ZNameU"], dir, false, false, "bare"));
+  writeFileSync(join(FIXTURES, "bundle.rooted.iife.js"), await rollupBuild(["YRoot1"], dir, false, false, "entry"));
   const app = ["Parent", "Counter", "EachNested", "Boundary", "SpreadChild", "Todo"];
   for (const [label, build] of [["terser", () => rollupBuild(app, dir, true)], ["vite", () => viteBuild(app, dir)]]) {
     const input = join(dir, `${label}.js`);
