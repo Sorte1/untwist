@@ -18,9 +18,8 @@ fn premised(source: &str) -> String {
 #[test]
 fn built_in_results_are_typed_in_a_run_that_patches_and_loads_nothing() {
     let out = ts(&probe("p-rows.js"));
-    for needle in ["function show(label: string, value: number | string | boolean)"] {
-        assert!(out.contains(needle), "{needle}\n{out}");
-    }
+    let needle = "function show(label: string, value: number | string | boolean)";
+    assert!(out.contains(needle), "{needle}\n{out}");
     let jsdoc = annotate(&probe("p-rows.js"), Mode::Jsdoc).code;
     assert!(
         jsdoc.contains("@param {number | string | boolean} value"),
