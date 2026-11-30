@@ -115,8 +115,8 @@ pub(super) fn helpers(
     }
     let vars = top_vars(program);
     let var_of = |symbol: SymbolId, helper: Span| {
-        let read_by_helper_only = refs.stable(symbol, scoping)
-            && refs.of(symbol).iter().all(|r| inside(helper, r.span));
+        let read_by_helper_only =
+            refs.stable(symbol, scoping) && refs.of(symbol).iter().all(|r| inside(helper, r.span));
         vars.iter()
             .find(|v| v.symbol == symbol)
             .filter(|_| read_by_helper_only)

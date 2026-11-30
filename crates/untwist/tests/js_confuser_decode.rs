@@ -261,11 +261,17 @@ fn a_flattened_control_flow_machine_is_undone_in_both_lanes() {
 #[test]
 fn a_dispatched_call_used_as_a_callee_decodes_and_keeps_its_wrapper_as_this() {
     let fixtures = fixtures();
-    for name in ["dispatcher-callee-this.js", "pair-dispatcher-callee-this.js"] {
+    for name in [
+        "dispatcher-callee-this.js",
+        "pair-dispatcher-callee-this.js",
+    ] {
         let source = named(&fixtures, name);
         for code in [default_lane(&source), unsafe_lane(&source)] {
             assert!(!code.contains("_dispatcher_0"), "{name}:\n{code}");
-            assert!(code.contains("}.") && code.contains(": fn_"), "{name}:\n{code}");
+            assert!(
+                code.contains("}.") && code.contains(": fn_"),
+                "{name}:\n{code}"
+            );
         }
     }
 }

@@ -153,7 +153,6 @@ impl<'a> VisitJs<'a> for Lists<'_> {
         self.list(&it.statements, false);
         walk_js::walk_function_body(self, it);
     }
-
 }
 
 fn stub_symbol(statement: &Statement<'_>) -> Option<SymbolId> {
@@ -409,12 +408,10 @@ fn rewrite<'b, 'a>(
                 .unwrap_or_default()
         };
         for site in &planned.sites.standalone {
-            rewrite
-                .standalone
-                .insert(
-                    site.span,
-                    (name_of(&site.key), site.kind, site.receiver.clone()),
-                );
+            rewrite.standalone.insert(
+                site.span,
+                (name_of(&site.key), site.kind, site.receiver.clone()),
+            );
             expected += 1;
         }
         for pair in &planned.sites.pairs {

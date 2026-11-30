@@ -476,9 +476,10 @@ pub(super) fn analyse(
     else {
         return Err("its getGlobal and bufferToString prelude is not the js-confuser template");
     };
-    if GLOBAL_KEYS.iter().any(|key| {
-        is_foreign_global(key) || scoping.get_root_binding(Ident::from(*key)).is_some()
-    }) {
+    if GLOBAL_KEYS
+        .iter()
+        .any(|key| is_foreign_global(key) || scoping.get_root_binding(Ident::from(*key)).is_some())
+    {
         return Err("the program or another input binds a built-in name the prelude reads from the global object");
     }
     let env = Env {
