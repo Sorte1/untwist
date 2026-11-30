@@ -120,6 +120,17 @@ console.log(result.stdout);
 The package is the single-threaded WebAssembly build the playground uses; see its
 [README](crates/untwist-wasm/npm/README.md) for the full API and the flag format.
 
+### MCP server for AI agents
+
+```sh
+claude mcp add untwist -- untwist mcp        # or: -- npx -y untwist-mcp@latest
+```
+
+`untwist mcp` gives an agent tools to fetch a page's scripts, unpack, deobfuscate, restore and
+page through the results, confined to one workspace directory. It checks for new releases and
+updates itself unless told not to. [docs/mcp.md](docs/mcp.md) has the setup for Claude Code,
+Claude Desktop and Cursor, the tool list, the auto-update behaviour and every network use.
+
 ## Usage
 
 ```

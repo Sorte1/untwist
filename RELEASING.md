@@ -56,6 +56,8 @@ The tag runs `.github/workflows/release.yml`:
 6. **github-release** creates the GitHub release with the CHANGELOG section as its notes and
    attaches the library collection and the five CLI archives (`untwist-vX.Y.Z-<target>.tar.gz`,
    `.zip` for Windows) with their `.sha256` files.
+7. **npm-mcp** records the SHA-256 of the five CLI archives in `crates/untwist-cli/npm/checksums.json`
+   and publishes the `untwist-mcp` launcher (`npx -y untwist-mcp@latest`, see `docs/mcp.md`).
 
 The publish jobs skip a version that is already published, so a failed run can be rerun.
 

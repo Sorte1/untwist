@@ -8,6 +8,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `untwist mcp` serves Untwist to AI agents over the Model Context Protocol on stdio (`rmcp`): `deobfuscate`, `unpack`, `restore`, `read_output` (pages and search), `explain` (note codes), `fetch` (a page's scripts; no cookies or credentials, private addresses refused) and `libraries`. Every path is confined to a workspace directory, results are written under `.untwist-mcp` and returned as paths with short summaries, and the engine runs as a child process with a time limit. The server checks GitHub for a newer release on start and every 24 hours and replaces its binary after checking the release's SHA-256 file (`--no-auto-update`, `UNTWIST_MCP_AUTO_UPDATE=0` or `~/.config/untwist/mcp.json` turn it off); `untwist update` and `untwist update --check` do the same by hand. The `untwist-mcp` npm package (`npx -y untwist-mcp@latest`) downloads the matching release binary, checked against the SHA-256 recorded at publish time, and runs `untwist mcp`. See `docs/mcp.md`.
 - `tools/bla-sweep`: protects our own sources with the pinned bla-agents 3.6.1 inside bubblewrap
   (four intensities, honey source maps off, LLM directives, `selfSeal`, `encrypt-strings`: 276
   cases), runs both lanes and compares each output with the source under node; `EXPECT` records
