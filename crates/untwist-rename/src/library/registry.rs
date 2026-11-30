@@ -272,8 +272,11 @@ pub fn wanted(text: &str, keys: &ProgramKeys) -> Vec<String> {
             return Vec::new();
         };
         let collection = &attached.collection;
-        let mut slots: Vec<(usize, usize)> = collection
-            .wanted_by_text(text)
+        let by_text = match collection.has_filters() {
+            true => Vec::new(),
+            false => collection.wanted_by_text(text),
+        };
+        let mut slots: Vec<(usize, usize)> = by_text
             .into_iter()
             .flat_map(|package| {
                 (0..collection.packages()[package].shards.len()).map(move |shard| (package, shard))
@@ -345,6 +348,25 @@ pub fn collection_status() -> Option<CollectionStatus> {
             shards_loaded: attached.loaded_packages(),
             failures: attached.failures.clone(),
         })
+}
+
+pub fn listed_but_unloaded(id: &str) -> bool {
+    with_loaded(|loaded| {
+        if loaded.ids.iter().any(|known| known == id) {
+            return false;
+        }
+        loaded.attached.as_ref().is_some_and(|attached| {
+            attached
+                .collection
+                .packages()
+                .iter()
+                .position(|package| package.id == id)
+                .is_some_and(|package| {
+                    !attached.has_loaded(package)
+                        && attached.tried.iter().any(|(known, _)| *known == package)
+                })
+        })
+    })
 }
 
 pub fn provides(id: &str) -> bool {

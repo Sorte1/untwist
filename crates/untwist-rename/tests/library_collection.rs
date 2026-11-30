@@ -112,7 +112,18 @@ fn another_schema_and_broken_json_are_refused() {
 fn a_shard_path_that_leaves_the_collection_is_refused() {
     let collection = parsed();
     let file = collection.packages()[0].shards[0].file.clone();
-    for bad in ["../outside.utl", "/etc/passwd", "shards/../../x.utl"] {
+    for bad in [
+        "../outside.utl",
+        "/etc/passwd",
+        "shards/../../x.utl",
+        "collection.json",
+        "source.txt",
+        "other/x.utl",
+        "shards/a/b.utl",
+        "shards/",
+        "shards/a\\u001b[31m.utl",
+        "shards/a\\nwarning: forged.utl",
+    ] {
         let text = index().replacen(&file, bad, 1);
         assert!(
             matches!(Collection::parse(&text), Err(CollectionError::Shard { .. })),
@@ -378,4 +389,11 @@ fn an_exact_bloom_entry_is_kept_apart_from_the_loose_one() {
         parse_bloom_file(&file).expect("the file parses"),
         [(exact_bloom_id("three#1"), bloom)]
     );
+}
+
+#[test]
+fn a_collection_has_filters_only_once_its_bloom_file_is_attached() {
+    let bare = Collection::parse(&index()).expect("the fixture index parses");
+    assert!(!bare.has_filters());
+    assert!(parsed().has_filters());
 }

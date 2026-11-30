@@ -7,7 +7,11 @@ use clap::{Parser, ValueEnum};
 #[command(
     name = "untwist",
     version,
-    about = "Deobfuscate, unminify and unpack bundled JavaScript"
+    about = "Deobfuscate, unminify and unpack bundled JavaScript",
+    after_help = "Commands: `untwist libraries` (the cached library collection), `untwist update` \
+                  (replace this binary with the latest release) and `untwist mcp` (the MCP \
+                  server). A first argument with one of these names runs the command; to read a \
+                  file named like one, pass ./NAME."
 )]
 pub struct Args {
     #[arg(
@@ -118,19 +122,26 @@ pub struct Args {
         long = "libraries",
         value_name = "SRC",
         value_parser = crate::libraries::source,
-        help = "library fingerprints to match against (repeatable): builtin (the default, \
-                compiled in), none (drop the built-in tables), a directory holding a \
-                collection.json with its shards, or a single .table.gz; a collection loads only \
-                the packages whose bloom filter the program's shapes hit, and never uses the network"
+        help = "library fingerprints to match against (repeatable): cache (the default: the \
+                collection `untwist libraries update` fetched, if any, beside the compiled-in \
+                tables), builtin (only the compiled-in tables), none (drop the compiled-in \
+                tables), a directory holding a collection.json with its shards, a single \
+                .table.gz, or an http(s) URL of a collection, the only source that uses the \
+                network; a collection loads only the packages whose bloom filter the program's \
+                shapes hit"
     )]
     pub libraries: Vec<crate::libraries::Source>,
     #[arg(
         long = "library-imports",
         help = "opt-in, with -o: replace a CommonJS module that is a whole, unpatched file of a \
-                library package (an exact whole-module fingerprint match from a collection) by \
-                `module.exports = require(\"pkg/file\")` and write the pinned versions to \
-                package.json; a module whose requires, bundler state or version window do not \
-                allow it is kept and listed in the report"
+                library package (an exact whole-module match against complete rows of a \
+                collection built for it) by the package itself and write the pinned versions to \
+                package.json; a module at node_modules/PKG/FILE is not written (npm install puts \
+                the file there), one elsewhere becomes `module.exports = require(\"PKG/FILE\")`. \
+                Nothing is replaced unless every module under node_modules/ is, since npm \
+                install would remove or overwrite the kept ones; a module whose requires, \
+                bundler state, location or version window do not allow it is kept and listed \
+                in the report"
     )]
     pub library_imports: bool,
     #[cfg(feature = "test-hooks")]

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
 use untwist::libraries::{sha256_hex, Collection, Shard, ShardSource, INDEX};
+use untwist::printable;
 
 use crate::wasm_supply::fetch::{Failure, Fetcher, Limits};
 use crate::wasm_supply::url;
@@ -17,6 +18,9 @@ const SHARDS: &str = "shards";
 const PARTIAL: &str = ".partial";
 const MEBIBYTE: u64 = 1024 * 1024;
 const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "[::1]"];
+const WASM_LOCAL_HINT: &str = "; pass --fetch-wasm-local to fetch from such addresses";
+const LIBRARIES_LOCAL_HINT: &str =
+    "; a collection URL must name a public address, or localhost, 127.0.0.1 or [::1]";
 
 pub const LIMITS: Limits = Limits {
     references: 4096,
@@ -87,12 +91,34 @@ pub fn fetcher(root: &str) -> Fetcher {
     Fetcher::new(is_loopback(root), LIMITS)
 }
 
+fn fetch_bounded(
+    fetcher: &mut Fetcher,
+    target: &str,
+    err: &mut dyn Write,
+) -> Result<Vec<u8>, Failure> {
+    if let Some(reason) = fetcher.exhausted() {
+        return Err(Failure::Fetch(reason));
+    }
+    fetcher.fetch(target, err).map_err(|failure| match failure {
+        Failure::Fetch(reason) => {
+            Failure::Fetch(reason.replace(WASM_LOCAL_HINT, LIBRARIES_LOCAL_HINT))
+        }
+        other => other,
+    })
+}
+
 fn fetch(fetcher: &mut Fetcher, target: &str, err: &mut dyn Write) -> Result<Vec<u8>> {
-    match fetcher.fetch(target, err) {
+    match fetch_bounded(fetcher, target, err) {
         Ok(bytes) => Ok(bytes),
-        Err(Failure::Fetch(reason)) => bail!("{target}: {reason}"),
+        Err(Failure::Fetch(reason)) => bail!("{}: {reason}", printable(target)),
         Err(Failure::Stderr(error)) => Err(error).context("write to stderr"),
     }
+}
+
+fn content_addressed(shard: &Shard) -> bool {
+    Path::new(&shard.file)
+        .file_stem()
+        .is_some_and(|stem| stem == shard.sha256.as_str())
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -184,8 +210,13 @@ pub fn update(dir: &Path, url: &str, out: &mut dyn Write, err: &mut dyn Write) -
     let mut fetcher = fetcher(&remote.root);
     let index_bytes = fetch(&mut fetcher, &remote.index, err)?;
     let index_text = String::from_utf8(index_bytes).context("the collection index is not UTF-8")?;
-    let collection = Collection::parse(&index_text)
-        .map_err(|error| anyhow::anyhow!("{}: {error}", remote.index))?;
+    let collection = Collection::parse(&index_text).map_err(|error| {
+        anyhow::anyhow!(
+            "{}: {}",
+            printable(&remote.index),
+            printable(&error.to_string())
+        )
+    })?;
     let mut wanted: Vec<(String, String, Option<u64>)> = collection
         .packages()
         .iter()
@@ -222,7 +253,7 @@ pub fn update(dir: &Path, url: &str, out: &mut dyn Write, err: &mut dyn Write) -
     writeln!(
         out,
         "library collection {} (shape epoch {}): {} packages; fetched {fetched} files ({}), {cached} already cached, {removed} old files removed; in {}",
-        collection.index.version,
+        printable(&collection.index.version),
         collection.index.shape_epoch,
         collection.packages().len(),
         megabytes(fetched_bytes),
@@ -248,8 +279,9 @@ pub fn status(dir: &Path, out: &mut dyn Write) -> Result<()> {
         Err(error) => {
             writeln!(
                 out,
-                "library collection in {}: {error}; run `untwist libraries update`",
-                dir.display()
+                "library collection in {}: {}; run `untwist libraries update`",
+                dir.display(),
+                printable(&error.to_string())
             )?;
             return Ok(());
         }
@@ -263,9 +295,9 @@ pub fn status(dir: &Path, out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "library collection {} (shape epoch {}) from {}",
-        collection.index.version,
+        printable(&collection.index.version),
         collection.index.shape_epoch,
-        source.trim()
+        printable(source.trim())
     )?;
     writeln!(
         out,
@@ -315,14 +347,14 @@ impl ShardSource for Fetched {
             .lock()
             .map_err(|_| "the fetcher is poisoned".to_string())?;
         let mut quiet = std::io::sink();
-        let bytes = match fetcher.fetch(&target, &mut quiet) {
+        let bytes = match fetch_bounded(&mut fetcher, &target, &mut quiet) {
             Ok(bytes) => bytes,
             Err(Failure::Fetch(reason)) => return Err(reason),
             Err(Failure::Stderr(error)) => return Err(error.to_string()),
         };
         let bytes = checked(bytes, &shard.file, &shard.sha256, Some(shard.bytes))
             .map_err(|error| error.to_string())?;
-        if let Some(cache) = &self.cache {
+        if let Some(cache) = self.cache.as_ref().filter(|_| content_addressed(shard)) {
             let _ = write_atomic(&cache.join(&shard.file), &bytes);
         }
         Ok(bytes)
@@ -339,8 +371,13 @@ pub fn open_remote(url: &str, err: &mut dyn Write) -> Result<Opened> {
     let mut fetcher = fetcher(&remote.root);
     let bytes = fetch(&mut fetcher, &remote.index, err)?;
     let text = String::from_utf8(bytes).context("the collection index is not UTF-8")?;
-    let mut collection =
-        Collection::parse(&text).map_err(|error| anyhow::anyhow!("{}: {error}", remote.index))?;
+    let mut collection = Collection::parse(&text).map_err(|error| {
+        anyhow::anyhow!(
+            "{}: {}",
+            printable(&remote.index),
+            printable(&error.to_string())
+        )
+    })?;
     if let Some(filters) = collection.filters().cloned() {
         let target =
             url::joined(&remote.root, &filters.file).context("the filter URL does not join")?;
@@ -348,7 +385,9 @@ pub fn open_remote(url: &str, err: &mut dyn Write) -> Result<Opened> {
         if let Err(error) = collection.attach_filters(&bytes) {
             writeln!(
                 err,
-                "warning: library collection {url}: {error}; every package is loaded"
+                "warning: library collection {}: {}; every package is loaded",
+                printable(url),
+                printable(&error.to_string())
             )?;
         }
     }
@@ -375,6 +414,21 @@ mod tests {
         assert_eq!(named.root, "https://x.dev/c/");
         assert_eq!(named.index, "https://x.dev/c/2026.12.1.json");
         assert!(remote("ftp://x.dev/").is_err());
+    }
+
+    #[test]
+    fn only_a_shard_named_by_its_hash_is_cached_from_a_url() {
+        let sha = "ab".repeat(32);
+        let shard = |file: String| Shard {
+            file,
+            bytes: 1,
+            sha256: sha.clone(),
+            versions: String::new(),
+            rows: 0,
+        };
+        assert!(content_addressed(&shard(format!("shards/{sha}.utl"))));
+        assert!(!content_addressed(&shard("shards/other.utl".to_string())));
+        assert!(!content_addressed(&shard(format!("shards/{sha}x.utl"))));
     }
 
     #[test]
