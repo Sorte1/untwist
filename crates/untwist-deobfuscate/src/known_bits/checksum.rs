@@ -242,7 +242,7 @@ impl<'p> Roots<'p> {
         evaluate(&inits, &script, call)
     }
 
-    fn fixed(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
+    pub fn fixed(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
         let annex_b = self
             .annex_b
             .get_or_init(|| AnnexBWrites::of(self.program, scoping));
