@@ -39,15 +39,23 @@ The promise holds under these premises, which no rewrite checks:
    spelled out, `__dirname` with its own name, the CommonJS wrapper's `arguments`).
 10. **No debugger or inspector changes the program's values while it runs.** Every lane and every
     proof rests on this.
+11. **A console disable or debug protection that matches obfuscator.io's template was added by the
+    obfuscator.** The default lane removes such a protection when no kept protection is registered
+    with it (see below), so the output prints what the program printed before it was obfuscated:
+    an input whose console disable silences the console part-way through prints more lines once it
+    is gone. No note names this removal; the obfuscator gates check it by comparing the output with
+    the source program, not with the obfuscated input.
 
 Inside those premises the default lane also keeps:
 
 - every function's and class's `name` (unless `--rename` is given, which renames what it was
   asked to rename);
 - a classic script's top-level binding names;
-- every protection that may still run (self-defending blocks, debug protection, console
-  silencing, domain locks) when it cannot prove the protection inert, together with the
-  protections it is registered with.
+- every protection that may still run and that it cannot prove inert (self-defending blocks,
+  domain locks, and a console disable or debug protection that does not match obfuscator.io's
+  template), together with the protections it is registered with; a block registered with a kept
+  protection is kept even when it matches the template (premise 11 covers only the removal of one
+  that nothing kept depends on).
 
 A whole input is passed through unchanged, with a warning, when it cannot be read safely at all:
 node rejects it (`SYNTAX_ERROR_REFUSED`), oxc cannot parse it (`PARSE_UNSUPPORTED`,
@@ -98,10 +106,39 @@ names) can come out behaving differently; that is the trade the flag makes.
 - That the unit files of `--view-split` run. They are slices of the output for reading; the
   output itself is the same with or without the flag, and it is what the promise covers.
 
+## Options outside the promise
+
+The promise is about the output of the default run and of `--unsafe`, `--rename` (apart from
+names) and `--view-split`. These opt-in flags change what is written in ways the gates do not
+check against the input:
+
+- `--library-imports` hands modules to npm. The output behaves like the input only after
+  `npm install` in the output directory, and only as far as the collection's complete rows are
+  right: a row is complete only when webpack used the whole file, the package file names nothing a
+  bundler substitutes (`process`, `global`, `__dirname`, `__filename`, `define`, `typeof module`,
+  a `require` or `module` other than `require("...")` and `module.exports`), node resolves the
+  row's specifier to that file, and every lane gave the same shape. Shards written before this
+  check are read with no complete rows, so nothing is replaced with them. A module is replaced
+  only when it reads no wrapper `arguments`, requires only replaced modules of its own package and
+  sits at `node_modules/PKG/FILE` (left to npm) or outside `node_modules/` (a file that requires
+  the package); nothing is replaced unless every module under `node_modules/` is, since npm
+  install removes or overwrites the files it does not install. The report lists every kept module
+  with its reason.
+- `--restore svelte` and `--restore solid` write component files beside the output for reading
+  and recompiling; the promise covers the JavaScript output, which the flag does not change.
+- `--modern BASELINE` removes polyfills, so the output assumes an engine of that baseline with
+  its own built-ins (the report says so); on an older engine it can behave differently.
+- `--split-assume-modules` treats the split tree as ES modules, so `document.currentScript`,
+  classic-script load timing and sloppy-mode top-level semantics are not kept
+  ([known divergences](known-divergences/unpack.md)).
+
 ## How the promise is checked against node
 
 Every gate below runs the input and Untwist's output under node 22 and compares what they print,
-how they end and, for the obfuscator gates, that no machinery is left.
+how they end and, for the obfuscator gates, that no machinery is left. The obfuscator gates
+(`obf-fuzz`, `obf-options`, `sweep.mjs`) compare the output with the source
+program before it was obfuscated, which is what premise 11 promises; the row tests compare it with
+the input.
 
 | Gate | What it checks | Where it runs |
 | --- | --- | --- |
