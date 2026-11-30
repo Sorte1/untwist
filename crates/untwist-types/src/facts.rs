@@ -101,6 +101,7 @@ pub struct FnFact<'a> {
     pub returns: Vec<Option<&'a Expression<'a>>>,
     pub falls_through: bool,
     pub symbol: Option<SymbolId>,
+    pub mapped: bool,
 }
 
 pub struct Facts<'a> {
@@ -108,6 +109,7 @@ pub struct Facts<'a> {
     pub functions: Vec<FnFact<'a>>,
     pub by_node: FxHashMap<NodeId, usize>,
     pub by_symbol: FxHashMap<SymbolId, usize>,
+    arguments: FxHashMap<usize, crate::arguments::Uses<'a>>,
 }
 
 fn new_fact<'a>(func: FnRef<'a>, node: NodeId) -> FnFact<'a> {
@@ -123,6 +125,7 @@ fn new_fact<'a>(func: FnRef<'a>, node: NodeId) -> FnFact<'a> {
         returns: Vec::new(),
         falls_through: falls_through(func),
         symbol: None,
+        mapped: false,
     }
 }
 
@@ -214,6 +217,10 @@ pub fn frames_reachable(program: &Program<'_>, scoping: &Scoping) -> bool {
     let mut names = StackNames { found: false };
     names.visit_program(program);
     names.found
+}
+
+pub fn frames_reachable_through_any_value(program: &Program<'_>, scoping: &Scoping) -> bool {
+    untwist_core::ast_util::frame_reads::reads_function_frame_through_any_value(program, scoping)
 }
 
 fn var_scope(scoping: &Scoping, from: oxc_syntax::scope::ScopeId) -> oxc_syntax::scope::ScopeId {
@@ -371,7 +378,7 @@ impl<'a> Ctx<'_, 'a> {
             && !self.tainted.contains(&symbol)
     }
 
-    fn open_root(&self, symbol: SymbolId) -> bool {
+    pub(crate) fn open_root(&self, symbol: SymbolId) -> bool {
         self.is_root(symbol) && !self.module
     }
 }
@@ -382,6 +389,7 @@ pub fn collect<'a>(cx: &Ctx<'_, 'a>) -> Facts<'a> {
         functions: Vec::new(),
         by_node: FxHashMap::default(),
         by_symbol: FxHashMap::default(),
+        arguments: FxHashMap::default(),
     };
     let mut declarators = Vec::new();
     let mut returns = Vec::new();
@@ -414,6 +422,7 @@ pub fn collect<'a>(cx: &Ctx<'_, 'a>) -> Facts<'a> {
                 .push(statement.argument.as_ref());
         }
     }
+    facts.arguments = crate::arguments::uses(cx, &facts.by_node);
     for index in 0..facts.functions.len() {
         settle_function(cx, &mut facts, index);
     }
@@ -548,7 +557,9 @@ fn settle_function<'a>(cx: &Ctx<'_, 'a>, facts: &mut Facts<'a>, index: usize) {
     let returns_typed = !is_generator(fact.func)
         && !is_accessor(cx, fact)
         && (closed || !constructible || fact.func.is_async());
-    let reads_arguments = reads_arguments(fact.func);
+    let mapped =
+        matches!(fact.func, FnRef::Function(_)) && !strict && is_simple(fact.func.params());
+    let aliased = mapped && facts.arguments.get(&index).is_some_and(|uses| uses.escapes);
     let params = fact
         .func
         .params()
@@ -563,7 +574,7 @@ fn settle_function<'a>(cx: &Ctx<'_, 'a>, facts: &mut Facts<'a>, index: usize) {
         .iter()
         .any(|call| call.arguments.iter().any(Argument::is_spread));
     let params_open = !closed
-        || reads_arguments
+        || aliased
         || spread
         || fact.func.params().rest.is_some()
         || duplicate_params(cx, &params);
@@ -575,11 +586,20 @@ fn settle_function<'a>(cx: &Ctx<'_, 'a>, facts: &mut Facts<'a>, index: usize) {
     fact.params_open = params_open;
     fact.returns_typed = returns_typed;
     fact.symbol = symbol;
+    fact.mapped = mapped;
     if closed {
         if let Some(symbol) = symbol {
             facts.by_symbol.insert(symbol, index);
         }
     }
+}
+
+fn is_simple(params: &FormalParameters<'_>) -> bool {
+    params.rest.is_none()
+        && params.items.iter().all(|param| {
+            param.initializer.is_none()
+                && matches!(param.pattern, BindingPattern::BindingIdentifier(_))
+        })
 }
 
 fn duplicate_params(cx: &Ctx<'_, '_>, params: &[Option<SymbolId>]) -> bool {
@@ -627,29 +647,6 @@ fn constructible(cx: &Ctx<'_, '_>, fact: &FnFact<'_>) -> bool {
         AstKind::ObjectProperty(property) => !property.method,
         _ => true,
     }
-}
-
-struct ArgumentsScan {
-    found: bool,
-}
-
-impl<'a> Visit<'a> for ArgumentsScan {
-    fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.found |= it.name == "arguments";
-    }
-}
-
-fn reads_arguments(func: FnRef<'_>) -> bool {
-    let mut scan = ArgumentsScan { found: false };
-    scan.visit_formal_parameters(func.params());
-    for statement in func.statements() {
-        scan.visit_statement(statement);
-    }
-    if let Some(expression) = func.expression_body() {
-        scan.visit_expression(expression);
-    }
-    scan.found
 }
 
 fn write_source<'a>(cx: &Ctx<'_, 'a>, symbol: SymbolId, node: NodeId) -> Source<'a> {
@@ -775,6 +772,11 @@ fn param_slots<'a>(cx: &Ctx<'_, 'a>, facts: &mut Facts<'a>, index: usize) {
         for reference in cx.scoping.get_resolved_references(symbol) {
             if reference.flags().is_write() {
                 sources.push(write_source(cx, symbol, reference.node_id()));
+            }
+        }
+        if fact.mapped {
+            if let Some(uses) = facts.arguments.get(&index) {
+                sources.extend(uses.sources_at(position, symbol));
             }
         }
         slots.push((

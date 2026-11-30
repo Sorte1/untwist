@@ -119,7 +119,6 @@ fn a_file_typescript_reads_differently_is_refused_even_without_annotations() {
     assert_eq!(annotate(&probe("b3.js"), Mode::Jsdoc).refused, None);
 }
 
-#[cfg(feature = "realm-premise")]
 #[test]
 fn a_patch_in_another_input_turns_the_built_in_rows_off() {
     let patch = probe("m1.js");
@@ -135,7 +134,6 @@ fn a_patch_in_another_input_turns_the_built_in_rows_off() {
     assert!(!document.contains("r: number"), "{document}");
 }
 
-#[cfg(feature = "realm-premise")]
 #[test]
 fn a_relative_import_keeps_the_built_in_rows_only_when_the_run_holds_it() {
     let source = "import(\"./chunk.js\").then(function () {\n  const n = Math.floor(2.5);\n  console.log(n);\n});\n";
@@ -159,7 +157,6 @@ fn a_setter_default_typescript_flags_as_grammar_still_gets_types() {
     assert!(out.code.contains("let count: number = 0"), "{}", out.code);
 }
 
-#[cfg(feature = "realm-premise")]
 fn text(code: &str) -> untwist_types::RunText<'_> {
     untwist_types::RunText {
         code,

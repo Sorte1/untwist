@@ -280,6 +280,12 @@ impl<'e, 'f, 'a> Decider<'e, 'f, 'a> {
         let Some(slot) = self.env.facts.slots.get(&symbol) else {
             return Verdict::Refuse;
         };
+        let init = slot
+            .declarator
+            .and_then(|declarator| declarator.init.as_ref());
+        if init.is_some_and(|init| self.reads_a_later_var(init)) {
+            return self.refuse("reads a var before its declaration");
+        }
         let inferred = matches!(slot.kind, SlotKind::Binding { .. })
             && viewer.declared_without(symbol) == View::Known(ty.clone());
         if inferred && !ty.has_literals() {
@@ -309,6 +315,15 @@ impl<'e, 'f, 'a> Decider<'e, 'f, 'a> {
             (true, false) => Verdict::Keep,
             (false, _) => Verdict::Refuse,
         }
+    }
+
+    fn reads_a_later_var(&self, init: &Expression<'a>) -> bool {
+        let mut scan = LaterVars {
+            cx: self.cx(),
+            found: false,
+        };
+        untwist_core::visit_js::VisitJs::visit_expression(&mut scan, init);
+        scan.found
     }
 
     fn open_return_written(&self, index: usize, ty: &Ty) -> bool {
@@ -1071,6 +1086,29 @@ impl<'e, 'f, 'a> Decider<'e, 'f, 'a> {
         key == "length"
             && kind == Kind::String
             && self.context_ok(viewer, node, &View::Known(Ty::number()), depth)
+    }
+}
+
+struct LaterVars<'c, 'f, 'a> {
+    cx: &'c crate::facts::Ctx<'f, 'a>,
+    found: bool,
+}
+
+impl<'b> untwist_core::visit_js::VisitJs<'b> for LaterVars<'_, '_, '_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'b>) {
+        let Some(symbol) = it
+            .reference_id
+            .get()
+            .and_then(|reference| self.cx.scoping.get_reference(reference).symbol_id())
+        else {
+            return;
+        };
+        let flags = self.cx.scoping.symbol_flags(symbol);
+        let var = flags.contains(oxc_syntax::symbol::SymbolFlags::FunctionScopedVariable)
+            && !flags.is_function();
+        self.found |= var && self.cx.scoping.symbol_span(symbol).start > it.span.start;
     }
 }
 

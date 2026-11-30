@@ -69,7 +69,12 @@ const SHAPED_GLOBALS: &[&str] = &["module", "require", "arguments"];
 
 const COMMONJS_GLOBALS: &[&str] = &["exports", "module", "require"];
 
-const PREMISED_ROWS: bool = cfg!(feature = "realm-premise");
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lane {
+    #[default]
+    Proven,
+    Premised,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Realm {
@@ -85,6 +90,13 @@ impl Realm {
         promises: false,
         closed_calls: false,
         self_contained: false,
+    };
+
+    const WHOLE: Realm = Realm {
+        builtins: true,
+        promises: true,
+        closed_calls: true,
+        self_contained: true,
     };
 
     pub fn meet(self, other: Realm) -> Realm {
@@ -347,6 +359,7 @@ pub(crate) fn of_program(
     scoping: &Scoping,
     module: bool,
     place: Place<'_>,
+    lane: Lane,
 ) -> Realm {
     let scanned = scan(program, scoping, module, false, &RELIANCE);
     let module = module || untwist_core::semantic::has_module_syntax(program);
@@ -356,26 +369,31 @@ pub(crate) fn of_program(
     };
     let seen = loading(program, scoping, place, module);
     let frames = crate::facts::frames_reachable(program, scoping);
-    let loads = seen.code || frames;
+    let closed_calls = !frames && !has_with(scoping);
+    let any_frame =
+        closed_calls && !crate::facts::frames_reachable_through_any_value(program, scoping);
     let declares = declares_a_global_name(program, scoping, module);
-    let premised = Realm {
-        builtins: scanned.verdict == Builtins::Intact && !loads && !declares,
-        promises: !scanned.promise_written && !loads && !declares,
-        closed_calls: !frames && !has_with(scoping),
-        self_contained: !loads && !seen.global_this,
-    };
-    if PREMISED_ROWS {
-        return premised;
-    }
-    Realm {
-        builtins: false,
-        promises: !declares,
-        self_contained: false,
-        ..premised
+    match lane {
+        Lane::Proven => {
+            let loads = seen.code || frames;
+            let builtins = scanned.verdict == Builtins::Intact && !loads && !declares;
+            Realm {
+                builtins,
+                promises: !declares,
+                closed_calls,
+                self_contained: any_frame && !loads && !seen.global_this,
+            }
+        }
+        Lane::Premised => Realm {
+            builtins: !declares,
+            promises: !declares,
+            closed_calls,
+            self_contained: any_frame,
+        },
     }
 }
 
-fn of_text(code: &str, place: Place<'_>) -> Realm {
+fn of_text(code: &str, place: Place<'_>, lane: Lane) -> Realm {
     let alloc = Allocator::default();
     let Some((program, source_type)) = erase::parse_js(&alloc, code) else {
         return Realm::UNKNOWN;
@@ -386,7 +404,7 @@ fn of_text(code: &str, place: Place<'_>) -> Realm {
         .semantic
         .into_scoping();
     let module = untwist_core::semantic::has_module_syntax(program) || source_type.is_module();
-    of_program(program, &scoping, module, place)
+    of_program(program, &scoping, module, place, lane)
 }
 
 pub fn realm(texts: &[&str]) -> Realm {
@@ -402,20 +420,16 @@ pub fn realm(texts: &[&str]) -> Realm {
 }
 
 pub fn realm_in(texts: &[RunText<'_>], known: &[String]) -> Realm {
-    texts.iter().fold(
-        Realm {
-            builtins: true,
-            promises: true,
-            closed_calls: true,
-            self_contained: true,
-        },
-        |held, text| {
-            let place = Place {
-                dir: text.dir,
-                known,
-                commonjs: text.commonjs,
-            };
-            held.meet(of_text(text.code, place))
-        },
-    )
+    realm_in_lane(texts, known, Lane::Proven)
+}
+
+pub fn realm_in_lane(texts: &[RunText<'_>], known: &[String], lane: Lane) -> Realm {
+    texts.iter().fold(Realm::WHOLE, |held, text| {
+        let place = Place {
+            dir: text.dir,
+            known,
+            commonjs: text.commonjs,
+        };
+        held.meet(of_text(text.code, place, lane))
+    })
 }

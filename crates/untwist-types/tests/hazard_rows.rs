@@ -23,7 +23,7 @@ const ROWS: &[Row] = &[
     Row {
         hazard: "mapped arguments alias the parameters",
         source: "(function () {\n  function f(n) {\n    arguments[0] = \"s\";\n    return n;\n  }\n  f(1);\n})();\n",
-        absent: &["n: "],
+        absent: &["(n: 1)"],
         present: &[],
     },
     Row {

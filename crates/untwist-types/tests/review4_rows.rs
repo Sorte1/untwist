@@ -69,7 +69,6 @@ fn the_strict_probe_control_is_typed_without_the_hazard() {
     }
 }
 
-#[cfg(feature = "realm-premise")]
 #[test]
 fn the_premised_controls_are_typed_without_the_hazard() {
     let builtins = "(function () { const r = Math.random(); const p = parseInt(\"12\"); console.log(typeof r, typeof p); })();\n";
