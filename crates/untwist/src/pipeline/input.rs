@@ -495,7 +495,7 @@ impl Pipeline {
             Ok(errors) => errors,
             Err(step) => return step,
         };
-        if super::own_file::may_read_own_file(&parsed.program) {
+        if super::own_file::may_read_own_file(&parsed.program, reservation.commonjs_named) {
             result.parse_refusal = Some(OWN_FILE_READ);
             return Step::Done(None);
         }

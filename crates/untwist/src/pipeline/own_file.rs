@@ -1,4 +1,5 @@
 mod collect;
+mod find;
 mod flow;
 mod paths;
 mod scan;
@@ -32,6 +33,7 @@ const PATH_READS: [&str; 12] = [
     "fetch",
 ];
 const COPIES: [&str; 3] = ["copyFileSync", "copyFile", "cpSync"];
+const FORWARDS: [&str; 1] = ["call"];
 const COMMANDS: [&str; 7] = [
     "exec",
     "execSync",
@@ -57,8 +59,9 @@ fn runs_its_own_text<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k CallExp
     }
 }
 
-fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>) -> bool {
+fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> bool {
     let mut flow = Flow::new(scoping);
+    flow.commonjs = commonjs;
     for _ in 0..ROUNDS {
         let added = flow.collect(program);
         let before = flow.size();
@@ -70,7 +73,7 @@ fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>) -> bool {
     flow.finds(program)
 }
 
-pub(super) fn may_read_own_file(program: &Program<'_>) -> bool {
+pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
     let text = program.source_text;
     let named_read = PATH_READS
         .iter()
@@ -80,14 +83,14 @@ pub(super) fn may_read_own_file(program: &Program<'_>) -> bool {
     if !OWN_MARKERS.iter().any(|marker| text.contains(marker)) || !named_read {
         return false;
     }
-    if !reads_and_looks(program, None) {
+    if !reads_and_looks(program, None, commonjs) {
         return false;
     }
     let scoping = SemanticBuilder::new()
         .build(program)
         .semantic
         .into_scoping();
-    reads_and_looks(program, Some(&scoping))
+    reads_and_looks(program, Some(&scoping), commonjs)
 }
 
 #[cfg(test)]

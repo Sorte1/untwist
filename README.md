@@ -334,14 +334,17 @@ string) reaches `import()`, node's module objects or loader, and that the progra
 own file name or the main module's path (`import.meta.url`, `__filename`, `require.main`,
 `process.argv`); the safe lane refuses those. Both lanes assume no code reads file names out of a stack trace (`new Error().stack`).
 An input that may read its own file is passed through unchanged in both lanes, since any rewrite
-changes the bytes it reads (a self-hash such as BLA's `selfSeal` would then throw): one where its
-own path (`__filename`, `import.meta`, `require.main`, `module.filename`, `process.argv[1]`, also
-through variables and properties that hold it) reaches a call that reads a file (`readFileSync`,
-`openSync`, `createReadStream`, `stat`, `exec`, `spawn`, `fetch` and the like, or a function that
-passes its parameter to one). Running its own text again
-(`vm.runInThisContext(fs.readFileSync(__filename))`) does not count. Both lanes assume no code
-reaches its own file another way (a path spelled out, `__dirname` with its own name, the CommonJS
-wrapper's `arguments`, a code text Untwist cannot read).
+changes the bytes it reads (a self-hash such as BLA's `selfSeal` would then throw): one that reads
+its own path (`__filename`, `import.meta`, `require.main`, `module.filename`, `process.argv[1]` and
+the like, also through variables and properties that hold it and forms of the same path such as
+`new URL(...)`, `path.resolve(...)` or `.replace(...)`) with a call that reads a file
+(`readFileSync`, `openSync`, `createReadStream`, `stat`, `fetch` and the like, or a function that
+passes its parameter to one) and lets what it read reach anything but a statement of its own or an
+unread variable, or that names its own path to a copy or a command (`copyFile`, `exec`, `spawn` and
+the like). Running its own text again (`vm.runInThisContext(fs.readFileSync(__filename))`) or node
+on its own path does not count, except that the first does for an input taken as CommonJS. Both
+lanes assume no code reaches its own file another way (a path spelled out, `__dirname` with its own
+name, the CommonJS wrapper's `arguments`, a code text Untwist cannot read).
 An input is taken as an ES module, as node 22 takes it, when it is named `.mjs`, when its own text
 (before any pass runs) does not parse as a script but parses as a module (`import`/`export`,
 `import.meta` or a top-level `await x`, also in code a later pass removes), or when it declares

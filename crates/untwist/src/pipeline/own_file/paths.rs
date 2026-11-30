@@ -6,11 +6,11 @@ use super::flow::{Flow, Key, Params};
 use super::scan::{Mode, Scan};
 
 const OWN_NAME: &str = "__filename";
-const REQUIRE: &str = "require";
-const PROCESS: &str = "process";
+pub(super) const REQUIRE: &str = "require";
+pub(super) const PROCESS: &str = "process";
 const MODULE: &str = "module";
 const ARGV: &str = "argv";
-const URL: &str = "URL";
+pub(super) const URL: &str = "URL";
 const HOST_FIELDS: [&str; 2] = ["filename", "url"];
 const URL_FIELDS: [&str; 2] = ["href", "pathname"];
 const SAME_PATH_CALLS: [&str; 9] = [
@@ -24,8 +24,28 @@ const SAME_PATH_CALLS: [&str; 9] = [
     "decodeURI",
     "decodeURIComponent",
 ];
-const LAST_SEGMENT_CALLS: [&str; 3] = ["resolve", "join", "basename"];
-const SAME_VALUE_METHODS: [&str; 3] = ["toString", "valueOf", "trim"];
+const LAST_SEGMENT_CALLS: [&str; 4] = ["resolve", "join", "basename", "relative"];
+const SAME_SEGMENTS: [&str; 3] = [".", "", "./"];
+const SAME_VALUE_METHODS: [&str; 13] = [
+    "toString",
+    "valueOf",
+    "trim",
+    "trimStart",
+    "trimEnd",
+    "replace",
+    "replaceAll",
+    "slice",
+    "substring",
+    "substr",
+    "normalize",
+    "toLowerCase",
+    "toUpperCase",
+];
+const ARGV_SLICE: &str = "slice";
+const ARGV_AT: &str = "at";
+const EXEC_PATH: [&str; 2] = ["execPath", "argv0"];
+const RERUNS: [&str; 4] = ["spawn", "spawnSync", "execFile", "execFileSync"];
+const FORK: &str = "fork";
 const SELF_REFERENCE_PREFIXES: [char; 2] = ['?', '#'];
 const SCRIPT_INDEX: u32 = 1;
 
@@ -66,7 +86,7 @@ fn member<'k, 'a>(expression: &'k Expression<'a>) -> Option<(&'k Expression<'a>,
     }
 }
 
-fn text_of(expression: &Expression<'_>) -> Option<String> {
+pub(super) fn text_of(expression: &Expression<'_>) -> Option<String> {
     match expression.without_parentheses() {
         Expression::StringLiteral(text) => text.value.as_str().map(str::to_string),
         Expression::TemplateLiteral(template) if template.expressions.is_empty() => template
@@ -104,10 +124,46 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
     }
 
     fn global(&self, expression: &Expression<'a>, name: &str) -> bool {
-        matches!(
-            expression.without_parentheses(),
-            Expression::Identifier(id) if id.name == name && matches!(self.flow.read(id), Key::Name(_))
+        let Expression::Identifier(id) = expression.without_parentheses() else {
+            return false;
+        };
+        let key = self.flow.read(id);
+        match key {
+            Key::Name(_) => id.name == name,
+            Key::Symbol(_) => self.flow.aliases.get(&key) == Some(&name),
+        }
+    }
+
+    fn argv_offset(&self, expression: &Expression<'a>) -> Option<Option<u32>> {
+        if self.argv(expression) {
+            return Some(Some(0));
+        }
+        let Expression::CallExpression(call) = expression.without_parentheses() else {
+            return None;
+        };
+        let (object, method) = member(&call.callee)?;
+        if method != ARGV_SLICE {
+            return None;
+        }
+        let offset = self.argv_offset(object)?;
+        let start = call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .map_or(Some(0), index_of);
+        Some(
+            offset
+                .zip(start)
+                .map(|(offset, start)| offset.saturating_add(start)),
         )
+    }
+
+    fn script_at(&self, object: &Expression<'a>, index: Option<u32>) -> bool {
+        self.argv_offset(object).is_some_and(|offset| {
+            offset
+                .zip(index)
+                .is_none_or(|(offset, index)| offset.saturating_add(index) == SCRIPT_INDEX)
+        })
     }
 
     pub(super) fn own(&self, expression: &Expression<'a>) -> bool {
@@ -116,8 +172,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
             Expression::StaticMemberExpression(_) => self.own_member(expression),
             Expression::ComputedMemberExpression(computed) => {
                 self.own_member(expression)
-                    || (self.argv(&computed.object)
-                        && index_of(&computed.expression).is_none_or(|index| index == SCRIPT_INDEX))
+                    || self.script_at(&computed.object, index_of(&computed.expression))
             }
             Expression::CallExpression(call) => self.own_call(call),
             Expression::NewExpression(new) => self.own_url(new),
@@ -179,7 +234,25 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
             return argument(Some(0));
         }
         if LAST_SEGMENT_CALLS.contains(&name) {
-            return argument(call.arguments.len().checked_sub(1));
+            let last = call.arguments.iter().rposition(|argument| {
+                argument
+                    .as_expression()
+                    .and_then(text_of)
+                    .is_none_or(|text| !SAME_SEGMENTS.contains(&text.as_str()))
+            });
+            return argument(last);
+        }
+        if name == ARGV_AT {
+            if let Some((object, _)) = member(&call.callee) {
+                let index = call
+                    .arguments
+                    .first()
+                    .and_then(Argument::as_expression)
+                    .and_then(index_of);
+                if self.script_at(object, index) {
+                    return true;
+                }
+            }
         }
         SAME_VALUE_METHODS.contains(&name)
             && member(&call.callee).is_some_and(|(object, _)| self.own(object))
@@ -245,17 +318,24 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
         value: &Expression<'a>,
     ) -> Vec<(Key<'a>, bool)> {
         match pattern {
-            BindingPattern::ArrayPattern(array) if self.argv(value) => array
-                .elements
-                .get(SCRIPT_INDEX as usize)
-                .and_then(Option::as_ref)
-                .and_then(|element| match element {
-                    BindingPattern::BindingIdentifier(id) => {
-                        Some(vec![(self.flow.bound(id), true)])
-                    }
-                    _ => None,
-                })
-                .unwrap_or_default(),
+            BindingPattern::ArrayPattern(array) => {
+                let Some(offset) = self.argv_offset(value) else {
+                    return Vec::new();
+                };
+                array
+                    .elements
+                    .iter()
+                    .enumerate()
+                    .filter(|(index, _)| {
+                        offset.is_none_or(|offset| {
+                            (offset as usize).saturating_add(*index) == SCRIPT_INDEX as usize
+                        })
+                    })
+                    .filter_map(|(_, element)| element.as_ref())
+                    .flat_map(BindingPattern::get_binding_identifiers)
+                    .map(|id| (self.flow.bound(id), true))
+                    .collect()
+            }
             BindingPattern::ObjectPattern(object) if self.host(value) => object
                 .properties
                 .iter()
@@ -270,6 +350,51 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
                 .collect(),
             _ => Vec::new(),
         }
+    }
+
+    fn runs_node(&self, expression: &Expression<'a>) -> bool {
+        match member(expression) {
+            Some((object, field)) if EXEC_PATH.contains(&field) => self.global(object, PROCESS),
+            _ => match expression.without_parentheses() {
+                Expression::ComputedMemberExpression(computed) => {
+                    self.argv(&computed.object) && index_of(&computed.expression) == Some(0)
+                }
+                _ => false,
+            },
+        }
+    }
+
+    pub(super) fn reruns_itself(&self, name: &str, arguments: &[Argument<'a>]) -> bool {
+        let at = |index: usize| arguments.get(index).and_then(Argument::as_expression);
+        let rest = |from: usize| {
+            arguments
+                .get(from..)
+                .is_none_or(|rest| !self.mentioned(rest))
+        };
+        if name == FORK {
+            return at(0).is_some_and(|path| self.own(path)) && rest(1);
+        }
+        if !RERUNS.contains(&name) || !at(0).is_some_and(|command| self.runs_node(command)) {
+            return false;
+        }
+        let Some(Expression::ArrayExpression(list)) = at(1).map(Expression::without_parentheses)
+        else {
+            return false;
+        };
+        let plain = list
+            .elements
+            .iter()
+            .all(|element| match element.as_expression() {
+                Some(element) => self.own(element) || !self.mentions(element),
+                None => !matches!(element, ArrayExpressionElement::SpreadElement(_)),
+            });
+        plain && rest(2)
+    }
+
+    fn mentions(&self, expression: &Expression<'a>) -> bool {
+        let mut scan = Scan::new(self.flow, Mode::Mentions(self.params));
+        scan.visit_expression(expression);
+        scan.found
     }
 
     pub(super) fn mentioned(&self, arguments: &[Argument<'a>]) -> bool {

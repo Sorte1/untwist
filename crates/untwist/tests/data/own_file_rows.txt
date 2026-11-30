@@ -1,0 +1,27 @@
+stream-pipe|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } require("fs").createReadStream(__filename).pipe(process.stdout);
+stream-hash|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const h = require("crypto").createHash("sha256"); require("fs").createReadStream(__filename).on("data", d => h.update(d)).on("end", () => console.log(h.digest("hex")));
+stream-var|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const h = require("crypto").createHash("sha256"); const st = require("fs").createReadStream(__filename); st.on("data", d => { h.update(d); }); st.on("end", () => { console.log(h.digest("hex")); });
+spawn-inherit|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } require("child_process").spawnSync("wc", ["-c", __filename], { stdio: "inherit" });
+exec-out|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } require("child_process").execSync("wc -c " + __filename, { stdio: "inherit" });
+buf-foreach|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } let sum = 0; require("fs").readFileSync(__filename).forEach(b => { sum += 1; }); console.log(sum);
+split-foreach|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const s = require("fs").readFileSync(__filename, "utf8"); let n = 0; s.split("\n").forEach(() => { n++; }); console.log(n);
+replace-callback|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const fs = require("fs"); let n = 0; fs.readFileSync(__filename, "utf8").replace(/\n/g, () => { n++; return ""; }); console.log(n);
+forof-count|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const s = require("fs").readFileSync(__filename, "utf8"); let n = 0; for (const c of s) n++; console.log(n);
+for-in|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const s = require("fs").readFileSync(__filename, "utf8"); let n = 0; for (const k in s) n++; console.log(n);
+class-field|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const s = require("fs").readFileSync(__filename, "utf8"); class A { static t = s.length; } console.log(A.t);
+param-default|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const s = require("fs").readFileSync(__filename, "utf8"); function f(a = s.length) { console.log(a); } f();
+destructure-assign|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } let n; ({ length: n } = require("fs").readFileSync(__filename, "utf8")); console.log(n);
+stat-size-assign|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } let size; ({ size } = require("fs").statSync(__filename)); process.stdout.write(size + "\n");
+promises-noarg|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } let n = 0; require("fs").promises.readFile(__filename, "utf8").then(t => { for (const c of t) n++; }).then(() => { console.log(n); });
+readfile-callback|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } require("fs").readFile(__filename, "utf8", (e, t) => { let n = 0; for (const c of t) n++; console.log(n); });
+url-required|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const { URL, pathToFileURL } = require("url"); console.log(require("fs").readFileSync(new URL(pathToFileURL(__filename)), "utf8").length);
+process-required|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const process = require("process"); console.log(require("fs").readFileSync(process.argv[1], "utf8").length);
+replace-path|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(__filename.replace(/\\/g, "/"), "utf8").length);
+slice-path|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(__filename.slice(0), "utf8").length);
+argv-at|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(process.argv.at(1), "utf8").length);
+argv-slice|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(process.argv.slice(1)[0], "utf8").length);
+relative|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const p = require("path"); console.log(require("fs").readFileSync(p.relative(process.cwd(), __filename), "utf8").length);
+resolve-dot|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const p = require("path"); console.log(require("fs").readFileSync(p.resolve(__filename, "."), "utf8").length);
+alias-read|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const { readFileSync: r } = require("fs"); console.log(r(__filename, "utf8").length);
+call-read|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const fs = require("fs"); console.log(fs.readFileSync.call(fs, __filename, "utf8").length);
+run-self|var probe = "set"; console.log(typeof globalThis.probe === "string" ? "global" : "local"); if (typeof require === "function") { require("vm").runInThisContext(require("fs").readFileSync(__filename, "utf8")); }
