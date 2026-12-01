@@ -335,3 +335,59 @@ console.log(r(\"x\"));
 ";
     assert_eq!(source_readers(code), SourceReaders::None);
 }
+
+#[test]
+fn a_pattern_test_through_a_key_that_is_not_a_literal_is_a_source_reader() {
+    let code = "(function () {
+  var namedFunction = function () {
+    const test = function () {
+      const regExp = new RegExp(A[0]);
+      return regExp[A[1]](namedFunction);
+    };
+    if (test()) {
+      while (A[2]) {}
+    }
+  };
+  return namedFunction();
+})();
+";
+    assert_eq!(source_readers(code), SourceReaders::Unguarded);
+}
+
+#[test]
+fn a_pattern_test_of_an_alias_or_a_coerced_name_is_a_source_reader() {
+    for test in [
+        "var h = f;\n  return r.exec(h);",
+        "return r.test.call(r, f);",
+        "return r?.test(String(f));",
+        "return (f + \"\").search(r);",
+    ] {
+        let code = format!("var f = () => {{\n  var r = /\\n/;\n  {test}\n}};\nf();\n");
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+}
+
+#[test]
+fn a_binding_of_the_same_name_in_a_nested_function_does_not_hide_the_pattern_test() {
+    let code = "var f = function () {
+  [1].forEach(function (f) {
+    return f;
+  });
+  return /\\n/.test(f);
+};
+f();
+";
+    assert_eq!(source_readers(code), SourceReaders::Unguarded);
+}
+
+#[test]
+fn a_pattern_test_of_a_nested_parameter_of_the_same_name_reads_no_source() {
+    let code = "var f = function () {
+  return [\"a\"].some(function (f) {
+    return /\\n/.test(f);
+  });
+};
+console.log(f());
+";
+    assert_eq!(source_readers(code), SourceReaders::None);
+}

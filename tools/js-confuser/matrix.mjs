@@ -75,6 +75,17 @@ const PRESETS = {
   "preset-high": { preset: "high" },
 };
 
+const SELF_DEFENDING = { selfDefending: true };
+const LOCK_PROGRAMS = ["functions", "classes"];
+const LOCK_PAIRS = {
+  "lock-self-defending+duplicate-literals": { lock: SELF_DEFENDING, duplicateLiteralsRemoval: true },
+  "lock-self-defending+string-concealing": { lock: SELF_DEFENDING, stringConcealing: true },
+  "lock-self-defending+preset-low": { preset: "low", lock: SELF_DEFENDING },
+  "lock-self-defending+preset-medium": { preset: "medium", lock: SELF_DEFENDING },
+  "lock-self-defending+preset-high": { preset: "high", lock: SELF_DEFENDING },
+};
+const PROGRAMS_OF = Object.fromEntries(Object.keys(LOCK_PAIRS).map((cell) => [cell, LOCK_PROGRAMS]));
+
 const IMPACT = {
   strings: { stringConcealing: true },
   rename: { renameVariables: true, renameGlobals: true },
@@ -95,7 +106,7 @@ function pairs() {
   return out;
 }
 
-const CELLS = { ...SINGLES, ...PRESETS, ...pairs() };
+const CELLS = { ...SINGLES, ...PRESETS, ...pairs(), ...LOCK_PAIRS };
 
 function validOptions() {
   const text = readFileSync(require.resolve(`${PACKAGE}/dist/validateOptions.js`), "utf8");
@@ -211,7 +222,7 @@ async function main() {
   let bytes = 0;
   try {
     for (const [cell, options] of Object.entries(CELLS)) {
-      for (const program of [...PROGRAMS, ...(EXTRA[cell] ?? [])]) {
+      for (const program of [...(PROGRAMS_OF[cell] ?? PROGRAMS), ...(EXTRA[cell] ?? [])]) {
         const name = `${cell}--${program}-1.js`;
         const { seed, code } = await smallest(cell, program, texts[program], options);
         writeFileSync(join(OUT, name), code);

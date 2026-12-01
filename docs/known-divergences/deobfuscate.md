@@ -273,10 +273,15 @@
   nested wrappers keep flattening across iterations. The reference deobfuscator substitutes
   regardless, so `w(i++, 0)` leaves `i` at 2 where the program leaves it at 1. `--unsafe` keeps
   the earlier rule, except that a site whose substituted argument reads a name no declaration
-  binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`) is kept with the
-  note `an argument reads a name no declaration binds, …`: the read throws a `ReferenceError`
-  that an unused parameter would drop, and no `--unsafe` premise says the name exists. Rows:
-  `crates/untwist/tests/data/fuzz_differential_rows.txt`. Effect: Untwist decodes fewer sites on hand-written inputs; obfuscator.io
+  binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`), or reads a `let`,
+  `const` or `class` binding (`typeof` included) unless the read follows the end of the declaration
+  in the function body or program that declares it, is kept with the note `an argument reads a name no declaration binds or a binding it
+  may reach in its dead zone, …`: the read throws a `ReferenceError` that an unused parameter
+  would drop, and no `--unsafe` premise says the name exists or is initialised. The `--unsafe`
+  premise for the rest is that an argument of a decoder wrapper call runs no code and throws
+  nothing when it is coerced: `w(1, 7, o + 1)` with an `o` whose `valueOf` prints, and `+s` with
+  `s` a Symbol, lose the print and the `TypeError` when the parameter is unused. Rows:
+  `crates/untwist/tests/data/fuzz_differential_rows.txt`, `crates/untwist/tests/data/wrapper_dead_zone_rows.txt`. Effect: Untwist decodes fewer sites on hand-written inputs; obfuscator.io
   passes literals and `const` string literals, which the rule accepts. Pinned by
   `crates/untwist/tests/decoder_call_soundness_rows.rs`.
 - **Nothing is inlined into a position that can run before its declaration**.
