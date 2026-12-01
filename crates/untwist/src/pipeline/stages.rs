@@ -83,6 +83,25 @@ fn record_sweep(site: &mut StageCx<'_, '_>, started: Instant, report: RunReport)
     site.record("deobfuscate", started, report);
 }
 
+pub const FOREIGN_BANNERS: &str = "input comments in the library banner form";
+
+#[cfg(feature = "view-split")]
+fn foreign_banners(program: &Program<'_>) -> usize {
+    program
+        .comments
+        .iter()
+        .filter(|comment| {
+            comment.kind == oxc_ast::CommentKind::Line
+                && untwist_unpack::view::is_banner(comment.span.source_text(program.source_text))
+        })
+        .count()
+}
+
+#[cfg(not(feature = "view-split"))]
+fn foreign_banners(_program: &Program<'_>) -> usize {
+    0
+}
+
 fn settle_notes(site: &mut StageCx<'_, '_>, runs: &[StageRun], latest: Option<usize>) {
     if runs.len() > 2 {
         *site.notes = retain_last_spanned(std::mem::take(site.notes), runs);
@@ -222,8 +241,20 @@ impl Pipeline {
         {
             return sem;
         }
+        let foreign = foreign_banners(site.program);
         let passes = vec![untwist_rename::library::pass::boxed()];
-        self.stage_group("library", passes, site, (sem, site.pass_opts.clone()))
+        let sem = self.stage_group("library", passes, site, (sem, site.pass_opts.clone()));
+        if foreign > 0 {
+            site.notes.push(Note {
+                pass: untwist_rename::library::pass::NAME,
+                kind: NoteKind::Progress,
+                message: format!(
+                    "library: {FOREIGN_BANNERS}: {foreign}; the view split labels no unit as a library"
+                ),
+                span: None,
+            });
+        }
+        sem
     }
 
     fn late_protections_stage<'a>(

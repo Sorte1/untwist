@@ -87,10 +87,18 @@ fn line_banners(program: &Program<'_>) -> bool {
         .any(|comment| comment.kind == CommentKind::Line)
 }
 
+pub fn is_banner(comment: &str) -> bool {
+    banner::is_banner(comment)
+}
+
 pub fn plan(program: &Program<'_>) -> Option<Plan> {
+    plan_labelled(program, true)
+}
+
+pub fn plan_labelled(program: &Program<'_>, banners: bool) -> Option<Plan> {
     let leading = Leading::of(program);
     let mut plan = table::plan(program, &leading).or_else(|| hoisted::plan(program, &leading))?;
-    let labelled = line_banners(program).then(|| banner::Banners::of(program));
+    let labelled = (banners && line_banners(program)).then(|| banner::Banners::of(program));
     if let Some(banners) = &labelled {
         banners.label(&mut plan.parts);
     }

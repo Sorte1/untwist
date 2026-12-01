@@ -108,6 +108,14 @@ impl Output {
         self.codes.first().map_or("", String::as_str)
     }
 
+    pub fn banners_trusted(&self) -> bool {
+        self.stages.iter().any(|stage| stage.stage == "library")
+            && !self
+                .notes
+                .iter()
+                .any(|note| note.message.contains(stages::FOREIGN_BANNERS))
+    }
+
     pub fn libraries(&self) -> Vec<untwist_rename::library::pass::LibrarySummary> {
         let messages = self
             .notes
