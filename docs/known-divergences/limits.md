@@ -104,7 +104,7 @@ Beyond what the pipeline holds for an input of the same length:
   The regex engine's backtracking memory is not charged: `/(x+)/.test(s)` on a string of 8 Mi
   units can hold more than 256 MB outside the heap budget. Output is not affected, and the
   process-level `--max-memory` hard stop still applies, in the worker and in-process alike.
-  Charging it is planned for v0.6.0;
+  It is not charged yet;
 - the decoded text inlined into the output ≤ the smaller of a quarter of the heap budget and the
   print room the input's estimate leaves, counted at its printed size (6 B per unit for strings of
   32 units or fewer, the escaped size above that). The pipeline holds that text about four times

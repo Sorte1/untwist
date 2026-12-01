@@ -1376,7 +1376,8 @@
   - the value of `super()` or of a default constructor when the parent constructor returns the
     global object.
   These shapes are pinned in `ROWS_THE_DEFAULT_LANE_STILL_DECODES` in
-  `crates/untwist/tests/host_alias_rows.rs`; the points-to proof (v0.6.0) is meant to close them.
+  `crates/untwist/tests/host_alias_rows.rs`; the points-to analysis would close them, but it
+  ships switched off.
   Pinned by `crates/untwist/tests/decode_behaviour.rs` (node-checked, both modes, as a module and
   as a script), `crates/untwist/tests/alias_resolver.rs`, `crates/untwist/tests/realm_shapes.rs`,
   `crates/untwist-deobfuscate/tests/instanceof_object.rs` and the files of `fixtures/behaviour/` in
