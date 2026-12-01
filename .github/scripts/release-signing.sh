@@ -14,12 +14,12 @@ trap 'rm -rf "$work"' EXIT
 umask 077
 
 if [ -z "${SIGNING_KEY:-}" ]; then
-  echo "::error::the UNTWIST_RELEASE_SIGNING_KEY secret is not set; docs/mcp.md (Release signing) says how to create it"
+  echo "::error::the UNTWIST_RELEASE_SIGNING_KEY secret is not set; RELEASING.md (One-time setup) says how to create it"
   exit 1
 fi
 public=$(tr -d '[:space:]' < "$public_file")
 if ! [[ $public =~ ^[0-9a-f]{64}$ ]]; then
-  echo "::error::$public_file holds no Ed25519 public key; docs/mcp.md (Release signing) says how to write it"
+  echo "::error::$public_file holds no Ed25519 public key; RELEASING.md (One-time setup) says how to write it"
   exit 1
 fi
 

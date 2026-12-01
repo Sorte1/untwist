@@ -6,226 +6,174 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
+This is the last planned release. It adds js-confuser decoding, an external library collection,
+an MCP server for AI agents, prebuilt binaries and Svelte and Solid component restore. The review
+rounds of this cycle mostly made both lanes refuse more: where a rewrite could change what a
+program does, the code is kept (with a note) or the input is passed through unchanged.
+[`docs/guarantees.md`](docs/guarantees.md) says what each lane promises.
+
 ### Added
 
-- `untwist mcp` serves Untwist to AI agents over the Model Context Protocol on stdio (`rmcp`): `deobfuscate`, `unpack`, `restore`, `read_output` (pages and search), `explain` (note codes), `fetch` (a page's scripts; no cookies or credentials, private addresses refused) and `libraries`. Every path is confined to a workspace directory, results are written under `.untwist-mcp` and returned as paths with short summaries, and the engine runs as a child process with a time limit. The server checks GitHub for a newer release on start and every 24 hours and replaces its binary after checking the release's SHA-256 file and its Ed25519 signature by the release key compiled into the binary (`--no-auto-update`, `UNTWIST_MCP_AUTO_UPDATE=0` or `~/.config/untwist/mcp.json` turn it off); `untwist update` and `untwist update --check` do the same by hand. The `untwist-mcp` npm package (`npx -y untwist-mcp@latest`) downloads the matching release binary, checked against the SHA-256 recorded at publish time, and runs `untwist mcp`. `untwist update` and `untwist mcp` are commands now: a file named `update` or `mcp` is read with `untwist ./update` (the CLI prints a note when such a file exists). See `docs/mcp.md`.
-- `tools/bla-sweep`: protects our own sources with the pinned bla-agents 3.6.1 inside bubblewrap
-  (four intensities, honey source maps off, LLM directives, `selfSeal`, `encrypt-strings`: 276
-  cases), runs both lanes and compares each output with the source under node; `EXPECT` records
-  perfect, kept or WRONG per lane and `DIGESTS` the generator's output.
-- `--report json` carries `schema_version` (now `1`); `docs/report.schema.json` is the JSON Schema of the report and `docs/report.md` gives the compatibility rules: added fields keep the version, removed, renamed or retyped fields and new enum values raise it.
-- Collection generator fixes (review r18b B3, B4, B5, B6, B7, B8, B9): `pack` gives a package's rows back to it when another package vendors most of them (eventemitter3 inside phaser, punycode inside markdown-it) instead of dropping shapes 3+ labels share for everyone, and drops rows named like bundler runtime code (`__webpack_require__`, `__toESM`, ...); string keys are generated again (an empty build folder filtered every literal out) and `pack` refuses a collection without any; a nested function name credits its function only within the package of its enclosing module and no longer makes a wrapper row; a source-map source that is not an installed script (`src/utils/common.ts`) is no longer taken as a module name; `select.mjs` reads a one-package download answer and does not record a name as missing when the request failed, and its usage says that `--wanted` names go to npm. The shape-epoch canary also digests pinned generator builds (`fixtures/library-collection/canary`: esbuild, webpack 5 production, vite 8 and rollup + terser builds with classes, optional chaining and generators), and new canary inputs can be recorded without an epoch bump while recorded rows still cannot move.
-- `cargo xtask library-collection build` also records file-order rows (table role `o`) from unminified rollup and from vite builds: for every library file with 16 or more top-level statements in the hoisted output (the body of the bundle's IIFE when there is one), the rename-robust shape of each top-level statement in order (`untwist_rename::library::shape::statement_shapes`), its position and the build family, from the default lane (the `--unsafe` lane only for a file the default lane does not give). They are kept apart from the match rows (`Table::order`), stay out of the bloom filters and the pack filters, and the matcher ignores them; they are the input for finding library boundaries inside one hoisted file. Function shapes are unchanged, so the shape epoch does not change. Shards grow by 0 to 28% (three 1.94 MB to 2.25 MB, react-dom 324 KB to 377 KB, lodash-es unchanged).
-- `--library-imports` (opt-in, needs `-o`) replaces an unpacked CommonJS module by `module.exports = require("pkg/file")` when its whole-module shape equals a complete-module row (new table role `c`) and writes `package.json` with the pinned versions. A module is kept (and listed with the reason) when it requires a module that is not replaced too, requires a computed name, reads bundler state (`__webpack_require__`, `require.main`, `module.parent`), is an ES module, or when no single version fits every replaced module of its package; any `require.cache` or `module.hot` in the bundle turns it off. The JSON report gains `library_imports {replaced, kept, pins}`. It is part of the CLI and of the Rust library (cargo feature `library-imports`, on by default); the wasm build leaves it out. `cargo xtask library-collection build` marks a module row complete when webpack (named build, no concatenation) used every export of the file, the package lets the file be required by that specifier (`exports` map or none), and every lane that unpacked it gave the same shape; the specifier is kept in the row. The matcher treats complete rows like module rows, so the shape epoch does not change. The generator also records module rows of the unpacked files below the output's top folder, which it skipped before, so a collection now has whole-module rows (review r18b B2).
-- `untwist libraries update [--url URL] | status | clear` keeps a library collection in a cache directory (`$XDG_CACHE_HOME/untwist/libraries`, `UNTWIST_LIBRARY_CACHE` overrides it): `update` fetches `collection.json` and the shards and filter file the cache lacks, checks each against its size and SHA-256, writes them atomically and removes the files the new index no longer names. `--libraries` gains `cache`, now the default (the built-in tables plus the cached collection, when one exists), and an `http(s)` URL, from which only the shards the program's blooms want are downloaded and kept in the cache. Nothing else uses the network. Fetches reuse the `--fetch-wasm` client (ureq with rustls): at most three redirects, size and time limits, and no proxy or private addresses unless the collection URL itself is on the loopback host. `--modern` without core-js now says `run untwist libraries update`.
-- Releases publish the library collection: a `libraries` job in the release workflow builds it with `cargo xtask library-collection build|pack` from the committed `tools/library-collection/selection.json` (207 packages, 605 versions, taken 2026-11-26), checks it with a run of the release binary, packs `untwist-libraries-<version>.tar.gz` deterministically (`tools/library-collection/package.sh`), serves it under `untwist.dev/libraries/` with the web deploy (`unpack.sh`, shards `immutable`) and attaches the tarball and its SHA-256 to the GitHub release. The generator is pinned for this: `install.mjs` passes npm `--before` the day after the selection date, every untwist run uses `--libraries builtin`, `runtimes.mjs` builds from its own folder so the bundler runtime shapes no longer depend on where the work folder is, and `pack` names the collection `<selection date>-e<shape epoch>` when `--version` is not given.
-- Exact-key blooms for the library collection (review r18b B1): `pack` writes a second bloom per shard (`id!` in the filter file, 20 bits and 14 hashes per row) over the pair of loose and exact key of every matchable row, and a shard the loose rule wants is loaded only when one of the program's units has both keys in it, since a shard without such a unit cannot match anything. Collections without these entries load as before. On a 463-package epoch-3 collection a whole app loads 77 to 85 packages instead of 395 to 429 (265 MB instead of 305 MB for a 1.2 MB vite app), a 134 KB lodash build 6 instead of 104 and a 2 KB build 1 instead of 3; instructions are 1% to 6% lower for minified apps and 1% higher for a 5 MB unminified one; the output is unchanged. The filter file grows from 0.84 MB to 1.89 MB. Exact shapes computed for the prefilter are reused by the matcher.
-- Collection loader fixes (review r18b B1, B10, B11, B26): a generated package is fetched only when at least 3 of the program's shape keys hit its bloom filter and one of them is a unit of 60+ tokens, or the whole program's key hits it, curated packages (core-js, the helpers) included, so helper code no longer fetches the core-js shard; filters use 16 bits and 11 hashes per key. A 2 KB input loads 5 of 476 shards instead of 81, a 134 KB lodash build 100 instead of 451 (0.19 s and 83 MB against 0.81 s and 259 MB); whole apps still load most shards, since short shapes repeat across packages; the output is unchanged. A shard or filter file is read only when it is a regular file of the size the index gives (a FIFO or `/dev/zero` no longer hangs or fills memory); `--libraries` with a path that is neither a folder holding `collection.json`, a `collection.json` nor a `.table.gz` is an error naming it; an index that is not UTF-8 is treated like one that is not JSON. Loaded shards keep their unfiltered rows and are filtered against the built-in tables on every rebuild, so the result no longer depends on whether a table or a shard was loaded first.
-- `cargo xtask library-collection pack` splits a package whose shard would pass 256 KB into one shard per major version (the first non-zero version part, so three 0.150 and 0.180 are two majors); a row goes to the shard of its newest major. Each shard gets its own bloom filter (`id#index` in the filter file), and a collection loads only the shards whose bloom the program hits; `library_wanted` in the wasm API now answers shard SHA-256s instead of package ids.
-- `--libraries <builtin|none|DIR|FILE.table.gz>` (repeatable) reads an external library collection: `collection.json` (schema `untwist.library-collection/1`, shape epoch), one SHA-256-named shard per package and one bloom file. Only the shards whose bloom filter the program's shapes hit are read, each checked against its size and SHA-256; a collection for another shape epoch is refused with a warning and the built-in tables are used. `--report json` gains `collection {version, epoch, packages, shards_loaded}`. The wasm API gains `load_library_collection`, `library_wanted` and `load_library_shard`. Nothing is fetched over the network.
-- Collection rows are held to a stricter rule than the built-in tables: a package from a collection is named in a file only with at least 3 distinct hits there (or one whole-module hit), a shape that 3 or more collection packages share is not evidence for any of them, and collection rows whose shape the built-in tables already hold (vendored babel / tslib helpers) are dropped when a shard loads. The built-in tables match as before.
-- `cargo xtask library-collection select|build|pack|hints` with `tools/library-collection` builds an external library collection: packages ranked by npm downloads (plus a locally kept list of names `hints` finds in inputs, no telemetry), versions up to 80% of last-week downloads plus the newest of each major, entries from `package.json` `exports`, every bundled file credited to the package that owns its `node_modules` path, builds with rollup 4 + commonjs, esbuild, webpack 5 (named and production with module concatenation), vite 8 (rolldown + oxc) and terser / esbuild minify, pinned tool versions and deterministic output. `pack` drops shapes the built-in helper tables hold, helper-named rows, bundler runtime shapes and shapes 3 or more packages share, and writes one SHA-256-named shard per package plus one bloom file. The collection itself is not in the repository.
-- js-confuser 2.x support (`fixtures/js-confuser`, `cargo xtask obf-options --dir fixtures/js-confuser`).
-  String concealing decodes: each `STR(start, length)` getter call whose decoder, getter and the
-  `getGlobal`/`bufferToString` prelude match js-confuser's templates (up to names, layout and its
-  own minify pass) is replaced by the string, read as UTF-8 the way `TextDecoder` reads it; a
-  string that is not well-formed UTF-8 or starts with a byte order mark is left as a call.
-  Global concealing calls of standard globals (`console`, `Math`, ...) become the global, the
-  calculator's `calc("key", 3, 4)` folds, the duplicate-literal array's constant reads become the
-  literals, `"key" in dummyFunction` opaque predicates fold to `false`, and `lock.selfDefending`'s
-  newline checks go when no checked function's source holds a newline. `lock.integrity` checks go when the checked function's source text, hashed with js-confuser's cyrb53 the way the check hashes it, gives the expected value; before, a reformatted output could hang on them. In the default lane each
-  needs the built-ins it reads unpatched, and the machinery is removed only when no code may
-  observe the global object's names. Nothing is folded or removed when another input reads,
-  calls or writes a machinery name or a checked function, when a line break follows `return`
-  where the template has none, when the integrity cache key is a property functions already
-  have (`prototype`, `bind`, ...), or when a calculator repeats a parameter name. In the default
-  lane the built-ins scan for opaque predicates covers their dead branches too, and a checked
-  function reached through the global object keeps its integrity check.
-- js-confuser `dispatcher` and `flatten` are undone. A dispatcher's function table becomes function
-  declarations again and its `(payload = [args], dispatcher("key"))` calls become plain calls; a
-  function the dispatcher hands out as a value keeps the name `fn` and `length` 0 it had there
-  (`function fn(...[a, b])`). A flattened function's body goes back into its
-  wrapper, its scope object's getters, setters, `typeof` getters and call proxies become the
-  variables again, and the parameters stay `...[a, b]` so `length` stays 0. Both are matched on the
-  AST; they refuse a body that reads `this`, `arguments`, `new.target` or a dispatcher local, a
-  payload or scope object used any other way, a name that would bind to another variable after the
-  move, machinery another input names, and in the default lane a patched `Object`, `Array`,
-  `Function` or `Symbol` the machinery relies on.
-- js-confuser `customStringEncodings`: a string decoder that is not the base91 template is decoded
-  by running it in the sandboxed evaluator on each getter call's slice of the packed string, when it
-  takes one plain parameter and reads no name declared outside itself. In the default lane the
-  built-ins it can reach through its values (`String`, `Array`, `Number`, `Boolean`, `Function`,
-  `Symbol`, `Object`, `Math`, `JSON`) must be unpatched, as for the base91 decoder.
-- js-confuser string concealing with the `dispatcher` on: when a dispatcher's keys are concealed
-  strings, the string decoder is judged on the program with those strings in place and the
-  dispatcher undone (under the dispatcher's own checks), so its `fns[name].apply(this)` and
-  `fnLengths[name]` reads no longer keep the strings; the dispatcher pass then restores the
-  functions from the decoded keys.
-- CommonJS input: a `.cjs` file (or any input with `--source-type commonjs`, also a flag of the
-  wasm API) runs inside node's module wrapper, so its top-level `var`, `function`, `let`, `const`
-  and `class` names are local to it: not global-object properties and not shared with other
-  inputs. Top-level `this` is not the global object there. An input whose own level reads
-  `arguments`, `new.target` or `eval` keeps today's script-or-CommonJS treatment.
-  `--source-type script|module|commonjs` overrides the extension.
-- `unread-decoys` removes, in CommonJS input only, top-level functions and literal data
-  declarations (literals, arrays and objects of literals, `Object.freeze` of them when it is
-  unpatched) that nothing outside the removed set reads, in a program without direct `eval` or
-  `with`; a `void f;` statement goes with `f`.
-- With `--rename smart`, a binding exported as `module.exports = { key: f }`, `exports.key = f` or
-  `module.exports.key = f` takes the key as its name.
-- js-confuser presets: string concealing decodes when the presets' minify, moved declarations,
-  duplicate-literal array and AST scrambler have rewritten its machinery. Reads of the
-  duplicate-literal array are read as their literals when the templates are matched; a decoder that
-  no longer matches the base91 template is run in the sandboxed evaluator with `bufferToString`
-  standing in as a byte collector, and its bytes are read as UTF-8 the way `TextDecoder` reads
-  them. The prelude whose declarations moved to the top `var` list is accepted when its
-  `getGlobal` matches the template, each prelude variable is written once in one statement,
-  `bufferToString` reads `TextDecoder` and `Uint8Array` from the `getGlobal` result, and nothing
-  outside the prelude reads them. A getter and decoder moved into a function's parameters
-  (`if (!g) { g = function (...) {...} }`) decode when every call of that function passes fewer
-  arguments than the moved parameters' positions and the function does not read `arguments`.
-- js-confuser `controlFlowFlattening` is undone. The state machine (`while (sum(states) !== end)
-  switch (sum(states))`) is stepped from each entry's concrete state vector: case tests, state
-  updates and the fake jumps are worked out, each block's mangled numbers, booleans and
-  xor-encrypted strings become literals, the flattened `if` statements are rebuilt as nested code
-  from the blocks' post-dominators, and each function that re-enters the machine gets its own
-  blocks back as its body (keeping its rest parameter, so `length` stays 0). Scope objects become
-  `let` variables with names no other binding uses. Nothing changes when a state cannot be
-  stepped, a block would be emitted twice or the blocks do not nest, the moved code reads `this`,
-  `arguments` or the machine's names some other way, calls a variable as a method of its scope
-  object, a name in the moved code would bind to another declaration, the helpers are named
-  outside the machine or reached through the global object, or, in the default lane, the program
-  may patch `Array`, `String`, `Symbol` or `Object`.
-- `dead-code` folds int32 opaque predicates by tracking which bits of a `const` are known through
-  `& | ^ ~ + - << >> >>>` and `Math.imul`, for example `(Math.imul(s | 1, (s | 1) + 1) & 1) === 0`
-  when only some bits of `s` are known; a test that the low unknown bits decide is tried for every
-  value of them. Every read of the `const` must come after its declaration, and `Math.imul` must be
-  unpatched (in the default lane also never reached through an alias of the global object).
-  BLA (bla-agents) samples are in `fixtures/bla/`.
-- A known-bits seed may take its low bit from a checksum: `typeof f === "function" && f(0) === K`
-  is evaluated when `f` is a top-level function called nowhere else whose only outside names are
-  top-level literal data (read nowhere else) and intact `Array.isArray`, `Math`, `String`,
-  `Number` and `Object` members. On BLA this decides the remaining split-string predicates, so
-  `merge-strings` turns each split string back into one literal.
-- The builtins scan follows a `const` alias of the global object (`globalThis`, `window`, `self`,
-  `global`, or `typeof globalThis !== "undefined" ? globalThis : {}`): the alias is judged like the
-  global object itself, so member reads and writes of names that are no built-in pass, and passing
-  it on still counts as an escape. `Object.defineProperty(globalThis, "key", ...)` as a statement
-  passes when the key names no built-in, global object, code runner or top-level binding.
-- The scan's numeric-key fixpoint drops a binding as soon as its evidence fails, so long chains of
-  bindings no longer exhaust the pass limit and turn every computed key into an unknown one.
-- `new Array(n)` (an integer literal) and `new Array()` count as code that cannot call user code at
-  the top of a file, when `Array` is the unbound global and no other input names it, so a
-  known-bits seed declared after one is not refused for that reason.
-- Loader layers: a script whose last statement hands a computed text to `Function` or `eval`
-  (JSFuck, JScrewIt, jjencode, aaencode, or a loader that builds the text through a callback)
-  is peeled when the evaluator can run the statements before it and the text-building part
-  without observable effects; `Function` calls on the way run exactly. The default lane keeps
-  the encoder's setup statements; `--unsafe` drops them when the decoded code does not name
-  them. Generated fixtures for each encoder are in `fixtures/encoders/`
-  (`tools/encoders/matrix.mjs`), with an EXPECT ratchet for `cargo xtask obf-options`.
+- js-confuser 2.x decoding: string concealing (also with custom string encodings, run in the
+  sandboxed evaluator, and with the presets' minify, moved declarations and scrambling), global
+  concealing, the calculator, the duplicate-literal array, opaque predicates, `dispatcher`,
+  `flatten`, `controlFlowFlattening`, and `lock.selfDefending` and `lock.integrity` checks that
+  pass on the input. Each is matched against js-confuser's templates and refused when other code
+  names its machinery or, in the default lane, when the built-ins it relies on may be patched.
+  The option matrix is in `fixtures/js-confuser`
+  (`cargo xtask obf-options --dir fixtures/js-confuser`).
+- Encoded loaders: a script whose last statement hands a computed text to `Function` or `eval`
+  (JSFuck, JScrewIt, jjencode, aaencode, hand-written loaders) is peeled when the evaluator can
+  run what comes before it without observable effects. Fixtures in `fixtures/encoders/`.
+- bla-agents: int32 opaque predicates are folded from known bits (`& | ^ ~ + - << >> >>>`,
+  `Math.imul`), OR/XOR identities and never-written counters fold, the 3.6.1 seed and its
+  per-function frames are computed, and split strings become one literal again. The sweep in
+  `tools/bla-sweep` (276 cases, run nightly) gives no wrong output in either lane.
+- CommonJS input: a `.cjs` file, or any input with `--source-type commonjs`, runs inside node's
+  module wrapper, so its top-level names are local to it. `--source-type script|module|commonjs`
+  overrides the extension. In CommonJS input, unread top-level functions and literal data are
+  removed (`unread-decoys`), and `--rename smart` names a binding after the key it is exported as.
+- Library collection: `--libraries <cache|builtin|none|DIR|FILE.table.gz|URL>` (repeatable) reads
+  an external collection of library shapes; only the shards whose bloom filters the program hits
+  are loaded, each checked against its size and SHA-256. `untwist libraries update [--url URL]`,
+  `status` and `clear` keep it in a local cache, which `--libraries cache` (the default) uses
+  when present. Nothing else uses the network. Releases build the collection
+  (207 packages, 605 versions), serve it under `untwist.dev/libraries/` and attach it to the
+  GitHub release. `cargo xtask library-collection select|build|pack|hints` builds one yourself.
+  `--report json` gains `collection`, and the wasm API gains `load_library_collection`,
+  `library_wanted` and `load_library_shard`.
+- `--library-imports` (opt-in, needs `-o`): an unpacked CommonJS module that is an exact, whole
+  file of a library package becomes `module.exports = require("pkg/file")`, and `package.json`
+  pins the versions. It fails closed: a module is kept (with the reason in the report's
+  `library_imports`) when anything about it or its package does not line up, nothing is replaced
+  unless every module under `node_modules/` is, and only collection shards marked
+  `complete-checked` are trusted. Not in the wasm build.
+- `untwist mcp` serves Untwist to AI agents over the Model Context Protocol on stdio, with the
+  tools `deobfuscate`, `unpack`, `restore`, `read_output`, `explain`, `fetch` and `libraries`.
+  Paths are confined to a workspace directory and the engine runs in a child process with a time
+  limit. It updates itself from GitHub releases after checking the archive's SHA-256 and the
+  Ed25519 signature by the release key built into the binary (`--no-auto-update` or
+  `UNTWIST_MCP_AUTO_UPDATE=0` turn it off). The `untwist-mcp` npm package
+  (`npx -y untwist-mcp@latest`) downloads the matching release binary, checks it against the
+  SHA-256 recorded at publish time and runs `untwist mcp`. See `docs/mcp.md`.
+- `untwist update` and `untwist update --check` update the binary by hand, with the same checks.
+  `update`, `mcp` and `libraries` are commands now; read a file of that name as `untwist ./update`.
+- `--restore svelte` and `--restore solid` (also `--restore svelte,solid`) write each Svelte 5 or
+  SolidJS component found in the output as a `.svelte` or `.jsx` file beside the file that holds
+  it, from compiler output, Rollup or Vite bundles, and minified (Terser, esbuild) bundles, where
+  the runtime functions are found by their code shape. A component that cannot be mapped is left
+  as JavaScript with a note. The JavaScript output is the same with or without the flag.
+- `--view-split DIR` writes a read-only module view of an output that stays one file:
+  `index.json`, `index.md` and one slice of the output per unit (bundler runtime, modules of a
+  module table, Rollup commonjs wrappers, groups of top-level statements), labelled with the
+  library that covers them. The output is unchanged; `--report json` carries the index as
+  `view_split`. Not in the wasm build.
+- `--report json` carries `schema_version` (`1`). `docs/report.schema.json` is its JSON Schema and
+  `docs/report.md` gives the compatibility rules.
+- `docs/guarantees.md`: what the default lane and `--unsafe` promise, their premises, what
+  neither promises, the gates that check it against node, and one line per note code (a test
+  keeps it in step with the note catalogue).
+- Prebuilt CLI binaries for x86_64 and aarch64 Linux (glibc), x86_64 and aarch64
+  macOS and x86_64 Windows are attached to each GitHub release with signed SHA-256 files. A
+  nightly workflow runs the obfuscator option matrices, the javascript-obfuscator and BLA sweeps,
+  the Svelte and Solid restore harnesses, the release-only tests and the binary builds.
+- `--types` phase 2: result types of built-ins (arrays, typed arrays, maps, sets, dates, regexps
+  and `Object`/`Date` statics) and parameter types of sloppy functions from their visible calls,
+  each only where the default lane's built-ins scan or the `--unsafe` premise allows.
+- Bundle shapes: uglify-js merged variables are split again, leading assignments become their own
+  statements and `typeof x == "s"` becomes `===`; `Math.pow(a, b)` becomes `a ** b` when the
+  operands rule out a BigInt mismatch; under `--unsafe`, Babel's array index loops and loose
+  `for...of` helpers become `for...of` over fresh arrays; Parcel 2.9 hoisted output and minified
+  Parcel 2.9 and 2.12 hoisted output are split under `--unsafe`.
 
 ### Changed
 
-- The wasm build is 2.18 MB smaller (18,998,095 to 16,814,806 bytes; gzip 5.73 to 5.37 MB, brotli 3.71 to 3.53 MB): 234 cold `VisitJs` visitors share one
-  monomorphised walker (`untwist_core::visit_js`, cargo feature `shared-walker`, on in `untwist-wasm`) that calls a visitor only for the
-  node kinds it overrides, listed with `hooks!` and checked against the impl by `tests/visit_hooks.rs`. Hot visitors keep oxc's walker; the
-  native build is unchanged. Output, stack depth per nesting unit and Krunker / app timings in wasm are unchanged (within 2%).
-- The core-js fingerprint table (4 MB) is a cargo feature of the CLI, `libraries-corejs`, on by default, so release builds and `cargo install untwist-cli` name core-js as in 0.6.0 with an empty library cache. A binary built with `--no-default-features` leaves it out: core-js (and core-js-pure) is then named only with a library collection that holds the `core-js` package (`untwist libraries update`, `--libraries DIR` or a URL), and without one core-js code is not annotated or named, its unpacked modules are not placed under `node_modules/core-js/`, the report lists no core-js, and `--modern` stops with "core-js fingerprints are not available". With the package in the collection the output is the same as with the built-in table. The Babel, swc, tslib and regenerator-runtime helper tables are always built in. The Rust library and the wasm build are unchanged.
-- `cargo xtask library-collection pack` adds the hand-written core-js and helper tables as curated packages (`"curated": true` in `collection.json`, the table bytes and string keys unchanged, none of the generated-row filters). A curated shard matches like a built-in table (no cluster or shared-shape rule) and is skipped when the same table is already built in; `--no-curated` leaves them out.
+- The wasm build is 2.18 MB smaller (gzip 5.73 to 5.37 MB): the cold visitors share one walker.
+  The native build and the output are unchanged.
+- The core-js fingerprint table is the CLI feature `libraries-corejs` (on by default). A binary
+  built with `--no-default-features` names core-js only with a collection that holds it.
+- Smart rename: `getX` only for functions without side effects, `createX` for ones that build
+  and return a value, wrappers named after their target, `Ctor`, `instance` and `result` for
+  constructed parameters and call results.
+- After the tidy stage changes code, the lexical passes run again, so variables it splits out
+  become `let` or `const` in one run.
 
 ### Fixed
 
-- `split-merged-vars` (review r20d K1, both lanes): a redeclared `var` read, written or tested with `typeof` before its first version is no longer split there unless an earlier `var` of the name is kept, so that read no longer throws `ReferenceError`, sees an outer binding of the same name or assigns a global.
-- `--library-imports` fails closed (review r19d DB1-DB4): complete rows are trusted only from a shard whose header says `complete-checked`, which the generator writes only for files that name nothing a bundler substitutes (`process.env.NODE_ENV` folded by webpack made `scheduler/index.js` take the development branch under node) and whose specifier node resolves to the file (the `exports` mapping is no longer guessed); shards built before this load with no complete rows. A module that npm installs at its own path is not written (its shim used to require itself before `npm install`), one elsewhere gets the shim, one inside `node_modules/` at another path is kept (`location`), one that requires another package (`dependency`) or reads the wrapper's `arguments` is kept, and nothing is replaced unless every module under `node_modules/` is (`node-modules`): `npm install` removed or replaced the kept files of a pinned package (qs 6.15.4 parsed differently as 6.16.2). Report: `replaced[].shim`.
-- Library collection loader (review r19d DA1-DA7): a shard or filter path must be one file name under `shards/` without control characters, and a `--libraries URL` run caches a fetched shard only under its SHA-256 name, so a one-off URL can no longer overwrite the cached `collection.json` or `source.txt`; `untwist libraries update` and URL runs stop at 4096 files; a refused private address no longer suggests `--fetch-wasm-local`; `--modern` warns after the run when the collection lists core-js but its shard did not load; the wasm `library_wanted` skips the string-key scan when bloom filters are attached; versions, sources and failure lines from an index are printed escaped; `--libraries` help names `cache` as the default and URLs as the network source; `--help` lists the `libraries`, `update` and `mcp` commands, and `untwist libraries` notes a file of that name.
-- docs/guarantees.md: premise 11 (an obfuscator.io console disable or debug protection that matches the template is removed, so the output prints what the source printed), the kept-protection wording, which gates compare with the source, and the opt-in flags outside the promise (`--library-imports`, `--restore`, `--modern`, `--split-assume-modules`) (review r19d DB5).
-- MCP server, updater and release workflows (review r19d D1-D17): the `fetch` tool finds script tags in linear time and stops at its deadline (a page of unterminated `<script` tags took hours of CPU and held a run permit); a redirect's `Location` is no longer echoed, and the reason a fetch failed sits inside the untrusted-content markers; a work directory that is a symbolic link (`.untwist-mcp -> .git`), has a linked parent or sits under a hidden directory is refused; workspace file names outside the markers are reduced to `[A-Za-z0-9-_./@+]`; invisible format characters (Unicode tags, variation selectors, soft hyphen, fillers) are escaped in every result; directory listings leave hidden names out outside the work directory. The updater requires an Ed25519 signature over the release's `.sha256` file by the key compiled into the binary (the `release` workflow signs with the `UNTWIST_RELEASE_SIGNING_KEY` secret and fails without it), checks that it can write next to the binary before downloading, does not download a release that failed its checks again until a restart, and removes stale staged and `.old` files; an engine run whose binary was replaced by another version finishes in its own process instead of talking to a worker of the other version; the MCP engine start retries while a Windows swap is between its renames. The npx launcher records and re-checks the SHA-256 of the extracted binary, refuses to run without `checksums.json` unless `UNTWIST_MCP_ALLOW_UNPINNED=1`, times out downloads, survives a concurrent launcher placing the binary, says when glibc is older than 2.34, and refuses a checksum line with a byte order mark. The release workflow never replaces a published CLI archive with different bytes, publishes the release only after its assets are attached, builds the library collection with `--locked` and no cache, keeps checkout credentials out of the build jobs, starts the x86_64 macOS binary under Rosetta and smoke-tests `untwist mcp` and `untwist update`. The nightly obfuscator sweep fails on a harness error, on a skip `EXPECT` does not list, and on a listed case that did not run.
-- An input that may read its own file (its own path, `__filename`, `import.meta`, `require.main`,
-  `module.filename` or `process.argv[1]`, reaches `readFileSync`, `openSync`, `stat`, `exec`,
-  `fetch` or a function that passes its parameter to one) is passed through unchanged in both
-  lanes. Before, BLA's `selfSeal` check hashed the rewritten file and threw `integrity check
-  failed` (found by the bla-agents sweep, `tools/bla-sweep`).
-- Fuzz differential fixes (plan 7.1): a kept js-confuser self-defending lock no longer hangs the default lane's output (a function that a pattern tests against itself, `re.test(f)`, counts as a reader of its own text, so the input is passed through when the output prints it across lines; `fixtures/js-confuser/lock-self-defending--classes-1.js` hung before), and `--unsafe` keeps a decoder wrapper call site whose substituted argument reads an undeclared name instead of dropping the `ReferenceError` with an unused parameter. Rows in `crates/untwist/tests/data/fuzz_differential_rows.txt`; the remaining differential findings are protections that fire on the input and premises of the unsafe lane (`docs/known-divergences/deobfuscate.md`).
-- `--unsafe` no longer reruns a decode that failed with the same inputs: a failed unit of 4M steps or more is kept by its key like a decoded one, with the steps, peak call depth, notes and memo counters it spent, and replayed when the key, the evaluator's budget and the rotation memo are unchanged. Output is unchanged; on the slowest fuzz inputs (4-9 KB) `--unsafe` takes about half as long (8.2 s to 4.1 s native, 14.5 s to 7.6 s in wasm), and the default lane also gains where a failed unit repeats.
-- Fuzz campaign fixes (plan 7.1): a pass group no longer walks a body whose program hooks left nodes without scopes (the walk unwrapped a missing scope id; reached when the string-array lift ran in one group with walking passes), the minified-rotator rewrite keeps the arrow's scope on the function it builds, and the test-hooks fresh-scoping check repairs blocked Annex B hoists the way `build_scoping` does (`--rename` on `{ function g() {} } let g` reported an internal error in test builds). The decoder-state monitor keeps its registries in hash maps and its table by address: a rotator that never settles spent 16 s in the default lane on a 2.7 KB input, now 3.3 s, with the same output. `--rename` treats a catch parameter as bound in the catch clause, where its pattern defaults run: an outer name read in a default (`catch ({a = () => o.k})`) is no longer renamed to the parameter's name, nor the parameter to the outer name (`--rename simple` printed `undefined`). New fuzz targets `options` (option sets including `--restore`, `--library-imports`, CommonJS input, rename modes, `--types`, `--modern`, input source maps) and `libraries` (fuzzed collection index, shards and bloom filters).
-- Loader layers keep an `eval` text that declares a name the prefix or the hand-off names (its
-  declaration would be hoisted above the prefix), and keep a `Function` text or indirect `eval`
-  text that would see CommonJS module bindings (`require`, `module`, a prefix `var`, `this`) in
-  place; the same rule now holds for whole-program `Function` and indirect `eval` layers and for
-  the `Function` texts the evaluator runs on the way. `--unsafe` keeps the prefix when the text
-  reaches it through a `constructor` chain or spells its names in a string.
-- `--unsafe` function-to-arrow keeps a callback passed after a spread argument, or to a local
-  function that is reassigned or declared twice.
-- Review r20c: `untwist update` and the MCP server remove only files the updater made
-  (`.untwist.update-<pid>-<time>`, and on Windows `untwist.exe.old` and `untwist.exe.old-<pid>`),
-  and `untwist update` does so only after the release key and version checks; before, a hand-made
-  `untwist.old` or `untwist.old-notes.txt` next to the binary was deleted. The MCP server checks
-  every directory of a nested `--work-dir` again before each run, and a path that does not open
-  is shown with the same escaping as the other path errors. The release `sign` job signs only
-  `.sha256` files named after the five archives of the tag being released that hold exactly one
-  line naming that archive. `--library-imports` keeps a module under a nested `node_modules/`
-  (`sub/node_modules/PKG/FILE` required itself after the rewrite) and the collection generator
-  writes no complete rows for a package whose `browser` field is a map or a string other than its
-  `main`. The nightly's list check finds more ways to write a release-only test, the untranspile
-  idempotency allowlist pins how many fixtures fire each line, and the repeatchain memory row
-  allows 1.6 parsed chains instead of 2.
-- Review r20a fixes (L1, C1, C2, C3, S1, L2 and the `lock-integrity--mixed-1` hang): the
-  self-defending reader's pattern-test pass looks names up by name instead of scanning every
-  regexp binding at every site, so a 4.4 MB input with 60,000 regexp bindings takes 1.0 s instead
-  of 7.3 s natively and 1.0 s instead of 10.3 s in wasm (output unchanged); js-confuser control-flow flattening is kept in the default lane when its helper or
-  data names may be reached through the global object or code text even while the helpers stay
-  (`--unsafe` keeps its global-object premise), and
-  when a statement other than a function declaration or another helper runs before the sequence
-  or strings `var` (a flattened function called early read data node has not set yet); a lifted
-  `let` no longer takes a name another input reads free; the string-concealing byte sink refuses
-  an array-like whose `length` is not an array index, as `new Uint8Array(x)` would read fewer
-  bytes; `--unsafe` keeps a decoder wrapper call whose argument reads a parameter inside its own
-  parameter list (its dead zone); and an input whose kept js-confuser integrity check hashes a
-  function the output reprints differently (`cache["has"]` printed as `cache.has`) is passed
-  through unchanged with a note, where the output used to spin in the lock's `while (true)`.
-
-- Review r20b fixes (D1 to D7): a loader `eval` text that declares `require`, `module`,
-  `exports`, `__filename` or `__dirname` with `let`, `const` or `class` is kept (spliced into a
-  `.cjs` file it was a SyntaxError under `--unsafe`); a seed or a statement before it whose
-  declaration destructures is not sealed, since its defaults and keys run code that can write
-  the latch. The own-file guard fails closed: a read whose bytes go to a callback other than an
-  inline function that does not mention `arguments` or `eval`, any use of `process.argv` other
-  than its length, a literal index, `.at` with a literal index, `indexOf`, `lastIndexOf`,
-  `includes`, `.slice(n)` with `n >= 2` or an alias or array pattern that leaves the script entry
-  out of a rest element, a rerun of node with anything but its own path as the only argument,
-  `(0, fs.readFileSync)(...)`, `util.promisify(fs.readFile)(...)`, a command whose argument
-  list is a variable holding the own path, and an alias chain that does not settle within 16
-  rounds all pass the input through. Svelte restore trusts a hoisted runtime name only from the
-  first fingerprinted runtime function on, and a helper declared after the last one roots a
-  candidate only when it reads a runtime binding other than by calling it (module state made
-  with `$state(...)` or `untrack(...)` calls one); Solid restore trusts a solid-js name only up to the last fingerprinted
-  solid-js function, or before `template` when it reads library state other than by calling it, so a user `snapshot` or `For` in a module printed before, between or after
-  the runtime stays the user's.
+- Own-file guard: an input that may read its own file (`__filename`, `import.meta`,
+  `process.argv[1]` and their forms, through `readFileSync`, `fetch`, `exec` and the like) is
+  passed through unchanged in both lanes, since a rewrite changes the bytes it reads (BLA's
+  `selfSeal` threw `integrity check failed`). The guard fails closed on reads it cannot follow
+  and no longer fires on a path resolved against the own file (Vite's
+  `new URL('/x.wasm', import.meta.url)` in three.js).
+- Loader and eval layers: a text that would see or declare different bindings once spliced in
+  place (CommonJS wrapper names, a prefix `var`, `let`/`const`/`class` another input declares,
+  a direct `eval` inside) is kept; a multi-input `--unsafe` run no longer turns an eval layer's
+  `let`, `const` and `class` into shared script bindings.
+- Decoder aliases: a lazy-decoder copy read back through `this.t` or `globalThis` is no longer
+  redirected; another input's value passed to a built-in that only coerces it (`String`,
+  `Math.max`) no longer stops decoding in the default lane.
+- `--unsafe` keeps a decoder wrapper call whose argument reads an undeclared name or a binding in
+  its dead zone, and keeps a callback as a function when a local callee may construct it or the
+  call has a spread before it.
+- js-confuser: a kept self-defending lock or integrity check no longer hangs the output when the
+  checked function is reprinted (the input is passed through with a note), and dispatcher,
+  flatten and control-flow flattening refuse more shapes (review rounds r17, r18a, r19a, r20a).
+- `split-merged-vars` no longer splits a `var` read before its first version, which threw a
+  `ReferenceError` or read the wrong binding (r20d).
+- Library collection: shard and filter paths are confined to `shards/`, fetched files are cached
+  only under their SHA-256 name, loads stop at 4096 files, a FIFO or `/dev/zero` no longer hangs
+  the loader, shards load only when the program can match them (2 KB input: 5 of 476 shards
+  instead of 81), and the generator's rows are stricter (r18b, r19d).
+- MCP server and updater: `fetch` finds script tags in linear time and stops at its deadline,
+  work directories that are links or hidden are refused, names and invisible characters in
+  results are escaped, the updater removes only files it made and only after its checks, and the
+  launcher re-checks the extracted binary (r19d, r20c).
+- `--unsafe` no longer reruns a decode that failed with the same inputs; on the slowest fuzz
+  inputs it takes about half as long. A rotator that never settles took 16 s in the default lane
+  on a 2.7 KB input, now 3.3 s. The self-defending reader is linear in the number of regexp
+  bindings (4.4 MB input: 7.3 s to 1.0 s native, 10.3 s to 1.0 s in wasm).
+- `--rename` treats a catch parameter as bound where its pattern defaults run.
+- Linking a Parcel entry with many hoisted helpers is linear again (64k modules: 17.2 s to 3.8 s
+  in a debug build).
+- Svelte and Solid restore trust runtime names only where the fingerprinted runtime is, so a user
+  function named like a runtime export stays the user's (r17, r18b, r20b).
+- The JavaScript output is the same with and without `--restore`.
+- Fuzz campaign: new `options` and `libraries` targets, and fixes for the internal errors and
+  differential findings they turned up.
 
 ### Known gaps
 
-- The game.js rows that a second run checks (`real_world.rs` `reruns_unchanged`, the `g-*` pins
-  in `layers_attribution.rs` and `untranspile_attribution.rs`, the game rows of
-  `compile_records.sha256`, `cascade_walk` and `unit_outcomes`) need `fixtures/real-world/game.js`,
-  which is not in the repository, so the nightly passes them without running them. A second run
-  of game.js still changes its output in both lanes (declaration order, `var` to `const`,
-  `else { if }` to `else if`, and under `--unsafe` a late constant fold), so `real_world.rs`
-  fails on a machine that has game.js.
-- The collection generator's `browser` rule reads only the `browser` field; a package.json
-  `imports` map with a `browser` condition is not checked yet.
-- A whole-program `eval("let module = 1; ...")` in an input named `.cjs` is spliced bare under
-  `--unsafe`, so the output is a SyntaxError (the loader form of the same text is kept).
-- `tools/bla-sweep/EXPECT` records `kept` for every lane of every case, so a case that falls back
-  from a perfect decode to `kept` does not fail the sweep; only a WRONG output does.
-- js-confuser lock source checks of other shapes are not recognised, so an output that reprints
-  the checked function may fail the check where the input passes (none of 205 js-confuser outputs
-  has one): `Reflect.apply(r.test, r, [f])`, `r[k].bind(r)(f)`, a pattern from `new G[K](...)`
-  with a non-literal key, a regexp declared after the function, passed as a parameter,
-  destructured or taken from a conditional, an object literal or a factory, a function carried as
-  `[f][0]`, `f || 0` or `"".concat(f)`, and a function held as `o.m` in an object literal, as
-  `module.exports.f` or `this.f`, reached through `arguments.callee`, tested in a sibling
-  function or returned from an IIFE.
+- A second run changes the output of some inputs. `--rename` output is not idempotent: a second
+  run renames the declarations the tidy stage split out. A second run can also split reassigned
+  parameters that the first run left alone. game.js still changes in both lanes on a second run
+  (declaration order, `var` to `const`, `else { if }` to `else if`, and a late constant fold under
+  `--unsafe`); its rerun tests need `fixtures/real-world/game.js`, which is not in the repository,
+  so the nightly skips them.
+- The points-to analysis ships switched off. Without it the default lane does not take a few
+  host values for the global object (`document.defaultView`, a parameter of a callback host code
+  calls, a generator's return value and others listed in `docs/known-divergences/deobfuscate.md`),
+  so a built-in patched through one of them is not seen and a decode can be wrong.
+- `--unsafe` assumes protections never fire. Where one fires on the input (obfuscator.io's console
+  disable under relayer stacks, the self-defending trap of obfuscator.io 0.x on a reformatted
+  file), the output prints what the source prints, not what the input prints. The default lane
+  keeps those protections.
+- An input that reaches its own file in a way the guard does not follow (a spelled-out path,
+  `__dirname` joined with its name, `process` taken as a value) is rewritten in both lanes.
+- js-confuser lock source checks of other shapes (`Reflect.apply(r.test, r, [f])`,
+  `r[k].bind(r)(f)`, a regexp passed in or built elsewhere, a function reached through
+  `arguments.callee` or returned from an IIFE, and similar) are not recognised; none of 205
+  js-confuser outputs has one.
+- A whole-program `eval("let module = 1; ...")` in a `.cjs` input is spliced bare under
+  `--unsafe`, so the output is a SyntaxError.
+- The collection generator's `browser` rule reads only the `browser` field, not an `imports` map
+  with a `browser` condition.
+- `tools/bla-sweep/EXPECT` records `kept` for every case, so a case that falls back from a perfect
+  decode to `kept` does not fail the sweep.
+- The regex engine's backtracking memory is not charged to the heap budget.
+- The other known divergences are listed in `docs/known-divergences/`.
 
 ## [0.6.0] - 2026-11-24
 

@@ -1,6 +1,6 @@
 {
   "name": "untwist-mcp",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "MCP server for the untwist JavaScript deobfuscator: downloads the matching untwist release binary and runs `untwist mcp`",
   "license": "MIT OR Apache-2.0",
   "author": "sorte1",
