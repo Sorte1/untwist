@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checksumOf, sha256, TARGETS, archiveName } from '../lib/launcher.mjs';
+import { checksumOf, sha256, TARGETS, archiveName, memberName, isWindows, untar, unzip } from '../lib/launcher.mjs';
 
 const [dir, tag, out] = process.argv.slice(2);
 if (!dir || !tag || !out) {
@@ -22,6 +22,9 @@ for (const target of Object.values(TARGETS)) {
     process.exit(1);
   }
   checksums[name] = expected;
+  const member = memberName(tag, target);
+  const archive = readFileSync(join(dir, name));
+  checksums[member] = sha256(isWindows(target) ? unzip(archive, member) : untar(archive, member));
 }
 writeFileSync(out, `${JSON.stringify(checksums, null, 2)}\n`);
-console.log(`wrote ${Object.keys(checksums).length} checksums to ${out}`);
+console.log(`wrote ${Object.keys(checksums).length} checksums (archives and binaries) to ${out}`);

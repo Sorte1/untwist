@@ -26,27 +26,30 @@ jobs:
         include:
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-22.04
-            runs: true
+            launch: ""
           - target: aarch64-unknown-linux-gnu
             os: ubuntu-22.04-arm
-            runs: true
+            launch: ""
           - target: x86_64-apple-darwin
             os: macos-15
-            runs: false
+            launch: arch -x86_64
           - target: aarch64-apple-darwin
             os: macos-15
-            runs: true
+            launch: ""
           - target: x86_64-pc-windows-msvc
             os: windows-2025
-            runs: true
+            launch: ""
     defaults:
       run:
         shell: bash
     env:
       VERSION: ${{ inputs.version || 'dev' }}
       TARGET: ${{ matrix.target }}
+      LAUNCH: ${{ matrix.launch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Rust toolchain from rust-toolchain.toml
         run: |
@@ -59,14 +62,20 @@ jobs:
         run: cargo build --release --locked -p untwist-cli --target "$TARGET"
 
       - name: Smoke test
-        if: matrix.runs
         run: |
           set -euo pipefail
           bin="target/$TARGET/release/untwist"
-          "$bin" --version
+          read -ra launch <<< "$LAUNCH"
+          untwist() { ${launch[@]+"${launch[@]}"} "$bin" "$@"; }
+          untwist --version
           printf 'var a = ["x"];\nconsole.log(a[0]);\n' > "$RUNNER_TEMP/smoke.js"
-          "$bin" "$RUNNER_TEMP/smoke.js" | tee "$RUNNER_TEMP/smoke.out"
+          untwist "$RUNNER_TEMP/smoke.js" | tee "$RUNNER_TEMP/smoke.out"
           grep -q 'console.log' "$RUNNER_TEMP/smoke.out"
+          untwist update --help | grep -q 'signature'
+          mkdir -p "$RUNNER_TEMP/mcp-workspace"
+          request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
+          printf '%s\n' "$request" | untwist mcp --workspace "$RUNNER_TEMP/mcp-workspace" --no-auto-update | tee "$RUNNER_TEMP/mcp.out"
+          grep -q '"serverInfo"' "$RUNNER_TEMP/mcp.out"
 
       - name: Package
         id: package

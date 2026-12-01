@@ -6,6 +6,7 @@ use super::release::{Source, Version};
 use super::{apply, Outcome};
 
 pub const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+pub const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Clone, Default)]
 pub struct Notices {
@@ -49,12 +50,18 @@ pub fn once(
             version
         }
         Ok(_) => baseline,
-        Err(reason) => {
+        Err(failed) => {
             eprintln!(
                 "untwist mcp: the update check failed: {}",
-                untwist::printable(&reason)
+                untwist::printable(&failed.reason)
             );
-            baseline
+            match failed.skip {
+                Some(version) => {
+                    eprintln!("untwist mcp: untwist {version} is not tried again until a restart");
+                    version
+                }
+                None => baseline,
+            }
         }
     }
 }
@@ -64,6 +71,7 @@ pub fn spawn(source: Source, exe: PathBuf, notices: Notices, interval: Duration)
     let spawned = std::thread::Builder::new()
         .name("untwist-update".to_string())
         .spawn(move || {
+            super::install::clean_stale(&exe, STALE);
             let mut baseline = running;
             loop {
                 baseline = once(&source, running, baseline, &exe, &notices);
@@ -111,6 +119,31 @@ mod tests {
                 .count(),
             2
         );
-        assert_eq!(fetched.len(), 4, "{fetched:?}");
+        assert_eq!(fetched.len(), 5, "{fetched:?}");
+    }
+
+    #[test]
+    fn a_release_that_fails_its_checks_is_not_downloaded_again() {
+        let script = b"#!/bin/sh\necho 'untwist 9.0.1'\n";
+        let mock = serve(routes("v9.0.0", script, None));
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("untwist");
+        std::fs::write(&exe, b"old").unwrap();
+        let notices = Notices::default();
+        let running = Version::release("v1.0.0").unwrap();
+
+        let first = once(&mock.source, running, running, &exe, &notices);
+        let second = once(&mock.source, running, first, &exe, &notices);
+
+        assert_eq!(first, Version::release("v9.0.0").unwrap());
+        assert_eq!(second, first);
+        assert!(notices.take().is_empty());
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        let fetched = mock.hits.lock().unwrap().clone();
+        let archives = fetched
+            .iter()
+            .filter(|path| path.ends_with(".tar.gz"))
+            .count();
+        assert_eq!(archives, 1, "{fetched:?}");
     }
 }

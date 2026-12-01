@@ -47,19 +47,29 @@ The tag runs `.github/workflows/release.yml`:
    - the tagged commit is on `main` (an ancestor of `origin/main`);
    - the `test` job of the CI workflow passed on that exact commit. A CI run that is still
      going is waited for, up to 90 minutes.
+   - the `UNTWIST_RELEASE_SIGNING_KEY` secret is set and belongs to the public key in
+     `crates/untwist-cli/release-key.pub` (see [One-time setup](#one-time-setup)).
 2. **crates** publishes every publishable crate with `cargo publish --workspace`.
 3. **npm** builds the wasm package and publishes `untwist` with provenance.
 4. **binaries** builds the CLI (`.github/workflows/binaries.yml`) for x86_64 and aarch64 Linux
    (glibc, built on Ubuntu 22.04), x86_64 and aarch64 macOS and x86_64 Windows, and runs each
    one that the runner can execute on a small input.
-5. **web** deploys the site to production.
-6. **github-release** creates the GitHub release with the CHANGELOG section as its notes and
-   attaches the library collection and the five CLI archives (`untwist-vX.Y.Z-<target>.tar.gz`,
-   `.zip` for Windows) with their `.sha256` files.
-7. **npm-mcp** records the SHA-256 of the five CLI archives in `crates/untwist-cli/npm/checksums.json`
-   and publishes the `untwist-mcp` launcher (`npx -y untwist-mcp@latest`, see `docs/mcp.md`).
+5. **sign** signs each archive's `.sha256` file with the release key (Ed25519,
+   `.github/scripts/release-signing.sh`), giving `<archive>.sha256.sig`.
+6. **web** deploys the site to production.
+7. **github-release** creates the GitHub release as a draft with the CHANGELOG section as its
+   notes, attaches the library collection and the five CLI archives
+   (`untwist-vX.Y.Z-<target>.tar.gz`, `.zip` for Windows) with their `.sha256` and `.sha256.sig`
+   files, and then publishes it, so `releases/latest` never names a release without archives.
+8. **npm-mcp** records the SHA-256 of the five CLI archives and of the binary inside each in
+   `crates/untwist-cli/npm/checksums.json` and publishes the `untwist-mcp` launcher
+   (`npx -y untwist-mcp@latest`, see `docs/mcp.md`).
 
-The publish jobs skip a version that is already published, so a failed run can be rerun.
+The publish jobs skip a version that is already published, so a failed run can be rerun. A CLI
+archive that is already attached is never replaced: when a rerun builds an archive whose bytes
+differ from the attached one, github-release fails, because the launcher's `checksums.json` and the
+signatures pin the published bytes. Rerun only the failed jobs (that reuses the first attempt's
+archives), or tag a new version.
 
 If verify stops because CI failed on the release commit, or never ran on it (a newer push to
 `main` cancels a CI run that has not started), rerun that CI run with `gh run rerun <run id>`
@@ -77,3 +87,22 @@ Publishing uses trusted publishing (OIDC); the repository stores no crates.io or
   with organization or user `Sorte1`, repository `untwist` and workflow filename `release.yml`.
 - **Cloudflare.** The `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets,
   and the Pages project `untwist` with production branch `main` (see `web/DEPLOY.md`).
+- **Release signing key.** `untwist update` and the MCP server's auto-update install only an
+  archive whose `.sha256` file carries an Ed25519 signature by the key whose public half is
+  compiled into the running binary (`crates/untwist-cli/release-key.pub`). Create the key pair
+  once, offline, on a machine you trust:
+
+  ```sh
+  openssl genpkey -algorithm ed25519 -out untwist-release.pem
+  openssl pkey -in untwist-release.pem -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n' > crates/untwist-cli/release-key.pub
+  gh secret set UNTWIST_RELEASE_SIGNING_KEY < untwist-release.pem
+  ```
+
+  Commit `release-key.pub` (64 hex digits) before the next tag; the binaries of that release
+  are the first to check signatures. Keep `untwist-release.pem` offline (a password manager or an
+  encrypted backup), never in the repository, and delete the working copy once the secret is set.
+  The release fails in verify while the secret is missing or does not match the committed public
+  key. Rotating the key means committing the new public key and setting the new secret; binaries
+  built before carry the old key and refuse updates signed by the new one, so their users update
+  by hand once. If the private key leaks, rotate it, and say in the next release notes that
+  earlier binaries must be updated by hand.

@@ -15,6 +15,8 @@ pub const UNPACK_LOST: &str = "UNTWIST_INTERNAL_UNPACK_LOST";
 pub const OVER_MEMORY: &str = "UNTWIST_INTERNAL_OVER_MEMORY";
 pub const OVER_TIME: &str = "UNTWIST_INTERNAL_OVER_TIME";
 pub const ABORT: &str = "UNTWIST_TEST_WORKER_ABORT";
+pub const VERSION: &str = "UNTWIST_INTERNAL_VERSION";
+pub const FOREIGN: u8 = 87;
 const MID_RECORD: &str = "mid-record:";
 #[cfg(target_os = "linux")]
 const OOM_SCORE_ADJ: &str = "/proc/self/oom_score_adj";
@@ -120,6 +122,10 @@ impl Rerun {
 
 pub fn is_worker() -> bool {
     is_one(std::env::var_os(WORKER))
+}
+
+pub fn is_foreign(wanted: Option<OsString>) -> bool {
+    wanted.is_some_and(|wanted| wanted != env!("CARGO_PKG_VERSION"))
 }
 
 fn marker(record: Record) {
@@ -238,6 +244,13 @@ mod tests {
                 .find(|(key, _)| *key == name)
                 .map(|(_, value)| OsString::from(value))
         }
+    }
+
+    #[test]
+    fn a_worker_started_by_another_version_says_so() {
+        assert!(!super::is_foreign(None));
+        assert!(!super::is_foreign(Some(env!("CARGO_PKG_VERSION").into())));
+        assert!(super::is_foreign(Some("0.0.0-other".into())));
     }
 
     #[test]

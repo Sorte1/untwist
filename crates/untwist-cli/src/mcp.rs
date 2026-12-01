@@ -87,8 +87,13 @@ pub fn auto_update(flag_off: bool, read: impl Fn(&str) -> Option<OsString>) -> b
 }
 
 fn start_updates(notices: &schedule::Notices) {
+    let source = Source::github();
+    if source.key.is_none() {
+        eprintln!("untwist mcp: auto-update is off: {}", update::NO_KEY);
+        return;
+    }
     match update::installed_exe() {
-        Ok(exe) => schedule::spawn(Source::github(), exe, notices.clone(), schedule::INTERVAL),
+        Ok(exe) => schedule::spawn(source, exe, notices.clone(), schedule::INTERVAL),
         Err(reason) => eprintln!("untwist mcp: auto-update is off: {reason}"),
     }
 }
@@ -131,6 +136,7 @@ pub fn dispatch() -> Option<ExitCode> {
     if args.next()? != COMMAND {
         return None;
     }
+    crate::shadowed_command_note(COMMAND);
     let name = OsString::from(format!("untwist {COMMAND}"));
     let parsed = Mcp::parse_from(std::iter::once(name).chain(args));
     Some(match serve(&parsed) {

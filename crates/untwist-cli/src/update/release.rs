@@ -11,6 +11,7 @@ pub const CHECKSUM_SUFFIX: &str = ".sha256";
 pub struct Source {
     pub latest: String,
     pub download: String,
+    pub key: Option<super::signature::Key>,
 }
 
 impl Source {
@@ -18,6 +19,7 @@ impl Source {
         Self {
             latest: LATEST_URL.to_string(),
             download: DOWNLOAD_URL.to_string(),
+            key: super::signature::release_key(),
         }
     }
 
@@ -304,6 +306,7 @@ mod tests {
         let source = Source {
             latest: "http://127.0.0.1:1/latest".into(),
             download: "http://127.0.0.1:1/download/".into(),
+            key: None,
         };
         assert!(source.is_loopback());
         assert!(!Source::github().is_loopback());

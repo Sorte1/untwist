@@ -667,23 +667,41 @@ function readExpect(file) {
   );
 }
 
+function skipped(rows) {
+  return rows.filter((row) => row.verdict === "skip").map((row) => ({ key: `${row.id} skip`, reason: row.reason }));
+}
+
 function writeExpect(file, rows) {
-  const lines = failures(rows).map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
-  const header = "# case lane reason: the sweep cases allowed to fail; any other failing case fails the sweep. Rewrite with --write-expect.\n";
+  const lines = [...failures(rows), ...skipped(rows).filter(({ reason }) => reason !== "harness-error")].map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
+  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. Rewrite with --write-expect.\n";
   writeFileSync(file, header + lines.map((line) => `${line}\n`).join(""));
 }
 
-function checkExpect(file, rows) {
+function checkExpect(file, rows, planned, complete) {
   const allowed = readExpect(file);
   const failing = failures(rows);
   const failingKeys = new Set(failing.map(({ key }) => key));
   const ran = new Set(rows.filter((row) => row.verdict === "ran").flatMap((row) => LANE_NAMES.map((lane) => `${row.id} ${lane}`)));
+  const ranIds = new Set(rows.filter((row) => row.verdict === "ran").map((row) => row.id));
   const unexpected = failing.filter(({ key }) => !allowed.has(key));
   const fixed = [...allowed].filter((key) => ran.has(key) && !failingKeys.has(key));
+  const skips = skipped(rows);
+  const harness = skips.filter(({ reason }) => reason === "harness-error");
+  const newSkips = skips.filter(({ key, reason }) => reason !== "harness-error" && !allowed.has(key));
+  const nowRuns = [...allowed].filter((key) => key.endsWith(" skip") && ranIds.has(key.slice(0, -" skip".length)));
+  const missing = [...allowed].filter((key) => {
+    const [id, lane] = key.split(" ");
+    if (!planned.has(id)) return complete;
+    return lane !== "skip" && !ranIds.has(id);
+  });
   for (const key of fixed) process.stderr.write(`now passes (remove from EXPECT): ${key}\n`);
+  for (const key of nowRuns) process.stderr.write(`now runs (remove from EXPECT): ${key}\n`);
   for (const { key, reason } of unexpected) process.stderr.write(`REGRESSION: ${key} ${reason ?? ""}\n`);
-  process.stderr.write(`expect: ${failing.length} failing, ${unexpected.length} not in ${file}, ${fixed.length} listed now pass\n`);
-  return unexpected.length === 0;
+  for (const { key, reason } of newSkips) process.stderr.write(`NEW SKIP: ${key} ${reason ?? ""}\n`);
+  for (const { key } of harness) process.stderr.write(`HARNESS ERROR: ${key}\n`);
+  for (const key of missing) process.stderr.write(`DID NOT RUN: ${key}\n`);
+  process.stderr.write(`expect: ${failing.length} failing, ${unexpected.length} not in ${file}, ${fixed.length} listed now pass; ${skips.length} skipped, ${newSkips.length} not in ${file}, ${harness.length} harness errors, ${nowRuns.length} listed now run; ${missing.length} listed did not run\n`);
+  return unexpected.length === 0 && newSkips.length === 0 && harness.length === 0 && missing.length === 0;
 }
 
 function rejudge(dir) {
@@ -754,7 +772,8 @@ async function main() {
   writeFileSync(join(config.out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
   if (config.writeExpect) writeExpect(config.writeExpect, rows);
-  if (config.expect && !checkExpect(config.expect, rows)) process.exitCode = 1;
+  const complete = !config.filter && config.limit === Infinity;
+  if (config.expect && !checkExpect(config.expect, rows, new Set(cases.map((item) => item.id)), complete)) process.exitCode = 1;
 }
 
 if (isMainThread && process.argv[2] === "--obfuscate") {
