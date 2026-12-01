@@ -77,7 +77,34 @@ fn last_return<'k, 'a>(function: &'k Function<'a>) -> Option<&'k CallExpression<
     }
 }
 
+#[derive(Default)]
+struct Returns {
+    count: usize,
+}
+
+impl<'a> VisitJs<'a> for Returns {
+    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+        self.count += 1;
+        walk_js::walk_return_statement(self, it);
+    }
+
+    fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
+}
+
+fn single_return(function: &Function<'_>) -> bool {
+    let mut returns = Returns::default();
+    if let Some(body) = function.body.as_ref() {
+        returns.visit_function_body(body);
+    }
+    returns.count == 1
+}
+
 fn returned_callee(function: &Function<'_>, scoping: &Scoping) -> Option<SymbolId> {
+    if !single_return(function) {
+        return None;
+    }
     callee_symbol(&last_return(function)?.callee, scoping)
 }
 

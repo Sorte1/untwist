@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
+use oxc_str::Ident;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::semantic::{has_module_syntax, is_foreign_global, may_call_eval};
@@ -272,6 +273,17 @@ struct Linked {
     bytes: bool,
 }
 
+fn helpers_only_called(env: &Env<'_, '_>, regions: &[Span]) -> bool {
+    env.helpers.iter().all(|helper| {
+        let calls = env.refs.calls_of(*helper);
+        env.refs
+            .of(*helper)
+            .iter()
+            .filter(|r| regions.iter().any(|region| inside(*region, r.span)))
+            .all(|r| calls.iter().any(|call| call.span.start == r.span.start))
+    })
+}
+
 fn check_pair(env: &Env<'_, '_>, pair: &Pair) -> Result<Linked, &'static str> {
     let moved = pair.moved.is_some();
     let [decoder_at, getter_at] = pair.statements;
@@ -326,6 +338,9 @@ fn check_pair(env: &Env<'_, '_>, pair: &Pair) -> Result<Linked, &'static str> {
             || symbol == packed
             || (moved && symbol == pair.getter)
     };
+    if evaluated && !helpers_only_called(env, &[decoder_at, getter_at]) {
+        return Err("an evaluated decoder or getter uses a no-op helper other than as a call");
+    }
     let scope = (env.refs, env.scoping);
     if !closed(scope, decoder_at, &decoder_allowed, !evaluated)
         || !closed(scope, getter_at, &getter_allowed, true)
@@ -461,8 +476,11 @@ pub(super) fn analyse(
     else {
         return Err("its getGlobal and bufferToString prelude is not the js-confuser template");
     };
-    if GLOBAL_KEYS.iter().any(|key| is_foreign_global(key)) {
-        return Err("another input replaces a built-in the prelude reads from the global object");
+    if GLOBAL_KEYS
+        .iter()
+        .any(|key| is_foreign_global(key) || scoping.get_root_binding(Ident::from(*key)).is_some())
+    {
+        return Err("the program or another input binds a built-in name the prelude reads from the global object");
     }
     let env = Env {
         program,
@@ -500,6 +518,7 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
     let mut folds = Vec::new();
     let mut removals = Vec::new();
     let mut machinery: Vec<Span> = prelude.statements.clone();
+    let mut checked: Vec<Span> = prelude.statements.clone();
     let mut kept_pairs = false;
     let mut any_evaluated = false;
     let mut top_symbols: Vec<SymbolId> = prelude_symbols
@@ -523,6 +542,9 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
         any_evaluated |= matches!(pair.decoding, Decoding::Evaluated(_));
         folds.extend(decoded);
         machinery.extend(pair.statements);
+        if every || matches!(pair.decoding, Decoding::Base91(_)) {
+            checked.extend(pair.statements);
+        }
         if pair.top_level {
             top_symbols.extend([pair.decoder, pair.getter]);
         }
@@ -547,7 +569,14 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
         return Err("the packed string is reassigned");
     }
     machinery.push(packed.statement);
+    checked.push(packed.statement);
     top_symbols.push(packed.symbol);
+    top_symbols.extend(env.array_symbol());
+    top_symbols.extend(env.helpers.iter().copied().filter(|helper| {
+        refs.of(*helper)
+            .iter()
+            .any(|r| machinery.iter().any(|m| inside(*m, r.span)))
+    }));
     let upto = prelude.last_index.max(packed.index);
     let inert: Vec<Span> = machinery
         .iter()
@@ -624,7 +653,7 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
         folds,
         block_removals,
         top_removals,
-        checked: machinery,
+        checked,
         symbols: top_symbols,
         kept,
         evaluated: any_evaluated,

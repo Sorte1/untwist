@@ -8,7 +8,6 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
-use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
@@ -20,7 +19,9 @@ use untwist_core::semantic::{
 use self::rewrite::{Restore, Rewrite};
 use self::shape::{member, Ctx, Key, Machine};
 use self::sites::{Kind, Sites};
-use super::refs::{inside, names_observed, scan, shared_elsewhere, unpatched_outside, Refs};
+use super::refs::{
+    inside, names_observed, scan, shared_elsewhere, unpatched_outside, Refs, FUNCTION_KEYS,
+};
 use crate::calls::agnostic::{global_reach, ReachWatch};
 
 pub const PASS: &str = "inline-js-confuser-dispatcher";
@@ -126,6 +127,7 @@ fn runs_no_code(statement: &Statement<'_>) -> bool {
 
 impl Lists<'_> {
     fn list(&mut self, statements: &[Statement<'_>], top: bool) {
+        self.stubs.extend(statements.iter().filter_map(stub_symbol));
         for statement in statements {
             let Some(machine) = shape::dispatcher(&self.cx, statement) else {
                 continue;
@@ -151,23 +153,19 @@ impl<'a> VisitJs<'a> for Lists<'_> {
         self.list(&it.statements, false);
         walk_js::walk_function_body(self, it);
     }
+}
 
-    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        let empty = it.params.items.is_empty()
-            && it.params.rest.is_none()
-            && it
-                .body
-                .as_ref()
-                .is_some_and(|b| b.statements.is_empty() && b.directives.is_empty());
-        if let (true, true, Some(symbol)) = (
-            empty,
-            it.is_declaration(),
-            it.id.as_ref().and_then(|id| id.symbol_id.get()),
-        ) {
-            self.stubs.insert(symbol);
-        }
-        walk_js::walk_function(self, it, flags);
-    }
+fn stub_symbol(statement: &Statement<'_>) -> Option<SymbolId> {
+    let Statement::FunctionDeclaration(it) = statement else {
+        return None;
+    };
+    let empty = it.params.items.is_empty()
+        && it.params.rest.is_none()
+        && it
+            .body
+            .as_ref()
+            .is_some_and(|b| b.statements.is_empty() && b.directives.is_empty());
+    empty.then(|| it.id.as_ref()?.symbol_id.get()).flatten()
 }
 
 struct Planned {
@@ -196,6 +194,13 @@ fn fn_name_free(scoping: &Scoping, machine: &Machine) -> bool {
         })
 }
 
+fn length_unset(machine: &Machine, key: &str) -> bool {
+    match machine.lengths.get(key) {
+        Some(length) => *length == 0.0,
+        None => !FUNCTION_KEYS.contains(&key),
+    }
+}
+
 fn non_call_kept(
     machine: &Machine,
     non_call: &FxHashSet<String>,
@@ -209,7 +214,7 @@ fn non_call_kept(
         .entries
         .iter()
         .filter(|e| non_call.contains(&e.key))
-        .all(|e| stub || machine.lengths.get(&e.key).copied().unwrap_or(0.0) == 0.0);
+        .all(|e| stub || length_unset(machine, &e.key));
     non_call.len() > 1 || !lengths_hold || !fn_name_free(scoping, machine)
 }
 
@@ -403,9 +408,10 @@ fn rewrite<'b, 'a>(
                 .unwrap_or_default()
         };
         for site in &planned.sites.standalone {
-            rewrite
-                .standalone
-                .insert(site.span, (name_of(&site.key), site.kind));
+            rewrite.standalone.insert(
+                site.span,
+                (name_of(&site.key), site.kind, site.receiver.clone()),
+            );
             expected += 1;
         }
         for pair in &planned.sites.pairs {

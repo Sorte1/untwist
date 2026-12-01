@@ -91,6 +91,34 @@ impl<'a> VisitJs<'a> for Hazards {
     }
 }
 
+struct HeadReads<'s> {
+    scoping: &'s oxc_semantic::Scoping,
+    symbols: Vec<SymbolId>,
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for HeadReads<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let symbol = it
+            .reference_id
+            .get()
+            .and_then(|r| self.scoping.get_reference(r).symbol_id());
+        self.found |= symbol.is_some_and(|s| self.symbols.contains(&s));
+    }
+}
+
+fn reads_own_names(cx: &Ctx<'_>, head: &BindingPattern<'_>, parts: &PatternParts) -> bool {
+    let mut reads = HeadReads {
+        scoping: cx.scoping,
+        symbols: parts.bindings.iter().filter_map(|(_, s)| *s).collect(),
+        found: false,
+    };
+    reads.visit_binding_pattern(head);
+    reads.found
+}
+
 fn hazardous(function: &Function<'_>, allowed_arguments: usize) -> bool {
     let mut hazards = Hazards {
         depth: 0,
@@ -148,6 +176,9 @@ fn head_moves(
     }
     if !parts.defaults {
         return true;
+    }
+    if reads_own_names(cx, head, &parts) {
+        return false;
     }
     let Some(scope) = function.scope_id.get() else {
         return false;

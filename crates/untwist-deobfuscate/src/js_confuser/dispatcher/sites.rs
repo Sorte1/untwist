@@ -3,6 +3,7 @@ use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashSet;
 
 use super::shape::{member, string, Ctx, Key, Machine, AS_OBJECT, CLEAR, NON_CALL, PROPERTY};
 
@@ -17,6 +18,7 @@ pub(super) struct Site {
     pub(super) span: Span,
     pub(super) key: String,
     pub(super) kind: Kind,
+    pub(super) receiver: Option<String>,
 }
 
 pub(super) struct Pair {
@@ -37,6 +39,7 @@ struct Scan<'s, 'm> {
     cx: Ctx<'s>,
     machine: &'m Machine,
     sites: Sites,
+    callees: FxHashSet<Span>,
 }
 
 fn strings(arguments: &[Argument<'_>]) -> Option<Vec<String>> {
@@ -73,6 +76,13 @@ impl Scan<'_, '_> {
         let callee = self.callee(callee)?;
         let [key, flag, returns] = strings(arguments)?.try_into().ok()?;
         (returns == self.machine.keys[AS_OBJECT]).then(|| (key, self.flag(&flag), callee))
+    }
+
+    fn receiver(&self, expr: &Expression<'_>) -> Option<String> {
+        let (_, Key::Str(property)) = member(expr)? else {
+            return None;
+        };
+        self.callees.contains(&expr.span()).then_some(property)
     }
 
     fn site(&self, expr: &Expression<'_>) -> Option<(String, Kind, Span)> {
@@ -148,6 +158,16 @@ impl Scan<'_, '_> {
 }
 
 impl<'a> VisitJs<'a> for Scan<'_, '_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.callees.insert(it.callee.without_parentheses().span());
+        walk_js::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.callees.insert(it.tag.without_parentheses().span());
+        walk_js::walk_tagged_template_expression(self, it);
+    }
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::SequenceExpression(sequence) = it {
             self.pairs(sequence);
@@ -156,10 +176,12 @@ impl<'a> VisitJs<'a> for Scan<'_, '_> {
             if let Some((key, kind, callee)) = self.site(it) {
                 if kind != Kind::Call {
                     self.sites.dispatcher_refs.push(callee);
+                    let receiver = self.receiver(it);
                     self.sites.standalone.push(Site {
                         span: it.span(),
                         key,
                         kind,
+                        receiver,
                     });
                 }
             }
@@ -173,6 +195,7 @@ pub(super) fn scan(program: &Program<'_>, cx: Ctx<'_>, machine: &Machine) -> Sit
         cx,
         machine,
         sites: Sites::default(),
+        callees: FxHashSet::default(),
     };
     scan.visit_program(program);
     scan.sites

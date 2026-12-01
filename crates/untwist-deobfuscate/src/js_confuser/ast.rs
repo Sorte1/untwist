@@ -49,11 +49,12 @@ pub(in crate::js_confuser) fn property_key(
     key: &PropertyKey<'_>,
     computed: bool,
 ) -> Option<String> {
-    match key {
-        PropertyKey::StaticIdentifier(id) if !computed => Some(id.name.to_string()),
-        PropertyKey::StringLiteral(lit) => Some(lit.value.as_str()?.to_string()),
-        _ => None,
-    }
+    let name = match key {
+        PropertyKey::StaticIdentifier(id) if !computed => id.name.to_string(),
+        PropertyKey::StringLiteral(lit) => lit.value.as_str()?.to_string(),
+        _ => return None,
+    };
+    (computed || name != "__proto__").then_some(name)
 }
 
 pub(in crate::js_confuser) enum Key<'k, 'a> {

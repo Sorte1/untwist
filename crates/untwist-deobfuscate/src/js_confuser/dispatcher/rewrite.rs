@@ -3,7 +3,7 @@ use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, Span, SPAN};
-use oxc_str::Ident;
+use oxc_str::{Ident, Str};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::respan::fresh_span;
 
@@ -17,7 +17,7 @@ pub(super) struct Restore {
 
 pub(super) struct Rewrite<'b, 'a> {
     pub(super) builder: &'b AstBuilder<'a>,
-    pub(super) standalone: FxHashMap<Span, (String, Kind)>,
+    pub(super) standalone: FxHashMap<Span, (String, Kind, Option<String>)>,
     pub(super) pairs: FxHashMap<Span, Vec<(usize, String)>>,
     pub(super) machines: FxHashMap<Span, Restore>,
     pub(super) removals: FxHashSet<Span>,
@@ -49,6 +49,42 @@ impl<'a> Rewrite<'_, 'a> {
         let callee = self.reference(name);
         let span = self.span();
         Expression::new_call_expression(span, callee, None, arguments, false, self.builder)
+    }
+
+    fn on_receiver(&mut self, value: Expression<'a>, property: &str) -> Expression<'a> {
+        let key_span = self.span();
+        let key = PropertyKey::new_string_literal(
+            key_span,
+            Str::from_str_in(property, self.builder),
+            None,
+            self.builder,
+        );
+        let entry_span = self.span();
+        let entry = ObjectPropertyKind::new_object_property(
+            entry_span,
+            PropertyKind::Init,
+            key,
+            value,
+            false,
+            false,
+            true,
+            self.builder,
+        );
+        let object_span = self.span();
+        let object = Expression::new_object_expression(
+            object_span,
+            AVec::from_array_in([entry], self.builder),
+            self.builder,
+        );
+        let read_span = self.span();
+        let read = Expression::new_string_literal(
+            read_span,
+            Str::from_str_in(property, self.builder),
+            None,
+            self.builder,
+        );
+        let span = self.span();
+        Expression::new_computed_member_expression(span, object, read, false, self.builder)
     }
 
     fn arguments(&mut self, store: Expression<'a>) -> AVec<'a, Argument<'a>> {
@@ -284,10 +320,14 @@ impl<'a> VisitMut<'a> for Rewrite<'_, 'a> {
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
         let span = it.span();
-        if let Some((name, kind)) = self.standalone.remove(&span) {
-            *it = match kind {
+        if let Some((name, kind, receiver)) = self.standalone.remove(&span) {
+            let value = match kind {
                 Kind::NonCall => self.reference(&name),
                 _ => self.call(&name, AVec::new_in(self.builder)),
+            };
+            *it = match receiver {
+                Some(property) => self.on_receiver(value, &property),
+                None => value,
             };
             self.applied += 1;
             return;

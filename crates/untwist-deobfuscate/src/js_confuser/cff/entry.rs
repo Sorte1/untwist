@@ -349,6 +349,7 @@ impl Finder<'_> {
         let out =
             structure(&graph).ok_or("its recovered blocks do not form nested if statements")?;
         let mut wrappers = FxHashMap::default();
+        walker.wrapped = true;
         for shape in scan.found {
             let graph = walker
                 .graph(shape.vector)

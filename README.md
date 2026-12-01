@@ -313,6 +313,10 @@ Annex B hoisting, and no direct `eval` redeclares one in its own scope (`var d =
 { function d() {} } d(1)`, `var d = dec; if (1) function d() {} d(1)` and
 `var d = dec; eval("function d() {}"); d(1)` are each decoded as a call of `dec`). No code reads the RegExp legacy statics (`RegExp.$1`, `lastMatch`, `input`, ...) after a removed self-defending callback's regexp searches would have changed them; the default lane keeps the block when the program may read them. A few passes that rest on
 heuristics are allowed to run. These are `template-literals` and JSX reconstruction (`jsx`, `jsx-new`).
+No code reads the `name` of an anonymous function or class, so the unsafe lane drops the
+`(0, function () {})` forms the safe lane writes, and such a function may take the name of the
+binding or property it is assigned to (a js-confuser control-flow scope member lifted to a `let`
+gains that member's name).
 `dead-code`, which deletes branches behind constant comparisons, runs in both lanes.
 `fold-pure-calls` also folds calls to a pure helper that is passed around as a value or that the
 program could rebind through a key it cannot resolve.

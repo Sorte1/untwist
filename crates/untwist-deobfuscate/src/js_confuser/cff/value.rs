@@ -98,7 +98,7 @@ impl StateEnv<'_> {
                 Some((Val::Num(self.values[at]), true))
             }
             Expression::CallExpression(_) if self.sum_call(expr) => {
-                Some((Val::Num(self.values.iter().sum()), true))
+                Some((Val::Num(js_sum(self.values)), true))
             }
             Expression::BinaryExpression(binary) => {
                 let (l, lt) = self.eval(&binary.left)?;
@@ -158,6 +158,14 @@ pub(super) fn xor_decode(strings: &[u16], key: f64, start: f64, length: f64) -> 
         )?);
     }
     Some(out)
+}
+
+pub(super) fn js_sum(values: &[f64]) -> f64 {
+    let mut sum = 0.0;
+    for value in values {
+        sum += value;
+    }
+    sum
 }
 
 #[cfg(test)]

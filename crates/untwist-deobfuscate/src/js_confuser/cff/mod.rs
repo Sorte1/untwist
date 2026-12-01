@@ -153,9 +153,13 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
         .filter(|p| matches!(p.context, Context::Program))
         .map(|p| p.syms.main)
         .collect();
-    analysis.remove_helpers = all_done
-        && helper_refs_inside
-        && !shared_elsewhere(program, scoping, nested_root, &found.symbols);
+    if shared_elsewhere(program, scoping, nested_root, &found.symbols) {
+        analysis
+            .notes
+            .push(note("another input names its helpers or their data"));
+        return analysis;
+    }
+    analysis.remove_helpers = all_done && helper_refs_inside;
     if shared_elsewhere(program, scoping, nested_root, &top_mains) {
         analysis
             .notes
