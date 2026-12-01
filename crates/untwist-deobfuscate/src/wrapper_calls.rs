@@ -292,6 +292,7 @@ fn lexical_ends(program: &Program<'_>) -> FxHashMap<SymbolId, u32> {
 struct Declared<'r> {
     scoping: &'r Scoping,
     lexical: &'r FxHashMap<SymbolId, u32>,
+    view: &'r SiteView<'r>,
 }
 
 impl Declared<'_> {
@@ -300,7 +301,7 @@ impl Declared<'_> {
         let flags = scoping.symbol_flags(symbol);
         let lexical = flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
             && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable);
-        if !lexical {
+        if !lexical || self.view.holds_a_primitive(id) {
             return false;
         }
         let Some(reference) = id.reference_id.get() else {
@@ -518,6 +519,7 @@ struct Round<'r, 'p, 'a, 'x> {
     checked: bool,
     speculated: &'r FxHashMap<SymbolId, Vec<Span>>,
     lexical: &'r FxHashMap<SymbolId, u32>,
+    declared_view: SiteView<'r>,
     cx: &'r Cx<'a, 'x>,
 }
 
@@ -586,6 +588,7 @@ impl<'p, 'a> Round<'_, 'p, 'a, '_> {
         let declared = Declared {
             scoping: self.cx.scoping(),
             lexical: self.lexical,
+            view: &self.declared_view,
         };
         if unsafe_lane && declared.any_argument(site.arguments) {
             return Outcome::Kept(notes::wrapper_site_undeclared_argument());
@@ -870,9 +873,12 @@ fn plan_round<'p, 'a>(
             chain.add(shape, function);
         }
     }
-    let lexical = match cx.opts.unsafe_transforms {
-        true => lexical_ends(program),
-        false => FxHashMap::default(),
+    let (lexical, unsafe_primitives) = match cx.opts.unsafe_transforms {
+        true => (
+            lexical_ends(program),
+            PrimitiveNames::collect(program, cx.scoping()),
+        ),
+        false => (FxHashMap::default(), PrimitiveNames::default()),
     };
     let round = Round {
         sites: &sites,
@@ -881,6 +887,7 @@ fn plan_round<'p, 'a>(
         checked,
         speculated: &speculated,
         lexical: &lexical,
+        declared_view: SiteView::new(cx.scoping(), &unsafe_primitives),
         cx,
     };
     let mut plan = RoundPlan {
