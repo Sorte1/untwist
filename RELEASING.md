@@ -35,7 +35,7 @@ git push --follow-tags
 
 `cargo xtask bump` sets the version in `Cargo.toml`, the internal version pins in
 `crates/*/Cargo.toml`, `Cargo.lock`, `crates/untwist-wasm/npm/package.json`,
-`web/package.json` and `web/package-lock.json`, and renames the CHANGELOG's Unreleased
+`crates/untwist-cli/npm/package.json`, `web/package.json` and `web/package-lock.json`, and renames the CHANGELOG's Unreleased
 section to `[X.Y.Z] - <today>` with a new empty Unreleased section above it. It refuses a
 version that is not `MAJOR.MINOR.PATCH` or not newer than the current one. Edit the
 CHANGELOG entry before committing if it needs it.
@@ -43,7 +43,7 @@ CHANGELOG entry before committing if it needs it.
 The tag runs `.github/workflows/release.yml`:
 
 1. **verify** runs no tests itself. It checks the tag with `cargo xtask check-version vX.Y.Z`
-   and stops the release unless both of these hold:
+   and stops the release unless all of these hold:
    - the tagged commit is on `main` (an ancestor of `origin/main`);
    - the `test` job of the CI workflow passed on that exact commit. A CI run that is still
      going is waited for, up to 90 minutes.
@@ -80,11 +80,25 @@ and, once `test` passes, rerun the release.
 Publishing uses trusted publishing (OIDC); the repository stores no crates.io or npm token.
 
 - **crates.io.** For each published crate (`untwist`, `untwist-cli`, `untwist-core`,
-  `untwist-deobfuscate`, `untwist-eval`, `untwist-jsx`, `untwist-rename`, `untwist-unminify`,
-  `untwist-unpack`, `untwist-regress`): the crate's page › Settings › Trusted Publishing ›
-  Add, with repository owner `Sorte1`, repository `untwist` and workflow `release.yml`.
-- **npm.** On npmjs.com, package `untwist` › Settings › Trusted Publisher › GitHub Actions,
-  with organization or user `Sorte1`, repository `untwist` and workflow filename `release.yml`.
+  `untwist-deobfuscate`, `untwist-eval`, `untwist-jsx`, `untwist-libraries-core`,
+  `untwist-libraries-corejs`, `untwist-rename`, `untwist-restore`, `untwist-solid`,
+  `untwist-svelte`, `untwist-types`, `untwist-unminify`, `untwist-unpack`, `untwist-regress`):
+  the crate's page › Settings › Trusted Publishing › Add, with repository owner `Sorte1`,
+  repository `untwist` and workflow `release.yml`.
+- **npm.** On npmjs.com, packages `untwist` and `untwist-mcp` › Settings › Trusted Publisher ›
+  GitHub Actions, with organization or user `Sorte1`, repository `untwist` and workflow filename
+  `release.yml`.
+- **New crates and packages.** Trusted publishing can only be set up for a crate or npm package
+  that already exists, so the first version of a new one is published by hand with a token. If
+  the release's crates or npm-mcp job fails for that reason, publish from the tagged commit:
+  `cargo publish --workspace` with a crates.io token (it fails on the crates already published;
+  add `--exclude <name>` for each of them), or, for `untwist-mcp`, download the five CLI archives
+  of the release into a folder and in `crates/untwist-cli/npm` run
+  `node scripts/checksums.mjs <folder> vX.Y.Z checksums.json`, copy `LICENSE-MIT` and
+  `LICENSE-APACHE` from the repository root, `npm test` and `npm publish --access public`.
+  Then add the trusted publisher as above and rerun the failed jobs, which skip what is already
+  published. For 0.7.0 this applies to `untwist-restore`, `untwist-solid`, `untwist-svelte` and
+  `untwist-mcp`.
 - **Cloudflare.** The `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` repository secrets,
   and the Pages project `untwist` with production branch `main` (see `web/DEPLOY.md`).
 - **Release signing key.** `untwist update` and the MCP server's auto-update install only an
@@ -93,6 +107,7 @@ Publishing uses trusted publishing (OIDC); the repository stores no crates.io or
   once, offline, on a machine you trust:
 
   ```sh
+  umask 077
   openssl genpkey -algorithm ed25519 -out untwist-release.pem
   openssl pkey -in untwist-release.pem -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n' > crates/untwist-cli/release-key.pub
   gh secret set UNTWIST_RELEASE_SIGNING_KEY < untwist-release.pem
