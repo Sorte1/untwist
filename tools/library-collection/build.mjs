@@ -215,6 +215,27 @@ function importSpecifier(packageName, file) {
   return candidates.find((specifier) => resolvesTo(specifier, path)) ?? null;
 }
 
+function sameEntry(left, right) {
+  const normal = (path) => join("/", path).replace(/\.js$/, "");
+  return normal(left) === normal(right);
+}
+
+function browserSubstitution(packageName) {
+  let data;
+  try {
+    data = JSON.parse(readFileSync(join(INSTALL, "node_modules", packageName, "package.json"), "utf8"));
+  } catch {
+    return "its package.json does not parse";
+  }
+  const browser = data.browser;
+  if (browser === undefined) return null;
+  if (typeof browser === "string" && typeof (data.main ?? "index.js") === "string" && sameEntry(browser, data.main ?? "index.js")) return null;
+  if (typeof browser === "string") return `its package.json browser field ${JSON.stringify(browser)} differs from main`;
+  return "its package.json browser field is a map the bundler applies and node does not";
+}
+
+const completeSkipped = new Map();
+
 function runsAsBundled(packageName, file) {
   try {
     return !BUNDLER_SUBSTITUTED.test(readFileSync(join(INSTALL, "node_modules", packageName, file), "utf8"));
@@ -232,7 +253,13 @@ function completeModules(modules) {
     const provided = module.providedExports;
     const used = module.usedExports;
     const whole = used === true || (Array.isArray(used) && Array.isArray(provided) && provided.every((key) => used.includes(key)));
-    if (!whole || !runsAsBundled(found[1], found[2])) continue;
+    if (!whole) continue;
+    const substituted = browserSubstitution(found[1]);
+    if (substituted) {
+      completeSkipped.set(found[1], substituted);
+      continue;
+    }
+    if (!runsAsBundled(found[1], found[2])) continue;
     const specifier = importSpecifier(found[1], found[2]);
     if (specifier) complete[name] = specifier;
   }
@@ -308,7 +335,9 @@ for (const bundler of bundlers) {
 }
 rmSync(scratch, { recursive: true, force: true });
 const tools = Object.fromEntries(TOOLS.map((tool) => [tool, toolVersion(tool)]));
-const record = { layout: "node_modules", id: name, label: name, group: "collection", versions: [version], tools, packages: {}, owners: PACKAGES, builds, failures };
+const skippedComplete = Object.fromEntries([...completeSkipped].sort(([left], [right]) => (left < right ? -1 : 1)));
+const record = { layout: "node_modules", id: name, label: name, group: "collection", versions: [version], tools, packages: {}, owners: PACKAGES, builds, failures, complete_skipped: skippedComplete };
 writeFileSync(join(OUT, `${safe}.manifest.json`), JSON.stringify(record, null, 1) + "\n");
 console.error(`${name}@${version}: ${builds.length} builds${failures.length ? `, ${failures.length} failures` : ""}`);
+for (const [skipped, reason] of Object.entries(skippedComplete)) console.error(`${name}@${version}: no complete files from ${skipped}: ${reason}`);
 if (!builds.length) process.exit(1);

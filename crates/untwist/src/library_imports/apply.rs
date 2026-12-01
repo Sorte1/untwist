@@ -131,14 +131,38 @@ fn installs_at(module: &str, whole: &WholeModule, specifier: &str) -> bool {
     same_file && module.strip_prefix(NODE_MODULES) == Some(specifier)
 }
 
-fn placement(module: &str, whole: &WholeModule, specifier: &str) -> Option<bool> {
-    match (
-        installs_at(module, whole, specifier),
-        module.starts_with(NODE_MODULES),
-    ) {
-        (true, _) => Some(false),
-        (false, true) => None,
-        (false, false) => Some(true),
+fn under_node_modules(module: &str) -> bool {
+    module.starts_with(NODE_MODULES) || module.contains(&format!("/{NODE_MODULES}"))
+}
+
+fn shadowed(paths: &BTreeMap<&str, usize>, module: &str, label: &str) -> bool {
+    let mut dir = module;
+    while let Some((parent, _)) = dir.rsplit_once('/') {
+        let prefix = format!("{parent}/{NODE_MODULES}{label}/");
+        if paths
+            .range(prefix.as_str()..)
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(&prefix))
+        {
+            return true;
+        }
+        dir = parent;
+    }
+    false
+}
+
+fn placement(
+    paths: &BTreeMap<&str, usize>,
+    module: &str,
+    whole: &WholeModule,
+    specifier: &str,
+) -> Option<bool> {
+    if installs_at(module, whole, specifier) {
+        return Some(false);
+    }
+    match under_node_modules(module) || shadowed(paths, module, &whole.label) {
+        true => None,
+        false => Some(true),
     }
 }
 
@@ -191,7 +215,7 @@ fn scan_module(bundle: &BundleOutput, paths: &BTreeMap<&str, usize>, index: usiz
     if requires.esm {
         return kept(KeptReason::Format);
     }
-    let Some(shim) = placement(&module.path, &first, &specifier) else {
+    let Some(shim) = placement(paths, &module.path, &first, &specifier) else {
         return kept(KeptReason::Location);
     };
     let bundler_state =
@@ -400,6 +424,29 @@ mod tests {
         assert_eq!(package_path("a//b"), None);
     }
 
+    #[test]
+    fn a_module_under_any_node_modules_or_beside_a_nested_copy_gets_no_shim() {
+        let modules = [
+            "sub/main.js",
+            "sub/node_modules/ieee754/index.js",
+            "app/lib/vendor.js",
+            "app/node_modules/pad/index.js",
+            "top.js",
+        ];
+        let paths: BTreeMap<&str, usize> = modules
+            .iter()
+            .enumerate()
+            .map(|(index, path)| (*path, index))
+            .collect();
+        assert!(under_node_modules("sub/node_modules/ieee754/index.js"));
+        assert!(under_node_modules("node_modules/a/index.js"));
+        assert!(!under_node_modules("sub/my_node_modules/a.js"));
+        assert!(shadowed(&paths, "app/lib/vendor.js", "pad"));
+        assert!(!shadowed(&paths, "app/lib/vendor.js", "ieee754"));
+        assert!(!shadowed(&paths, "top.js", "pad"));
+        assert!(!shadowed(&paths, "sub/main.js", "pad"));
+    }
+
     fn reads_wrapper_arguments(code: &str) -> bool {
         let alloc = Allocator::default();
         let parsed = parse_program(&alloc, code);
@@ -437,6 +484,8 @@ mod tests {
     fn a_module_is_left_to_npm_only_at_the_path_its_specifier_installs() {
         let row = whole("qs", "lib/formats");
         let specifier = "qs/lib/formats.js";
+        let paths = BTreeMap::new();
+        let placement = |module, row, specifier| placement(&paths, module, row, specifier);
         assert_eq!(
             placement("node_modules/qs/lib/formats.js", &row, specifier),
             Some(false)
