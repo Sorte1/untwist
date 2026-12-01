@@ -159,8 +159,9 @@ All notable changes to this project are documented in this file. The format is b
 - Review r20a fixes (L1, C1, C2, C3, S1, L2 and the `lock-integrity--mixed-1` hang): the
   self-defending reader's pattern-test pass looks names up by name instead of scanning every
   regexp binding at every site, so a 4.4 MB input with 60,000 regexp bindings takes 0.9 s instead
-  of 6.3 s (output unchanged); js-confuser control-flow flattening is kept when its helper or data
-  names may be reached through the global object or code text even while the helpers stay, and
+  of 6.3 s (output unchanged); js-confuser control-flow flattening is kept in the default lane when its helper or
+  data names may be reached through the global object or code text even while the helpers stay
+  (`--unsafe` keeps its global-object premise), and
   when a statement other than a function declaration or another helper runs before the sequence
   or strings `var` (a flattened function called early read data node has not set yet); a lifted
   `let` no longer takes a name another input reads free; the string-concealing byte sink refuses

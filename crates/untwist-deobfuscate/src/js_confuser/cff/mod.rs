@@ -338,7 +338,10 @@ impl<'a> Pass<'a> for UndoCff {
             cx.note("js-confuser control flow flattening kept: the program may replace a standard built-in the machine uses (Array, String, Symbol, Object)", None);
             return;
         }
-        let watched = watched_names(cx.scoping(), &analysis, &removed);
+        let watched = match cx.opts.unsafe_transforms {
+            true => removed.clone(),
+            false => watched_names(cx.scoping(), &analysis, &removed),
+        };
         if !watched.is_empty()
             && reached(&trial, &restored, &watched)
             && reached(&variant, &variant_scoping, &watched)
