@@ -5,7 +5,7 @@ use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_str::{Ident, Str};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::build_scoping;
 
 use super::links::{loader, Form};
@@ -210,10 +210,11 @@ fn used(
 ) -> Vec<String> {
     if is_entry {
         let scoping = build_scoping(program).scoping;
+        let own: Option<FxHashSet<&str>> = own.map(|own| own.iter().map(String::as_str).collect());
         return runtime
             .names
             .iter()
-            .filter(|name| own.is_none_or(|own| own.contains(name)))
+            .filter(|name| own.as_ref().is_none_or(|own| own.contains(name.as_str())))
             .filter(|name| {
                 scoping
                     .get_root_binding(Ident::from(name.as_str()))
