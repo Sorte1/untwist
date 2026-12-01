@@ -11,10 +11,13 @@ const TABLE_PERCENT: u64 = 40;
 const MAX_FACTORY_PARAMS: usize = 3;
 const LOADER_ARGUMENTS: usize = 3;
 const EXPORTS: &str = "exports";
+const CHUNK_PUSH: &str = "push";
+const MODULES_PROPERTY: &str = "m";
 
 struct Entry {
     span: Span,
     id: String,
+    paired: bool,
 }
 
 fn factory_function(expr: &Expression<'_>) -> bool {
@@ -31,17 +34,18 @@ fn factory_function(expr: &Expression<'_>) -> bool {
     }
 }
 
-fn factory(expr: &Expression<'_>) -> bool {
+fn factory(expr: &Expression<'_>) -> Option<bool> {
     if factory_function(expr) {
-        return true;
+        return Some(false);
     }
     let Expression::ArrayExpression(pair) = expr.without_parentheses() else {
-        return false;
+        return None;
     };
-    pair.elements.len() == 2
+    let paired = pair.elements.len() == 2
         && pair.elements[0]
             .as_expression()
-            .is_some_and(factory_function)
+            .is_some_and(factory_function);
+    paired.then_some(true)
 }
 
 fn array_entries(array: &ArrayExpression<'_>) -> Option<Vec<Entry>> {
@@ -55,10 +59,11 @@ fn array_entries(array: &ArrayExpression<'_>) -> Option<Vec<Entry>> {
             continue;
         };
         present += 1;
-        if factory(value) {
+        if let Some(paired) = factory(value) {
             entries.push(Entry {
                 span: value.span(),
                 id: index.to_string(),
+                paired,
             });
         }
     }
@@ -86,10 +91,14 @@ fn object_entries(object: &ObjectExpression<'_>) -> Option<Vec<Entry>> {
         let Some(id) = key_text(property) else {
             continue;
         };
-        if property.kind == PropertyKind::Init && factory(&property.value) {
+        let paired = (property.kind == PropertyKind::Init)
+            .then(|| factory(&property.value))
+            .flatten();
+        if let Some(paired) = paired {
             entries.push(Entry {
                 span: property.span,
                 id,
+                paired,
             });
         }
     }
@@ -101,11 +110,24 @@ fn accepted(entries: Vec<Entry>, present: usize) -> Option<Vec<Entry>> {
     enough.then_some(entries)
 }
 
+struct Table {
+    span: Span,
+    entries: Vec<Entry>,
+    chunk: bool,
+}
+
+impl Table {
+    fn shaped(&self) -> bool {
+        self.chunk || self.entries.iter().all(|entry| entry.paired)
+    }
+}
+
 #[derive(Default)]
 struct Finder {
-    best: Option<(Span, Vec<Entry>)>,
-    declared: Vec<(String, Span, Vec<Entry>)>,
+    best: Option<Table>,
+    declared: Vec<(String, Table)>,
     indexed: FxHashSet<String>,
+    loader: bool,
 }
 
 impl Finder {
@@ -116,19 +138,23 @@ impl Finder {
         let bigger = self
             .best
             .as_ref()
-            .is_none_or(|(best, _)| span.size() > best.size());
+            .is_none_or(|best| span.size() > best.span.size());
         if bigger {
-            self.best = Some((span, entries));
+            self.best = Some(Table {
+                span,
+                entries,
+                chunk: false,
+            });
         }
     }
 
-    fn declared_table(self) -> Option<(Span, Vec<Entry>)> {
+    fn declared_table(self) -> Option<Table> {
         let indexed = self.indexed;
         self.declared
             .into_iter()
-            .filter(|(name, _, _)| indexed.contains(name))
-            .max_by_key(|(_, span, _)| span.size())
-            .map(|(_, span, entries)| (span, entries))
+            .filter(|(name, _)| indexed.contains(name))
+            .max_by_key(|(_, table)| table.span.size())
+            .map(|(_, table)| table)
     }
 }
 
@@ -163,6 +189,36 @@ fn loads_a_module(call: &CallExpression<'_>) -> bool {
         })
 }
 
+fn indexed_loader(call: &CallExpression<'_>) -> bool {
+    call.arguments.len() >= LOADER_ARGUMENTS && indexed_name(&call.callee).is_some()
+}
+
+fn pushes_chunk(call: &CallExpression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
+        return false;
+    };
+    let Some(Argument::ArrayExpression(chunk)) = call.arguments.first() else {
+        return false;
+    };
+    member.property.name == CHUNK_PUSH
+        && matches!(
+            chunk
+                .elements
+                .first()
+                .and_then(ArrayExpressionElement::as_expression),
+            Some(Expression::ArrayExpression(_))
+        )
+}
+
+fn hands_out_modules(assign: &AssignmentExpression<'_>) -> bool {
+    matches!(&assign.left, AssignmentTarget::StaticMemberExpression(member)
+        if member.property.name == MODULES_PROPERTY)
+        && matches!(
+            assign.right.without_parentheses(),
+            Expression::Identifier(_)
+        )
+}
+
 impl<'a> Visit<'a> for Finder {
     fn visit_array_expression(&mut self, it: &ArrayExpression<'a>) {
         self.offer(it.span, array_entries(it));
@@ -176,14 +232,21 @@ impl<'a> Visit<'a> for Finder {
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let name = it.id.get_binding_identifier().map(|id| id.name.to_string());
-        if let (Some(name), Some((span, entries))) = (name, it.init.as_ref().and_then(table_of)) {
-            self.declared.push((name, span, entries));
+        if let (Some(name), Some(table)) = (name, it.init.as_ref().and_then(table_of)) {
+            self.declared.push((name, table));
         }
         walk::walk_variable_declarator(self, it);
     }
 
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        self.loader |= hands_out_modules(it);
+        walk::walk_assignment_expression(self, it);
+    }
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.loader |= indexed_loader(it) || pushes_chunk(it);
         if loads_a_module(it) {
+            self.loader = true;
             if let Some(name) = indexed_name(&it.callee) {
                 self.indexed.insert(name);
             }
@@ -192,18 +255,35 @@ impl<'a> Visit<'a> for Finder {
     }
 }
 
-fn table_of(expr: &Expression<'_>) -> Option<(Span, Vec<Entry>)> {
+fn table_of(expr: &Expression<'_>) -> Option<Table> {
     match expr.without_parentheses() {
         Expression::ArrayExpression(array) => array_entries(array)
-            .map(|entries| (array.span, entries))
+            .map(|entries| Table {
+                span: array.span,
+                entries,
+                chunk: false,
+            })
             .or_else(|| {
                 let chunk = array.elements.get(1)?.as_expression()?;
-                matches!(chunk.without_parentheses(), Expression::ObjectExpression(_))
-                    .then(|| table_of(chunk))?
+                let object = matches!(chunk.without_parentheses(), Expression::ObjectExpression(_));
+                let ids = matches!(
+                    array
+                        .elements
+                        .first()
+                        .and_then(ArrayExpressionElement::as_expression),
+                    Some(Expression::ArrayExpression(_))
+                );
+                let table = object.then(|| table_of(chunk))??;
+                Some(Table {
+                    chunk: ids,
+                    ..table
+                })
             }),
-        Expression::ObjectExpression(object) => {
-            object_entries(object).map(|entries| (object.span, entries))
-        }
+        Expression::ObjectExpression(object) => object_entries(object).map(|entries| Table {
+            span: object.span,
+            entries,
+            chunk: false,
+        }),
         _ => None,
     }
 }
@@ -215,8 +295,8 @@ fn discarded<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
     }
 }
 
-fn called(program: &Program<'_>) -> Option<(Span, Vec<Entry>)> {
-    let mut best: Option<(Span, Vec<Entry>)> = None;
+fn called(program: &Program<'_>) -> Option<Table> {
+    let mut best: Option<Table> = None;
     for statement in &program.body {
         let Statement::ExpressionStatement(statement) = statement else {
             continue;
@@ -230,7 +310,7 @@ fn called(program: &Program<'_>) -> Option<(Span, Vec<Entry>)> {
             };
             if best
                 .as_ref()
-                .is_none_or(|(span, _)| found.0.size() > span.size())
+                .is_none_or(|known| found.span.size() > known.span.size())
             {
                 best = Some(found);
             }
@@ -239,23 +319,26 @@ fn called(program: &Program<'_>) -> Option<(Span, Vec<Entry>)> {
     best
 }
 
-fn found(program: &Program<'_>) -> Option<(Span, Vec<Entry>)> {
-    if let Some(found) = called(program) {
-        return Some(found);
-    }
+fn found(program: &Program<'_>) -> Option<Table> {
     let mut finder = Finder::default();
     finder.visit_program(program);
+    let loader = finder.loader;
+    let evident = |table: &Table| loader || table.shaped();
+    if let Some(found) = called(program).filter(evident) {
+        return Some(found);
+    }
     let whole = u64::from(program.span.size()).max(1);
     let shared = finder
         .best
         .take()
-        .filter(|(span, _)| u64::from(span.size()) * 100 >= whole * TABLE_PERCENT);
+        .filter(|table| u64::from(table.span.size()) * 100 >= whole * TABLE_PERCENT)
+        .filter(evident);
     shared.or_else(|| finder.declared_table())
 }
 
 pub(super) fn plan(program: &Program<'_>, leading: &Leading) -> Option<Plan> {
-    let (_, entries) = found(program)?;
-    let parts = entries
+    let parts = found(program)?
+        .entries
         .into_iter()
         .map(|entry| Part {
             start: leading.start(entry.span.start),

@@ -269,3 +269,33 @@ fn an_indexed_call_without_a_module_object_is_no_loader() {
     let plan = planned(&source).expect("a plan");
     assert_eq!(plan.shape, Shape::Statements);
 }
+
+#[test]
+fn an_iife_handed_an_array_of_callbacks_is_not_a_module_table() {
+    let source = "(function (steps) {
+  var out = [];
+  for (var i = 0; i < steps.length; i++) out.push(steps[i](i));
+  console.log(out.join());
+})([
+  function (n) { return n + 1; },
+  function (n) { return n * 2; },
+  function (n) { return \"s\" + n; }
+]);
+";
+    assert!(planned(source).is_none_or(|plan| plan.shape == Shape::Statements));
+}
+
+#[test]
+fn handlers_called_by_name_are_not_a_module_table() {
+    let source = "var handlers = {
+  open: function (module, exports) { exports.x = 1; },
+  close: function (module, exports) { exports.y = 2; }
+};
+var m = { exports: {} };
+handlers.open(m, m.exports);
+handlers.close(m, m.exports);
+console.log(m.exports.x + m.exports.y);
+";
+    let plan = planned(source).expect("a plan");
+    assert_eq!(plan.shape, Shape::Statements);
+}

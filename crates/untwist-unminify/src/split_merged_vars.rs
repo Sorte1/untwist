@@ -220,6 +220,14 @@ impl<'a> VisitJs<'a> for Gather<'_> {
         walk_js::walk_assignment_target_with_default(self, it);
     }
 
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        it: &AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        self.named_by(it.binding.reference_id.get());
+        walk_js::walk_assignment_target_property_identifier(self, it);
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let anonymous = it
             .init

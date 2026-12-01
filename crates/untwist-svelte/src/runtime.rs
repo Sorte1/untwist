@@ -252,14 +252,14 @@ impl Runtime {
                 }
             }
         }
+        let marks = crate::fingerprint::Marks::of(nodes, scoping);
+        let prints = crate::fingerprint::bound_functions(source, &marks, scoping, nodes);
         if runtime.namespaces.is_empty() && runtime.symbols.is_empty() {
-            runtime.hoisted(source, scoping, nodes);
+            runtime.hoisted(source, last_printed(&prints, scoping), scoping, nodes);
         }
         if runtime.imports_svelte {
             return runtime;
         }
-        let marks = crate::fingerprint::Marks::of(nodes, scoping);
-        let prints = crate::fingerprint::bound_functions(source, &marks, scoping, nodes);
         if runtime.is_empty() && runtime.ambiguous.is_empty() {
             runtime.fingerprinted(source, &marks, &prints, scoping, nodes);
         }
@@ -329,7 +329,13 @@ impl Runtime {
         }
     }
 
-    fn hoisted(&mut self, source: &str, scoping: &Scoping, nodes: &AstNodes<'_>) {
+    fn hoisted(
+        &mut self,
+        source: &str,
+        fence: Option<u32>,
+        scoping: &Scoping,
+        nodes: &AstNodes<'_>,
+    ) {
         let mut candidates: FxHashMap<&str, Vec<SymbolId>> = FxHashMap::default();
         for symbol in scoping.symbol_ids() {
             let name = bare(scoping.symbol_name(symbol));
@@ -353,7 +359,7 @@ impl Runtime {
             (end, true) => (end, end),
             (end, false) => (
                 end,
-                last_rooted(&candidates, home, scoping, nodes)
+                last_rooted(&candidates, home, fence, scoping, nodes)
                     .map_or(end, |rooted| end.min(rooted + 1)),
             ),
         };
@@ -549,9 +555,47 @@ fn compiler_called(symbol: SymbolId, scoping: &Scoping, nodes: &AstNodes<'_>) ->
     })
 }
 
+fn last_printed(
+    prints: &[(SymbolId, crate::fingerprint::Print)],
+    scoping: &Scoping,
+) -> Option<u32> {
+    prints
+        .iter()
+        .filter(|(_, print)| crate::fingerprints::lookup(print.hash).is_some())
+        .map(|(symbol, _)| scoping.symbol_span(*symbol).start)
+        .max()
+}
+
+fn early_reads(
+    home: ScopeId,
+    fence: Option<u32>,
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> Vec<u32> {
+    let Some(fence) = fence else {
+        return Vec::new();
+    };
+    let mut reads: Vec<u32> = scoping
+        .get_bindings(home)
+        .values()
+        .filter(|symbol| scoping.symbol_span(**symbol).start <= fence)
+        .flat_map(|symbol| scoping.get_resolved_references(*symbol))
+        .map(|reference| oxc_span::GetSpan::span(&nodes.kind(reference.node_id())).start)
+        .collect();
+    reads.sort_unstable();
+    reads
+}
+
+fn reads_early(helper: SymbolId, early: &[u32], scoping: &Scoping, nodes: &AstNodes<'_>) -> bool {
+    let span = oxc_span::GetSpan::span(&nodes.kind(scoping.symbol_declaration(helper)));
+    let from = early.partition_point(|at| *at < span.start);
+    early.get(from).is_some_and(|at| *at < span.end)
+}
+
 fn last_rooted(
     candidates: &FxHashMap<&str, Vec<SymbolId>>,
     home: ScopeId,
+    fence: Option<u32>,
     scoping: &Scoping,
     nodes: &AstNodes<'_>,
 ) -> Option<u32> {
@@ -565,9 +609,14 @@ fn last_rooted(
         })
         .collect();
     spans.sort_unstable_by_key(|(span, _)| span.start);
+    let early = early_reads(home, fence, scoping, nodes);
     let mut rooted: Option<u32> = None;
     for helper in scoping.get_bindings(home).values() {
-        if symbols.contains(helper) {
+        let user = fence.is_some_and(|fence| {
+            scoping.symbol_span(*helper).start > fence
+                && !reads_early(*helper, &early, scoping, nodes)
+        });
+        if symbols.contains(helper) || user {
             continue;
         }
         for reference in scoping.get_resolved_references(*helper) {

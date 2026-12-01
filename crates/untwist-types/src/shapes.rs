@@ -305,6 +305,12 @@ fn is_callee(cx: &Ctx<'_, '_>, member: NodeId) -> Option<NodeId> {
     }
 }
 
+fn is_tag(cx: &Ctx<'_, '_>, member: NodeId) -> bool {
+    let span = cx.nodes.kind(member).span();
+    matches!(cx.nodes.parent_kind(member),
+        AstKind::TaggedTemplateExpression(tagged) if tagged.tag.span() == span)
+}
+
 fn result_dropped(cx: &Ctx<'_, '_>, call: NodeId) -> bool {
     matches!(cx.nodes.parent_kind(call), AstKind::ExpressionStatement(_))
 }
@@ -328,7 +334,7 @@ fn tested(cx: &Ctx<'_, '_>, node: NodeId) -> bool {
 }
 
 fn static_use(cx: &Ctx<'_, '_>, member: NodeId, key: &str, rule: &Inert) -> bool {
-    if is_write_target(cx, member) {
+    if is_write_target(cx, member) || is_tag(cx, member) {
         return false;
     }
     match is_callee(cx, member) {
@@ -341,7 +347,7 @@ fn static_use(cx: &Ctx<'_, '_>, member: NodeId, key: &str, rule: &Inert) -> bool
 }
 
 fn element_use(cx: &Ctx<'_, '_>, member: NodeId, key: &Expression<'_>, rule: &Inert) -> bool {
-    if !rule.elements || is_callee(cx, member).is_some() {
+    if !rule.elements || is_callee(cx, member).is_some() || is_tag(cx, member) {
         return false;
     }
     if !is_write_target(cx, member) {

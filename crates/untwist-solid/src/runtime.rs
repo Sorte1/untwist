@@ -215,7 +215,8 @@ impl Runtime {
                 !untwist_restore::region::declared_in(scoping, nodes, *symbol, &zones)
             });
         }
-        let placed = Placement::of(scoping, nodes, template, &zones);
+        let roots = candidates.get("createRoot").cloned().unwrap_or_default();
+        let placed = Placement::of(scoping, nodes, template, &roots, &zones);
         for (name, symbols) in candidates.iter_mut() {
             if let Some(rt) = bundled(name) {
                 symbols.retain(|symbol| placed.allows(rt, *symbol));
@@ -341,6 +342,7 @@ struct Placement<'s, 'n, 'a> {
     scoping: &'s Scoping,
     nodes: &'n AstNodes<'a>,
     template: u32,
+    library: u32,
     first_zone: u32,
     store: Option<u32>,
 }
@@ -350,8 +352,16 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
         scoping: &'s Scoping,
         nodes: &'n AstNodes<'a>,
         template: SymbolId,
+        roots: &[SymbolId],
         zones: &[(u32, u32)],
     ) -> Self {
+        let template = Self::start(scoping, nodes, template);
+        let library = roots
+            .iter()
+            .map(|root| Self::start(scoping, nodes, *root))
+            .filter(|at| *at <= template)
+            .max()
+            .unwrap_or(0);
         let store = nodes.iter().find_map(|node| match node.kind() {
             AstKind::StringLiteral(literal) if literal.value == "store-raw" => {
                 Some(literal.span.start)
@@ -361,7 +371,8 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
         Placement {
             scoping,
             nodes,
-            template: Self::start(scoping, nodes, template),
+            template,
+            library,
             first_zone: zones.iter().map(|zone| zone.0).min().unwrap_or(u32::MAX),
             store,
         }
@@ -374,7 +385,7 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
     fn allows(&self, rt: Rt, symbol: SymbolId) -> bool {
         let at = Self::start(self.scoping, self.nodes, symbol);
         match module_of(rt) {
-            SOLID => at <= self.template,
+            SOLID => self.library <= at && at <= self.template,
             STORE => self.store.is_some_and(|store| store < at),
             _ => at < self.first_zone,
         }
