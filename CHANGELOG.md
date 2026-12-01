@@ -156,6 +156,30 @@ All notable changes to this project are documented in this file. The format is b
   reaches it through a `constructor` chain or spells its names in a string.
 - `--unsafe` function-to-arrow keeps a callback passed after a spread argument, or to a local
   function that is reassigned or declared twice.
+- Review r20a fixes (L1, C1, C2, C3, S1, L2 and the `lock-integrity--mixed-1` hang): the
+  self-defending reader's pattern-test pass looks names up by name instead of scanning every
+  regexp binding at every site, so a 4.4 MB input with 60,000 regexp bindings takes 0.9 s instead
+  of 6.3 s (output unchanged); js-confuser control-flow flattening is kept when its helper or data
+  names may be reached through the global object or code text even while the helpers stay, and
+  when a statement other than a function declaration or another helper runs before the sequence
+  or strings `var` (a flattened function called early read data node has not set yet); a lifted
+  `let` no longer takes a name another input reads free; the string-concealing byte sink refuses
+  an array-like whose `length` is not an array index, as `new Uint8Array(x)` would read fewer
+  bytes; `--unsafe` keeps a decoder wrapper call whose argument reads a parameter inside its own
+  parameter list (its dead zone); and an input whose kept js-confuser integrity check hashes a
+  function the output reprints differently (`cache["has"]` printed as `cache.has`) is passed
+  through unchanged with a note, where the output used to spin in the lock's `while (true)`.
+
+### Known gaps
+
+js-confuser lock source checks of other shapes are not recognised, so an output that reprints
+the checked function may fail the check where the input passes (none of 205 js-confuser outputs
+has one): `Reflect.apply(r.test, r, [f])`, `r[k].bind(r)(f)`, a pattern from `new G[K](...)`
+with a non-literal key, a regexp declared after the function, passed as a parameter,
+destructured or taken from a conditional, an object literal or a factory, a function carried as
+`[f][0]`, `f || 0` or `"".concat(f)`, and a function held as `o.m` in an object literal, as
+`module.exports.f` or `this.f`, reached through `arguments.callee`, tested in a sibling
+function or returned from an IIFE.
 
 ## [0.6.0] - 2026-11-24
 
