@@ -115,6 +115,7 @@ pub fn apply(
         .ok_or_else(|| refused("the releases have no build for this platform".to_string()))?;
     let key = source.key.ok_or_else(|| refused(NO_KEY.to_string()))?;
     install::can_stage(exe).map_err(refused)?;
+    install::clean_stale(exe, schedule::STALE);
     let binary =
         install::download(&mut fetcher, source, &key, &latest, target, log).map_err(|refusal| {
             match refusal {
@@ -167,7 +168,6 @@ fn run(update: &Update) -> Result<String, String> {
         return check(&source, running, &mut log).map(|outcome| outcome.describe());
     }
     let exe = installed_exe()?;
-    install::clean_stale(&exe, schedule::STALE);
     apply(&source, running, &exe, &mut log)
         .map(|outcome| outcome.describe())
         .map_err(|failed| failed.reason)

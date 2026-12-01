@@ -156,6 +156,31 @@ All notable changes to this project are documented in this file. The format is b
   reaches it through a `constructor` chain or spells its names in a string.
 - `--unsafe` function-to-arrow keeps a callback passed after a spread argument, or to a local
   function that is reassigned or declared twice.
+- Review r20c: `untwist update` and the MCP server remove only files the updater made
+  (`.untwist.update-<pid>-<time>`, and on Windows `untwist.exe.old` and `untwist.exe.old-<pid>`),
+  and `untwist update` does so only after the release key and version checks; before, a hand-made
+  `untwist.old` or `untwist.old-notes.txt` next to the binary was deleted. The MCP server checks
+  every directory of a nested `--work-dir` again before each run, and a path that does not open
+  is shown with the same escaping as the other path errors. The release `sign` job signs only
+  `.sha256` files named after the five archives of the tag being released that hold exactly one
+  line naming that archive. `--library-imports` keeps a module under a nested `node_modules/`
+  (`sub/node_modules/PKG/FILE` required itself after the rewrite) and the collection generator
+  writes no complete rows for a package whose `browser` field is a map or a string other than its
+  `main`. The nightly's list check finds more ways to write a release-only test, the untranspile
+  idempotency allowlist pins how many fixtures fire each line, and the repeatchain memory row
+  allows 1.6 parsed chains instead of 2.
+
+### Known gaps
+
+- The game.js rows that a second run checks (`real_world.rs` `reruns_unchanged`, the `g-*` pins
+  in `layers_attribution.rs` and `untranspile_attribution.rs`, the game rows of
+  `compile_records.sha256`, `cascade_walk` and `unit_outcomes`) need `fixtures/real-world/game.js`,
+  which is not in the repository, so the nightly passes them without running them. A second run
+  of game.js still changes its output in both lanes (declaration order, `var` to `const`,
+  `else { if }` to `else if`, and under `--unsafe` a late constant fold), so `real_world.rs`
+  fails on a machine that has game.js.
+- The collection generator's `browser` rule reads only the `browser` field; a package.json
+  `imports` map with a `browser` condition is not checked yet.
 
 ## [0.6.0] - 2026-11-24
 

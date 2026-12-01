@@ -288,3 +288,55 @@ fn a_module_that_requires_another_package_is_kept() {
         "{reasons:?}"
     );
 }
+
+#[test]
+fn a_module_under_a_nested_node_modules_is_kept_in_place() {
+    let _registry = REGISTRY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let bundle = NAMED
+        .replace("./node_modules/", "./sub/node_modules/")
+        .replace("./main.js", "./sub/main.js");
+    let run = |imports: bool| {
+        Pipeline::new(Options {
+            library_imports: imports,
+            unsafe_transforms: true,
+            ..Options::default()
+        })
+        .run(&bundle)
+    };
+    let plain = run(false);
+    let rows: Vec<RowData> = ["pad", "shout"]
+        .iter()
+        .map(|package| {
+            program_row(
+                &named_code(&plain, &format!("sub/node_modules/{package}/index.js")),
+                package,
+                "index.js",
+                &format!("{package}/index.js"),
+            )
+        })
+        .collect();
+    let text = Table::from_rows(&rows).write("nested-node-modules");
+    libraries::load(LibraryTables::from_text(&text).expect("the test table"));
+    let output = run(true);
+    let report = output.library_imports.clone().expect("an imports report");
+    assert!(report.replaced.is_empty(), "{report:?}");
+    assert!(report.pins.is_empty(), "{report:?}");
+    let reasons: Vec<(&str, KeptReason)> = report
+        .kept
+        .iter()
+        .map(|kept| (kept.package.as_str(), kept.reason))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            ("pad", KeptReason::Location),
+            ("shout", KeptReason::Location)
+        ]
+    );
+    for package in ["pad", "shout"] {
+        let path = format!("sub/node_modules/{package}/index.js");
+        assert_eq!(named_code(&output, &path), named_code(&plain, &path));
+    }
+}

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 check | sign <dir with the .sha256 files>" >&2
+  echo "usage: $0 check | sign <dir with the .sha256 files> <release tag>" >&2
   exit 2
 }
 
@@ -33,12 +33,56 @@ fi
 printf '302a300506032b6570032100%s' "$public" | python3 -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.stdin.read()))' > "$work/public.der"
 openssl pkey -pubin -inform DER -in "$work/public.der" -out "$work/public.pem"
 
+TARGETS="x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu x86_64-apple-darwin aarch64-apple-darwin x86_64-pc-windows-msvc"
+
+archive_of() {
+  local file=$1 tag=$2 target archive
+  for target in $TARGETS; do
+    case $target in
+      *-windows-*) archive="untwist-$tag-$target.zip" ;;
+      *) archive="untwist-$tag-$target.tar.gz" ;;
+    esac
+    if [ "$file" = "$archive.sha256" ]; then
+      printf '%s' "$archive"
+      return 0
+    fi
+  done
+  return 1
+}
+
+checked_line() {
+  local sum=$1 tag=$2 file archive line rest
+  file=$(basename "$sum")
+  if ! archive=$(archive_of "$file" "$tag"); then
+    echo "::error::$file is not the checksum file of a $tag archive"
+    return 1
+  fi
+  line=$(cat "$sum")
+  rest=${line:64}
+  if [ "$(wc -l < "$sum")" -ne 1 ] \
+    || [ "$(wc -c < "$sum")" -ne $((${#line} + 1)) ] \
+    || ! [[ ${line:0:64} =~ ^[0-9a-f]{64}$ ]] \
+    || { [ "$rest" != "  $archive" ] && [ "$rest" != " *$archive" ]; }; then
+    echo "::error::$file is not one SHA-256 line naming $archive"
+    return 1
+  fi
+}
+
 case $mode in
   check)
     echo "the release signing key matches $public_file"
     ;;
   sign)
-    [ $# -eq 2 ] || usage
+    [ $# -eq 3 ] || usage
+    tag=$3
+    if ! [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+      echo "::error::$tag is not a release tag"
+      exit 1
+    fi
+    for sum in "$2"/*.sha256; do
+      [ -e "$sum" ] || continue
+      checked_line "$sum" "$tag"
+    done
     count=0
     for sum in "$2"/*.sha256; do
       [ -e "$sum" ] || continue

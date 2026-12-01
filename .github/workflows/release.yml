@@ -272,7 +272,7 @@ jobs:
           cd "$RUNNER_TEMP/binaries"
           sha256sum -c ./*.sha256
           cd "$GITHUB_WORKSPACE"
-          .github/scripts/release-signing.sh sign "$RUNNER_TEMP/binaries"
+          .github/scripts/release-signing.sh sign "$RUNNER_TEMP/binaries" "$GITHUB_REF_NAME"
           count=$(find "$RUNNER_TEMP/binaries" -maxdepth 1 -name '*.sha256.sig' | wc -l)
           if [ "$count" -ne 5 ]; then
             echo "::error::expected 5 signatures, found $count"
