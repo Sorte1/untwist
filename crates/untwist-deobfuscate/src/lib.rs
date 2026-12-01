@@ -92,4 +92,5 @@ pub fn reset_run_state() {
     legacy_reach::forget();
     init_order::clear_kept_order();
     self_defending::forget_partial_removals();
+    js_confuser::forget_kept_integrity();
 }

@@ -30,7 +30,8 @@ use super::boundary::Boundary;
 use super::layer::{Counters, InlineSite, Layering, Peeled, RoomSeed};
 use super::notes::{
     carry_kept_protections, carry_reach, consolidate_reach, dedupe_spanned, guard_notes,
-    kept_protections, reach_refusals, unsafe_lane_hint, SOURCE_READER_UNGUARDED,
+    kept_protections, reach_refusals, unsafe_lane_hint, INTEGRITY_TEXT_CHANGED,
+    SOURCE_READER_UNGUARDED,
 };
 use super::shell::{scope_shell_body, strip_shell};
 use super::snapshots::Snapshots;
@@ -320,6 +321,9 @@ impl Pipeline {
             let code = respelled_as(code, result.respelling);
             if result.readers.unguarded(&code) {
                 return Some(Err(SOURCE_READER_UNGUARDED));
+            }
+            if untwist_deobfuscate::js_confuser::integrity_text_changed(&code) {
+                return Some(Err(INTEGRITY_TEXT_CHANGED));
             }
             result.notes.extend(guard_notes(guards.tally()));
             result.guards = guards;

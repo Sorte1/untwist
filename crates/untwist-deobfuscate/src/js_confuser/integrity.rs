@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
@@ -323,17 +325,58 @@ fn function_spans(
     spans.out
 }
 
-fn analyse(
-    program: &Program<'_>,
-    scoping: &Scoping,
-    nested_root: bool,
-) -> Result<Plan, &'static str> {
+const NEVER_PRINTED: &str = " ";
+
+thread_local! {
+    static KEPT_TEXTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn integrity_text_changed(output: &str) -> bool {
+    KEPT_TEXTS.with(|kept| {
+        let kept = kept.borrow();
+        if kept.is_empty() {
+            return false;
+        }
+        let printed: String = output.chars().filter(|c| !SENSITIVE.contains(c)).collect();
+        kept.iter().any(|text| !printed.contains(text.as_str()))
+    })
+}
+
+pub fn forget_kept_integrity() {
+    KEPT_TEXTS.with(|kept| kept.borrow_mut().clear());
+}
+
+fn keep_checked_texts(texts: Vec<String>) {
+    KEPT_TEXTS.with(|kept| kept.borrow_mut().extend(texts));
+}
+
+fn checked_texts(program: &Program<'_>, scoping: &Scoping, found: &[Guard]) -> Vec<String> {
+    let functions = function_spans(program, scoping);
+    found
+        .iter()
+        .map(|guard| match functions.get(&guard.target) {
+            Some(span) => hashed(program.source_text, *span),
+            None => NEVER_PRINTED.to_string(),
+        })
+        .collect()
+}
+
+struct Analysed {
+    plan: Result<Plan, &'static str>,
+    checked: Vec<String>,
+}
+
+fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analysed {
+    let unchecked = |plan| Analysed {
+        plan,
+        checked: Vec::new(),
+    };
     if has_module_syntax(program) || !program.source_text.contains(MARK) {
-        return Ok(Plan::default());
+        return unchecked(Ok(Plan::default()));
     }
     let names = names(program, scoping);
     let Some(region) = find_region(program, &names) else {
-        return Ok(Plan::default());
+        return unchecked(Ok(Plan::default()));
     };
     let mut guards = Guards {
         scoping,
@@ -341,6 +384,18 @@ fn analyse(
         found: Vec::new(),
     };
     guards.visit_program(program);
+    Analysed {
+        plan: judge(program, scoping, nested_root, (&region, &guards.found)),
+        checked: checked_texts(program, scoping, &guards.found),
+    }
+}
+
+fn judge(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    nested_root: bool,
+    (region, found_guards): (&Region, &[Guard]),
+) -> Result<Plan, &'static str> {
     let refs = scan(program, scoping);
     if refs.has_with || may_call_eval(scoping) {
         return Err("the program has a with statement or may call eval");
@@ -369,7 +424,7 @@ fn analyse(
     }
     let functions = function_spans(program, scoping);
     let mut plan = Plan::default();
-    for found in &guards.found {
+    for found in found_guards {
         let Some(target) = functions.get(&found.target) else {
             return Err("a checked function is not a function declaration");
         };
@@ -421,7 +476,7 @@ fn analyse(
             .all(|r| removed.iter().any(|span| inside(*span, r.span)))
     });
     if unused_elsewhere {
-        plan.region = region.statements;
+        plan.region = region.statements.clone();
     }
     plan.symbols = region_symbols;
     Ok(plan)
@@ -441,10 +496,15 @@ impl<'a> Pass<'a> for RemoveIntegrity {
             return;
         }
         self.settled = true;
-        let plan = match analyse(program, cx.scoping(), cx.opts.nested_root) {
-            Ok(plan) if plan.tests.is_empty() && plan.region.is_empty() => return,
+        let Analysed { plan, checked } = analyse(program, cx.scoping(), cx.opts.nested_root);
+        let plan = match plan {
+            Ok(plan) if plan.tests.is_empty() && plan.region.is_empty() => {
+                keep_checked_texts(checked);
+                return;
+            }
             Ok(plan) => plan,
             Err(reason) => {
+                keep_checked_texts(checked);
                 cx.note(format!("js-confuser integrity checks kept: {reason}"), None);
                 return;
             }
@@ -455,6 +515,7 @@ impl<'a> Pass<'a> for RemoveIntegrity {
             .filter_map(|span| Some((*span, const_to_expression(&Const::Bool(true), *span, &*cx)?)))
             .collect();
         if replacements.len() != plan.tests.len() {
+            keep_checked_texts(checked);
             return;
         }
         let stripped: Vec<Span> = plan
@@ -472,19 +533,23 @@ impl<'a> Pass<'a> for RemoveIntegrity {
         let Some(judged) =
             judge_replaced(program, cx, replacements, (&HASHED, &stripped), &symbols)
         else {
+            keep_checked_texts(checked);
             return;
         };
         if !cx.opts.unsafe_transforms && !judged.intact {
+            keep_checked_texts(checked);
             cx.note("js-confuser integrity checks kept: the program may replace a built-in the hash reads (Math.imul, Function.prototype.toString, String.prototype.replace, RegExp)", None);
             return;
         }
         if judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some() {
+            keep_checked_texts(checked);
             cx.note("js-confuser integrity checks kept: code may reach its hash functions or a checked function through the global object or code text", None);
             return;
         }
         let mut folds = ExprEdits::new();
         for span in &plan.tests {
             let Some(value) = const_to_expression(&Const::Bool(true), *span, &*cx) else {
+                keep_checked_texts(checked);
                 return;
             };
             folds.insert(*span, value);
@@ -493,6 +558,7 @@ impl<'a> Pass<'a> for RemoveIntegrity {
         let applied = folds.apply(program, cx.allocator(), cx.scoping_mut());
         cx.changed_by(applied);
         if applied != wanted {
+            keep_checked_texts(checked);
             return;
         }
         let mut removals = StmtEdits::new();
