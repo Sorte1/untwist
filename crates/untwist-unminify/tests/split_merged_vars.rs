@@ -130,3 +130,45 @@ fn a_lead_split_in_the_same_traversal_renames_every_read() {
     "
     );
 }
+
+#[test]
+fn a_read_before_the_first_version_without_a_declaration_stays() {
+    assert_transform!(
+        "function f(e) { var r = []; r.push(o); var o = e + 1; r.push(o); var o = o * 10; return o; } function w(e) { (x = typeof x) + 1; x = [x]; return x.length; var x; }",
+        [split_merged_vars::boxed],
+        @"
+    function f(e) {
+      var r = [];
+      r.push(o);
+      var o = e + 1;
+      r.push(o);
+      const o_2__ = o * 10;
+      return o_2__;
+    }
+    function w(e) {
+      (x = typeof x) + 1;
+      x = [x];
+      return x.length;
+      var x;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_bare_declaration_before_the_first_version_lets_it_split() {
+    assert_transform!(
+        "function f(e) { var s; g(typeof s); var s = e + 1; g(s); var s = s * 10; return s; }",
+        [split_merged_vars::boxed],
+        @"
+    function f(e) {
+      var s;
+      g(typeof s);
+      const s_2__ = e + 1;
+      g(s_2__);
+      const s_3__ = s_2__ * 10;
+      return s_3__;
+    }
+    "
+    );
+}

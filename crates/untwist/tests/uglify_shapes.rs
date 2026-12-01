@@ -57,6 +57,73 @@ fn uglify_output_prints_the_same_in_both_lanes() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+fn goal(unsafe_transforms: bool, commonjs_goal: bool, script_goal: bool) -> Options {
+    Options {
+        unsafe_transforms,
+        commonjs_goal,
+        script_goal,
+        ..Options::default()
+    }
+}
+
+fn file_default(source: &str) -> String {
+    transformed(&goal(false, false, false), source)
+}
+
+fn file_unsafe(source: &str) -> String {
+    transformed(&goal(true, false, false), source)
+}
+
+fn commonjs_default(source: &str) -> String {
+    transformed(&goal(false, true, false), source)
+}
+
+fn commonjs_unsafe(source: &str) -> String {
+    transformed(&goal(true, true, false), source)
+}
+
+fn script_default(source: &str) -> String {
+    transformed(&goal(false, false, true), source)
+}
+
+fn script_unsafe(source: &str) -> String {
+    transformed(&goal(true, false, true), source)
+}
+
+#[test]
+fn a_name_used_before_its_first_version_prints_the_same_in_every_goal() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let programs = vec![(
+        "hand/first-version.js".to_string(),
+        read("hand/first-version.js"),
+    )];
+    let files: [Mode<'_>; 4] = [
+        ("default", &file_default),
+        ("unsafe", &file_unsafe),
+        ("script default", &script_default),
+        ("script unsafe", &script_unsafe),
+    ];
+    let commonjs: [Mode<'_>; 2] = [("default", &commonjs_default), ("unsafe", &commonjs_unsafe)];
+    let mut wrong = node_rows::mismatches(&node, &programs, &files);
+    wrong.extend(node_rows::commonjs_mismatches(&node, &programs, &commonjs));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_name_used_before_its_first_version_keeps_one_declaration() {
+    let code = safe(&read("hand/first-version.js"));
+    assert_has(
+        &code,
+        &[
+            "r.push(typeof o);\n  var o = e + 1;",
+            "var s;\n  out.push(typeof s);",
+        ],
+    );
+    assert_lacks(&code, &["= e + 1;\n  r.push(o_"]);
+}
+
 fn assert_has(code: &str, parts: &[&str]) {
     for part in parts {
         assert!(code.contains(part), "missing {part:?} in:\n{code}");
