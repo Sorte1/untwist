@@ -202,18 +202,19 @@ impl Pipeline {
         reservation: Reservation<'_>,
         shaping: Shaping,
     ) {
-        match self.lexical_stage(site, sem, reservation.shared.is_some()) {
+        let several = reservation.shared.is_some();
+        match self.lexical_stage(site, sem, several) {
             Some(sem) => {
                 let sem = self.rename_stage(site, sem, reservation);
                 let sem = self.modern_stage(site, sem);
                 let sem = self.library_stage(site, sem);
-                self.tidy_stage(site, sem);
+                self.tidy_stage(site, sem, several);
             }
             None => {
                 let sem = untwist_core::semantic::build_scoping(site.program);
                 let sem = self.modern_stage(site, sem);
                 let sem = self.library_stage(site, sem);
-                self.tidy_stage(site, sem);
+                self.tidy_stage(site, sem, several);
             }
         }
         settle_notes(site, &shaping.runs, shaping.latest);
@@ -315,7 +316,7 @@ impl Pipeline {
         kept
     }
 
-    fn tidy_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics) {
+    fn tidy_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics, several: bool) {
         let bundled = self.options.unpack
             && (self.options.split_assume_modules
                 || untwist_unpack::holds_a_bundle_with(site.program, self.unpack_options()));
@@ -332,10 +333,15 @@ impl Pipeline {
         let untidied = restores.then(|| site.program.clone_in(site.alloc));
         let mut group = PassGroup::from_ctors(&tidy_ctors(), site.pass_opts.clone());
         let (_, report) = run_last_traversal(site.alloc, site.program, sem, &mut group, false);
-        if report.total_changes > 0 {
+        let tidied = report.total_changes > 0;
+        if tidied {
             *site.untidied = untidied;
         }
         site.notes.extend(report.notes);
+        if tidied {
+            let sem = untwist_core::semantic::build_scoping(site.program);
+            self.lexical_stage(site, sem, several);
+        }
     }
 
     fn settle<'a>(
