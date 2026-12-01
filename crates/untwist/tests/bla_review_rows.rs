@@ -54,7 +54,7 @@ fn every_review_row_prints_what_node_prints_as_commonjs_in_both_lanes() {
         return;
     };
     let programs = rows();
-    assert_eq!(programs.len(), 16);
+    assert_eq!(programs.len(), 22);
     let commonjs = |source: &str| lane(source, false, true);
     let commonjs_unsafe = |source: &str| lane(source, true, true);
     let runs: [Mode<'_>; 2] = [("default", &commonjs), ("unsafe", &commonjs_unsafe)];

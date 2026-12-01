@@ -1,6 +1,6 @@
 use oxc_ast::ast::{
-    ArrayExpressionElement, Expression, IdentifierReference, ObjectPropertyKind, PropertyKind,
-    Statement, VariableDeclaration,
+    ArrayExpressionElement, BindingPattern, Expression, IdentifierReference, ObjectPropertyKind,
+    PropertyKind, Statement, VariableDeclaration,
 };
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
@@ -181,6 +181,13 @@ pub(super) fn all_of(
     part(expr)
 }
 
+pub(super) fn binds_plainly(declaration: &VariableDeclaration<'_>) -> bool {
+    declaration
+        .declarations
+        .iter()
+        .all(|declarator| matches!(declarator.id, BindingPattern::BindingIdentifier(_)))
+}
+
 pub(super) fn statement_is_sealed(
     statement: &Statement<'_>,
     digests: &FxHashSet<SymbolId>,
@@ -192,18 +199,19 @@ pub(super) fn statement_is_sealed(
             matches!(expression.expression, Expression::StringLiteral(_))
         }
         Statement::VariableDeclaration(declaration) => {
-            declaration.declarations.iter().all(|declarator| {
-                let digest = declarator
-                    .id
-                    .get_binding_identifier()
-                    .and_then(|id| id.symbol_id.get())
-                    .is_some_and(|symbol| digests.contains(&symbol));
-                digest
-                    || declarator
-                        .init
-                        .as_ref()
-                        .is_none_or(|init| reaches_no_binding(init, scoping))
-            })
+            binds_plainly(declaration)
+                && declaration.declarations.iter().all(|declarator| {
+                    let digest = declarator
+                        .id
+                        .get_binding_identifier()
+                        .and_then(|id| id.symbol_id.get())
+                        .is_some_and(|symbol| digests.contains(&symbol));
+                    digest
+                        || declarator
+                            .init
+                            .as_ref()
+                            .is_none_or(|init| reaches_no_binding(init, scoping))
+                })
         }
         _ => false,
     }

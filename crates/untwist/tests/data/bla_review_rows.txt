@@ -137,3 +137,53 @@ function check() {
   return "odd";
 }
 console.log(check(), seed);
+=== latch-pattern-default
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+var { x = (state.latch[0] = 5) } = 5, seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-array-default
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+var [y = state.latch[0]++] = "", seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-const-pattern
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+const { x = (state.latch[0] = 5) } = 5, seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-pattern-key
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+var { [(state.latch[0] = 5, "k")]: x } = 5, seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-prefix-pattern
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+var { x = (state.latch[0] = 5) } = 5;
+var seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
+=== latch-prefix-array
+var state = { latch: new Uint32Array([941630986, 1497904724]) };
+var [x = (state.latch[0] = 5)] = [];
+var seed = 0 ^ state.latch[0];
+function check() {
+  if ((seed ^ 1) === (seed | 1)) { return "even"; }
+  return "odd";
+}
+console.log(check(), seed);
