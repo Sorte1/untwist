@@ -255,7 +255,7 @@ impl Runtime {
         let marks = crate::fingerprint::Marks::of(nodes, scoping);
         let prints = crate::fingerprint::bound_functions(source, &marks, scoping, nodes);
         if runtime.namespaces.is_empty() && runtime.symbols.is_empty() {
-            runtime.hoisted(source, last_printed(&prints, scoping), scoping, nodes);
+            runtime.hoisted(source, printed_block(&prints, scoping), scoping, nodes);
         }
         if runtime.imports_svelte {
             return runtime;
@@ -332,10 +332,11 @@ impl Runtime {
     fn hoisted(
         &mut self,
         source: &str,
-        fence: Option<u32>,
+        block: Option<(u32, u32)>,
         scoping: &Scoping,
         nodes: &AstNodes<'_>,
     ) {
+        let fence = block.map(|(_, last)| last);
         let mut candidates: FxHashMap<&str, Vec<SymbolId>> = FxHashMap::default();
         for symbol in scoping.symbol_ids() {
             let name = bare(scoping.symbol_name(symbol));
@@ -395,7 +396,9 @@ impl Runtime {
                 .keys()
                 .filter(|bound| bare(bound.as_str()) == name)
                 .count();
+            let placed = in_block(rt, *only, block, scoping);
             match twins == 1 || picked {
+                true if !placed => {}
                 true if in_region(rt, *only, end, scoping)
                     || (in_region(rt, *only, limit, scoping)
                         && compiler_called(*only, scoping, nodes)) =>
@@ -555,15 +558,22 @@ fn compiler_called(symbol: SymbolId, scoping: &Scoping, nodes: &AstNodes<'_>) ->
     })
 }
 
-fn last_printed(
+fn printed_block(
     prints: &[(SymbolId, crate::fingerprint::Print)],
     scoping: &Scoping,
-) -> Option<u32> {
-    prints
-        .iter()
-        .filter(|(_, print)| crate::fingerprints::lookup(print.hash).is_some())
-        .map(|(symbol, _)| scoping.symbol_span(*symbol).start)
-        .max()
+) -> Option<(u32, u32)> {
+    let starts = || {
+        prints
+            .iter()
+            .filter(|(_, print)| crate::fingerprints::lookup(print.hash).is_some())
+            .map(|(symbol, _)| scoping.symbol_span(*symbol).start)
+    };
+    starts().min().zip(starts().max())
+}
+
+fn in_block(rt: Rt, symbol: SymbolId, block: Option<(u32, u32)>, scoping: &Scoping) -> bool {
+    matches!(rt, Rt::Window | Rt::Document)
+        || block.is_some_and(|(first, _)| scoping.symbol_span(symbol).start >= first)
 }
 
 fn early_reads(
@@ -580,10 +590,19 @@ fn early_reads(
         .values()
         .filter(|symbol| scoping.symbol_span(**symbol).start <= fence)
         .flat_map(|symbol| scoping.get_resolved_references(*symbol))
+        .filter(|reference| !is_callee(reference.node_id(), nodes))
         .map(|reference| oxc_span::GetSpan::span(&nodes.kind(reference.node_id())).start)
         .collect();
     reads.sort_unstable();
     reads
+}
+
+fn is_callee(node: oxc_semantic::NodeId, nodes: &AstNodes<'_>) -> bool {
+    let AstKind::CallExpression(call) = nodes.parent_kind(node) else {
+        return false;
+    };
+    oxc_span::GetSpan::span(call.callee.without_parentheses())
+        == oxc_span::GetSpan::span(&nodes.kind(node))
 }
 
 fn reads_early(helper: SymbolId, early: &[u32], scoping: &Scoping, nodes: &AstNodes<'_>) -> bool {

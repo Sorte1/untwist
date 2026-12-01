@@ -132,7 +132,7 @@ pub(super) fn declared_names(program: &Program<'_>) -> Vec<String> {
     names
 }
 
-fn lexical_names(statement: &Statement<'_>) -> Vec<String> {
+pub(super) fn lexical_names(statement: &Statement<'_>) -> Vec<String> {
     match statement {
         Statement::VariableDeclaration(decl) if !is_var(decl) => decl
             .declarations

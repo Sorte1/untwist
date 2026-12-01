@@ -779,21 +779,24 @@ impl SeedScan<'_, '_> {
         let quiet = |init: &Expression<'_>| {
             sealed && sealed::quiet(init, &self.latches, &known, self.scoping)
         };
+        let plain = sealed::binds_plainly(declaration);
         let lax = Lax {
             computed: &self.computed,
             scoping: self.scoping,
             roots: &self.roots,
             seed: declaration.span,
             latches: &self.latches,
-            sealed: inits().all(|init| init.is_none_or(quiet)),
+            sealed: plain && inits().all(|init| init.is_none_or(quiet)),
         };
         let Some(value) = abstract_value(init, &lax).filter(|value| value.bits.known() != 0) else {
             return;
         };
         let inert = self.alone
+            && plain
             && inits().all(|init| init.is_some_and(|init| inert::runs_no_code(init, &lax)));
-        let closed =
-            inits().all(|init| init.is_some_and(|init| is_closed_number(init, 0) || quiet(init)));
+        let closed = plain
+            && inits()
+                .all(|init| init.is_some_and(|init| is_closed_number(init, 0) || quiet(init)));
         let seed = Seed {
             statement: declaration.span,
             value,

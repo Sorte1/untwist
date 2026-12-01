@@ -1558,22 +1558,30 @@
   `import.meta.url`, `import.meta.filename`, `require.main.filename`, `module.filename`,
   `process.mainModule.filename`, the script entry of `process.argv` (`process.argv[1]`, a non-literal
   index, `process.argv.at(1)`, `process.argv.slice(1)[0]`, an array pattern over it, also through a `process`
-  imported from `node:process` or required), a form of the same path (`String`,
+  imported from `node:process` or required; any use of `process.argv` other than its `length`, a
+  literal index, `.at` with a literal index, `indexOf`, `lastIndexOf`, `includes`, `.slice(n)` with
+  `n >= 2`, an alias, or an array pattern whose rest element starts after the script entry counts
+  as a read), a form of the same path (`String`,
   `fileURLToPath`, `pathToFileURL`, `new URL(path)` with the global or an imported `URL`, `normalize`,
   `realpathSync`, `path.resolve`, `join`, `basename` or `relative` whose last segment other than `.`
   is the own path, a string method such as `replace`, `slice` or `trim` called on it), and every
   variable or property whose value holds one of those, matched by symbol. A read is a call named
   `readFileSync`, `readFile`, `openSync`, `open`, `createReadStream`, `stat`, `statSync`, `lstat`,
-  `lstatSync`, `watch`, `watchFile` or `fetch` (also through a destructured alias or `.call`) whose
-  first argument is the own path, or a function that passes one of its parameters to such a call,
-  found again until nothing changes. What it gives (and every binding that holds it, a callback
+  `lstatSync`, `watch`, `watchFile` or `fetch` (also through a destructured alias, `.call`, an
+  indirect callee such as `(0, fs.readFileSync)` or `util.promisify`) whose first argument is the
+  own path, or a function that passes one of its parameters to such a call, found again until
+  nothing changes (an alias chain that has not settled after 16 rounds counts as a read). A read
+  whose value is dropped still counts when an argument after the path may receive the bytes:
+  anything but a literal, an object of literals, or an inline function that does not mention
+  `arguments` or `eval` (a named callback, `done.bind(...)`, `h.done`). What it gives (and every binding that holds it, a callback
   parameter included) counts as seen wherever it goes except a statement of its own, a `typeof` or
   `void`, and a variable that is never read: a call argument, a method call on it (`.pipe`, `.on`,
   `.forEach`, `.split`), a member read, a loop over it, a destructuring assignment, a class field, a
   parameter default, a return, a comparison, a test, a property write and an export all count. A copy
   (`copyFile`, `copyFileSync`, `cpSync`) and a command (`exec`, `execSync`, `execFile`,
   `execFileSync`, `spawn`, `spawnSync`, `fork`) whose arguments name the own path count at once,
-  since the command's output may be inherited; running node on the own path again
+  since the command's output may be inherited (also when the argument list is a variable that
+  holds the own path); running node on the own path again with nothing else in the argument list
   (`spawn(process.execPath, [__filename])`, `fork(__filename)`) does not.
   `vm.runInThisContext(fs.readFileSync(__filename, ...))`, which runs its own text again as a
   script, does not count for an input read as a script or CommonJS; it does for an input taken as

@@ -59,3 +59,8 @@ b2-key-forof-whole-fn|(0, eval)("var f = 1; var out = []; for (var k of ['con' +
 b3-prefix-var-arguments|var arguments; var s = typeof arguments; eval("console.log(\"" + s + "\")");
 b4-del-optional|eval("var x = 1; console.log(delete globalThis?.x, typeof x)");
 b5-text-strict|(0, eval)("'use strict'; var escape; console.log(typeof escape)");
+module-name-let-require|var p = ["let require = 1; console.log(", "require)"]; eval(p.join(""));
+module-name-const-module|var p = ["const module = { exports: {} }; module.exports.a = 1; console.log(Object.keys(module.exports).join())"]; eval(p.join(""));
+module-name-class-exports|var p = ["class exports {}; console.log(typeof ", "exports)"]; eval(p.join(""));
+module-name-indirect-const|var E = [].constructor.constructor("return eval")(); E("const __filename = 5; console.log(__filename)");
+module-name-let-dirname|var s = "x"; var p = ["let __dirname = 2; console.log(__dirname, ", "s)"]; eval(p.join(""));

@@ -245,3 +245,94 @@ fn a_commonjs_input_that_runs_its_own_text_reads_it() {
     let parsed = parse_with(&alloc, text, SourceType::script());
     assert!(may_read_own_file(&parsed.program, true));
 }
+
+#[test]
+fn a_callback_that_is_not_an_inline_function_receives_the_bytes() {
+    assert!(reads(
+        "require('fs').readFile(__filename, 'utf8', done); function done(e, t) { use(t); }"
+    ));
+    assert!(reads(
+        "const done = (e, t) => use(t); require('fs').readFile(__filename, 'utf8', done);"
+    ));
+    assert!(reads(
+        "require('fs').readFile(__filename, 'utf8', done.bind(null, 'n'));"
+    ));
+    assert!(reads("require('fs').readFile(__filename, 'utf8', h.done);"));
+    assert!(reads(
+        "require('fs').readFile(__filename, 'utf8', function () { use(arguments[1]); });"
+    ));
+    assert!(reads("require('fs').stat(__filename, onStat);"));
+    assert!(reads(
+        "require('fs').readFile(__filename, { encoding: enc }, function (e, t) {});"
+    ));
+    assert!(!reads(
+        "require('fs').readFile(__filename, { encoding: 'utf8' }, function (e, t) {});"
+    ));
+}
+
+#[test]
+fn any_other_use_of_the_argument_list_may_name_its_own_path() {
+    assert!(reads(
+        "use(require('fs').readFileSync(process.argv.pop()));"
+    ));
+    assert!(reads(
+        "const [, ...rest] = process.argv; use(require('fs').readFileSync(rest[0]));"
+    ));
+    assert!(reads(
+        "for (const a of process.argv) use(require('fs').readFileSync(a));"
+    ));
+    assert!(reads(
+        "process.argv.forEach((a) => use(require('fs').readFileSync(a)));"
+    ));
+    assert!(reads(
+        "const a = [...process.argv]; use(require('fs').readFileSync(a[1]));"
+    ));
+    assert!(reads(
+        "const a = process.argv; use(require('fs').readFileSync(a.find((p) => p)));"
+    ));
+    assert!(!reads(
+        "const [node, script, ...args] = process.argv; require('fs').readFileSync(args[0]);"
+    ));
+    assert!(!reads(
+        "if (process.argv.includes('--x')) require('fs').readFileSync(process.argv[2]);"
+    ));
+    assert!(!reads(
+        "const args = process.argv.slice(2); args.forEach((a) => use(require('fs').readFileSync(a)));"
+    ));
+}
+
+#[test]
+fn a_rerun_that_passes_anything_beside_its_own_path_reads_it() {
+    assert!(reads(
+        "require('child_process').spawnSync(process.execPath, [__filename, __filename]);"
+    ));
+    assert!(reads(
+        "const me = __filename; const args = [me, me]; require('child_process').spawnSync(process.execPath, args);"
+    ));
+    assert!(reads(
+        "require('child_process').spawnSync(process.execPath, ['-p', 'x', __filename]);"
+    ));
+    assert!(!reads(
+        "require('child_process').spawnSync(process.execPath, [__filename], { stdio: 'inherit' });"
+    ));
+}
+
+#[test]
+fn an_indirect_or_promisified_reader_is_a_read() {
+    assert!(reads(
+        "const fs = require('fs'); use((0, fs.readFileSync)(__filename, 'utf8'));"
+    ));
+    assert!(reads(
+        "require('util').promisify(require('fs').readFile)(__filename, 'utf8').then((t) => use(t));"
+    ));
+}
+
+#[test]
+fn an_alias_chain_longer_than_the_rounds_counts_as_a_read() {
+    let chain: String = (1..=40)
+        .map(|at| format!("var v{at} = v{};", at - 1))
+        .collect();
+    assert!(reads(&format!(
+        "var v0 = __filename; {chain} use(require('fs').readFileSync(v40));"
+    )));
+}

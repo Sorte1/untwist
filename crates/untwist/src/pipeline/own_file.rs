@@ -1,3 +1,4 @@
+mod argv;
 mod collect;
 mod find;
 mod flow;
@@ -45,7 +46,7 @@ const COMMANDS: [&str; 7] = [
 ];
 const RUN_IN_THIS_CONTEXT: &str = "runInThisContext";
 const READ_FILE_SYNC: &str = "readFileSync";
-const ROUNDS: usize = 8;
+const ROUNDS: usize = 16;
 
 fn runs_its_own_text<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k CallExpression<'a>> {
     if callee_name(&call.callee) != Some(RUN_IN_THIS_CONTEXT) {
@@ -62,15 +63,17 @@ fn runs_its_own_text<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k CallExp
 fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> bool {
     let mut flow = Flow::new(scoping);
     flow.commonjs = commonjs;
+    let mut settled = false;
     for _ in 0..ROUNDS {
         let added = flow.collect(program);
         let before = flow.size();
         flow.absorb(added);
         if flow.size() == before {
+            settled = true;
             break;
         }
     }
-    flow.finds(program)
+    !settled || flow.finds(program) || flow.uses_argv(program)
 }
 
 pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {

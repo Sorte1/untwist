@@ -95,6 +95,12 @@ impl<'a> VisitJs<'a> for Scan<'_, 'a, '_> {
                 self.found = true;
                 return;
             }
+            if let (None, Expression::Identifier(id)) = (params, it.without_parentheses()) {
+                if self.flow.named.contains(&self.flow.read(id)) {
+                    self.found = true;
+                    return;
+                }
+            }
         }
         walk_js::walk_expression(self, it);
     }

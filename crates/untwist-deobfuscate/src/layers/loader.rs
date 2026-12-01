@@ -21,7 +21,7 @@ use untwist_core::semantic::{is_foreign_global, other_inputs_given, program_is_s
 use untwist_eval::{function_text, run_sink, SinkCallee, SinkOutcome, SinkScript};
 
 use super::decode::sloppy_script;
-use super::eval::{declared_names, var_names_in, verdict};
+use super::eval::{declared_names, lexical_names, var_names_in, verdict};
 use super::function::{joined, pooled};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::scope::{declared_by, is_direct_eval, reaches_module_scope, Runs, MODULE_NAMES};
@@ -824,6 +824,14 @@ fn kept_text<'s>(source: &'s str, kept: &[Argument<'_>]) -> &'s str {
     }
 }
 
+fn declares_a_module_name(program: &Program<'_>) -> bool {
+    program
+        .body
+        .iter()
+        .flat_map(lexical_names)
+        .any(|name| MODULE_NAMES.contains(&name.as_str()))
+}
+
 fn evaluated(text: &str, cx: &DecodeCx) -> Result<String, Refusal> {
     let alloc = Allocator::default();
     let parsed = parse_with(&alloc, text, SourceType::script());
@@ -833,6 +841,9 @@ fn evaluated(text: &str, cx: &DecodeCx) -> Result<String, Refusal> {
     let program = &parsed.program;
     if program_is_strict(program) {
         return Ok(format!("(() => {{\n{text}\n}})();"));
+    }
+    if declares_a_module_name(program) {
+        return Err(Refusal::Scope);
     }
     match verdict(program, cx.unsafe_transforms, other_inputs_given())? {
         true => Ok(format!("{{\n{text}\n}}")),
@@ -854,9 +865,13 @@ mod tests {
     };
 
     fn peeled(source: &str) -> Option<Result<(LayerForm, String), Refusal>> {
+        peeled_with(source, &CX)
+    }
+
+    fn peeled_with(source: &str, cx: &DecodeCx) -> Option<Result<(LayerForm, String), Refusal>> {
         let alloc = Allocator::default();
         let parsed = parse_program(&alloc, source);
-        decode(&parsed.program, &CX).map(|decoded| {
+        decode(&parsed.program, cx).map(|decoded| {
             decoded
                 .map(|layer| (layer.form, layer.text))
                 .map_err(|refused| refused.reason)
@@ -935,6 +950,28 @@ mod tests {
         ];
         for source in rows {
             assert_eq!(peeled(source), None, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_declares_a_module_name_lexically_is_refused() {
+        let cx = DecodeCx {
+            unsafe_transforms: true,
+            ..CX
+        };
+        let rows = [
+            "var p = [\"let require = 1; console.log(\", \"require)\"];\neval(p.join(\"\"));",
+            "var p = [\"const module = { exports: {} }; console.log(\", \"module)\"];\neval(p.join(\"\"));",
+            "var p = [\"class exports {} console.log(typeof \", \"exports)\"];\neval(p.join(\"\"));",
+            "var E = [].constructor.constructor(\"return eval\")();\nE(\"const __filename = 5; console.log(__filename)\");",
+            "var p = [\"let __dirname = 2; console.log(\", \"__dirname)\"];\neval(p.join(\"\"));",
+        ];
+        for source in rows {
+            assert_eq!(
+                peeled_with(source, &cx),
+                Some(Err(Refusal::Scope)),
+                "{source}"
+            );
         }
     }
 }
