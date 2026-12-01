@@ -188,7 +188,7 @@ impl Runtime {
             }
         }
         if !runtime.esm {
-            runtime.named(scoping, nodes);
+            runtime.named(program.source_text, scoping, nodes);
         }
         if !runtime.esm && runtime.symbols.is_empty() && runtime.ambiguous.is_empty() {
             runtime.fingerprinted(program.source_text, scoping, nodes);
@@ -196,7 +196,7 @@ impl Runtime {
         runtime
     }
 
-    fn named(&mut self, scoping: &Scoping, nodes: &AstNodes<'_>) {
+    fn named(&mut self, source: &str, scoping: &Scoping, nodes: &AstNodes<'_>) {
         let mut candidates: FxHashMap<&str, Vec<SymbolId>> = FxHashMap::default();
         for symbol in scoping.symbol_ids() {
             let name = bare(scoping.symbol_name(symbol));
@@ -216,7 +216,9 @@ impl Runtime {
             });
         }
         let roots = candidates.get("createRoot").cloned().unwrap_or_default();
-        let placed = Placement::of(scoping, nodes, template, &roots, &zones);
+        let below = Placement::start(scoping, nodes, template);
+        let solid_end = last_solid_print(source, below, scoping, nodes);
+        let placed = Placement::of(scoping, nodes, template, &roots, &zones, solid_end);
         for (name, symbols) in candidates.iter_mut() {
             if let Some(rt) = bundled(name) {
                 symbols.retain(|symbol| placed.allows(rt, *symbol));
@@ -341,8 +343,8 @@ fn module_of(rt: Rt) -> &'static str {
 struct Placement<'s, 'n, 'a> {
     scoping: &'s Scoping,
     nodes: &'n AstNodes<'a>,
-    template: u32,
     library: u32,
+    solid_end: Option<u32>,
     first_zone: u32,
     store: Option<u32>,
 }
@@ -354,6 +356,7 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
         template: SymbolId,
         roots: &[SymbolId],
         zones: &[(u32, u32)],
+        solid_end: Option<u32>,
     ) -> Self {
         let template = Self::start(scoping, nodes, template);
         let library = roots
@@ -371,8 +374,8 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
         Placement {
             scoping,
             nodes,
-            template,
             library,
+            solid_end,
             first_zone: zones.iter().map(|zone| zone.0).min().unwrap_or(u32::MAX),
             store,
         }
@@ -385,11 +388,28 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
     fn allows(&self, rt: Rt, symbol: SymbolId) -> bool {
         let at = Self::start(self.scoping, self.nodes, symbol);
         match module_of(rt) {
-            SOLID => self.library <= at && at <= self.template,
+            SOLID => self.library <= at && self.solid_end.is_some_and(|end| at <= end),
             STORE => self.store.is_some_and(|store| store < at),
             _ => at < self.first_zone,
         }
     }
+}
+
+fn last_solid_print(
+    source: &str,
+    below: u32,
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> Option<u32> {
+    let marks = untwist_restore::fingerprint::Marks::of(nodes, scoping);
+    untwist_restore::fingerprint::bound_functions(source, &marks, scoping, nodes)
+        .into_iter()
+        .filter(|(_, print)| {
+            crate::fingerprints::lookup(print.hash).is_some_and(|rt| module_of(rt) == SOLID)
+        })
+        .map(|(symbol, _)| Placement::start(scoping, nodes, symbol))
+        .filter(|at| *at <= below)
+        .max()
 }
 
 fn loops(
