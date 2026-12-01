@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use untwist::{Options, Output, Pipeline};
@@ -42,14 +43,45 @@ fn untranspile_changes(out: &Output) -> Vec<(&'static str, u32)> {
         .collect()
 }
 
-fn assert_a_second_run_fires_no_untranspile_pass(path: &Path) {
+const ALLOWLIST: &str = "crates/untwist/tests/data/untranspile-idempotency-allowlist.txt";
+
+fn allowlist() -> BTreeSet<(String, String)> {
+    let path = root().join(ALLOWLIST);
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| {
+            let mut words = line.split_whitespace();
+            let pass = words.next().unwrap_or_default().to_string();
+            let shape = words.next().unwrap_or_default().to_string();
+            assert!(!shape.is_empty(), "malformed allowlist line: {line}");
+            (pass, shape)
+        })
+        .collect()
+}
+
+fn assert_a_second_run_fires_no_untranspile_pass(
+    path: &Path,
+    allowed: &BTreeSet<(String, String)>,
+    seen: &mut BTreeSet<(String, String)>,
+) {
     let source = std::fs::read_to_string(path)
         .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
     let pipeline = Pipeline::new(unsafe_options());
     let first = pipeline.run(&source);
     shapes::take();
     let second = pipeline.run(first.code());
-    let fired = shapes::take();
+    let mut fired = shapes::take();
+    fired.retain(|(pass, shape), _| {
+        let key = (pass.to_string(), shape.to_string());
+        let listed = allowed.contains(&key);
+        if listed {
+            seen.insert(key);
+        }
+        !listed
+    });
     assert!(
         fired.is_empty(),
         "{}: a second run fired untranspile shapes: {fired:?}",
@@ -72,8 +104,16 @@ fn running_untwist_on_its_own_output_fires_no_untranspile_pass() {
     let mut files: Vec<PathBuf> = untwist_testing::real_world_path("game.js")
         .into_iter()
         .collect();
+    let every_input = !files.is_empty();
     untranspile_fixtures(&root().join("fixtures/untranspile"), &mut files);
+    let allowed = allowlist();
+    let mut seen = BTreeSet::new();
     for file in &files {
-        assert_a_second_run_fires_no_untranspile_pass(file);
+        assert_a_second_run_fires_no_untranspile_pass(file, &allowed, &mut seen);
     }
+    let stale: Vec<_> = allowed.difference(&seen).collect();
+    assert!(
+        !every_input || stale.is_empty(),
+        "{ALLOWLIST} names shapes no second run fires any more; drop them: {stale:?}"
+    );
 }

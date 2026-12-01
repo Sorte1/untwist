@@ -7,13 +7,13 @@ use untwist_testing::capped_child::Cap;
 use untwist_testing::depth_classes::{generate, Class};
 
 use super::harness::{
-    argv, binary, codes, deobfuscate_fixtures, passed_through, refused, run_with, untwist,
-    untwist_stdin, without_timings, workspace_file, Rows, Run, Scratch,
+    argv, binary, codes, deobfuscate_fixtures, others_match, passed_through, refused, run_with,
+    untwist, untwist_stdin, without_index, without_timings, workspace_file, Rows, Run, Scratch,
 };
 
 const SCAN_OFF: (&str, &str) = ("UNTWIST_TEST_SCAN_OFF", "1");
 pub const OFF: (&str, &str) = ("UNTWIST_TEST_SUPERVISOR", "off");
-const HIDDEN_DEPTH: usize = 700_000;
+const HIDDEN_DEPTH: usize = 2_000_000;
 pub const HIGH: &str = "fixtures/reference/deobfuscate/obfuscator.io-high.js";
 const MEMORY_KILL_CAP: Cap = Cap {
     memory_max: "1G",
@@ -23,7 +23,7 @@ pub const FALLBACK: &str = "warning: could not start a worker process (";
 
 fn hidden_nesting() -> String {
     let parens = format!("{}x{}", "(".repeat(HIDDEN_DEPTH), ")".repeat(HIDDEN_DEPTH));
-    format!("import a from 'a' assert {{type: 'json'}}\n/`/;\n{parens}\n;/`/")
+    format!("import a from 'a' with {{type: 'json'}}\n/`/;\n{parens}\n;/`/")
 }
 
 pub fn died_warning(index: usize) -> String {
@@ -96,17 +96,12 @@ pub fn under_four_jobs_only_the_dying_input_is_refused(rows: &mut Rows, scratch:
         wide.code() == Some(3) && refused(&wide_json) == Some(vec![2]),
         || wide.summary(),
     );
-    let alone_ok = inputs
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != 2)
-        .all(|(index, input)| {
-            let alone = codes(&json_run(&[], std::slice::from_ref(input), &[]).json()).concat();
-            codes(&wide_json).get(index) == Some(&alone)
-        });
-    rows.check("the others equal their own runs", alone_ok, || {
-        wide.summary()
-    });
+    let without = json_run(&[], &without_index(&inputs, 2), &[]).json();
+    rows.check(
+        "the others equal a run without the dying input",
+        others_match(&wide_json, 2, &without),
+        || wide.summary(),
+    );
     rows.check(
         "-j 4 JSON equals -j 1",
         without_timings(wide_json) == without_timings(narrow.json()),

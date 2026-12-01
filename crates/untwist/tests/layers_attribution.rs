@@ -9,12 +9,12 @@ const GAME: &str = "fixtures/real-world/game.js";
 const HIGH: &str = "fixtures/reference/deobfuscate/obfuscator.io-high.js";
 
 const BASE_PINS: [(&str, &str, Mode, &str); 10] = [
-    ("g-d", GAME, Mode::Safe, "116fc842"),
-    ("g-p", GAME, Mode::Conservative, "5e3dabe1"),
-    ("g-u", GAME, Mode::Unsafe, "d077b1d0"),
-    ("g-up", GAME, Mode::UnsafeParity, "9ce29007"),
-    ("h-d", HIGH, Mode::Safe, "44ea11f5"),
-    ("h-p", HIGH, Mode::Conservative, "44ea11f5"),
+    ("g-d", GAME, Mode::Safe, "b5995f14"),
+    ("g-p", GAME, Mode::Conservative, "2a99afd3"),
+    ("g-u", GAME, Mode::Unsafe, "7afe74c1"),
+    ("g-up", GAME, Mode::UnsafeParity, "64fd873c"),
+    ("h-d", HIGH, Mode::Safe, "e73deba7"),
+    ("h-p", HIGH, Mode::Conservative, "7c09f56b"),
     ("h-u", HIGH, Mode::Unsafe, "44ea11f5"),
     ("h-up", HIGH, Mode::UnsafeParity, "44ea11f5"),
     ("high u", HIGH, Mode::HighUnsafe, "26697d8e9aede2e7"),
@@ -45,7 +45,7 @@ const J_FIXTURES_AT_THE_BASE: &[(&str, &str, &str)] = &[
     ),
     ("obfuscator.io-decode-external-vars", "", "6a70878e2f3fc12f"),
     ("obfuscator.io-function-wrapper", "", "4b125cd52c7fb2fe"),
-    ("obfuscator.io-high", "", "44ea11f5b742001f"),
+    ("obfuscator.io-high", "", "e73deba78538900b"),
     ("obfuscator.io", "", "69c0935147538771"),
     ("obfuscator.io-multi-encoders", "", "44ea11f5b742001f"),
     ("obfuscator.io-rotator-unary", "", "44ea11f5b742001f"),
@@ -54,7 +54,7 @@ const J_FIXTURES_AT_THE_BASE: &[(&str, &str, &str)] = &[
         "",
         "04c41db9a9b9f91d",
     ),
-    ("obfuscator.io-var-functions", "", "7b78dae3be3091f0"),
+    ("obfuscator.io-var-functions", "", "6963eea32fa41259"),
     ("simple-string-array", "", "a3727ad57aba5330"),
     (
         "obfuscator.io-calls-transform",
@@ -106,7 +106,7 @@ const J_FIXTURES_AT_THE_BASE: &[(&str, &str, &str)] = &[
         "unsafe",
         "04c41db9a9b9f91d",
     ),
-    ("obfuscator.io-var-functions", "unsafe", "7b78dae3be3091f0"),
+    ("obfuscator.io-var-functions", "unsafe", "bbeb72330de00bf2"),
     ("simple-string-array", "unsafe", "a3727ad57aba5330"),
 ];
 

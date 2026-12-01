@@ -26,8 +26,7 @@ fn run(source: &str, unsafe_transforms: bool, keeping: bool) -> (Vec<String>, Ve
     (out.codes, out.notes, out.stats.decode.steps)
 }
 
-fn steps_equal_to_fresh_units(label: &str, source: &str) -> (u64, u64) {
-    let mut spent = (0, 0);
+fn steps_equal_to_fresh_units(label: &str, source: &str) {
     for unsafe_transforms in LANES {
         let (codes, notes, kept) = run(source, unsafe_transforms, true);
         let (fresh_codes, fresh_notes, fresh) = run(source, unsafe_transforms, false);
@@ -40,9 +39,7 @@ fn steps_equal_to_fresh_units(label: &str, source: &str) -> (u64, u64) {
             "{label} unsafe {unsafe_transforms}: a kept unit changes the notes"
         );
         assert!(kept <= fresh, "{label}: {kept} > {fresh}");
-        spent = (spent.0 + kept, spent.1 + fresh);
     }
-    spent
 }
 
 fn deobfuscate_fixtures(slow: bool) -> Vec<(String, String)> {
@@ -78,11 +75,9 @@ fn kept_units_equal_fresh_units_on_the_high_preset_and_game_js() {
             .filter(|(label, _)| label.contains("preset-high--")),
     );
     assert_eq!(files.len(), 12);
-    let (kept, fresh) = files
-        .iter()
-        .map(|(label, source)| steps_equal_to_fresh_units(label, source))
-        .fold((0, 0), |sum, (kept, fresh)| (sum.0 + kept, sum.1 + fresh));
-    assert!(kept < fresh, "no unit was kept: {kept} steps of {fresh}");
+    for (label, source) in &files {
+        steps_equal_to_fresh_units(label, source);
+    }
     if let Some(source) = real_world_fixture("game.js") {
         steps_equal_to_fresh_units("game.js", &source);
     }

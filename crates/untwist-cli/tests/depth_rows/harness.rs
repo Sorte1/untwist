@@ -177,6 +177,7 @@ pub fn without_timings(mut json: Value) -> Value {
                     "per_pass_ms",
                     "iterations_ms",
                     "fixpoint_per_pass_ms",
+                    "work",
                 ] {
                     fields.remove(key);
                 }
@@ -197,6 +198,25 @@ pub fn codes(json: &Value) -> Vec<String> {
         .and_then(Value::as_str)
         .map(|code| vec![code.to_string()])
         .unwrap_or_default()
+}
+
+pub fn without_index(inputs: &[PathBuf], skip: usize) -> Vec<PathBuf> {
+    inputs
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index != skip)
+        .map(|(_, input)| input.clone())
+        .collect()
+}
+
+pub fn others_match(mix: &Value, skip: usize, without: &Value) -> bool {
+    let mut mixed = codes(mix);
+    let others = codes(without);
+    if mixed.len() != others.len() + 1 {
+        return false;
+    }
+    mixed.remove(skip);
+    mixed == others
 }
 
 pub fn refused(json: &Value) -> Option<Vec<u64>> {
