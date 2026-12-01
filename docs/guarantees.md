@@ -193,6 +193,7 @@ here is not in a catalogue.
 - `GUARD_KEPT_ACROSS_LINES`: a surviving source check reads a function that cannot be printed on one line; the output may hang where the input runs. Keep the input for running and the output for reading.
 - `SOURCE_READER_UNGUARDED`: a source check reads a function the output would print across lines; the input was passed through unchanged.
 - `SOURCE_READER_UNGUARDED_MODULE`: the same in an unpacked module; the inputs were written without a bundle.
+- `INTEGRITY_TEXT_CHANGED`: a kept js-confuser integrity check hashes a function whose text the output changes; the input was passed through unchanged.
 - `NESTED_TOO_DEEP`: the input nests deeper than the parser's stack; passed through unchanged. Nothing to do.
 - `PARENTHESES_TOO_DEEP`: parenthesised heads nest so deeply that parsing would take quadratic memory; passed through unchanged.
 - `PRINT_TOO_LARGE`: the printed output would exceed the memory budget; passed through unchanged. Raise `--max-memory`.
