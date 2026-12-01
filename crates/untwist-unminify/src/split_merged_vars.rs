@@ -324,12 +324,18 @@ fn reads_in(sites: &[&Site], segment: usize, uses: &[Use]) -> bool {
         .any(|used| !used.write && segment_of(sites, used) == segment)
 }
 
+fn binds_in(sites: &[&Site], segment: usize, uses: &[Use]) -> bool {
+    uses.iter()
+        .any(|used| used.binding.is_some() && segment_of(sites, used) == segment)
+}
+
 fn kept_sites<'s>(sites: &'s [Site], uses: &[Use]) -> Vec<&'s Site> {
     let mut kept: Vec<&Site> = Vec::new();
     for site in sites {
         let ended = kept.len();
         kept.push(site);
-        let useful = reads_in(&kept, ended, uses) && reads_in(&kept, ended + 1, uses);
+        let declared = ended > 0 || binds_in(&kept, 0, uses);
+        let useful = declared && reads_in(&kept, ended, uses) && reads_in(&kept, ended + 1, uses);
         if !useful {
             kept.pop();
         }
