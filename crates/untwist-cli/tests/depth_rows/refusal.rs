@@ -24,7 +24,7 @@ pub const FLAG_SETS: [&[&str]; 4] = [&[], &["--unsafe"], &["--rename", "mangle"]
 const PAIR_BYTES: u64 = 372;
 const CHAIN_PAIRS: u64 = 124_750;
 const BASELINE_PAIRS: usize = 21;
-const PARSE_AND_EARLY_ERROR_CHECK: u64 = 2;
+const PARSED_CHAIN_TENTHS: u64 = 16;
 const QUICK: Duration = Duration::from_secs(1);
 const SMALL_PEAK: u64 = 200 * MB;
 const DEEP_INDEX: usize = 3;
@@ -413,7 +413,7 @@ impl Excess {
 pub fn the_cumulative_speculative_bound(rows: &mut Rows, scratch: &Scratch) {
     let small = scratch.file("plus500.js", &generate(Class::Plus, 500));
     let one_chain = PAIR_BYTES * CHAIN_PAIRS;
-    let parsed_chains = PARSE_AND_EARLY_ERROR_CHECK * one_chain;
+    let parsed_chains = PARSED_CHAIN_TENTHS * one_chain / 10;
     let source = repeatchain(1);
     let input = scratch.file("rc1.js", &source);
     let excess = Excess::over(&small, &input);

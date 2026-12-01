@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use untwist::{Options, Output, Pipeline};
@@ -45,7 +45,9 @@ fn untranspile_changes(out: &Output) -> Vec<(&'static str, u32)> {
 
 const ALLOWLIST: &str = "crates/untwist/tests/data/untranspile-idempotency-allowlist.txt";
 
-fn allowlist() -> BTreeSet<(String, String)> {
+type Shape = (String, String);
+
+fn allowlist() -> BTreeMap<Shape, usize> {
     let path = root().join(ALLOWLIST);
     std::fs::read_to_string(&path)
         .unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
@@ -56,16 +58,19 @@ fn allowlist() -> BTreeSet<(String, String)> {
             let mut words = line.split_whitespace();
             let pass = words.next().unwrap_or_default().to_string();
             let shape = words.next().unwrap_or_default().to_string();
-            assert!(!shape.is_empty(), "malformed allowlist line: {line}");
-            (pass, shape)
+            let fixtures = words.next().and_then(|count| count.parse().ok());
+            let fixtures = fixtures.unwrap_or_else(|| {
+                panic!("malformed allowlist line (pass shape fixtures): {line}")
+            });
+            ((pass, shape), fixtures)
         })
         .collect()
 }
 
 fn assert_a_second_run_fires_no_untranspile_pass(
     path: &Path,
-    allowed: &BTreeSet<(String, String)>,
-    seen: &mut BTreeSet<(String, String)>,
+    allowed: &BTreeMap<Shape, usize>,
+    seen: &mut BTreeSet<Shape>,
 ) {
     let source = std::fs::read_to_string(path)
         .unwrap_or_else(|err| panic!("read {}: {err}", path.display()));
@@ -76,7 +81,7 @@ fn assert_a_second_run_fires_no_untranspile_pass(
     let mut fired = shapes::take();
     fired.retain(|(pass, shape), _| {
         let key = (pass.to_string(), shape.to_string());
-        let listed = allowed.contains(&key);
+        let listed = allowed.contains_key(&key);
         if listed {
             seen.insert(key);
         }
@@ -101,19 +106,35 @@ fn assert_a_second_run_fires_no_untranspile_pass(
     ignore = "game.js twice; run with cargo test --release -p untwist --test untranspile_idempotence"
 )]
 fn running_untwist_on_its_own_output_fires_no_untranspile_pass() {
-    let mut files: Vec<PathBuf> = untwist_testing::real_world_path("game.js")
-        .into_iter()
-        .collect();
-    let every_input = !files.is_empty();
-    untranspile_fixtures(&root().join("fixtures/untranspile"), &mut files);
+    let game = untwist_testing::real_world_path("game.js");
+    let mut fixtures = Vec::new();
+    untranspile_fixtures(&root().join("fixtures/untranspile"), &mut fixtures);
     let allowed = allowlist();
-    let mut seen = BTreeSet::new();
-    for file in &files {
+    let mut fired: BTreeMap<Shape, usize> = allowed.keys().map(|key| (key.clone(), 0)).collect();
+    for file in &fixtures {
+        let mut seen = BTreeSet::new();
         assert_a_second_run_fires_no_untranspile_pass(file, &allowed, &mut seen);
+        for key in seen {
+            *fired.entry(key).or_default() += 1;
+        }
     }
-    let stale: Vec<_> = allowed.difference(&seen).collect();
+    assert_eq!(
+        fired, allowed,
+        "{ALLOWLIST}: the number of fixtures whose second run fires each listed shape moved; \
+         update the count or drop the line"
+    );
+    let Some(game) = game else {
+        return;
+    };
+    let mut seen = BTreeSet::new();
+    assert_a_second_run_fires_no_untranspile_pass(&game, &allowed, &mut seen);
+    let game_only: Vec<&Shape> = allowed
+        .iter()
+        .filter(|(key, fixtures)| **fixtures == 0 && !seen.contains(*key))
+        .map(|(key, _)| key)
+        .collect();
     assert!(
-        !every_input || stale.is_empty(),
-        "{ALLOWLIST} names shapes no second run fires any more; drop them: {stale:?}"
+        game_only.is_empty(),
+        "{ALLOWLIST} names game.js shapes its second run no longer fires; drop them: {game_only:?}"
     );
 }
