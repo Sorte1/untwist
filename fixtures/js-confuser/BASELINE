@@ -18,6 +18,11 @@ lock-domain	9	9/9	9/9	-	0	-
 lock-end-date	9	9/9	9/9	-	0	-
 lock-integrity	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 lock-self-defending	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+lock-self-defending+duplicate-literals	2	0/2	0/2	-	0	jsc-lock-kept (4)
+lock-self-defending+preset-high	2	0/2	0/2	-	0	jsc-cff (4)
+lock-self-defending+preset-low	2	0/2	0/2	-	0	jsc-lock-kept (4)
+lock-self-defending+preset-medium	2	0/2	0/2	-	0	jsc-lock-kept (4)
+lock-self-defending+string-concealing	2	0/2	0/2	-	0	jsc-lock-kept (4)
 lock-start-date	9	9/9	9/9	-	0	-
 lock-tamper	9	0/9	0/9	-	0	jsc-tamper (18)
 minify	9	9/9	9/9	-	0	-
@@ -61,7 +66,8 @@ variable-masking	9	1/9	1/9	-	0	jsc-variable-masking (16)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
 jsc-builtin-patched	15	37	37	0	safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 jsc-dispatcher	5	5	5	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
-jsc-cff	3	23	43	0	controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+jsc-cff	4	25	47	0	controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+jsc-lock-kept	4	8	16	0	js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
 jsc-string-concealing	2	14	19	0	stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 jsc-opaque-predicates	2	4	7	0	opaquePredicates' "key" in emptyFunction tests are not folded
 jsc-anti-debug	1	9	18	0	lock.antiDebug's debugger statements are kept
