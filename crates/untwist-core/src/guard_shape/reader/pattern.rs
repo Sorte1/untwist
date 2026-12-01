@@ -7,6 +7,7 @@ use oxc_span::Span;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashMap;
 
 use crate::ast_util::prop::literal_key;
 
@@ -45,6 +46,26 @@ enum Slot {
     Any,
 }
 
+#[derive(Default)]
+struct Owned {
+    by_name: FxHashMap<String, Vec<Own>>,
+}
+
+impl Owned {
+    fn extend(&mut self, names: &[Own]) {
+        for own in names {
+            self.by_name
+                .entry(own.name.clone())
+                .or_default()
+                .push(own.clone());
+        }
+    }
+
+    fn named(&self, name: &str) -> &[Own] {
+        self.by_name.get(name).map_or(&[], Vec::as_slice)
+    }
+}
+
 struct Frame {
     names: Vec<Own>,
     span: Span,
@@ -55,8 +76,8 @@ pub(super) struct PatternTests<'s, 't> {
     printed: Printed<'t>,
     frames: Vec<Frame>,
     pending: Option<Vec<Own>>,
-    patterns: Vec<Own>,
-    testers: Vec<Own>,
+    patterns: Owned,
+    testers: Owned,
     pub(super) found: bool,
     pub(super) broken: bool,
 }
@@ -71,8 +92,8 @@ pub(super) fn pattern_tests(
         printed,
         frames: Vec::new(),
         pending: None,
-        patterns: Vec::new(),
-        testers: Vec::new(),
+        patterns: Owned::default(),
+        testers: Owned::default(),
         found: false,
         broken: false,
     };
@@ -137,11 +158,20 @@ impl PatternTests<'_, '_> {
             .collect()
     }
 
-    fn listed(&self, list: &[Own], expr: &Expression<'_>) -> bool {
+    fn listed(&self, list: &Owned, expr: &Expression<'_>) -> bool {
+        if list.by_name.is_empty() {
+            return false;
+        }
         match expr.without_parentheses() {
-            Expression::Identifier(id) => list.iter().any(|own| self.names_it(own, id, None)),
-            member => Self::keyed_member(member)
-                .is_some_and(|(id, key)| list.iter().any(|own| self.names_it(own, id, Some(&key)))),
+            Expression::Identifier(id) => list
+                .named(id.name.as_str())
+                .iter()
+                .any(|own| self.names_it(own, id, None)),
+            member => Self::keyed_member(member).is_some_and(|(id, key)| {
+                list.named(id.name.as_str())
+                    .iter()
+                    .any(|own| self.names_it(own, id, Some(&key)))
+            }),
         }
     }
 
@@ -270,10 +300,10 @@ impl PatternTests<'_, '_> {
 
     fn note_value(&mut self, names: &[Own], value: &Expression<'_>) {
         if self.is_pattern(value) {
-            self.patterns.extend(names.iter().cloned());
+            self.patterns.extend(names);
         }
         if self.is_tester(value) {
-            self.testers.extend(names.iter().cloned());
+            self.testers.extend(names);
         }
         self.alias(names, value);
     }
