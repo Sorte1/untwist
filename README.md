@@ -307,7 +307,7 @@ or runs code text through any runner, `(0, eval)`,
 `Function`, a timer string, or a runner that code text hands back such as
 `Function("return eval")()(s)`). A string-array rotator is assumed to reach its checksum, so a
 unit no call uses is removed even when its rotator would loop forever, and the output then finishes
-where the input hangs. An argument of a decoder wrapper call runs no code and throws nothing when it is coerced (an object with its own `valueOf`, a Symbol under `+`), so a wrapper that does not use that parameter drops it; a name no declaration binds and a `let`, `const` or `class` binding that may be read in its dead zone still keep the call. No function declared in a block or directly in an `if` clause
+where the input hangs. An argument of a decoder wrapper call runs no code and throws nothing when it is coerced (an object with its own `valueOf`, a Symbol under `+`), so a wrapper that does not use that parameter drops it; a name no declaration binds, a `let`, `const` or `class` binding that may be read in its dead zone and a parameter read inside its own parameter list still keep the call. No function declared in a block or directly in an `if` clause
 overwrites a decoder alias, a decoder wrapper or a constant used as a decoder argument through
 Annex B hoisting, and no direct `eval` redeclares one in its own scope (`var d = dec;
 { function d() {} } d(1)`, `var d = dec; if (1) function d() {} d(1)` and
