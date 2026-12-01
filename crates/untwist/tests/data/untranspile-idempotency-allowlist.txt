@@ -6,6 +6,6 @@
 # measured, reported gap awaiting a decision; the row fails on any shape the list does not name
 # and, when game.js is present, on any listed shape no input fires any more, so a stale line is
 # dropped at once.
-var-to-let statement # #550 runs the tidy passes after the lexical stage, so a var split-merged-vars or split-for-loop-reads splits out is only made let or const by a second run (66 fixtures and game.js)
+var-to-let statement # #550 runs the tidy passes after the lexical stage, so a var split-merged-vars or split-for-loop-reads splits out is only made let or const by a second run (66 untranspile fixtures)
 var-to-let for-head # the same #550 ordering, for the loop variable split-for-loop-reads moves into the for head
-var-to-let sunk-to-first-use # the same #550 ordering on game.js, where the split var is sunk to its first use
+var-to-let sunk-to-first-use # game.js only, since #319 (var-to-let captures; game.js keeps its libraries, so the tidy stage does not run there): a second run sinks vars the first run left in place, and also fires var-to-let statement
