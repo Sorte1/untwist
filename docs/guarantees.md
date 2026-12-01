@@ -118,12 +118,17 @@ check against the input:
   `npm install` in the output directory, and only as far as the collection's complete rows are
   right: a row is complete only when webpack used the whole file, the package file names nothing a
   bundler substitutes (`process`, `global`, `__dirname`, `__filename`, `define`, `typeof module`,
-  a `require` or `module` other than `require("...")` and `module.exports`), node resolves the
-  row's specifier to that file, and every lane gave the same shape. Shards written before this
+  a `require` or `module` other than `require("...")` and `module.exports`), the package's
+  `package.json` has no `browser` field other than a string naming its `main` file (a `browser`
+  map makes the bundler load other files than node does, so the generator writes no complete
+  rows for such a package and records why under `complete_skipped`), node resolves the row's
+  specifier to that file, and every lane gave the same shape. Shards written before this
   check are read with no complete rows, so nothing is replaced with them. A module is replaced
   only when it reads no wrapper `arguments`, requires only replaced modules of its own package and
-  sits at `node_modules/PKG/FILE` (left to npm) or outside `node_modules/` (a file that requires
-  the package); nothing is replaced unless every module under `node_modules/` is, since npm
+  sits at `node_modules/PKG/FILE` (left to npm) or outside every `node_modules/` directory (a
+  file that requires the package), and no directory above it but the output root holds
+  `node_modules/PKG/`, since node would resolve the require there (a module under
+  `sub/node_modules/` is kept with the reason `location`); nothing is replaced unless every module under `node_modules/` is, since npm
   install removes or overwrites the files it does not install. The report lists every kept module
   with its reason.
 - `--restore svelte` and `--restore solid` write component files beside the output for reading

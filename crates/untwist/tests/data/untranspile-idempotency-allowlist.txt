@@ -2,10 +2,11 @@
 # (running_untwist_on_its_own_output_fires_no_untranspile_pass, release-only), which runs game.js
 # and every fixture under fixtures/untranspile through the --unsafe pipeline, feeds the output back
 # once and requires the second run to fire no untranspile shape. Rule: one line per `<pass>
-# <shape>` that a second run may still fire, followed by `#` and the mechanism. An entry is a
-# measured, reported gap awaiting a decision; the row fails on any shape the list does not name
-# and, when game.js is present, on any listed shape no input fires any more, so a stale line is
-# dropped at once.
-var-to-let statement # #550 runs the tidy passes after the lexical stage, so a var split-merged-vars or split-for-loop-reads splits out is only made let or const by a second run (66 untranspile fixtures)
-var-to-let for-head # the same #550 ordering, for the loop variable split-for-loop-reads moves into the for head
-var-to-let sunk-to-first-use # game.js only, since #319 (var-to-let captures; game.js keeps its libraries, so the tidy stage does not run there): a second run sinks vars the first run left in place, and also fires var-to-let statement
+# <shape> <fixtures>` that a second run may still fire, where `<fixtures>` is the number of
+# fixtures under fixtures/untranspile whose second run fires it (0 for a shape only game.js
+# fires), followed by `#` and the mechanism. An entry is a measured, reported gap awaiting a
+# decision; the row fails on any shape the list does not name, on any count that moved (checked
+# without game.js too) and, when game.js is present, on a game.js-only line its second run no
+# longer fires, so a stale line is dropped at once.
+var-to-let statement 0 # game.js only, since #319 (var-to-let captures): a second run turns a var the first run left in place into let or const
+var-to-let sunk-to-first-use 0 # game.js only, since #319: a second run sinks vars the first run left in place

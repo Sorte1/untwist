@@ -8,23 +8,42 @@ declare -A TARGETS=(
   [depth]="untwist-cli:depth"
 )
 
+RELEASE_ATTRIBUTE='cfg_attr\s*\([^\]]*\bdebug_assertions\b[^\]]*\bignore\b|\bcfg!?\s*\([^\]]*\bnot\s*\(\s*debug_assertions\b|\bcfg!\s*\(\s*debug_assertions\s*\)\s*\{\s*return\b'
+TEST_ITEM='#\[\s*(?:\w+::)*test\b|\bdebug_assertions\s*\)[^\]]*\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\b'
+
+including_targets() {
+  local file="$1" tests="${1%%/tests/*}/tests" relative includers
+  relative="${file#"$tests"/}"
+  includers="$(grep -lF "${relative%%/*}/" "$tests"/*.rs 2>/dev/null || true)"
+  if [ -z "$includers" ]; then
+    echo "$file"
+    return
+  fi
+  while IFS= read -r includer; do
+    basename "$includer" .rs
+  done <<< "$includers"
+}
+
 marked_targets() {
   local file package target
   while IFS= read -r file; do
     package="${file#crates/}"
     package="${package%%/*}"
     case "$file" in
-      crates/*/tests/*/*) continue ;;
+      crates/*/tests/*/*)
+        while IFS= read -r target; do
+          echo "$package:$target"
+        done < <(including_targets "$file")
+        continue
+        ;;
       crates/*/tests/*.rs) target="$(basename "$file" .rs)" ;;
-      *) target=lib ;;
+      *)
+        grep -qPz "$TEST_ITEM" "$file" || continue
+        target=lib
+        ;;
     esac
     echo "$package:$target"
-  done < <(
-    {
-      grep -rlPz 'cfg_attr\(\s*debug_assertions,\s*ignore' crates --include='*.rs'
-      grep -rlP 'not\(debug_assertions\)' crates --include='*.rs' | xargs grep -l '#\[test\]'
-    } | sort -u
-  )
+  done < <(grep -rlPz "$RELEASE_ATTRIBUTE" crates --include='*.rs' | sort -u)
 }
 
 check() {
