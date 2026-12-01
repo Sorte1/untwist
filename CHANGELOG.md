@@ -136,6 +136,8 @@ program does, the code is kept (with a note) or the input is passed through unch
   on a 2.7 KB input, now 3.3 s. The self-defending reader is linear in the number of regexp
   bindings (4.4 MB input: 7.3 s to 1.0 s native, 10.3 s to 1.0 s in wasm).
 - `--rename` treats a catch parameter as bound where its pattern defaults run.
+- Linking a Parcel entry with many hoisted helpers is linear again (64k modules: 17.2 s to 3.8 s
+  in a debug build).
 - Svelte and Solid restore trust runtime names only where the fingerprinted runtime is, so a user
   function named like a runtime export stays the user's (r17, r18b, r20b).
 - The JavaScript output is the same with and without `--restore`.
