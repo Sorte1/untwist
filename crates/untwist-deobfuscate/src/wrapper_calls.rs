@@ -251,6 +251,7 @@ const ALWAYS_DECLARED: [&str; 3] = ["undefined", "NaN", "Infinity"];
 #[derive(Default)]
 struct LexicalEnds {
     ends: FxHashMap<SymbolId, u32>,
+    params: FxHashMap<SymbolId, Span>,
     end: u32,
 }
 
@@ -264,6 +265,22 @@ impl<'a> VisitJs<'a> for LexicalEnds {
             }
         }
         walk_js::walk_variable_declaration(self, it);
+    }
+
+    fn visit_formal_parameters(&mut self, it: &FormalParameters<'a>) {
+        let patterns = it
+            .items
+            .iter()
+            .map(|param| &param.pattern)
+            .chain(it.rest.iter().map(|rest| &rest.rest.argument));
+        for pattern in patterns {
+            for id in pattern.get_binding_identifiers() {
+                if let Some(symbol) = id.symbol_id.get() {
+                    self.params.insert(symbol, it.span);
+                }
+            }
+        }
+        walk_js::walk_formal_parameters(self, it);
     }
 
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
@@ -283,21 +300,29 @@ impl<'a> VisitJs<'a> for LexicalEnds {
     }
 }
 
-fn lexical_ends(program: &Program<'_>) -> FxHashMap<SymbolId, u32> {
+fn lexical_ends(program: &Program<'_>) -> LexicalEnds {
     let mut ends = LexicalEnds::default();
     ends.visit_program(program);
-    ends.ends
+    ends
 }
 
 struct Declared<'r> {
     scoping: &'r Scoping,
-    lexical: &'r FxHashMap<SymbolId, u32>,
+    lexical: &'r LexicalEnds,
     view: &'r SiteView<'r>,
 }
 
 impl Declared<'_> {
     fn may_be_in_its_dead_zone(&self, id: &IdentifierReference<'_>, symbol: SymbolId) -> bool {
         let scoping = self.scoping;
+        if self
+            .lexical
+            .params
+            .get(&symbol)
+            .is_some_and(|params| params.start <= id.span.start && id.span.end <= params.end)
+        {
+            return true;
+        }
         let flags = scoping.symbol_flags(symbol);
         let lexical = flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
             && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable);
@@ -309,6 +334,7 @@ impl Declared<'_> {
         };
         let after = self
             .lexical
+            .ends
             .get(&symbol)
             .is_some_and(|end| *end <= id.span.start);
         !(after
@@ -518,7 +544,7 @@ struct Round<'r, 'p, 'a, 'x> {
     view: SiteView<'r>,
     checked: bool,
     speculated: &'r FxHashMap<SymbolId, Vec<Span>>,
-    lexical: &'r FxHashMap<SymbolId, u32>,
+    lexical: &'r LexicalEnds,
     declared_view: SiteView<'r>,
     cx: &'r Cx<'a, 'x>,
 }
@@ -878,7 +904,7 @@ fn plan_round<'p, 'a>(
             lexical_ends(program),
             PrimitiveNames::collect(program, cx.scoping()),
         ),
-        false => (FxHashMap::default(), PrimitiveNames::default()),
+        false => (LexicalEnds::default(), PrimitiveNames::default()),
     };
     let round = Round {
         sites: &sites,

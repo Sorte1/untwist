@@ -1,8 +1,8 @@
-use untwist::{Options, Pipeline};
+use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 70] = [
+const KEPT: [(&str, &str); 78] = [
     ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
     ("kept-moved-getter-passed.js", "TextDecoder"),
     ("patched-cff-array.js", "_cff_sum"),
@@ -73,6 +73,14 @@ const KEPT: [(&str, &str); 70] = [
     ("kept-cff-strings-written.js", "_cff_sum"),
     ("kept-flat-head-default-later.js", "_flat_bump("),
     ("kept-integrity-target-in-if.js", "TAMPERED"),
+    ("patched-cff-sequence-global-object.js", "_cff_sum"),
+    ("patched-cff-sequence-this.js", "_cff_sum"),
+    ("patched-cff-sequence-kept-main.js", "_cff_sum"),
+    ("kept-cff-early-sequence.js", "_cff_sum"),
+    ("kept-cff-early-strings.js", "_cff_sum"),
+    ("kept-byte-sink-fractional-length.js", "TextDecoder"),
+    ("kept-moved-byte-sink-fractional-length.js", "TextDecoder"),
+    ("kept-moved-byte-sink-string-length.js", "TextDecoder"),
 ];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -95,7 +103,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 86);
+    assert_eq!(fixtures.len(), 94);
     fixtures
 }
 
@@ -274,4 +282,23 @@ fn a_dispatched_call_used_as_a_callee_decodes_and_keeps_its_wrapper_as_this() {
             );
         }
     }
+}
+
+#[test]
+fn a_kept_integrity_check_whose_function_text_the_output_changes_passes_the_input_through() {
+    let source = named(
+        &js_files_in("fixtures/js-confuser"),
+        "lock-integrity--mixed-1.js",
+    );
+    let out = Pipeline::new(Options::default()).run(&source);
+    assert!(out
+        .notes
+        .iter()
+        .any(|note| note.message == INTEGRITY_TEXT_CHANGED));
+    assert_eq!(out.code(), source);
+    let classes = named(
+        &js_files_in("fixtures/js-confuser"),
+        "lock-integrity--classes-1.js",
+    );
+    assert_ne!(default_lane(&classes), classes);
 }

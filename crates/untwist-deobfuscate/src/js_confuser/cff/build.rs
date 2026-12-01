@@ -105,6 +105,7 @@ fn identifier_like(name: &str) -> bool {
 fn unclaimed(name: &str) -> bool {
     !untwist_core::semantic::is_shared_global(name)
         && !untwist_core::semantic::is_foreign_global(name)
+        && !untwist_core::semantic::named_by_another_input(name)
 }
 
 impl Lifted {

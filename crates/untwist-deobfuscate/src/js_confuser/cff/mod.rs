@@ -203,6 +203,19 @@ fn removed_names(scoping: &Scoping, analysis: &Analysis) -> Vec<String> {
     names
 }
 
+fn watched_names(scoping: &Scoping, analysis: &Analysis, removed: &[String]) -> Vec<String> {
+    let mut names = removed.to_vec();
+    if let Some(helpers) = &analysis.helpers {
+        for symbol in &helpers.symbols {
+            let name = scoping.symbol_name(*symbol);
+            if !names.iter().any(|n| n == name) {
+                names.push(name.to_string());
+            }
+        }
+    }
+    names
+}
+
 fn reached(trial: &Program<'_>, scoping: &Scoping, names: &[String]) -> bool {
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let watch = ReachWatch {
@@ -325,9 +338,13 @@ impl<'a> Pass<'a> for UndoCff {
             cx.note("js-confuser control flow flattening kept: the program may replace a standard built-in the machine uses (Array, String, Symbol, Object)", None);
             return;
         }
-        if !removed.is_empty()
-            && reached(&trial, &restored, &removed)
-            && reached(&variant, &variant_scoping, &removed)
+        let watched = match cx.opts.unsafe_transforms {
+            true => removed.clone(),
+            false => watched_names(cx.scoping(), &analysis, &removed),
+        };
+        if !watched.is_empty()
+            && reached(&trial, &restored, &watched)
+            && reached(&variant, &variant_scoping, &watched)
         {
             cx.note("js-confuser control flow flattening kept: code may reach or observe its helpers through the global object or code text", None);
             return;

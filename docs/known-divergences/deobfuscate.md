@@ -275,7 +275,8 @@
   the earlier rule, except that a site whose substituted argument reads a name no declaration
   binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`), or reads a `let`,
   `const` or `class` binding (`typeof` included) unless the read follows the end of the declaration
-  in the function body or program that declares it, is kept with the note `an argument reads a name no declaration binds or a binding it
+  in the function body or program that declares it, or reads a parameter from inside the
+  parameter list that declares it (`function g(x = w(1, 7, y), y)`), is kept with the note `an argument reads a name no declaration binds or a binding it
   may reach in its dead zone, …`: the read throws a `ReferenceError` that an unused parameter
   would drop, and no `--unsafe` premise says the name exists or is initialised. The `--unsafe`
   premise for the rest is that an argument of a decoder wrapper call runs no code and throws

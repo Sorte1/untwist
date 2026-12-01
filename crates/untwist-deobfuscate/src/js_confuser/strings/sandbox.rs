@@ -9,7 +9,7 @@ use super::super::refs::{inside, Refs};
 
 const EVAL_FUEL: u64 = 1_000_000;
 const EVAL_HEAP: u64 = 1 << 22;
-const BYTE_SINK: &str = "(a){if(typeof a!==\"object\"||a===null)throw 0;var s=\"\";for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!==\"number\"||v!==(v&255))throw 0;s+=v+\",\"}return s}";
+const BYTE_SINK: &str = "(a){if(typeof a!==\"object\"||a===null)throw 0;var n=a.length;if(n!==n>>>0)throw 0;var s=\"\";for(var i=0;i<n;i++){var v=a[i];if(typeof v!==\"number\"||v!==(v&255))throw 0;s+=v+\",\"}return s}";
 
 pub(super) struct Sandbox<'k> {
     pub(super) source: &'k str,

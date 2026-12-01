@@ -169,6 +169,20 @@ All notable changes to this project are documented in this file. The format is b
   `main`. The nightly's list check finds more ways to write a release-only test, the untranspile
   idempotency allowlist pins how many fixtures fire each line, and the repeatchain memory row
   allows 1.6 parsed chains instead of 2.
+- Review r20a fixes (L1, C1, C2, C3, S1, L2 and the `lock-integrity--mixed-1` hang): the
+  self-defending reader's pattern-test pass looks names up by name instead of scanning every
+  regexp binding at every site, so a 4.4 MB input with 60,000 regexp bindings takes 1.0 s instead
+  of 7.3 s natively and 1.0 s instead of 10.3 s in wasm (output unchanged); js-confuser control-flow flattening is kept in the default lane when its helper or
+  data names may be reached through the global object or code text even while the helpers stay
+  (`--unsafe` keeps its global-object premise), and
+  when a statement other than a function declaration or another helper runs before the sequence
+  or strings `var` (a flattened function called early read data node has not set yet); a lifted
+  `let` no longer takes a name another input reads free; the string-concealing byte sink refuses
+  an array-like whose `length` is not an array index, as `new Uint8Array(x)` would read fewer
+  bytes; `--unsafe` keeps a decoder wrapper call whose argument reads a parameter inside its own
+  parameter list (its dead zone); and an input whose kept js-confuser integrity check hashes a
+  function the output reprints differently (`cache["has"]` printed as `cache.has`) is passed
+  through unchanged with a note, where the output used to spin in the lock's `while (true)`.
 
 - Review r20b fixes (D1 to D7): a loader `eval` text that declares `require`, `module`,
   `exports`, `__filename` or `__dirname` with `let`, `const` or `class` is kept (spliced into a
@@ -203,6 +217,14 @@ All notable changes to this project are documented in this file. The format is b
   `--unsafe`, so the output is a SyntaxError (the loader form of the same text is kept).
 - `tools/bla-sweep/EXPECT` records `kept` for every lane of every case, so a case that falls back
   from a perfect decode to `kept` does not fail the sweep; only a WRONG output does.
+- js-confuser lock source checks of other shapes are not recognised, so an output that reprints
+  the checked function may fail the check where the input passes (none of 205 js-confuser outputs
+  has one): `Reflect.apply(r.test, r, [f])`, `r[k].bind(r)(f)`, a pattern from `new G[K](...)`
+  with a non-literal key, a regexp declared after the function, passed as a parameter,
+  destructured or taken from a conditional, an object literal or a factory, a function carried as
+  `[f][0]`, `f || 0` or `"".concat(f)`, and a function held as `o.m` in an object literal, as
+  `module.exports.f` or `this.f`, reached through `arguments.callee`, tested in a sibling
+  function or returned from an IIFE.
 
 ## [0.6.0] - 2026-11-24
 

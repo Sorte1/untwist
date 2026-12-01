@@ -81,6 +81,17 @@ fn outside_symbol(refs: &Refs<'_>, scoping: &Scoping, region: Span) -> Option<Sy
     outside.all(|other| other == first).then_some(first)
 }
 
+fn runs_first(program: &Program<'_>, helpers: &[Span], declared: Span) -> bool {
+    program
+        .body
+        .iter()
+        .take_while(|statement| statement.span().end <= declared.start)
+        .all(|statement| {
+            matches!(statement, Statement::FunctionDeclaration(_))
+                || helpers.contains(&statement.span())
+        })
+}
+
 pub(super) fn helpers(
     program: &Program<'_>,
     (refs, scoping, names): (&Refs<'_>, &Scoping, &Names),
@@ -114,6 +125,7 @@ pub(super) fn helpers(
         statements.push(statement.span());
     }
     let vars = top_vars(program);
+    let mut data = Vec::new();
     let var_of = |symbol: SymbolId, helper: Span| {
         let read_by_helper_only =
             refs.stable(symbol, scoping) && refs.of(symbol).iter().all(|r| inside(helper, r.span));
@@ -126,6 +138,7 @@ pub(super) fn helpers(
             let declared = var_of(array, helper)?;
             symbols.push(array);
             statements.push(declared.statement);
+            data.push(declared.statement);
             numbers(declared.init)?
         }
         None => Vec::new(),
@@ -135,6 +148,7 @@ pub(super) fn helpers(
             let declared = var_of(text, helper)?;
             symbols.push(text);
             statements.push(declared.statement);
+            data.push(declared.statement);
             match declared.init {
                 Expression::StringLiteral(literal) => literal.value.encode_utf16().collect(),
                 _ => return None,
@@ -144,6 +158,12 @@ pub(super) fn helpers(
     };
     statements.sort_by_key(|s| s.start);
     statements.dedup();
+    if !data
+        .iter()
+        .all(|declared| runs_first(program, &statements, *declared))
+    {
+        return None;
+    }
     Some(Helpers {
         sum: sum?,
         slice: slice.map(|(s, _, _)| s),

@@ -58,7 +58,7 @@ fn a_wrapper_argument_read_in_its_dead_zone_keeps_its_reference_error() {
         .into_iter()
         .filter(|(label, _)| !label.starts_with(COERCED))
         .collect();
-    assert_eq!(programs.len(), 3);
+    assert_eq!(programs.len(), 7);
     let wrong = wrong_in_both_lanes(&programs);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
