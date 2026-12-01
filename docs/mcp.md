@@ -113,8 +113,10 @@ engine run that started before the swap and has to start another worker finds a 
 version at the path and finishes in its own process instead. A pre-release, a draft or an older
 version is never installed. The check is skipped for a binary inside a cargo `target` directory.
 A release that fails a check (a bad signature or checksum, a binary that does not start, a
-directory the server cannot write) is not downloaded again until the server restarts. Staged
-`.untwist.update-*` files and `untwist.exe.old*` files older than a day are removed on start.
+directory the server cannot write) is not downloaded again until the server restarts. Files the
+updater itself left behind and that are older than a day are removed on start: staged files named
+exactly `.untwist.update-<pid>-<time>` and, on Windows only, `untwist.exe.old` and
+`untwist.exe.old-<pid>`. No other file next to the binary is touched.
 
 An update replaces the binary with the release build for this platform, also when the running
 binary was built by `cargo install` with other features; install with `--no-auto-update` (or turn

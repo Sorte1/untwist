@@ -169,22 +169,38 @@ pub fn can_stage(exe: &Path) -> Result<(), String> {
     fs::remove_file(&staged).map_err(|error| format!("remove {}: {error}", staged.display()))
 }
 
+fn digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn is_staged_name(file: &str, name: &str) -> bool {
+    name.strip_prefix(&format!(".{file}.update-"))
+        .and_then(|rest| rest.split_once('-'))
+        .is_some_and(|(pid, stamp)| digits(pid) && digits(stamp))
+}
+
+fn is_old_name(file: &str, name: &str) -> bool {
+    cfg!(windows)
+        && name
+            .strip_prefix(&format!("{file}.old"))
+            .is_some_and(|rest| rest.is_empty() || rest.strip_prefix('-').is_some_and(digits))
+}
+
+fn is_generated(file: &str, name: &str) -> bool {
+    is_staged_name(file, name) || is_old_name(file, name)
+}
+
 pub fn clean_stale(exe: &Path, age: Duration) {
     let (Some(dir), Some(file)) = (exe.parent(), exe.file_name().and_then(|name| name.to_str()))
     else {
         return;
     };
-    let staged = format!(".{file}.update-");
-    let old = format!("{file}.old");
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            continue;
-        };
-        if !name.starts_with(&staged) && !name.starts_with(&old) {
+        if !name.to_str().is_some_and(|name| is_generated(file, name)) {
             continue;
         }
         let stale = entry
@@ -403,21 +419,27 @@ pub(crate) mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn stale_staged_and_old_files_are_removed_and_fresh_ones_kept() {
+    fn only_stale_files_the_updater_made_are_removed() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("untwist");
         fs::write(&exe, b"bin").unwrap();
         for name in [
             ".untwist.update-1-2",
+            ".untwist.update-41-1764590000000000000",
+            ".untwist.update-notes",
+            ".untwist.update-1-2.bak",
             "untwist.old",
             "untwist.old-7",
+            "untwist.older",
+            "untwist.old-notes.txt",
             "other",
         ] {
             fs::write(dir.path().join(name), b"x").unwrap();
         }
+        fs::create_dir(dir.path().join(".untwist.update-3-4")).unwrap();
 
         clean_stale(&exe, Duration::from_secs(3600));
-        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 11);
         clean_stale(&exe, Duration::ZERO);
 
         let mut left: Vec<String> = fs::read_dir(dir.path())
@@ -425,7 +447,39 @@ pub(crate) mod tests {
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
         left.sort();
-        assert_eq!(left, ["other", "untwist"]);
+        assert_eq!(
+            left,
+            [
+                ".untwist.update-1-2.bak",
+                ".untwist.update-3-4",
+                ".untwist.update-notes",
+                "other",
+                "untwist",
+                "untwist.old",
+                "untwist.old-7",
+                "untwist.old-notes.txt",
+                "untwist.older",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_windows_backup_names_are_matched_exactly() {
+        let file = "untwist.exe";
+        for name in ["untwist.exe.old", "untwist.exe.old-123"] {
+            assert_eq!(is_generated(file, name), cfg!(windows), "{name}");
+        }
+        for name in [
+            "untwist.exe.older",
+            "untwist.exe.old-notes.txt",
+            "untwist.exe.old-",
+            "untwist.exe.old-1-2",
+        ] {
+            assert!(!is_generated(file, name), "{name}");
+        }
+        assert!(is_generated(file, ".untwist.exe.update-9-10"));
+        assert!(!is_generated(file, ".untwist.exe.update-9-"));
+        assert!(!is_generated(file, ".untwist.exe.update--10"));
     }
 
     #[cfg(unix)]
