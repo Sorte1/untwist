@@ -185,7 +185,7 @@ All notable changes to this project are documented in this file. The format is b
   first fingerprinted runtime function on, and a helper declared after the last one roots a
   candidate only when it reads a runtime binding other than by calling it (module state made
   with `$state(...)` or `untrack(...)` calls one); Solid restore trusts a solid-js name only up to the last fingerprinted
-  solid-js function, so a user `snapshot` or `For` in a module printed before, between or after
+  solid-js function, or before `template` when it reads library state other than by calling it, so a user `snapshot` or `For` in a module printed before, between or after
   the runtime stays the user's.
 
 ### Known gaps

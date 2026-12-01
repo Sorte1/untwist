@@ -343,8 +343,10 @@ fn module_of(rt: Rt) -> &'static str {
 struct Placement<'s, 'n, 'a> {
     scoping: &'s Scoping,
     nodes: &'n AstNodes<'a>,
+    template: u32,
     library: u32,
     solid_end: Option<u32>,
+    library_reads: Vec<u32>,
     first_zone: u32,
     store: Option<u32>,
 }
@@ -358,7 +360,10 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
         zones: &[(u32, u32)],
         solid_end: Option<u32>,
     ) -> Self {
+        let home = scoping.symbol_scope_id(template);
         let template = Self::start(scoping, nodes, template);
+        let library_reads =
+            solid_end.map_or_else(Vec::new, |end| value_reads(scoping, nodes, home, end));
         let library = roots
             .iter()
             .map(|root| Self::start(scoping, nodes, *root))
@@ -374,8 +379,10 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
         Placement {
             scoping,
             nodes,
+            template,
             library,
             solid_end,
+            library_reads,
             first_zone: zones.iter().map(|zone| zone.0).min().unwrap_or(u32::MAX),
             store,
         }
@@ -388,11 +395,50 @@ impl<'s, 'n, 'a> Placement<'s, 'n, 'a> {
     fn allows(&self, rt: Rt, symbol: SymbolId) -> bool {
         let at = Self::start(self.scoping, self.nodes, symbol);
         match module_of(rt) {
-            SOLID => self.library <= at && self.solid_end.is_some_and(|end| at <= end),
+            SOLID => {
+                self.library <= at
+                    && match self.solid_end {
+                        Some(end) if at <= end => true,
+                        Some(_) => at <= self.template && self.reads_library(symbol),
+                        None => false,
+                    }
+            }
             STORE => self.store.is_some_and(|store| store < at),
             _ => at < self.first_zone,
         }
     }
+}
+
+impl Placement<'_, '_, '_> {
+    fn reads_library(&self, symbol: SymbolId) -> bool {
+        let declaration = self.nodes.kind(self.scoping.symbol_declaration(symbol));
+        let span = oxc_span::GetSpan::span(&declaration);
+        let from = self.library_reads.partition_point(|at| *at < span.start);
+        self.library_reads
+            .get(from)
+            .is_some_and(|at| *at < span.end)
+    }
+}
+
+fn value_reads(scoping: &Scoping, nodes: &AstNodes<'_>, home: ScopeId, end: u32) -> Vec<u32> {
+    let mut reads: Vec<u32> = scoping
+        .get_bindings(home)
+        .values()
+        .filter(|symbol| scoping.symbol_span(**symbol).start <= end)
+        .flat_map(|symbol| scoping.get_resolved_references(*symbol))
+        .filter(|reference| !is_callee(reference.node_id(), nodes))
+        .map(|reference| oxc_span::GetSpan::span(&nodes.kind(reference.node_id())).start)
+        .collect();
+    reads.sort_unstable();
+    reads
+}
+
+fn is_callee(node: oxc_semantic::NodeId, nodes: &AstNodes<'_>) -> bool {
+    let AstKind::CallExpression(call) = nodes.parent_kind(node) else {
+        return false;
+    };
+    oxc_span::GetSpan::span(call.callee.without_parentheses())
+        == oxc_span::GetSpan::span(&nodes.kind(node))
 }
 
 fn last_solid_print(
