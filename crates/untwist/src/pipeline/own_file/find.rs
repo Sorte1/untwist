@@ -3,6 +3,68 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::flow::{Flow, Source};
+use super::paths::Paths;
+
+const CALLBACK_READS: [&str; 2] = ["arguments", "eval"];
+
+fn hands_on<'a>(flow: &Flow<'a, '_>, call: &CallExpression<'a>) -> bool {
+    let paths = Paths::new(flow, None);
+    call.arguments
+        .iter()
+        .skip_while(|argument| !argument.as_expression().is_some_and(|path| paths.own(path)))
+        .skip(1)
+        .any(|argument| !keeps_bytes(argument))
+}
+
+fn keeps_bytes(argument: &Argument<'_>) -> bool {
+    match argument
+        .as_expression()
+        .map(Expression::without_parentheses)
+    {
+        Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)) => {
+            let mut names = Names::default();
+            names.visit_argument(argument);
+            !names.found
+        }
+        Some(value) => inert(value),
+        None => false,
+    }
+}
+
+fn inert(value: &Expression<'_>) -> bool {
+    match value.without_parentheses() {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_) => true,
+        Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+        Expression::ObjectExpression(object) => object.properties.iter().all(|property| {
+            matches!(
+                property,
+                ObjectPropertyKind::ObjectProperty(property)
+                    if !property.computed
+                        && !property.method
+                        && property.kind == PropertyKind::Init
+                        && inert(&property.value)
+            )
+        }),
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct Names {
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for Names {
+    untwist_core::hooks!(visit_identifier_reference);
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.found |= CALLBACK_READS.contains(&it.name.as_str());
+    }
+}
 
 pub(super) struct Find<'k, 'a, 's> {
     flow: &'k Flow<'a, 's>,
@@ -32,7 +94,7 @@ impl<'k, 'a, 's> Find<'k, 'a, 's> {
         }
         match self.flow.source(it, None) {
             Some(Source::Sealed) => self.found = true,
-            Some(Source::Content) if !open => self.found = true,
+            Some(Source::Content) if !open || hands_on(self.flow, it) => self.found = true,
             _ => walk_js::walk_call_expression(self, it),
         }
     }
