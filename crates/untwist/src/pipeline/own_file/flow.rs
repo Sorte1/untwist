@@ -5,6 +5,7 @@ use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::visit_js::VisitJs;
 
+use super::argv::Uses;
 use super::find::Find;
 use super::paths::{callee_name, Paths};
 use super::scan::{Mode, Scan};
@@ -50,6 +51,7 @@ pub(super) struct Flow<'a, 's> {
     pub(super) readers: HashSet<Key<'a>>,
     pub(super) reader_properties: HashSet<&'a str>,
     pub(super) content: HashSet<Key<'a>>,
+    pub(super) named: HashSet<Key<'a>>,
     pub(super) aliases: HashMap<Key<'a>, &'static str>,
     pub(super) commonjs: bool,
 }
@@ -65,6 +67,7 @@ impl<'a, 's> Flow<'a, 's> {
             readers: HashSet::new(),
             reader_properties: HashSet::new(),
             content: HashSet::new(),
+            named: HashSet::new(),
             aliases: HashMap::new(),
             commonjs: false,
         }
@@ -78,6 +81,7 @@ impl<'a, 's> Flow<'a, 's> {
             + self.readers.len()
             + self.reader_properties.len()
             + self.content.len()
+            + self.named.len()
             + self.aliases.len()
     }
 
@@ -89,6 +93,7 @@ impl<'a, 's> Flow<'a, 's> {
         self.readers.extend(other.readers);
         self.reader_properties.extend(other.reader_properties);
         self.content.extend(other.content);
+        self.named.extend(other.named);
         self.aliases.extend(other.aliases);
     }
 
@@ -199,6 +204,12 @@ impl<'a, 's> Flow<'a, 's> {
         let mut collect = Scan::new(self, Mode::Collect);
         collect.visit_program(program);
         collect.added
+    }
+
+    pub(super) fn uses_argv(&self, program: &Program<'a>) -> bool {
+        let mut uses = Uses::new(self);
+        uses.visit_program(program);
+        uses.found
     }
 
     pub(super) fn finds(&self, program: &Program<'a>) -> bool {

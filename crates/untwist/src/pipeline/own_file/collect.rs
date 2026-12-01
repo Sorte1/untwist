@@ -102,6 +102,9 @@ impl<'a> Scan<'_, 'a, '_> {
         if self.flow.carries(value) {
             Self::add(&mut self.added.content, &self.flow.content, key);
         }
+        if paths.mentions(value) {
+            Self::add(&mut self.added.named, &self.flow.named, key);
+        }
         self.function_value(Reader::Binding(key), value);
     }
 

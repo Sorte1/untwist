@@ -1,0 +1,16 @@
+---
+source: crates/untwist-solid/tests/fixtures.rs
+expression: restored(path)
+input_file: crates/untwist-solid/tests/fixtures/bundle.mid.iife.js
+---
+==== For.jsx
+export default function For(props) { return "mine:" + props.each.length; }
+==== Comp.jsx
+import { createSignal } from "solid-js";
+import For from "./For.jsx";
+
+export default function Comp() {
+  const [n, setN] = createSignal(1);
+  const label = n();
+  return <div onClick={() => setN(n() + 1)}><For each={[1, 2, 3]}>{i => <b>{i}</b>}</For>{label}{n()}</div>;
+}

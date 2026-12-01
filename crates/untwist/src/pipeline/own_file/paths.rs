@@ -48,6 +48,10 @@ const RERUNS: [&str; 4] = ["spawn", "spawnSync", "execFile", "execFileSync"];
 const FORK: &str = "fork";
 const SELF_REFERENCE_PREFIXES: [char; 2] = ['?', '#'];
 const SCRIPT_INDEX: u32 = 1;
+const FIRST_ARGUMENT: u32 = 2;
+const PROMISIFY: &str = "promisify";
+const ARGV_LENGTH: &str = "length";
+const ARGV_SEARCHES: [&str; 3] = ["indexOf", "lastIndexOf", "includes"];
 
 fn whole(value: f64) -> Option<u32> {
     let rounded = value as u32;
@@ -64,6 +68,14 @@ fn index_of(expression: &Expression<'_>) -> Option<u32> {
 pub(super) fn callee_name<'k>(callee: &'k Expression<'_>) -> Option<&'k str> {
     match callee.without_parentheses() {
         Expression::Identifier(id) => Some(id.name.as_str()),
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.last().and_then(callee_name)
+        }
+        Expression::CallExpression(call) if callee_name(&call.callee) == Some(PROMISIFY) => call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .and_then(callee_name),
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
         Expression::ComputedMemberExpression(member) => match &member.expression {
             Expression::StringLiteral(key) => key.value.as_str(),
@@ -352,6 +364,54 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
         }
     }
 
+    pub(super) fn settled_argv(&self, expression: &Expression<'a>) -> bool {
+        if matches!(self.argv_offset(expression), Some(Some(offset)) if offset >= FIRST_ARGUMENT) {
+            return true;
+        }
+        match expression.without_parentheses() {
+            Expression::StaticMemberExpression(member) => {
+                member.property.name == ARGV_LENGTH && self.argv_offset(&member.object).is_some()
+            }
+            Expression::ComputedMemberExpression(computed) => {
+                index_of(&computed.expression).is_some()
+                    && matches!(self.argv_offset(&computed.object), Some(Some(_)))
+            }
+            Expression::CallExpression(call) => {
+                let Some((object, method)) = member(&call.callee) else {
+                    return false;
+                };
+                let indexed = method == ARGV_AT
+                    && matches!(
+                        call.arguments.as_slice(),
+                        [index] if index.as_expression().and_then(index_of).is_some()
+                    );
+                (indexed && matches!(self.argv_offset(object), Some(Some(_))))
+                    || (ARGV_SEARCHES.contains(&method) && self.argv_offset(object).is_some())
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn aliases_argv(
+        &self,
+        pattern: &BindingPattern<'a>,
+        value: &Expression<'a>,
+    ) -> bool {
+        match pattern {
+            BindingPattern::BindingIdentifier(_) => self.argv(value),
+            BindingPattern::ArrayPattern(array) => match self.argv_offset(value) {
+                Some(Some(offset)) => {
+                    array.rest.is_none() || {
+                        let first_rest = u32::try_from(array.elements.len()).unwrap_or(u32::MAX);
+                        offset.saturating_add(first_rest) >= FIRST_ARGUMENT
+                    }
+                }
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
     fn runs_node(&self, expression: &Expression<'a>) -> bool {
         match member(expression) {
             Some((object, field)) if EXEC_PATH.contains(&field) => self.global(object, PROCESS),
@@ -381,17 +441,14 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
         else {
             return false;
         };
-        let plain = list
-            .elements
-            .iter()
-            .all(|element| match element.as_expression() {
-                Some(element) => self.own(element) || !self.mentions(element),
-                None => !matches!(element, ArrayExpressionElement::SpreadElement(_)),
-            });
-        plain && rest(2)
+        let only_itself = matches!(
+            list.elements.as_slice(),
+            [only] if only.as_expression().is_some_and(|only| self.own(only))
+        );
+        only_itself && rest(2)
     }
 
-    fn mentions(&self, expression: &Expression<'a>) -> bool {
+    pub(super) fn mentions(&self, expression: &Expression<'a>) -> bool {
         let mut scan = Scan::new(self.flow, Mode::Mentions(self.params));
         scan.visit_expression(expression);
         scan.found

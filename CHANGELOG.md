@@ -184,6 +184,24 @@ All notable changes to this project are documented in this file. The format is b
   function the output reprints differently (`cache["has"]` printed as `cache.has`) is passed
   through unchanged with a note, where the output used to spin in the lock's `while (true)`.
 
+- Review r20b fixes (D1 to D7): a loader `eval` text that declares `require`, `module`,
+  `exports`, `__filename` or `__dirname` with `let`, `const` or `class` is kept (spliced into a
+  `.cjs` file it was a SyntaxError under `--unsafe`); a seed or a statement before it whose
+  declaration destructures is not sealed, since its defaults and keys run code that can write
+  the latch. The own-file guard fails closed: a read whose bytes go to a callback other than an
+  inline function that does not mention `arguments` or `eval`, any use of `process.argv` other
+  than its length, a literal index, `.at` with a literal index, `indexOf`, `lastIndexOf`,
+  `includes`, `.slice(n)` with `n >= 2` or an alias or array pattern that leaves the script entry
+  out of a rest element, a rerun of node with anything but its own path as the only argument,
+  `(0, fs.readFileSync)(...)`, `util.promisify(fs.readFile)(...)`, a command whose argument
+  list is a variable holding the own path, and an alias chain that does not settle within 16
+  rounds all pass the input through. Svelte restore trusts a hoisted runtime name only from the
+  first fingerprinted runtime function on, and a helper declared after the last one roots a
+  candidate only when it reads a runtime binding other than by calling it (module state made
+  with `$state(...)` or `untrack(...)` calls one); Solid restore trusts a solid-js name only up to the last fingerprinted
+  solid-js function, or before `template` when it reads library state other than by calling it, so a user `snapshot` or `For` in a module printed before, between or after
+  the runtime stays the user's.
+
 ### Known gaps
 
 - The game.js rows that a second run checks (`real_world.rs` `reruns_unchanged`, the `g-*` pins
@@ -195,6 +213,10 @@ All notable changes to this project are documented in this file. The format is b
   fails on a machine that has game.js.
 - The collection generator's `browser` rule reads only the `browser` field; a package.json
   `imports` map with a `browser` condition is not checked yet.
+- A whole-program `eval("let module = 1; ...")` in an input named `.cjs` is spliced bare under
+  `--unsafe`, so the output is a SyntaxError (the loader form of the same text is kept).
+- `tools/bla-sweep/EXPECT` records `kept` for every lane of every case, so a case that falls back
+  from a perfect decode to `kept` does not fail the sweep; only a WRONG output does.
 - js-confuser lock source checks of other shapes are not recognised, so an output that reprints
   the checked function may fail the check where the input passes (none of 205 js-confuser outputs
   has one): `Reflect.apply(r.test, r, [f])`, `r[k].bind(r)(f)`, a pattern from `new G[K](...)`
