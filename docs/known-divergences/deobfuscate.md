@@ -1594,8 +1594,10 @@
   whose last text part ends so (`__dirname + "/main.js"`, `` `${__dirname}/main.js` ``) and a
   `path.join` or `resolve` whose last segment is one count as the own path. `process` taken as a
   value (`var p = process`, `f(process)`, `process[k]`, `const { argv } = process`, also
-  `globalThis.process` and `global.process`) counts as a read when the input calls a file read
-  other than `fetch` (which cannot read a path in node), a copy or a command anywhere; a member read with a constant key (`process.env`), `typeof process` and a
+  `globalThis.process` and `global.process`) counts as a read when the input reaches node's modules (a free
+  `require`, an `import`, `import()`, or a member named `require`, `getBuiltinModule` or
+  `mainModule`) and calls a file read other than `fetch` (which cannot read a path in node), a copy
+  or a command anywhere; a member read with a constant key (`process.env`), `typeof process` and a
   destructuring of keys other than `argv` and `mainModule` (`const { env } = process`) do not.
   Both lanes assume no code reaches its own file another way: a path spelled out without a script
   extension, the CommonJS wrapper's `arguments`, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
