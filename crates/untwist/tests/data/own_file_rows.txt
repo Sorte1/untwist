@@ -51,3 +51,10 @@ rerun-argv0|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else 
 indirect-callee|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const fs = require("fs"); console.log((0, fs.readFileSync)(__filename, "utf8").length);
 chain8|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var v0 = __filename; var v1 = v0; var v2 = v1; var v3 = v2; var v4 = v3; var v5 = v4; var v6 = v5; var v7 = v6; var v8 = v7; console.log(require('fs').readFileSync(v8, 'utf8').length);
 rev8|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } function go() { console.log(require('fs').readFileSync(v0, 'utf8').length); } var v0 = v1; var v1 = v2; var v2 = v3; var v3 = v4; var v4 = v5; var v5 = v6; var v6 = v7; var v7 = v8; var v8 = __filename; go();
+dirname-join|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(require("path").join(__dirname, "program.cjs"), "utf8").length);
+dirname-plus|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(__dirname + "/program.cjs", "utf8").length);
+dirname-template|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(`${__dirname}/program.cjs`, "utf8").length);
+process-alias|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var p = process; console.log(require("fs").readFileSync(p.argv[1], "utf8").length);
+process-pattern|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const { argv } = process; console.log(require("fs").readFileSync(argv[1], "utf8").length);
+process-global|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(globalThis.process.argv[1], "utf8").length);
+process-passed|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } function f(q) { return q.argv[1]; } console.log(require("fs").readFileSync(f(process), "utf8").length);

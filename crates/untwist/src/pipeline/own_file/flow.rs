@@ -8,6 +8,7 @@ use untwist_core::visit_js::VisitJs;
 use super::argv::Uses;
 use super::find::Find;
 use super::paths::{callee_name, Paths};
+use super::process::Escapes;
 use super::scan::{Mode, Scan};
 use super::{runs_its_own_text, COMMANDS, COPIES, FORWARDS, PATH_READS};
 
@@ -210,6 +211,12 @@ impl<'a, 's> Flow<'a, 's> {
         let mut uses = Uses::new(self);
         uses.visit_program(program);
         uses.found
+    }
+
+    pub(super) fn process_escapes(&self, program: &Program<'a>) -> bool {
+        let mut escapes = Escapes::new(self);
+        escapes.visit_program(program);
+        escapes.found()
     }
 
     pub(super) fn finds(&self, program: &Program<'a>) -> bool {

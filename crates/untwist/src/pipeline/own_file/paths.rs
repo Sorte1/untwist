@@ -52,6 +52,50 @@ const FIRST_ARGUMENT: u32 = 2;
 const PROMISIFY: &str = "promisify";
 const ARGV_LENGTH: &str = "length";
 const ARGV_SEARCHES: [&str; 3] = ["indexOf", "lastIndexOf", "includes"];
+const GLOBAL_OBJECTS: [&str; 4] = ["globalThis", "global", "window", "self"];
+const URL_TAILS: [char; 2] = ['?', '#'];
+pub(super) const SCRIPT_EXTENSIONS: [&str; 8] =
+    [".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts", ".tsx"];
+
+fn ends_like_a_script(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    SCRIPT_EXTENSIONS.iter().any(|extension| {
+        bytes
+            .len()
+            .checked_sub(extension.len())
+            .and_then(|start| bytes.get(start..))
+            .is_some_and(|tail| tail.eq_ignore_ascii_case(extension.as_bytes()))
+    })
+}
+
+fn names_a_script(text: &str) -> bool {
+    let path = text.split(URL_TAILS).next().unwrap_or(text);
+    ends_like_a_script(text) || ends_like_a_script(path)
+}
+
+pub(super) fn mentions_a_script(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes
+        .iter()
+        .enumerate()
+        .filter(|(_, byte)| **byte == b'.')
+        .any(|(at, _)| {
+            SCRIPT_EXTENSIONS.iter().any(|extension| {
+                bytes
+                    .get(at..at + extension.len())
+                    .is_some_and(|window| window.eq_ignore_ascii_case(extension.as_bytes()))
+            })
+        })
+}
+
+fn last_quasi_text(template: &TemplateLiteral<'_>) -> Option<String> {
+    template
+        .quasis
+        .last()
+        .and_then(|quasi| quasi.value.cooked)
+        .and_then(|cooked| cooked.as_str())
+        .map(str::to_string)
+}
 
 fn whole(value: f64) -> Option<u32> {
     let rounded = value as u32;
@@ -137,12 +181,41 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
 
     fn global(&self, expression: &Expression<'a>, name: &str) -> bool {
         let Expression::Identifier(id) = expression.without_parentheses() else {
-            return false;
+            return matches!(
+                member(expression),
+                Some((object, key)) if key == name && self.global_object(object)
+            );
         };
         let key = self.flow.read(id);
         match key {
             Key::Name(_) => id.name == name,
             Key::Symbol(_) => self.flow.aliases.get(&key) == Some(&name),
+        }
+    }
+
+    fn global_object(&self, expression: &Expression<'a>) -> bool {
+        matches!(expression.without_parentheses(), Expression::Identifier(_))
+            && GLOBAL_OBJECTS
+                .iter()
+                .any(|name| self.global(expression, name))
+    }
+
+    pub(super) fn process(&self, expression: &Expression<'a>) -> bool {
+        self.global(expression, PROCESS)
+    }
+
+    fn spelled(&self, expression: &Expression<'a>) -> bool {
+        if self.params.is_some() {
+            return false;
+        }
+        match expression.without_parentheses() {
+            Expression::TemplateLiteral(template) => {
+                last_quasi_text(template).is_some_and(|text| names_a_script(&text))
+            }
+            Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
+                self.spelled(&binary.right)
+            }
+            other => text_of(other).is_some_and(|text| names_a_script(&text)),
         }
     }
 
@@ -179,6 +252,9 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
     }
 
     pub(super) fn own(&self, expression: &Expression<'a>) -> bool {
+        if self.spelled(expression) {
+            return true;
+        }
         match expression.without_parentheses() {
             Expression::Identifier(id) => self.own_name(id),
             Expression::StaticMemberExpression(_) => self.own_member(expression),

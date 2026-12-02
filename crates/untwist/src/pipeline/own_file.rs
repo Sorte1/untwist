@@ -3,20 +3,22 @@ mod collect;
 mod find;
 mod flow;
 mod paths;
+mod process;
 mod scan;
 
 use oxc_ast::ast::*;
 use oxc_semantic::{Scoping, SemanticBuilder};
 
 use flow::Flow;
-use paths::callee_name;
+use paths::{callee_name, mentions_a_script};
 
-const OWN_MARKERS: [&str; 6] = [
+const OWN_MARKERS: [&str; 7] = [
     "__filename",
+    "__dirname",
     "import.meta",
     "require.main",
     "module.filename",
-    "process.argv",
+    "process",
     "mainModule",
 ];
 const PATH_READS: [&str; 12] = [
@@ -73,7 +75,7 @@ fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: b
             break;
         }
     }
-    !settled || flow.finds(program) || flow.uses_argv(program)
+    !settled || flow.finds(program) || flow.uses_argv(program) || flow.process_escapes(program)
 }
 
 pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
@@ -83,7 +85,8 @@ pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
         .chain(&COPIES)
         .chain(&COMMANDS)
         .any(|method| text.contains(method));
-    if !OWN_MARKERS.iter().any(|marker| text.contains(marker)) || !named_read {
+    let marked = OWN_MARKERS.iter().any(|marker| text.contains(marker)) || mentions_a_script(text);
+    if !marked || !named_read {
         return false;
     }
     if !reads_and_looks(program, None, commonjs) {
