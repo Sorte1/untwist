@@ -1,0 +1,105 @@
+# Fixed-point allowlist, read by crates/untwist-cli/tests/fixed_point.rs (release-only: cargo test
+# --release -p untwist-cli --test fixed_point), which runs every script in fixtures/behaviour,
+# fixtures/reference/deobfuscate, fixtures/reference/unpack and fixtures/unminify through untwist in
+# both lanes, without --rename and with --rename mangle and smart, feeds the output back once and
+# requires the two outputs to be byte-identical. One line per `<lane> <rename> <path> # <cause>`
+# naming an output that is NOT a fixed point. The test fails on any moving output this list does not
+# name and on any listed output that has become a fixed point, so the list only shrinks.
+safe mangle fixtures/behaviour/106-negated-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe mangle fixtures/behaviour/107-inverted-logical-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe mangle fixtures/behaviour/108-negated-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe mangle fixtures/behaviour/109-inverted-logical-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe mangle fixtures/behaviour/119-wrapper-alias-read-by-a-clone.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe mangle fixtures/behaviour/class-called-with-instance.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-field-after-statement.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-field-reads-parameter.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-inner-rebind.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-key-reads-class.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-method-constructed.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-name-capture.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-new-target-constructor.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-shapes.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-sloppy-method.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-this-before-super.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/class-this-in-function.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe mangle fixtures/behaviour/var-named-let.js # var to const on the second run: the first run renamed a var named let after the lexical stage
+safe none fixtures/behaviour/106-negated-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe none fixtures/behaviour/107-inverted-logical-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe none fixtures/behaviour/108-negated-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe none fixtures/behaviour/109-inverted-logical-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe none fixtures/behaviour/119-wrapper-alias-read-by-a-clone.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe none fixtures/behaviour/class-called-with-instance.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-field-after-statement.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-field-reads-parameter.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-inner-rebind.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-key-reads-class.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-method-constructed.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-name-capture.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-new-target-constructor.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-shapes.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-sloppy-method.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-this-before-super.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe none fixtures/behaviour/class-this-in-function.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/106-negated-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe smart fixtures/behaviour/107-inverted-logical-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe smart fixtures/behaviour/108-negated-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe smart fixtures/behaviour/109-inverted-logical-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe smart fixtures/behaviour/116-lifted-let-in-a-cloned-function.js # smart names a parameter from a call-site argument name that the first run produced
+safe smart fixtures/behaviour/119-wrapper-alias-read-by-a-clone.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+safe smart fixtures/behaviour/class-called-with-instance.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-field-after-statement.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-field-reads-parameter.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-inner-rebind.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-key-reads-class.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-method-constructed.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-name-capture.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-new-target-constructor.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-shapes.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-sloppy-method.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-this-before-super.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+safe smart fixtures/behaviour/class-this-in-function.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/106-negated-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe mangle fixtures/behaviour/107-inverted-logical-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe mangle fixtures/behaviour/108-negated-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe mangle fixtures/behaviour/109-inverted-logical-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe mangle fixtures/behaviour/class-field-after-statement.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-field-reads-parameter.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-inner-rebind.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-key-reads-class.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-name-capture.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-shapes.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-sloppy-method.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-this-before-super.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/class-this-in-function.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe mangle fixtures/behaviour/var-direct-eval.js # late fold under --unsafe: a direct eval of a literal declaration is unwrapped only on the second run, then its var becomes const
+unsafe mangle fixtures/behaviour/var-named-let.js # var to const on the second run: the first run renamed a var named let after the lexical stage
+unsafe mangle fixtures/reference/deobfuscate/simple-string-array.js # late fold under --unsafe: eval of a require literal is unwrapped only on the second run
+unsafe none fixtures/behaviour/106-negated-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe none fixtures/behaviour/107-inverted-logical-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe none fixtures/behaviour/108-negated-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe none fixtures/behaviour/109-inverted-logical-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe none fixtures/behaviour/class-field-after-statement.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-field-reads-parameter.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-inner-rebind.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-key-reads-class.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-name-capture.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-shapes.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-sloppy-method.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-this-before-super.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/behaviour/class-this-in-function.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe none fixtures/reference/deobfuscate/simple-string-array.js # late fold under --unsafe: eval of a require literal is unwrapped only on the second run
+unsafe smart fixtures/behaviour/106-negated-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe smart fixtures/behaviour/107-inverted-logical-call-folded-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe smart fixtures/behaviour/108-negated-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe smart fixtures/behaviour/109-inverted-logical-property-inlined-later.js # late fold: a constant test, an alias or an eval of a literal is folded only on the second run
+unsafe smart fixtures/behaviour/class-field-after-statement.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-field-reads-parameter.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-inner-rebind.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-key-reads-class.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-name-capture.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-shapes.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-sloppy-method.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-this-before-super.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/class-this-in-function.js # the second run matches the @babel/runtime typeof helper in the first output and adds its library banner
+unsafe smart fixtures/behaviour/var-direct-eval.js # late fold under --unsafe: a direct eval of a literal declaration is unwrapped only on the second run, then its var becomes const
+unsafe smart fixtures/reference/deobfuscate/simple-string-array.js # late fold under --unsafe: eval of a require literal is unwrapped only on the second run
