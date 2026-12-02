@@ -404,6 +404,9 @@ fn process_read_only_for_members_that_name_no_file_is_not_a_read() {
         "process.stdout.write(String(require('fs').readFileSync('a.txt')));"
     ));
     assert!(!reads(
+        "var p = typeof process !== 'undefined' && process; var k = p[key()]; fetch('/api/x').then(use);"
+    ));
+    assert!(!reads(
         "process.exitCode = 1; process['env'].X = '1'; use(require('fs').readFileSync('a.txt'));"
     ));
     assert!(!reads(

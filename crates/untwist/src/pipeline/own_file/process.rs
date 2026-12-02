@@ -7,10 +7,12 @@ use super::paths::{callee_name, Paths};
 use super::{COMMANDS, COPIES, PATH_READS};
 
 const PATH_FIELDS: [&str; 2] = ["argv", "mainModule"];
+const URL_READ: &str = "fetch";
 
 fn reads_a_path(call: &CallExpression<'_>) -> bool {
     callee_name(&call.callee).is_some_and(|name| {
-        PATH_READS.contains(&name) || COPIES.contains(&name) || COMMANDS.contains(&name)
+        let file_read = PATH_READS.contains(&name) && name != URL_READ;
+        file_read || COPIES.contains(&name) || COMMANDS.contains(&name)
     })
 }
 
