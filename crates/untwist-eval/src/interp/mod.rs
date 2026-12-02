@@ -499,6 +499,13 @@ impl<'a> Host<'a> for Interp<'a> {
         self.reserve(bytes)
     }
 
+    fn heap_room(&self) -> u64 {
+        match &self.heap {
+            Some(ledger) => ledger.limit().saturating_sub(ledger.live()),
+            None => crate::budget::HEAP_BUDGET_FLOOR,
+        }
+    }
+
     fn charges_heap(&self) -> bool {
         self.heap.is_some()
     }

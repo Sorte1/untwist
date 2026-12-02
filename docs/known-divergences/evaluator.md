@@ -215,7 +215,8 @@ shape is modelled exactly and added to the list.
   Matching runs under a step budget: the backtracking engine (regress 0.12's
   PikeVM backend, vendored in `vendor/regress` with one addition, `find_with_step_budget`)
   counts every interpreter step and stops a search after 2^22 steps; every search charges a
-  quarter of its steps to the session's fuel. An exhausted search bails with `Bail::Fuel`, so a
+  quarter of its steps to the session's fuel. The same call caps the backtracking states at what
+  the heap budget has left and bails with `Bail::Budget` past it. An exhausted search bails with `Bail::Fuel`, so a
   catastrophic pattern such as `/^(a+)+b$/` over 43 `a`s refuses the decode in about a second
   instead of hanging (V8 backtracks exponentially on it as well). Fold never evaluates regexp calls.
 - **Case mapping.** `toLowerCase`/`toUpperCase` map ASCII only; any non-ASCII unit in the

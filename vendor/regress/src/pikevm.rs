@@ -426,6 +426,20 @@ struct MatchAttempter<'a, Input: InputIndexer> {
     re: &'a CompiledRegex,
     steps_left: usize,
     exhausted: bool,
+    memory: usize,
+    peak_bytes: usize,
+    over_memory: bool,
+}
+
+const BOX_OVERHEAD: usize = 16;
+
+fn boxed_bytes<T>(count: u32) -> usize {
+    match count {
+        0 => 0,
+        count => (count as usize)
+            .saturating_mul(core::mem::size_of::<T>())
+            .saturating_add(BOX_OVERHEAD),
+    }
 }
 
 impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
@@ -435,7 +449,39 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
             re,
             steps_left: usize::MAX,
             exhausted: false,
+            memory: usize::MAX,
+            peak_bytes: 0,
+            over_memory: false,
         }
+    }
+
+    fn state_bytes(&self) -> usize {
+        boxed_bytes::<LoopData<Input::Position>>(self.re.loops).saturating_add(boxed_bytes::<
+            GroupData<Input::Position>,
+        >(
+            self.re.groups
+        ))
+    }
+
+    fn live_bytes(&self) -> usize {
+        let slots = self
+            .states
+            .capacity()
+            .saturating_mul(core::mem::size_of::<State<Input::Position>>());
+        let boxes = self.states.len().saturating_mul(self.state_bytes());
+        slots.saturating_add(boxes)
+    }
+
+    fn within_memory(&mut self) -> bool {
+        let live = self.live_bytes();
+        self.peak_bytes = self.peak_bytes.max(live);
+        if live <= self.memory {
+            return true;
+        }
+        self.over_memory = true;
+        self.exhausted = true;
+        self.states.clear();
+        false
     }
 
     fn try_at_pos<Dir: Direction>(
@@ -446,6 +492,9 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
     ) -> bool {
         debug_assert!(self.states.is_empty(), "Should be no states");
         self.states.push(init_state.clone());
+        if !self.within_memory() {
+            return false;
+        }
         while !self.states.is_empty() {
             if self.steps_left == 0 {
                 self.exhausted = true;
@@ -465,7 +514,12 @@ impl<'a, Input: InputIndexer> MatchAttempter<'a, Input> {
                     self.states.clear();
                     return true;
                 }
-                StateMatch::Split(newstate) => self.states.push(newstate),
+                StateMatch::Split(newstate) => {
+                    self.states.push(newstate);
+                    if !self.within_memory() {
+                        return false;
+                    }
+                }
             }
         }
         false
@@ -591,6 +645,8 @@ pub struct BudgetedFind {
     pub found: Option<Match>,
     pub steps: usize,
     pub exhausted: bool,
+    pub peak_bytes: usize,
+    pub over_memory: bool,
 }
 
 pub fn find_with_step_budget(
@@ -598,9 +654,11 @@ pub fn find_with_step_budget(
     text: &str,
     start: usize,
     budget: usize,
+    memory: usize,
 ) -> BudgetedFind {
     let mut executor = <PikeVMExecutor<'_, Utf8Input<'_>> as exec::Executor<'_, '_>>::new(re, text);
     executor.matcher.steps_left = budget;
+    executor.matcher.memory = memory;
     let found = exec::MatchProducer::initial_position(&executor, start).and_then(|pos| {
         let mut next_start = None;
         exec::MatchProducer::next_match(&mut executor, pos, &mut next_start)
@@ -610,5 +668,7 @@ pub fn find_with_step_budget(
         found: if exhausted { None } else { found },
         steps: budget - executor.matcher.steps_left,
         exhausted,
+        peak_bytes: executor.matcher.peak_bytes,
+        over_memory: executor.matcher.over_memory,
     }
 }

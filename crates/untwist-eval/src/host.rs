@@ -8,6 +8,9 @@ pub trait Host<'a> {
         let _ = bytes;
         Ok(None)
     }
+    fn heap_room(&self) -> u64 {
+        crate::budget::HEAP_BUDGET_FLOOR
+    }
     fn charges_heap(&self) -> bool {
         false
     }
