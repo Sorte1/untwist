@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-01
+## [0.7.0] - 2026-12-02
 
 This is the last planned release. It adds js-confuser decoding, an external library collection,
 an MCP server for AI agents, prebuilt binaries and Svelte and Solid component restore. The review
