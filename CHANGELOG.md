@@ -6,6 +6,20 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- Own-file guard: a spelled-out path that ends in a script extension (`"/srv/app/main.js"`,
+  `path.join(__dirname, "main.js")`, `` `${__dirname}/main.cjs` ``) and `process` taken as a value
+  (`var p = process`, `const { argv } = process`, `f(process)`, `globalThis.process`) now count as
+  the input's own path, so such an input that reads a file is passed through unchanged in both
+  lanes instead of rewritten.
+- A whole-program `eval("let module = 1; ...")` in a CommonJS input is spliced inside a block under
+  `--unsafe` (kept when the text is strict or also declares a function), so the output no longer
+  clashes with the CommonJS wrapper's `module` and prints what node prints.
+- The regex engine's backtracking states are charged to the heap budget: a search stops with the
+  budget bail when they pass what the budget has left (`/(x+)/.test(s)` on 1 Mi units held about
+  100 MB outside it), and a search that fits charges its peak while it runs.
+
 ## [0.7.0] - 2026-12-02
 
 This is the last planned release. It adds js-confuser decoding, an external library collection,

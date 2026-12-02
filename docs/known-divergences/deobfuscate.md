@@ -1588,9 +1588,17 @@
   `vm.runInThisContext(fs.readFileSync(__filename, ...))`, which runs its own text again as a
   script, does not count for an input read as a script or CommonJS; it does for an input taken as
   CommonJS (named `.cjs`), whose top-level bindings the rewrite makes local while the second run
-  reads them as globals. Both lanes assume no code reaches its own file another way: a path spelled
-  out, `__dirname` joined with its own name, the CommonJS wrapper's `arguments`, `process` taken as a
-  value (`const { argv } = process`), or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
+  reads them as globals. A path spelled out that ends in a script extension (`.js`, `.cjs`, `.mjs`,
+  `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`, in any case, also before a `?` or `#`) may name the input's
+  own file, since the name it is run under is not known: a literal, a concatenation or template
+  whose last text part ends so (`__dirname + "/main.js"`, `` `${__dirname}/main.js` ``) and a
+  `path.join` or `resolve` whose last segment is one count as the own path. `process` taken as a
+  value (`var p = process`, `f(process)`, `process[k]`, `const { argv } = process`, also
+  `globalThis.process` and `global.process`) counts as a read when the input calls a read, a copy or
+  a command anywhere; a member read with a constant key (`process.env`), `typeof process` and a
+  destructuring of keys other than `argv` and `mainModule` (`const { env } = process`) do not.
+  Both lanes assume no code reaches its own file another way: a path spelled out without a script
+  extension, the CommonJS wrapper's `arguments`, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
   `crates/untwist/tests/own_file_rows.rs`, `tools/bla-sweep` (`self-seal`).
 - **`--unsafe` output behaves like the source where a protection fires on the input.** The
   unsafe lane assumes protections never fire, so it removes them even where they do fire on the
