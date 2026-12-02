@@ -1592,7 +1592,11 @@
   `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`, in any case, also before a `?` or `#`) may name the input's
   own file, since the name it is run under is not known: a literal, a concatenation or template
   whose last text part ends so (`__dirname + "/main.js"`, `` `${__dirname}/main.js` ``) and a
-  `path.join` or `resolve` whose last segment is one count as the own path. `process` taken as a
+  `path.join` or `resolve` whose last segment is one count as the own path. Such a path is followed
+  through variables only when the input also names one of the own-path markers above
+  (`__filename`, `__dirname`, `import.meta`, `require.main`, `module.filename`, `process.argv`,
+  `mainModule`); otherwise only a read that spells it in its own arguments counts, which keeps the
+  check off large browser bundles. `process` taken as a
   value (`var p = process`, `f(process)`, `process[k]`, `const { argv } = process`, also
   `globalThis.process` and `global.process`) counts as a read when the input reaches node's modules (a free
   `require`, an `import` or literal `import()` of `fs`, `child_process`, `module`, `process`, `vm`
@@ -1600,7 +1604,7 @@
   or a command anywhere; a member read with a constant key (`process.env`), `typeof process` and a
   destructuring of keys other than `argv` and `mainModule` (`const { env } = process`) do not.
   Both lanes assume no code reaches its own file another way: a path spelled out without a script
-  extension, the CommonJS wrapper's `arguments`, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
+  extension or held in a variable in an input that names no own-path marker, the CommonJS wrapper's `arguments`, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
   `crates/untwist/tests/own_file_rows.rs`, `tools/bla-sweep` (`self-seal`).
 - **`--unsafe` output behaves like the source where a protection fires on the input.** The
   unsafe lane assumes protections never fire, so it removes them even where they do fire on the

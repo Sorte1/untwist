@@ -36,7 +36,8 @@ The promise holds under these premises, which no rewrite checks:
 8. **No code hands code text to a DOM API that evaluates it** (`document.write`, a `javascript:`
    URL, a script element's text, an event-handler attribute).
 9. **No code reaches its own file another way** than the ones the own-file check sees (a path
-   spelled out without a script extension, the CommonJS wrapper's `arguments`).
+   spelled out without a script extension, or held in a variable in an input that names no other
+   form of its own path, the CommonJS wrapper's `arguments`).
 10. **No debugger or inspector changes the program's values while it runs.** Every lane and every
     proof rests on this.
 11. **A console disable or debug protection that matches obfuscator.io's template was added by the

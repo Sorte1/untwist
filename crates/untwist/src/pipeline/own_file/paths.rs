@@ -88,13 +88,12 @@ pub(super) fn mentions_a_script(text: &str) -> bool {
         })
 }
 
-fn last_quasi_text(template: &TemplateLiteral<'_>) -> Option<String> {
+fn last_quasi_text<'k>(template: &'k TemplateLiteral<'_>) -> Option<&'k str> {
     template
         .quasis
         .last()
-        .and_then(|quasi| quasi.value.cooked)
+        .and_then(|quasi| quasi.value.cooked.as_ref())
         .and_then(|cooked| cooked.as_str())
-        .map(str::to_string)
 }
 
 fn whole(value: f64) -> Option<u32> {
@@ -210,12 +209,13 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
         }
         match expression.without_parentheses() {
             Expression::TemplateLiteral(template) => {
-                last_quasi_text(template).is_some_and(|text| names_a_script(&text))
+                last_quasi_text(template).is_some_and(names_a_script)
             }
             Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
                 self.spelled(&binary.right)
             }
-            other => text_of(other).is_some_and(|text| names_a_script(&text)),
+            Expression::StringLiteral(text) => text.value.as_str().is_some_and(names_a_script),
+            _ => false,
         }
     }
 

@@ -350,8 +350,8 @@ on its own path does not count, except that the first does for an input taken as
 path spelled out that ends in a script extension (`.js`, `.cjs`, `.ts` and the like, also
 `__dirname + "/main.js"`) and `process` taken as a value (`var p = process`, `f(process)`) count as
 its own path when the input reads a file. Both lanes assume no code reaches its own file another
-way (a path spelled out without a script extension, the CommonJS wrapper's `arguments`, a code text
-Untwist cannot read).
+way (a path spelled out without a script extension, or held in a variable where nothing else names
+its own path, the CommonJS wrapper's `arguments`, a code text Untwist cannot read).
 An input is taken as an ES module, as node 22 takes it, when it is named `.mjs`, when its own text
 (before any pass runs) does not parse as a script but parses as a module (`import`/`export`,
 `import.meta` or a top-level `await x`, also in code a later pass removes), or when it declares
