@@ -205,16 +205,23 @@ impl Pipeline {
         let several = reservation.shared.is_some();
         match self.lexical_stage(site, sem, several) {
             Some(sem) => {
+                let marks = (self.options.rename == RenameMode::Unique)
+                    .then(|| untwist_rename::unique::marks(reservation.state));
                 let sem = self.rename_stage(site, sem, reservation);
                 let sem = self.modern_stage(site, sem);
                 let sem = self.library_stage(site, sem);
-                self.tidy_stage(site, sem, several);
+                if let Some(sem) = self.tidy_stage(site, sem) {
+                    let sem = self.rename_tidied(site, sem, (reservation, marks));
+                    self.lexical_stage(site, sem, several);
+                }
             }
             None => {
                 let sem = untwist_core::semantic::build_scoping(site.program);
                 let sem = self.modern_stage(site, sem);
                 let sem = self.library_stage(site, sem);
-                self.tidy_stage(site, sem, several);
+                if let Some(sem) = self.tidy_stage(site, sem) {
+                    self.lexical_stage(site, sem, several);
+                }
             }
         }
         settle_notes(site, &shaping.runs, shaping.latest);
@@ -316,7 +323,22 @@ impl Pipeline {
         kept
     }
 
-    fn tidy_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics, several: bool) {
+    fn rename_tidied<'a>(
+        &self,
+        site: &mut StageCx<'a, '_>,
+        sem: Semantics,
+        (reservation, marks): (Reservation<'_>, Option<untwist_rename::unique::Marks>),
+    ) -> Semantics {
+        if self.options.rename == RenameMode::None {
+            return sem;
+        }
+        if let Some(marks) = marks {
+            untwist_rename::unique::rewind(reservation.state, marks);
+        }
+        self.rename_stage(site, sem, reservation)
+    }
+
+    fn tidy_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics) -> Option<Semantics> {
         let bundled = self.options.unpack
             && (self.options.split_assume_modules
                 || untwist_unpack::holds_a_bundle_with(site.program, self.unpack_options()));
@@ -327,7 +349,7 @@ impl Pipeline {
                 .map(|note| note.message.as_str()),
         );
         if !self.options.unminify || bundled || !libraries.is_empty() {
-            return;
+            return None;
         }
         let restores = self.options.svelte || self.options.solid;
         let untidied = restores.then(|| site.program.clone_in(site.alloc));
@@ -338,10 +360,7 @@ impl Pipeline {
             *site.untidied = untidied;
         }
         site.notes.extend(report.notes);
-        if tidied {
-            let sem = untwist_core::semantic::build_scoping(site.program);
-            self.lexical_stage(site, sem, several);
-        }
+        tidied.then(|| untwist_core::semantic::build_scoping(site.program))
     }
 
     fn settle<'a>(

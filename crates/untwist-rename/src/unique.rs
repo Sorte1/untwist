@@ -112,6 +112,25 @@ pub(crate) fn take_names(state: &SharedUniqueState, names: &[(String, String, u3
     }
 }
 
+pub struct Marks {
+    counters: FxHashMap<String, u32>,
+    taken: FxHashSet<String>,
+}
+
+pub fn marks(state: &SharedUniqueState) -> Marks {
+    let guard = lock(state);
+    Marks {
+        counters: guard.counters.clone(),
+        taken: guard.taken.clone(),
+    }
+}
+
+pub fn rewind(state: &SharedUniqueState, marks: Marks) {
+    let mut guard = lock(state);
+    guard.counters = marks.counters;
+    guard.taken = marks.taken;
+}
+
 pub fn release_turn(state: &SharedUniqueState, index: usize) {
     let mut guard = wait_turn(state, index);
     advance_turn(state, &mut guard, index);
