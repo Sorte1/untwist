@@ -410,6 +410,12 @@ fn process_read_only_for_members_that_name_no_file_is_not_a_read() {
         "var p = typeof process !== 'undefined' && process; var k = p[key()]; /x/.exec(k); win.open(k); spawn(k);"
     ));
     assert!(!reads(
+        "var p = typeof process !== 'undefined' && process; import('./chunk.js').then(use); spawn(p);"
+    ));
+    assert!(reads(
+        "import { spawnSync } from 'node:child_process'; var p = process; spawnSync('wc', [p.argv[1]]);"
+    ));
+    assert!(!reads(
         "process.exitCode = 1; process['env'].X = '1'; use(require('fs').readFileSync('a.txt'));"
     ));
     assert!(!reads(
