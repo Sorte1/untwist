@@ -47,22 +47,13 @@ impl<'k, 'a, 's> Escapes<'k, 'a, 's> {
     pub(super) fn found(&self) -> bool {
         self.escaped && self.reads
     }
-
-    fn member_of_process(&self, expression: &Expression<'a>) -> bool {
-        match expression.without_parentheses() {
-            Expression::StaticMemberExpression(member) => self.paths.process(&member.object),
-            Expression::ComputedMemberExpression(member) => {
-                matches!(member.expression, Expression::StringLiteral(_))
-                    && self.paths.process(&member.object)
-            }
-            _ => false,
-        }
-    }
 }
 
 impl<'a> VisitJs<'a> for Escapes<'_, 'a, '_> {
     untwist_core::hooks!(
         visit_expression,
+        visit_static_member_expression,
+        visit_computed_member_expression,
         visit_unary_expression,
         visit_variable_declarator,
         visit_call_expression
@@ -73,8 +64,19 @@ impl<'a> VisitJs<'a> for Escapes<'_, 'a, '_> {
             self.escaped = true;
             return;
         }
-        if !self.member_of_process(it) {
-            walk_js::walk_expression(self, it);
+        walk_js::walk_expression(self, it);
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if !self.paths.process(&it.object) {
+            walk_js::walk_static_member_expression(self, it);
+        }
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        let constant = matches!(it.expression, Expression::StringLiteral(_));
+        if !constant || !self.paths.process(&it.object) {
+            walk_js::walk_computed_member_expression(self, it);
         }
     }
 
