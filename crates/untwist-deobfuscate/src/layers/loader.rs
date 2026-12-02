@@ -21,7 +21,7 @@ use untwist_core::semantic::{is_foreign_global, other_inputs_given, program_is_s
 use untwist_eval::{function_text, run_sink, SinkCallee, SinkOutcome, SinkScript};
 
 use super::decode::sloppy_script;
-use super::eval::{declared_names, lexical_names, var_names_in, verdict};
+use super::eval::{declared_names, declares_a_module_name, var_names_in, verdict};
 use super::function::{joined, pooled};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::scope::{declared_by, is_direct_eval, reaches_module_scope, Runs, MODULE_NAMES};
@@ -822,14 +822,6 @@ fn kept_text<'s>(source: &'s str, kept: &[Argument<'_>]) -> &'s str {
             .unwrap_or(""),
         _ => "",
     }
-}
-
-fn declares_a_module_name(program: &Program<'_>) -> bool {
-    program
-        .body
-        .iter()
-        .flat_map(lexical_names)
-        .any(|name| MODULE_NAMES.contains(&name.as_str()))
 }
 
 fn evaluated(text: &str, cx: &DecodeCx) -> Result<String, Refusal> {
