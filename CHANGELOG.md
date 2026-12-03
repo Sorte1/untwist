@@ -35,6 +35,22 @@ All notable changes to this project are documented in this file. The format is b
   the input's own path, so such an input that reads a file is passed through unchanged in both
   lanes instead of rewritten. A file name computed with only its suffix spelled (webpack's
   async-node chunk loader, `"/" + id + ".chunk.js"`) still names another file.
+- Own-file guard, review fixes: a path built from constant pieces is judged as one text
+  (`__dirname + "/" + "main.js"`, `"./" + "x.cjs"`, `` `${__dirname}/${"x.cjs"}` ``,
+  `"".concat(__dirname, "/x.cjs")`, `[__dirname, "x.cjs"].join("/")`, `path.format`, `path.sep`,
+  `Buffer.from`), and a directory (`__dirname`, `process.cwd()`, `module.path`,
+  `import.meta.dirname`) joined with a name that is not spelled may be the own file. `process`
+  reached through its module (`require("process").argv`, `import { argv } from "node:process"`,
+  a namespace import, `await import("node:process")`) and `process["argv"]`, `process?.argv` and
+  `const { process: q } = globalThis` are followed. A spelled path read with a callback or
+  through an aliased reader (`var read = fs.readFileSync`, `import { readFileSync as r }`) is seen
+  without an own-path marker. A call counts as a file read only when it is reached from `fs`,
+  `fs/promises` or `child_process`, or its receiver is unknown and the input names its own file;
+  `/re/.exec(...)` and `window.open(...)` no longer count, so UMD wrappers that test for
+  `process` and `require` are processed again. When `process` taken as a value is the only
+  reason left, the input is rewritten and the guard judges the output again (passing the input
+  through if the output may still read its own file), so an obfuscated node script whose
+  `process[decoder(...)]` decodes to `process.env` is deobfuscated again.
 - A whole-program `eval("let module = 1; ...")` in a CommonJS input is spliced inside a block under
   `--unsafe` (kept when the text is strict or also declares a function), so the output no longer
   clashes with the CommonJS wrapper's `module` and prints what node prints.
