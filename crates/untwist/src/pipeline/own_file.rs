@@ -80,10 +80,6 @@ fn unsure_when(escapes: bool) -> OwnRead {
     }
 }
 
-pub(super) fn names_its_own_file(text: &str) -> bool {
-    OWN_MARKERS.iter().any(|marker| text.contains(marker)) || mentions_a_script(text)
-}
-
 fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> OwnRead {
     let mut flow = Flow::new(scoping);
     flow.commonjs = commonjs;
@@ -121,11 +117,13 @@ fn glances(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> 
     if find.found {
         return OwnRead::Reads;
     }
-    let aliased = find.passing.iter().any(|key| escapes.reader(key));
-    if find.unsure || aliased || imports_process(program) {
+    if find.passing.iter().any(|key| escapes.reader(key)) {
+        return OwnRead::Reads;
+    }
+    if find.unsure || imports_process(program) {
         return reads_and_looks(program, scoping, commonjs);
     }
-    unsure_when(escapes.found(program.source_text))
+    unsure_when(escapes.found())
 }
 
 type Look = fn(&Program<'_>, Option<&Scoping>, bool) -> OwnRead;
@@ -141,33 +139,87 @@ fn confirmed(program: &Program<'_>, commonjs: bool, look: Look) -> OwnRead {
     look(program, Some(&scoping), commonjs)
 }
 
-pub(crate) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> OwnRead {
-    let text = program.source_text;
-    let named_read = PATH_READS
-        .iter()
-        .chain(&COPIES)
-        .chain(&COMMANDS)
-        .any(|method| text.contains(method));
-    if !named_read {
+#[derive(Clone, Copy)]
+struct Spelled {
+    read: bool,
+    marked: bool,
+    named: bool,
+}
+
+impl Spelled {
+    fn of(text: &str) -> Self {
+        Self {
+            read: PATH_READS
+                .iter()
+                .chain(&COPIES)
+                .chain(&COMMANDS)
+                .any(|method| text.contains(method)),
+            marked: OWN_MARKERS.iter().any(|marker| text.contains(marker)),
+            named: text.contains(PROCESS) || mentions_a_script(text),
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        Self {
+            read: self.read || other.read,
+            marked: self.marked || other.marked,
+            named: self.named || other.named,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Recheck {
+    commonjs: bool,
+    spelled: Spelled,
+}
+
+impl Recheck {
+    pub(crate) fn new(commonjs: bool, input: &str) -> Self {
+        Self {
+            commonjs,
+            spelled: Spelled::of(input),
+        }
+    }
+
+    pub(crate) fn joined(self, earlier: Option<Self>) -> Self {
+        match earlier {
+            Some(earlier) => Self {
+                commonjs: self.commonjs,
+                spelled: self.spelled.or(earlier.spelled),
+            },
+            None => self,
+        }
+    }
+}
+
+fn judged(program: &Program<'_>, commonjs: bool, spelled: Spelled) -> OwnRead {
+    if !spelled.read {
         return OwnRead::Clear;
     }
-    if OWN_MARKERS.iter().any(|marker| text.contains(marker)) {
+    if spelled.marked {
         return confirmed(program, commonjs, reads_and_looks);
     }
-    if text.contains(PROCESS) || mentions_a_script(text) {
+    if spelled.named {
         return confirmed(program, commonjs, glances);
     }
     OwnRead::Clear
 }
 
-pub(crate) fn output_may_read_own_file(code: &str, module: bool, commonjs: bool) -> bool {
+pub(crate) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> OwnRead {
+    judged(program, commonjs, Spelled::of(program.source_text))
+}
+
+pub(crate) fn output_may_read_own_file(code: &str, module: bool, recheck: Recheck) -> bool {
     let alloc = oxc_allocator::Allocator::default();
     let kind = match module {
         true => oxc_span::SourceType::mjs(),
         false => script_source_type(),
     };
     let parsed = parse_with(&alloc, code, kind);
-    has_error(&parsed.diagnostics) || may_read_own_file(&parsed.program, commonjs) != OwnRead::Clear
+    let spelled = recheck.spelled.or(Spelled::of(code));
+    has_error(&parsed.diagnostics)
+        || judged(&parsed.program, recheck.commonjs, spelled) != OwnRead::Clear
 }
 
 #[cfg(test)]

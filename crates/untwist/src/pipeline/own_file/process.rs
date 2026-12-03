@@ -2,14 +2,13 @@ use oxc_ast::ast::*;
 use oxc_syntax::operator::UnaryOperator;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
-use super::flow::{Flow, Key};
+use super::flow::{Flow, Key, Reader};
 use super::modules::{fs_module, read_name, Holder, Modules};
-use super::names_its_own_file;
 use super::paths::{callee_name, member, text_of, Paths};
 
 const PATH_FIELDS: [&str; 2] = ["argv", "mainModule"];
 const REQUIRE: &str = "require";
-const LOADER_MEMBERS: [&str; 3] = ["require", "getBuiltinModule", "mainModule"];
+const LOADER_MEMBERS: [&str; 4] = ["require", "getBuiltinModule", "mainModule", "_load"];
 const NODE_SCHEME: &str = "node:";
 const PROCESS_FIELD: &str = "process";
 const FILE_MODULES: [&str; 6] = [
@@ -54,6 +53,32 @@ fn names_process(pattern: &BindingPattern<'_>) -> bool {
         })
 }
 
+fn assigns_process(target: &AssignmentTarget<'_>) -> bool {
+    let AssignmentTarget::ObjectAssignmentTarget(object) = target else {
+        return false;
+    };
+    object.rest.is_some()
+        || object.properties.iter().any(|property| match property {
+            AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(id) => {
+                id.binding.name == PROCESS_FIELD
+            }
+            AssignmentTargetProperty::AssignmentTargetPropertyProperty(property) => {
+                property.computed
+                    || property
+                        .name
+                        .static_name()
+                        .is_some_and(|key| key.as_js_str().as_str() == Some(PROCESS_FIELD))
+            }
+        })
+}
+
+fn a_promise(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression.without_parentheses(),
+        Expression::ImportExpression(_)
+    )
+}
+
 pub(super) struct Escapes<'k, 'a, 's> {
     flow: &'k Flow<'a, 's>,
     paths: Paths<'k, 'a, 's>,
@@ -75,16 +100,19 @@ impl<'k, 'a, 's> Escapes<'k, 'a, 's> {
         }
     }
 
-    pub(super) fn found(&self, text: &str) -> bool {
-        self.escaped && self.loads && self.modules.reads(|| names_its_own_file(text))
+    pub(super) fn found(&self) -> bool {
+        self.escaped && self.loads && self.modules.reads()
     }
 
     pub(super) fn has_readers(&self) -> bool {
         self.modules.has_readers()
     }
 
-    pub(super) fn reader(&self, key: &Key<'a>) -> bool {
-        self.modules.reader_key(key)
+    pub(super) fn reader(&self, reader: &Reader<'a>) -> bool {
+        match reader {
+            Reader::Binding(key) => self.modules.reader_key(key),
+            Reader::Property(name) => self.modules.field_reader(name),
+        }
     }
 
     fn loader_member(&mut self, name: &str) {
@@ -93,7 +121,8 @@ impl<'k, 'a, 's> Escapes<'k, 'a, 's> {
 
     fn field(&mut self, object: &Expression<'a>, name: &str) -> bool {
         let on_process = self.paths.process(object);
-        self.escaped |= on_process && self.fields && PATH_FIELDS.contains(&name);
+        let path = self.fields && PATH_FIELDS.contains(&name);
+        self.escaped |= on_process && (path || a_promise(object));
         on_process
     }
 
@@ -106,9 +135,22 @@ impl<'k, 'a, 's> Escapes<'k, 'a, 's> {
             Some((object, "call" | "apply")) => object,
             _ => &it.callee,
         };
-        if callee_name(callee).is_some_and(read_name) {
+        let renamed = match callee.without_parentheses() {
+            Expression::Identifier(id) => self.modules.reader_key(&self.flow.read(id)),
+            Expression::StaticMemberExpression(member) => {
+                self.modules.field_reader(member.property.name.as_str())
+            }
+            _ => false,
+        };
+        if renamed || callee_name(callee).is_some_and(read_name) {
             let holder = self.modules.callee(self.flow, callee);
             self.modules.count(holder);
+        }
+    }
+
+    fn holds_reader(&mut self, key: Key<'a>, value: &Expression<'a>) {
+        if self.modules.reader_value(self.flow, value) {
+            self.modules.add_reader(key);
         }
     }
 
@@ -118,13 +160,7 @@ impl<'k, 'a, 's> Escapes<'k, 'a, 's> {
             BindingPattern::BindingIdentifier(id) => {
                 let key = self.flow.bound(id);
                 self.modules.bind(key, holder);
-                if let Some((object, name)) = member(init) {
-                    let from = self.holder(object);
-                    self.modules.reader(key, name, from);
-                }
-                if let Expression::Identifier(alias) = init.without_parentheses() {
-                    self.modules.alias(key, self.flow.read(alias));
-                }
+                self.holds_reader(key, init);
             }
             BindingPattern::ObjectPattern(object) => {
                 for property in &object.properties {
@@ -153,7 +189,8 @@ impl<'a> VisitJs<'a> for Escapes<'_, 'a, '_> {
         visit_call_expression,
         visit_identifier_reference,
         visit_import_declaration,
-        visit_import_expression
+        visit_import_expression,
+        visit_object_property
     );
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
@@ -206,8 +243,11 @@ impl<'a> VisitJs<'a> for Escapes<'_, 'a, '_> {
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
             let holder = self.holder(&it.right);
-            self.modules.bind(self.flow.read(id), holder);
+            let key = self.flow.read(id);
+            self.modules.bind(key, holder);
+            self.holds_reader(key, &it.right);
         }
+        self.escaped |= self.paths.global_object(&it.right) && assigns_process(&it.left);
         walk_js::walk_assignment_expression(self, it);
     }
 
@@ -227,6 +267,15 @@ impl<'a> VisitJs<'a> for Escapes<'_, 'a, '_> {
             self.imported(it);
         }
         walk_js::walk_import_declaration(self, it);
+    }
+
+    fn visit_object_property(&mut self, it: &ObjectProperty<'a>) {
+        if let PropertyKey::StaticIdentifier(key) = &it.key {
+            if self.modules.reader_value(self.flow, &it.value) {
+                self.modules.add_field(key.name.as_str());
+            }
+        }
+        walk_js::walk_object_property(self, it);
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {

@@ -96,7 +96,7 @@ fn an_input_named_cjs_that_reads_its_own_file_prints_what_node_prints() {
     if node_or_skip().is_none() {
         return;
     }
-    assert_eq!(rows().len(), 73);
+    assert_eq!(rows().len(), 83);
     let wrong = commonjs_lanes(true);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

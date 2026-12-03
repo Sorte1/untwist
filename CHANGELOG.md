@@ -32,6 +32,17 @@ All notable changes to this project are documented in this file. The format is b
   empty-log; its seven siblings already failed to run). Under `--unsafe`, an output that prints
   the source only once the console methods are read-only now fails as `console-disable-left`
   instead of `output-differs`.
+- Own-file guard, final-round fixes: a file read on any receiver not proven to be something
+  else counts again once `process` is taken as a value, so `fs` through TypeScript's
+  `__importDefault(require("fs"))`, `createRequire`, `fs-extra`, a parameter or an object field is
+  passed through as before #593; only a regular expression, a string or number literal and an
+  undeclared global object are exempt, and a local named `self`, `window`, `global` or
+  `document` that holds `fs` is no global object. A function of `fs` under another name counts
+  (`var r = fs.readFileSync`, `.bind`, `util.promisify`, an assignment, a chain, an object field,
+  a command alias), and so does a spelled-path read whose bytes are kept in a variable
+  (`var d = fs.readFileSync("./main.js")`). The recheck of a rewritten output keeps what the input
+  spelled, `__dirname.concat("/main.js")`, `join(path.sep)`, `import("process").then(...)`,
+  `({ process: q } = globalThis)` and `module.constructor._load("fs")` are followed.
 - `--rename unique` with several inputs gives every input its own names again after the tidy
   stage splits a declaration: the second rename no longer erases names other inputs took, so
   `-j 2` and more give the same output as `-j 1`, and classic scripts sharing a global scope no
