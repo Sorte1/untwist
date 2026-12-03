@@ -10,7 +10,7 @@ pub const ADMIT_PANIC: &str = "UNTWIST_TEST_ADMIT_PANIC";
 pub const STALL: &str = "UNTWIST_TEST_STALL";
 pub const HOG: &str = "UNTWIST_TEST_HOG";
 pub const REFUSAL_SPANS: &str = "UNTWIST_TEST_REFUSAL_SPANS";
-pub const POINTS_TO: &str = "UNTWIST_TEST_POINTS_TO";
+pub const BITS_ONLY: &str = "UNTWIST_TEST_BITS_ONLY";
 const TYPES_ASSERT: &str = "UNTWIST_TEST_TYPES_ASSERT";
 pub const WASM_PANIC: &str = "UNTWIST_TEST_WASM_PANIC";
 pub const FETCH_REQUEST_MS: &str = "UNTWIST_TEST_FETCH_REQUEST_MS";
@@ -76,7 +76,7 @@ pub fn test_hooks_from(read: impl Fn(&str) -> Option<std::ffi::OsString>) -> unt
         hog: number(read(HOG).as_deref()),
         layer_stub: None,
         refusal_spans: flag(read(REFUSAL_SPANS).as_deref()),
-        points_to: flag(read(POINTS_TO).as_deref()),
+        bits_only: flag(read(BITS_ONLY).as_deref()),
         types_assert: flag(read(TYPES_ASSERT).as_deref()),
     }
 }
@@ -108,8 +108,8 @@ pub fn test_hooks() -> untwist::TestHooks {
 #[cfg(test)]
 mod tests {
     use super::{
-        role, supervisor_hook_from, test_hooks_from, Role, SupervisorHook, ADMIT_PANIC,
-        HEAP_BUDGET, HOG, LADDER_FIRST, LADDER_REFUSE, POINTS_TO, REFUSAL_SPANS, SCAN_OFF, STALL,
+        role, supervisor_hook_from, test_hooks_from, Role, SupervisorHook, ADMIT_PANIC, BITS_ONLY,
+        HEAP_BUDGET, HOG, LADDER_FIRST, LADDER_REFUSE, REFUSAL_SPANS, SCAN_OFF, STALL,
     };
     use std::ffi::{OsStr, OsString};
 
@@ -194,14 +194,14 @@ mod tests {
             (HEAP_BUDGET, "1048576"),
             (ADMIT_PANIC, "3"),
             (REFUSAL_SPANS, "1"),
-            (POINTS_TO, "1"),
+            (BITS_ONLY, "1"),
             (STALL, "1"),
             (HOG, "0"),
         ]));
         assert_eq!(hooks.admit_panic, Some(3));
         assert_eq!((hooks.stall, hooks.hog), (Some(1), Some(0)));
         assert!(hooks.refusal_spans);
-        assert!(hooks.points_to);
+        assert!(hooks.bits_only);
         assert_eq!(hooks.ladder_refuse, 2);
         assert_eq!(hooks.ladder_first, Some(64 << 20));
         assert!(hooks.scan_off);

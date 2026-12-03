@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use untwist_core::ast_util::prop::number_key;
+use untwist_core::semantic::is_closed_eval_at;
 use untwist_core::visit_js::walk_js;
 
 use super::generate::{Gen, MemberSite, SiteKey};
@@ -732,6 +733,18 @@ impl Gen<'_> {
         (self.expr(callee), None)
     }
 
+    fn closed_eval(&mut self, call: &CallExpression<'_>) -> Node {
+        let (args, _) = self.call_args(&call.arguments);
+        for text in args {
+            self.g.watch_code_text(text, false);
+        }
+        let result = self.g.node();
+        let world = self.world();
+        self.g.copy(world, result);
+        self.g.add_builtin(result, Builtin::Global);
+        result
+    }
+
     fn call(&mut self, call: &CallExpression<'_>) -> Option<Node> {
         if let Some(text) = self.decoded.get(&call.span).cloned() {
             self.call_args(&call.arguments);
@@ -739,6 +752,9 @@ impl Gen<'_> {
         }
         if let Expression::Identifier(id) = call.callee.without_parentheses() {
             if id.name == "eval" {
+                if self.symbol_of(id).is_none() && is_closed_eval_at(self.scoping, call) {
+                    return Some(self.closed_eval(call));
+                }
                 self.fallback.get_or_insert("a direct eval");
             }
         }

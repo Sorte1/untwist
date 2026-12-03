@@ -109,6 +109,8 @@ pub(super) enum Method {
     CollectionIter,
     IterNext,
     JsonParse,
+    Timer,
+    TextFunction,
 }
 
 impl Builtin {

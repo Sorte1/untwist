@@ -60,7 +60,7 @@ pub struct TestHooks {
     pub hog: Option<usize>,
     pub layer_stub: Option<&'static [(&'static str, &'static str)]>,
     pub refusal_spans: bool,
-    pub points_to: bool,
+    pub bits_only: bool,
     pub types_assert: bool,
 }
 

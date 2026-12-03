@@ -687,11 +687,7 @@ fn unsafe_reach<'p>(
     reach::watched(program, scoping, runs)?.syntactically_reached((program, scoping), plan, runs)
 }
 
-fn aliased_writes(
-    (program, scoping): (&Program<'_>, &Scoping),
-    runs: &[UnitRun<'_, '_>],
-    points_to: bool,
-) -> Option<Vec<AliasSite>> {
+fn decoded_texts(runs: &[UnitRun<'_, '_>]) -> Option<FxHashMap<Span, Rc<str>>> {
     let mut decoded: FxHashMap<Span, Rc<str>> = FxHashMap::default();
     let mut shared: FxHashMap<(usize, usize), Rc<str>> = FxHashMap::default();
     for run in runs.iter().filter(|run| run.request.reliance.is_none()) {
@@ -709,18 +705,26 @@ fn aliased_writes(
             }
         }
     }
+    Some(decoded)
+}
+
+fn aliased_writes(
+    (program, scoping): (&Program<'_>, &Scoping),
+    decoded: &FxHashMap<Span, Rc<str>>,
+    points_to: bool,
+) -> Vec<AliasSite> {
     if points_to {
         let decoded = decoded
-            .into_iter()
-            .map(|(span, text)| (span, text.to_string()))
+            .iter()
+            .map(|(span, text)| (*span, text.to_string()))
             .collect();
-        return Some(points_to_sites(program, scoping, &decoded, &[]));
+        return points_to_sites(program, scoping, &decoded, &[]);
     }
-    Some(alias_sites(
+    alias_sites(
         program,
-        &builtin_aliases(program, scoping, decoded),
+        &builtin_aliases(program, scoping, decoded.clone()),
         &[],
-    ))
+    )
 }
 
 fn shared_text(
@@ -769,21 +773,7 @@ fn alias_refusals(
         let mut cached = cell.borrow_mut();
         let known = runs.iter().all(|run| cached.contains_key(&alias_key(run)));
         if !known {
-            let sites = aliased_writes((program, scoping), runs, points_to);
-            for run in runs {
-                if cached.contains_key(&alias_key(run)) {
-                    continue;
-                }
-                let Some(sites) = &sites else {
-                    cached.insert(alias_key(run), (budget_refusal(), Span::default()));
-                    continue;
-                };
-                if let Some(refusal) =
-                    alias_refusal(sites, &run.request.guard.used, program.source_text)
-                {
-                    cached.insert(alias_key(run), (refusal.message(), refusal.span));
-                }
-            }
+            judge_aliases((program, scoping), runs, points_to, &mut cached);
         }
         runs.iter()
             .filter_map(|run| {
@@ -792,6 +782,43 @@ fn alias_refusals(
             })
             .collect()
     })
+}
+
+fn judge_aliases(
+    (program, scoping): (&Program<'_>, &Scoping),
+    runs: &[UnitRun<'_, '_>],
+    points_to: bool,
+    cached: &mut FxHashMap<AliasKey, (String, Span)>,
+) {
+    let mut open: Vec<&UnitRun<'_, '_>> = runs
+        .iter()
+        .filter(|run| !cached.contains_key(&alias_key(run)))
+        .collect();
+    let Some(decoded) = decoded_texts(runs) else {
+        for run in open {
+            cached.insert(alias_key(run), (budget_refusal(), Span::default()));
+        }
+        return;
+    };
+    let kinds: &[bool] = match (points_to, crate::mutants::alias_scan_dropped()) {
+        (true, true) => &[true],
+        (true, false) => &[false, true],
+        (false, _) => &[false],
+    };
+    for kind in kinds {
+        if open.is_empty() {
+            return;
+        }
+        let sites = aliased_writes((program, scoping), &decoded, *kind);
+        open.retain(|run| {
+            let refusal = alias_refusal(&sites, &run.request.guard.used, program.source_text);
+            let Some(refusal) = refusal else {
+                return true;
+            };
+            cached.insert(alias_key(run), (refusal.message(), refusal.span));
+            false
+        });
+    }
 }
 
 fn judge_runs<'p>(

@@ -2,7 +2,7 @@ use oxc_ast::ast::{Argument, Expression, Program, Statement};
 
 const NESTED_TEXTS: u8 = 3;
 
-pub(super) fn returns_the_global_object(program: &Program<'_>) -> bool {
+pub(crate) fn returns_the_global_object(program: &Program<'_>) -> bool {
     returns_global(program, NESTED_TEXTS)
 }
 

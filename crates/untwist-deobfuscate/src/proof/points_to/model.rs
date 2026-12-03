@@ -99,6 +99,7 @@ fn global(name: &str) -> Read {
         "Map" | "Set" | "WeakMap" | "WeakSet" => one!(CollectionCtor),
         "undefined" => one!(PrimUndefined),
         "NaN" | "Infinity" => NUMBER,
+        "setTimeout" | "setInterval" | "setImmediate" | "execScript" => one!(Method(Timer)),
         _ if GLOBAL_OBJECT_NAMES.contains(&name) => one!(Global),
         _ if GLOBAL_PURE.contains(&name) => PURE,
         _ if GLOBAL_OTHER.contains(&name) => one!(Other),

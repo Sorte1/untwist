@@ -4,25 +4,8 @@ mod host_alias;
 use host_alias::{
     decoded, global_routes, hosted, plain_script, rows, transformed, transformed_under_host,
 };
+use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
-
-const ROWS_THE_DEFAULT_LANE_STILL_DECODES: &[&str] = &[
-    "ref-document-default-view",
-    "ref-default-parameter",
-    "ref-destructuring-default-target",
-    "ref-generator-return-value",
-    "ref-bound-without-receiver",
-    "ref-route-store-through-owner-document",
-    "ref-route-resolved-key-on-event-target",
-    "ref-route-store-through-event-view",
-    "ref-route-unknown-key-on-event-target",
-    "ref-route-literal-store-through-event-view-alias",
-    "ref-unknown-key-on-event-target",
-    "ref-super-returns-the-global-object",
-    "ref-default-constructor-returns-the-global-object",
-    "ref-index-read-of-a-host-list",
-    "ref-function-constructor-off-a-host-object",
-];
 
 #[test]
 fn every_row_has_a_known_prefix() {
@@ -35,13 +18,13 @@ fn every_row_has_a_known_prefix() {
 }
 
 #[test]
-fn points_to_decodes_only_when_no_route_reaches_a_used_built_in() {
+fn points_to_decodes_what_the_alias_scan_decodes_when_no_route_reaches_a_used_built_in() {
     let all = rows();
     assert!(all.len() >= 50, "found {} rows", all.len());
     let mut wrong = Vec::new();
     for (label, source) in all {
-        let code = transformed(true, &source);
-        if decoded(&code) != label.starts_with("dec-") {
+        let expected = label.starts_with("dec-") && decoded(&transformed(false, &source));
+        if decoded(&transformed(true, &source)) != expected {
             wrong.push(label);
         }
     }
@@ -60,13 +43,17 @@ fn points_to_refuses_every_global_object_route() {
 }
 
 #[test]
-fn the_default_lane_refuses_every_refused_row_outside_the_known_list() {
+fn the_default_lane_refuses_every_refused_row() {
     let all = rows().into_iter().chain(global_routes());
     for (label, source) in all.filter(|(label, _)| label.starts_with("ref-")) {
-        if ROWS_THE_DEFAULT_LANE_STILL_DECODES.contains(&label.as_str()) {
-            continue;
-        }
-        let code = transformed(false, &source);
+        let code = Pipeline::new(Options {
+            unpack: false,
+            jsx: false,
+            ..Options::default()
+        })
+        .run(&source)
+        .code()
+        .to_string();
         assert!(!decoded(&code), "{label}:\n{code}");
     }
 }

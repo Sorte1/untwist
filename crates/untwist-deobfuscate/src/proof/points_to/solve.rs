@@ -8,6 +8,12 @@ use crate::mutants::{
 };
 
 const CHECK_EVERY: u32 = 4096;
+const STEPS_PER_BYTE: u64 = 8;
+const MIN_STEPS: u64 = 200_000;
+const MAX_STEPS: u64 = 100_000_000;
+const ELEMENTS_PER_BYTE: u64 = 2;
+const MIN_ELEMENTS: u64 = 400_000;
+const MAX_ELEMENTS: u64 = 24_000_000;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
 pub(super) struct Node(u32);
@@ -133,6 +139,7 @@ enum Watch {
     Heirs(u32),
     ExtraHeir(u32),
     Convert,
+    CodeText(bool),
     WorldProto,
     WorldProtos,
 }
@@ -228,6 +235,7 @@ pub(super) struct Graph {
     patch_seen: FxHashSet<(u32, Method, Node)>,
     pub(super) skip_definers: FxHashSet<Span>,
     pub(super) global_declared: FxHashSet<Field>,
+    pub(super) text_visible: Vec<Node>,
     loaded: FxHashMap<(Node, Field), Node>,
     derived: FxHashMap<(u8, Vec<Node>, Span), Node>,
     simple_sites: FxHashMap<(Span, usize), SimpleSite>,
@@ -245,6 +253,9 @@ pub(super) struct Graph {
     world_loads: Vec<(Field, Node)>,
     budget: Budget,
     exhausted: bool,
+    code_text: bool,
+    out_of_time: bool,
+    inert_texts: FxHashMap<(ObjectId, bool), bool>,
 }
 
 impl Graph {
@@ -309,6 +320,7 @@ impl Graph {
             patch_seen: FxHashSet::default(),
             skip_definers: FxHashSet::default(),
             global_declared: FxHashSet::default(),
+            text_visible: Vec::new(),
             loaded: FxHashMap::default(),
             derived: FxHashMap::default(),
             simple_sites: FxHashMap::default(),
@@ -325,11 +337,18 @@ impl Graph {
             world_proto_sets: Node(0),
             world_loads: Vec::new(),
             budget: Budget {
-                steps_cap: bytes.saturating_mul(48).clamp(4_000_000, 400_000_000),
-                elements_cap: bytes.saturating_mul(4).clamp(4_000_000, 24_000_000),
+                steps_cap: bytes
+                    .saturating_mul(STEPS_PER_BYTE)
+                    .clamp(MIN_STEPS, MAX_STEPS),
+                elements_cap: bytes
+                    .saturating_mul(ELEMENTS_PER_BYTE)
+                    .clamp(MIN_ELEMENTS, MAX_ELEMENTS),
                 ..Budget::default()
             },
             exhausted: false,
+            code_text: false,
+            out_of_time: false,
+            inert_texts: FxHashMap::default(),
         };
         graph.esc = graph.node();
         graph.world = graph.node();
@@ -344,6 +363,10 @@ impl Graph {
 
     pub(super) fn exhausted(&self) -> bool {
         self.exhausted
+    }
+
+    pub(super) fn out_of_time(&self) -> bool {
+        self.out_of_time || (self.exhausted && untwist_core::budget::check().is_err())
     }
 
     pub(super) fn node(&mut self) -> Node {
@@ -1252,6 +1275,11 @@ impl Graph {
                     }
                 }
             }
+            Watch::CodeText(body) => {
+                if delta.iter().any(|object| !self.runs_no_text(*object, body)) {
+                    self.code_text_runs();
+                }
+            }
             Watch::ExtraHeir(index) => {
                 let receiver = self.extra_heirs[index as usize];
                 for object in delta {
@@ -1538,10 +1566,28 @@ impl Graph {
     }
 
     fn wire_index(&mut self, object: ObjectId, to: Node) {
-        if !self.objects.is_site(object) {
-            self.wire_load(object, Field::UNKNOWN, to);
-            return;
+        match self.objects.get(object) {
+            Obj::Str(_) => self.primitive_index(Builtin::PrimString, to),
+            Obj::Builtin(builtin) if builtin.is_primitive() => self.primitive_index(*builtin, to),
+            Obj::Builtin(builtin) if holds_indices(*builtin) => {
+                self.wire_load(object, Field::UNKNOWN, to)
+            }
+            Obj::Site(..) | Obj::Builtin(_) => self.own_index(object, to),
+            Obj::World | Obj::Functions => self.wire_load(object, Field::UNKNOWN, to),
         }
+    }
+
+    fn primitive_index(&mut self, primitive: Builtin, to: Node) {
+        if primitive == Builtin::PrimString {
+            self.add_builtin(to, Builtin::PrimString);
+        }
+        for proto in model::protos(primitive) {
+            let id = self.builtin(*proto);
+            self.wire_load(id, Field::INDEX, to);
+        }
+    }
+
+    fn own_index(&mut self, object: ObjectId, to: Node) {
         let unknown = self.field_node(object, Field::UNKNOWN);
         self.copy(unknown, to);
         self.subscribe(object, Sub::NumbersTo(to));
@@ -1839,6 +1885,39 @@ impl Graph {
         }
     }
 
+    pub(super) fn watch_code_text(&mut self, value: Node, body: bool) {
+        if !self.code_text {
+            self.watch(value, Watch::CodeText(body));
+        }
+    }
+
+    fn runs_no_text(&mut self, object: ObjectId, body: bool) -> bool {
+        if object == ObjectId::FUNCTIONS {
+            return true;
+        }
+        let text = match self.objects.get(object) {
+            Obj::Site(_, SiteKind::Function | SiteKind::Bound) => return true,
+            Obj::Builtin(builtin) => return native_text(*builtin),
+            Obj::Str(text) => text.to_string(),
+            _ => return false,
+        };
+        *self
+            .inert_texts
+            .entry((object, body))
+            .or_insert_with(|| super::text::inert_text(&text, body))
+    }
+
+    pub(super) fn code_text_runs(&mut self) {
+        if std::mem::replace(&mut self.code_text, true) {
+            return;
+        }
+        let global = self.builtin_node(Builtin::Global);
+        self.escape(global);
+        for node in self.text_visible.clone() {
+            self.insert(node, ObjectId::WORLD);
+        }
+    }
+
     pub(super) fn watch_conversions(&mut self, value: Node) {
         self.watch(value, Watch::Convert);
     }
@@ -1874,6 +1953,7 @@ impl Graph {
         loop {
             pops = pops.wrapping_add(1);
             if pops.is_multiple_of(CHECK_EVERY) && untwist_core::budget::check().is_err() {
+                self.out_of_time = true;
                 self.give_up();
             }
             if self.over_budget() {
@@ -1886,6 +1966,10 @@ impl Graph {
             }
             if let Some((node, watch)) = self.replays.pop() {
                 let objects = self.points_to(node);
+                self.budget.steps += objects.len() as u64;
+                if self.over_budget() {
+                    return;
+                }
                 self.handle(watch, &objects);
                 continue;
             }
@@ -1921,6 +2005,9 @@ impl Graph {
                     }
                 }
                 for watch in watches {
+                    if self.over_budget() {
+                        return;
+                    }
                     self.handle(watch, &seen);
                 }
             }
@@ -2020,9 +2107,28 @@ impl Graph {
     }
 
     #[cfg(test)]
+    pub(super) fn stores_wired(&self) -> usize {
+        self.wired_stores.len()
+    }
+
+    #[cfg(test)]
     pub(super) fn stores_issued(&self) -> usize {
         self.stores.len()
     }
+}
+
+fn native_text(builtin: Builtin) -> bool {
+    !matches!(
+        builtin,
+        Builtin::PrimString | Builtin::Other | Builtin::Machinery
+    )
+}
+
+fn holds_indices(builtin: Builtin) -> bool {
+    matches!(
+        builtin,
+        Builtin::Global | Builtin::Other | Builtin::Machinery
+    )
 }
 
 fn shuffle_in_place<T>(items: &mut [T], seed: u64) {

@@ -3,8 +3,8 @@ mod host_alias;
 
 use host_alias::{hosted, rows, transformed_under_host};
 use untwist_deobfuscate::mutants::{
-    drop_back_routes_for_tests, drop_unbound_this_for_tests, drop_world_constructors_for_tests,
-    trust_builtin_aliases_for_tests,
+    drop_alias_scan_for_tests, drop_back_routes_for_tests, drop_unbound_this_for_tests,
+    drop_world_constructors_for_tests, trust_builtin_aliases_for_tests,
 };
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
@@ -64,7 +64,9 @@ fn undiverged(prefix: &str, mutant: Mutant, node: &std::path::Path) -> Vec<Strin
     let run = |source: &str| transformed_under_host(true, source);
     let modes: [Mode<'_>; 1] = [("mutant", &run)];
     set(mutant);
+    drop_alias_scan_for_tests(true);
     let diverged = node_rows::mismatches(node, &sabotage, &modes);
+    drop_alias_scan_for_tests(false);
     set(Mutant::default());
     sabotage
         .into_iter()

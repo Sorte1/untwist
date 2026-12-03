@@ -324,9 +324,9 @@ pub(crate) fn settle(program: &Program<'_>, scoping: &Scoping) {
         let used = UsedNames {
             names: used.iter().map(String::as_str).collect(),
         };
-        let kinds = match layered.both_sites {
-            true => vec![true, false],
-            false => vec![layered.points_to],
+        let kinds = match layered.points_to || layered.both_sites {
+            true => vec![false, true],
+            false => vec![false],
         };
         kinds.into_iter().all(|points_to| {
             let sites = match points_to {

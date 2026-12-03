@@ -195,6 +195,9 @@ impl<'s> Gen<'s> {
         let node = self.g.node();
         self.bindings.insert(symbol, node);
         let root = self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
+        if self.script && root {
+            self.g.text_visible.push(node);
+        }
         let flags = self.scoping.symbol_flags(symbol);
         let var_like =
             flags.intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function);
@@ -205,7 +208,6 @@ impl<'s> Gen<'s> {
             let slot = self.g.field_node(self.global_object, field);
             self.g.copy(node, slot);
             self.g.copy(slot, node);
-            self.g.add(slot, ObjectId::WORLD);
             self.g.escape(node);
         }
         node

@@ -90,21 +90,17 @@ pub(super) fn rotator_builtins_patched(
     {
         return Some((notes::BUILTIN_PATCHED.to_string(), write.span));
     }
-    let sites = if points_to {
-        points_to_sites(program, scoping, &keys, &[rotator])
-    } else {
-        alias_sites(
-            program,
-            &builtin_aliases(
-                program,
-                scoping,
-                keys.into_iter()
-                    .map(|(span, text)| (span, text.into()))
-                    .collect(),
-            ),
-            &[rotator],
-        )
-    };
-    alias_refusal(&sites, &used, program.source_text)
-        .map(|refusal| (refusal.message(), refusal.span))
+    let aliases = builtin_aliases(
+        program,
+        scoping,
+        keys.iter()
+            .map(|(span, text)| (*span, text.as_str().into()))
+            .collect(),
+    );
+    let sites = alias_sites(program, &aliases, &[rotator]);
+    let refusal = alias_refusal(&sites, &used, program.source_text).or_else(|| {
+        let sites = points_to.then(|| points_to_sites(program, scoping, &keys, &[rotator]))?;
+        alias_refusal(&sites, &used, program.source_text)
+    });
+    refusal.map(|refusal| (refusal.message(), refusal.span))
 }

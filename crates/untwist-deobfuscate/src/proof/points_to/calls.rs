@@ -440,10 +440,15 @@ impl Graph {
                 }
             }
             Builtin::FunctionCtor => {
-                self.generic(call);
-                let global = self.builtin_node(Builtin::Global);
-                self.escape(global);
-                self.returns(Some(global), call.result);
+                for text in call.args.iter().chain(&call.spread) {
+                    self.watch_code_text(*text, true);
+                }
+                for node in call.args.iter().chain(&call.spread) {
+                    self.escape(*node);
+                }
+                if let Some(result) = call.result {
+                    self.add_builtin(result, Builtin::Method(Method::TextFunction));
+                }
             }
             Builtin::Other => self.generic(call),
             Builtin::CollectionCtor => {
@@ -610,6 +615,17 @@ impl Graph {
                         self.setter_call(target, key, function, call.span);
                     }
                     self.store(target, ACCESSORS, function);
+                }
+            }
+            Method::TextFunction => {
+                self.generic(call);
+                let global = self.builtin_node(Builtin::Global);
+                self.returns(Some(global), result);
+            }
+            Method::Timer => {
+                self.generic(call);
+                if let Some(code) = arg(0) {
+                    self.watch_code_text(code, false);
                 }
             }
             _ => self.query_method(method, call),

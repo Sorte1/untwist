@@ -148,7 +148,7 @@ fn concatenated_keys_resolve_to_names() {
 
 #[test]
 fn direct_eval_falls_back_for_the_whole_program() {
-    with_program("eval('x'); var o = {};", |program, scoping| {
+    with_program("eval(s); var o = {};", |program, scoping| {
         let sites = points_to_sites(program, scoping, &FxHashMap::default(), &[]);
         assert_eq!(sites.len(), 1);
     });
@@ -178,7 +178,7 @@ fn shuffled_constraint_order_gives_identical_sets_and_sites() {
 }
 
 #[test]
-fn a_spent_budget_refuses_through_one_fallback_site() {
+fn a_spent_budget_leaves_the_judgement_to_the_alias_scan() {
     with_program(SHUFFLED, |program, scoping| {
         let decoded = FxHashMap::default();
         let mut generator = super::generate::Gen::new(program, scoping, &decoded, &[]);
@@ -186,9 +186,7 @@ fn a_spent_budget_refuses_through_one_fallback_site() {
         generator.g.cap_for_tests(3);
         generator.g.solve(None);
         assert!(generator.g.exhausted());
-        let sites = generator.sites();
-        assert_eq!(sites.len(), 1);
-        assert_eq!(sites[0].span(), Span::default());
+        assert!(generator.sites().is_empty());
     });
 }
 
@@ -270,8 +268,7 @@ fn a_bound_call_that_reaches_itself_ends_within_the_budget() {
             );
             let sites = generator.sites();
             if generator.g.exhausted() {
-                assert_eq!(sites.len(), 1, "{input}");
-                assert_eq!(sites[0].span(), Span::default(), "{input}");
+                assert!(sites.is_empty(), "{input}");
             }
         });
     }
@@ -339,4 +336,92 @@ fn an_object_that_escapes_before_it_reaches_a_world_set_keeps_its_prototype_defi
             assert_eq!(sites, *site, "{source} {shuffle:?}");
         }
     }
+}
+
+#[test]
+fn host_code_does_not_rewrite_a_root_binding_of_a_script() {
+    let sites = site_texts("var list = [{}, {}]; var i = 0; list[i].x = 1; host(list[i]);");
+    assert!(sites.is_empty(), "{sites:?}");
+}
+
+#[test]
+fn a_timer_given_code_text_may_rewrite_a_root_binding() {
+    let sites =
+        site_texts("var list = [{}]; var i = 0; setTimeout('list = window', 0); list[i].x = 1;");
+    assert_eq!(sites, ["list[i].x"]);
+}
+
+#[test]
+fn a_timer_given_a_function_runs_no_code_text() {
+    let sites =
+        site_texts("var list = [{}]; var i = 0; setTimeout(function () {}, 0); list[i].x = 1;");
+    assert!(sites.is_empty(), "{sites:?}");
+}
+
+#[test]
+fn the_function_constructor_may_rewrite_a_root_binding() {
+    let sites = site_texts("var list = [{}]; var i = 0; Function('list = this')(); list[i].x = 1;");
+    assert_eq!(sites, ["list[i].x"]);
+}
+
+#[test]
+fn code_text_from_a_global_runner_under_a_computed_key_may_rewrite_a_root_binding() {
+    let sites = site_texts("var list = [{}]; var i = 0; window[k](text); list[i].x = 1;");
+    assert_eq!(sites, ["list[i].x"]);
+}
+
+#[test]
+fn code_text_may_rewrite_a_root_lexical_binding_of_a_script() {
+    let sites = site_texts("let list = [{}]; setTimeout('list = window', 0); list[0].x = 1;");
+    assert_eq!(sites, ["list[0].x"]);
+}
+
+#[test]
+fn the_obfuscators_global_getter_text_rewrites_no_root_binding() {
+    let sites = site_texts(
+        "var list = [{}]; var i = 0; (function () { var g = Function('return (function() {}.constructor(\"return this\")( ));')(); g.x = 1; })(); list[i].y = 1;",
+    );
+    assert_eq!(sites, ["g.x"]);
+}
+
+#[test]
+fn a_debugger_text_rewrites_no_root_binding() {
+    let sites = site_texts(
+        "var list = [{}]; var i = 0; (function () {}).constructor('debugger').call('action'); list[i].x = 1;",
+    );
+    assert!(sites.is_empty(), "{sites:?}");
+}
+
+#[test]
+fn a_number_key_read_off_a_built_in_prototype_holds_only_what_the_program_stored() {
+    let sites = site_texts("var p = Array.prototype; var i = 0; p[i].x = 1;");
+    assert!(sites.is_empty(), "{sites:?}");
+    let sites = site_texts("var p = Array.prototype; p[0] = Object; var i = 0; p[i].x = 1;");
+    assert_eq!(sites, ["p[0]", "p[i].x"]);
+}
+
+#[test]
+fn a_closed_eval_is_judged_as_code_text_not_given_up() {
+    let inert = "function load() { var t = typeof eval('1;'); } var o = {}; o.x = 1;";
+    assert!(site_texts(inert).is_empty());
+    let host = "function load() { return typeof eval('require;'); } load();";
+    assert!(site_texts(host).is_empty());
+    let writes = "var list = [{}]; var i = 0; function f() { eval('globalThis.list = globalThis'); } f(); list[i].x = 1;";
+    assert_eq!(site_texts(writes), ["list[i].x"]);
+    assert_eq!(site_texts("function f(a) { eval('a'); } f(1);").len(), 1);
+}
+
+#[test]
+fn a_store_fanned_out_past_the_budget_stops_before_its_work() {
+    let source = format!("var v = {{}};{}", "v = {}; v[w] = 1;".repeat(3_000));
+    with_program(&source, |program, scoping| {
+        let decoded = FxHashMap::default();
+        let mut generator = super::generate::Gen::new(program, scoping, &decoded, &[]);
+        generator.run(program);
+        generator.g.cap_for_tests(100_000);
+        generator.g.solve(None);
+        assert!(generator.g.exhausted());
+        let wired = generator.g.stores_wired();
+        assert!(wired < 10_000, "{wired} stores wired");
+    });
 }
