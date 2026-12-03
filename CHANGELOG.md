@@ -24,6 +24,17 @@ All notable changes to this project are documented in this file. The format is b
   `-j 2` and more give the same output as `-j 1`, and classic scripts sharing a global scope no
   longer get the same top-level names under `--unsafe`. An input keeps its renaming turn until
   its second rename is done.
+- Points-to: a classic script's top-level `var` may hold a host value unless the script assigns
+  it before any read (`var NS = NS || {}`, `var document;`, a read inside a top-level function
+  declaration), and a top-level binding another given input names may hold any host value; the
+  value of an indirect `eval` is what its text computes (any value, the global object included),
+  not a built function; `eval` text is parsed as a script (a leading `#!` line no longer makes it
+  look harmless), and `Function` text also as an async or generator body; `super()` calls the
+  class's current prototype, so `Object.setPrototypeOf` on a derived class counts. A note says
+  when the analysis runs out of its step budget. The known-divergences entry no longer claims a
+  host value is the global object behind any property name: only the names it lists count.
+- Code text handed to many `Function`/`setTimeout`/`eval` sites is parsed once per distinct text
+  instead of once per site (a 205 KB input with 500 `Function(s)` sites).
 - `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
   bla-agents names left), so a case that falls back from a perfect decode, or keeps more
   machinery than before, fails the sweep; improvements are listed.
