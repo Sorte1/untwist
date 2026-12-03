@@ -2,7 +2,7 @@ use oxc_allocator::Allocator;
 use oxc_span::SourceType;
 use untwist_core::parse::parse_with;
 
-use super::may_read_own_file;
+use super::{may_read_own_file, OwnRead};
 
 fn reads(text: &str) -> bool {
     let alloc = Allocator::default();
@@ -11,7 +11,7 @@ fn reads(text: &str) -> bool {
         false => SourceType::script(),
     };
     let parsed = parse_with(&alloc, text, kind);
-    may_read_own_file(&parsed.program, false)
+    may_read_own_file(&parsed.program, false) != OwnRead::Clear
 }
 
 #[test]
@@ -240,7 +240,7 @@ fn a_commonjs_input_that_runs_its_own_text_reads_it() {
     let alloc = Allocator::default();
     let text = "require('vm').runInThisContext(require('fs').readFileSync(__filename, 'utf8'));";
     let parsed = parse_with(&alloc, text, SourceType::script());
-    assert!(may_read_own_file(&parsed.program, true));
+    assert_eq!(may_read_own_file(&parsed.program, true), OwnRead::Reads);
 }
 
 #[test]
@@ -434,4 +434,155 @@ fn process_read_only_for_members_that_name_no_file_is_not_a_read() {
         "var process = { argv: [] }; var p = process; require('fs').readFileSync(p.argv[1]);"
     ));
     assert!(!reads("use(process); require('fs');"));
+}
+
+#[test]
+fn a_file_name_spelled_after_a_separator_piece_is_its_own() {
+    assert!(reads(
+        "console.log(require('fs').readFileSync(__dirname + '/' + 'a02.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "console.log(require('fs').readFileSync('./' + 'b01.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "console.log(require('fs').readFileSync(process.cwd() + '/' + 'b02.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "console.log(require('fs').readFileSync(`${__dirname}/${'b03.cjs'}`, 'utf8').length);"
+    ));
+    assert!(reads(
+        "var d = __dirname; console.log(require('fs').readFileSync(d + '/' + 'b12.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "console.log(require('fs').readFileSync(module.path + '/' + 'b22.cjs').length);"
+    ));
+    assert!(reads(
+        "console.log(require('fs').readFileSync(__dirname + '/' + 'b30.cjs' + '', 'utf8').length);"
+    ));
+    assert!(reads(
+        "import { readFileSync } from 'node:fs'; console.log(readFileSync(import.meta.dirname + '/' + 'b18.mjs', 'utf8').length);"
+    ));
+}
+
+#[test]
+fn a_directory_joined_with_a_name_that_is_not_spelled_may_be_its_own() {
+    assert!(reads(
+        "var name = 'b13.cjs'; console.log(require('fs').readFileSync(__dirname + '/' + name, 'utf8').length);"
+    ));
+    assert!(reads(
+        "function load(name) { return require('fs').readFileSync(__dirname + '/' + name, 'utf8'); } use(load(x));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(process.cwd() + '/' + pick()));"
+    ));
+}
+
+#[test]
+fn process_reached_through_its_module_may_reach_its_own_path() {
+    assert!(reads(
+        "import { argv } from 'node:process'; import { readFileSync } from 'node:fs'; console.log(readFileSync(argv[1], 'utf8').length);"
+    ));
+    assert!(reads(
+        "import * as P from 'node:process'; import { readFileSync } from 'node:fs'; console.log(readFileSync(P.argv[1], 'utf8').length);"
+    ));
+    assert!(reads(
+        "import P from 'process'; import { readFileSync } from 'node:fs'; var q = P; console.log(readFileSync(q.argv[1], 'utf8').length);"
+    ));
+    assert!(reads(
+        "import { readFileSync } from 'node:fs'; import { argv as a } from 'process'; console.log(readFileSync(a[1], 'utf8').length);"
+    ));
+    assert!(reads(
+        "import fs from 'node:fs'; const { argv } = await import('node:process'); console.log(fs.readFileSync(argv[1], 'utf8').length);"
+    ));
+    assert!(reads(
+        "console.log(require('fs').readFileSync(require('process').argv[1], 'utf8').length);"
+    ));
+    assert!(reads(
+        "const { argv } = require('node:process'); console.log(require('fs').readFileSync(argv[1], 'utf8').length);"
+    ));
+}
+
+#[test]
+fn a_spelled_path_read_with_a_callback_or_an_aliased_reader_is_seen() {
+    assert!(reads(
+        "var fs = require('fs'); fs.readFile('./c04.cjs', 'utf8', (e, d) => { console.log(d.length); });"
+    ));
+    assert!(reads(
+        "var fs = require('fs'); fs.readFile('b20.cjs', function (e, d) { console.log(d.length); });"
+    ));
+    assert!(reads(
+        "var fs = require('fs'); fs.stat('./c05.cjs', (e, s) => { console.log(s.size); });"
+    ));
+    assert!(reads(
+        "var read = require('fs').readFileSync; console.log(read('./b05.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "const { readFileSync: r } = require('fs'); console.log(r('./b06.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "import { readFileSync as r } from 'node:fs'; console.log(r('./m07.mjs', 'utf8').length);"
+    ));
+    assert!(!reads(
+        "var fs = require('fs'); fs.readFile('./c04.json', 'utf8', (e, d) => { console.log(d.length); });"
+    ));
+}
+
+#[test]
+fn a_call_named_like_a_read_on_a_value_that_is_no_module_is_not_a_read() {
+    assert!(!reads(
+        "(function (root, factory) { if (typeof exports === 'object' && typeof require === 'function') { module.exports = factory(); } else { root.Lib = factory(); } })(this, function () { var env = typeof process !== 'undefined' ? process : {}; var m = /a(b)/.exec('xab'); return { env: env, m: m }; });"
+    ));
+    assert!(!reads(
+        "var isNode = typeof process === 'object' && process; var req = typeof require === 'function' ? require : null; console.log(/x/.exec('x'), isNode && 1, req && 1);"
+    ));
+    assert!(!reads(
+        "var proc = typeof process !== 'undefined' ? process : undefined; var isNode = proc && proc.versions && proc.versions.node; if (isNode) { var cp = require('child_process'); } console.log(/a/.exec('a')[0], !!isNode);"
+    ));
+    assert!(!reads("console.log(/(\\w+)\\.js/.exec('app.js')[1]);"));
+    assert!(!reads(
+        "var p = typeof process !== 'undefined' && process; var t = require('x'); window.open('a.js'); use(p, t);"
+    ));
+    assert!(reads(
+        "var p = process; var t = require('x'); thing.exec('a.js'); use(p, t);"
+    ));
+}
+
+#[test]
+fn process_fields_spelled_another_way_still_name_its_own_path() {
+    let fs = "var fs = require('fs'); function rd(a) { console.log(fs.readFileSync(a[1], 'utf8').length); }";
+    for call in [
+        "rd(process['argv']);",
+        "rd(process?.argv);",
+        "rd(process . argv);",
+        "rd(globalThis['process'].argv);",
+        "rd(globalThis.process?.argv);",
+        "const { process: q } = globalThis; rd(q.argv);",
+    ] {
+        assert!(reads(&format!("{fs} {call}")), "{call}");
+    }
+    assert!(reads(
+        "var fs = require('fs'); console.log(fs.readFileSync(process?.argv[1], 'utf8').length);"
+    ));
+}
+
+#[test]
+fn other_spelled_forms_of_a_script_path_are_followed() {
+    assert!(reads(
+        "var fs = require('fs'); console.log(fs.readFileSync(''.concat(__dirname, '/b27.cjs')).length);"
+    ));
+    assert!(reads(
+        "var fs = require('fs'); console.log(fs.readFileSync([__dirname, 'b04.cjs'].join('/'), 'utf8').length);"
+    ));
+    assert!(reads(
+        "var fs = require('fs'), path = require('path'); console.log(fs.readFileSync(path.format({ dir: __dirname, base: 'b26.cjs' })).length);"
+    ));
+    assert!(reads(
+        "var fs = require('fs'); console.log(fs.readFileSync(__dirname + require('path').sep + 'a22.cjs', 'utf8').length);"
+    ));
+    assert!(reads(
+        "var fs = require('fs'); console.log(fs.readFileSync(Buffer.from('./a17.cjs'), 'utf8').length);"
+    ));
+    assert!(!reads(
+        "var fs = require('fs'); console.log(fs.readFileSync([__dirname, 'b04.json'].join('/'), 'utf8').length);"
+    ));
 }

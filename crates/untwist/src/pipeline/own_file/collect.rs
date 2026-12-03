@@ -4,13 +4,14 @@ use oxc_ast::ast::*;
 use untwist_core::visit_js::VisitJs;
 
 use super::flow::{Key, Params, Reader};
-use super::paths::{callee_name, text_of, Paths, PROCESS, REQUIRE, URL};
+use super::paths::{callee_name, text_of, Paths, PROCESS, PROCESS_MODULES, REQUIRE, URL};
 use super::scan::{Mode, Scan};
 use super::{COPIES, PATH_READS};
 
 const THEN: &str = "then";
 const URL_MODULES: [&str; 2] = ["url", "node:url"];
-const PROCESS_MODULES: [&str; 2] = ["process", "node:process"];
+const ARGV: &str = "argv";
+const MAIN_MODULE: &str = "mainModule";
 
 fn required(value: &Expression<'_>) -> Option<String> {
     let Expression::CallExpression(call) = value.without_parentheses() else {
@@ -153,6 +154,19 @@ impl<'a> Scan<'_, 'a, '_> {
             if is_read(&field) {
                 self.read_alias(key);
             }
+            self.process_field(key, module, &field);
+        }
+    }
+
+    fn process_field(&mut self, key: Key<'a>, module: &str, field: &str) {
+        if !PROCESS_MODULES.contains(&module) {
+            return;
+        }
+        if field == ARGV {
+            Self::add(&mut self.added.argvs, &self.flow.argvs, key);
+        }
+        if field == MAIN_MODULE {
+            Self::add(&mut self.added.hosts, &self.flow.hosts, key);
         }
     }
 
@@ -201,6 +215,9 @@ impl<'a> Scan<'_, 'a, '_> {
             }
             if field.is_some_and(is_read) {
                 self.read_alias(key);
+            }
+            if let Some(field) = field {
+                self.process_field(key, module, field);
             }
         }
     }

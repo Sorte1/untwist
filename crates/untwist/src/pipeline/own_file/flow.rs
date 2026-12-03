@@ -7,6 +7,7 @@ use untwist_core::visit_js::VisitJs;
 
 use super::argv::Uses;
 use super::find::Find;
+use super::modules::plain_callee;
 use super::paths::{callee_name, Paths};
 use super::process::Escapes;
 use super::scan::{Mode, Scan};
@@ -29,6 +30,8 @@ pub(super) enum Reader<'a> {
     Binding(Key<'a>),
     Property(&'a str),
 }
+
+const URL_READ: &str = "fetch";
 
 pub(super) type Params<'a> = HashSet<Key<'a>>;
 
@@ -146,6 +149,9 @@ impl<'a, 's> Flow<'a, 's> {
         params: Option<&Params<'a>>,
     ) -> Option<Source> {
         let name = callee_name(&call.callee)?;
+        if name != URL_READ && plain_callee(self, &call.callee) {
+            return None;
+        }
         let paths = Paths::new(self, params);
         let at = |index: usize| {
             call.arguments
@@ -213,15 +219,30 @@ impl<'a, 's> Flow<'a, 's> {
         uses.found
     }
 
-    pub(super) fn process_escapes(&self, program: &Program<'a>) -> bool {
-        let mut escapes = Escapes::new(self);
+    pub(super) fn escapes<'k>(
+        &'k self,
+        program: &Program<'a>,
+        fields: bool,
+    ) -> Escapes<'k, 'a, 's> {
+        let mut escapes = Escapes::new(self, fields);
         escapes.visit_program(program);
-        escapes.found()
+        escapes
+    }
+
+    pub(super) fn process_escapes(&self, program: &Program<'a>, fields: bool) -> bool {
+        self.escapes(program, fields).found(program.source_text)
     }
 
     pub(super) fn finds(&self, program: &Program<'a>) -> bool {
-        let mut find = Find::new(self);
+        let mut find = Find::new(self, false);
         find.visit_program(program);
         find.found
+    }
+
+    pub(super) fn glance(&self, program: &Program<'a>, aliases: bool) -> Find<'_, 'a, 's> {
+        let mut find = Find::new(self, true);
+        find.aliases = aliases;
+        find.visit_program(program);
+        find
     }
 }
