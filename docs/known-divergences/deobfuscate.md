@@ -884,6 +884,11 @@
   gets no branch removal. A write inside a statement that is not itself wholly
   dead is left in place and noted, and a write or escape outside every dead branch refuses
   the candidate with a note of its own. The conservative comparison mode never takes this route.
+  Under `--unsafe`, when the program passes a string-array decoder to a member call or declares
+  a call controller (the obfuscator's run-once wrapper for its protections), a candidate whose
+  writes and escapes all sit inside branches is folded anyway, and the input is run again without
+  that fold unless all of those uses are gone from the final output; this reaches branches that
+  only become dead once other objects are folded.
 - **A declared control-flow object that code can reach by name is kept, in every mode.** A direct
   eval anywhere in the object's scope, a `with` statement inside that scope, or, for a script's
   top-level `var`, code that may hold the global object or run code from text (the global reach

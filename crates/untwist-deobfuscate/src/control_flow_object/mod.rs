@@ -30,6 +30,7 @@ mod aliases;
 mod assembled;
 mod dead;
 mod declared;
+mod guarded;
 mod hoisted;
 mod inner_first;
 mod keys;
