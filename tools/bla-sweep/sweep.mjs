@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { change, laneOutcome } from "./outcome.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -34,7 +35,6 @@ const INTENSITIES = ["stealth", "balanced", "maximum", "bankrupt"];
 const VARIANTS = ["default", "no-honey-map", "llm-directives", "self-seal"];
 const ENCRYPT_SOURCES = ["tools/bla-sweep/sources/license.cjs"];
 const LANES = ["default", "unsafe"];
-const RANK = { perfect: 0, kept: 1, WRONG: 2 };
 const PREDICATE = /\(Math\.imul\(([A-Za-z_$][\w$]*) [|^] /g;
 const EXPECT_FILE = join(HERE, "EXPECT");
 const DIGEST_FILE = join(HERE, "DIGESTS");
@@ -223,7 +223,7 @@ function readTable(file) {
 
 function outcome(row) {
   if (row.generator !== "ok") return [row.generator, row.generator];
-  return LANES.map((name) => row.lanes[name].verdict);
+  return LANES.map((name) => laneOutcome(row.lanes[name]));
 }
 
 function writeTables(rows) {
@@ -262,9 +262,9 @@ function compare(rows) {
     }
     const got = outcome(row);
     got.forEach((verdict, index) => {
-      if (verdict === want[index]) return;
-      if (verdict in RANK && want[index] in RANK && RANK[verdict] < RANK[want[index]]) better.push(`${row.id} ${LANES[index]}: ${want[index]} -> ${verdict}`);
-      else problems.push(`${row.id} ${LANES[index]}: ${want[index]} -> ${verdict}`);
+      const moved = change(verdict, want[index] ?? "missing");
+      if (moved === "same") return;
+      (moved === "better" ? better : problems).push(`${row.id} ${LANES[index]}: ${want[index]} -> ${verdict}`);
     });
   }
   return { problems, better };
