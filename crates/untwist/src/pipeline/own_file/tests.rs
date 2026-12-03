@@ -116,9 +116,6 @@ fn a_path_resolved_against_its_own_url_is_another_file() {
         "var u = new URL(`/assets/draco_decoder.wasm`, `` + import.meta.url).toString(); fetch(u).then(r => r.arrayBuffer()).then(b => use(b));"
     ));
     assert!(!reads(
-        "fetch(new URL('./worker.js', import.meta.url)).then(r => r.text()).then(t => use(t));"
-    ));
-    assert!(!reads(
         "new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });"
     ));
     assert!(!reads(
@@ -335,4 +332,106 @@ fn an_alias_chain_longer_than_the_rounds_counts_as_a_read() {
     assert!(reads(&format!(
         "var v0 = __filename; {chain} use(require('fs').readFileSync(v40));"
     )));
+}
+
+#[test]
+fn a_spelled_out_script_path_may_be_its_own_file() {
+    assert!(reads(
+        "use(require('fs').readFileSync('/srv/app/main.js', 'utf8'));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(require('path').join(__dirname, 'main.js')));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(__dirname + '/main.cjs'));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(`${__dirname}/Main.JS`));"
+    ));
+    assert!(reads(
+        "var p = require('path').resolve(__dirname, 'main' + '.mjs'); use(require('fs').readFileSync(p));"
+    ));
+    assert!(reads(
+        "fetch('/static/app.js?v=3').then(r => r.text()).then(use);"
+    ));
+    assert!(reads(
+        "fetch(new URL('./worker.js', import.meta.url)).then(r => r.text()).then(t => use(t));"
+    ));
+}
+
+#[test]
+fn a_spelled_out_path_of_another_kind_of_file_is_not_its_own() {
+    assert!(!reads(
+        "use(require('fs').readFileSync(__dirname + '/main.json'));"
+    ));
+    assert!(!reads(
+        "use(require('fs').readFileSync(require('path').join(__dirname, 'js', 'data.txt')));"
+    ));
+    assert!(!reads("use(require('fs').readFileSync(__dirname + '/'));"));
+    assert!(!reads(
+        "console.log('main.js'); require('fs').readFileSync('a.txt');"
+    ));
+    assert!(!reads(
+        "require('fs').readFile(require('path').join(__dirname, '' + id + '.js'), 'utf8', (e, t) => use(t));"
+    ));
+    assert!(!reads(
+        "use(require('fs').readFileSync(__dirname + '/' + name + '.js'));"
+    ));
+    assert!(!reads(
+        "var f = require('path').join(__dirname, '/' + ({}[id] || id) + '.chunk.js'); require('fs').readFile(f, 'utf-8', function (e, t) { use(t); });"
+    ));
+    assert!(!reads(
+        "use(require('fs').readFileSync(`${__dirname}/${name}.js`));"
+    ));
+}
+
+#[test]
+fn process_taken_as_a_value_may_reach_its_own_path() {
+    assert!(reads(
+        "var p = process; use(require('fs').readFileSync(p.argv[1]));"
+    ));
+    assert!(reads(
+        "const { argv } = process; use(require('fs').readFileSync(argv[1]));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(globalThis.process.argv[1]));"
+    ));
+    assert!(reads(
+        "use(require('fs').readFileSync(global['process'].argv[1]));"
+    ));
+    assert!(reads(
+        "function f(q) { return q.argv[1]; } use(require('fs').readFileSync(f(process)));"
+    ));
+    assert!(reads(
+        "var k = 'argv'; use(require('fs').readFileSync(process[k][1]));"
+    ));
+}
+
+#[test]
+fn process_read_only_for_members_that_name_no_file_is_not_a_read() {
+    assert!(!reads(
+        "const { env } = process; if (typeof process !== 'undefined' && process.env.X) require('fs').readFileSync('a.txt');"
+    ));
+    assert!(!reads(
+        "process.stdout.write(String(require('fs').readFileSync('a.txt')));"
+    ));
+    assert!(!reads(
+        "var p = typeof process !== 'undefined' && process; var k = p[key()]; fetch('/api/x').then(use);"
+    ));
+    assert!(!reads(
+        "var p = typeof process !== 'undefined' && process; var k = p[key()]; /x/.exec(k); win.open(k); spawn(k);"
+    ));
+    assert!(!reads(
+        "var p = typeof process !== 'undefined' && process; import('./chunk.js').then(use); spawn(p);"
+    ));
+    assert!(reads(
+        "import { spawnSync } from 'node:child_process'; var p = process; spawnSync('wc', [p.argv[1]]);"
+    ));
+    assert!(!reads(
+        "process.exitCode = 1; process['env'].X = '1'; use(require('fs').readFileSync('a.txt'));"
+    ));
+    assert!(!reads(
+        "var process = { argv: [] }; var p = process; require('fs').readFileSync(p.argv[1]);"
+    ));
+    assert!(!reads("use(process); require('fs');"));
 }

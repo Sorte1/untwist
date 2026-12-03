@@ -3,22 +3,25 @@ mod collect;
 mod find;
 mod flow;
 mod paths;
+mod process;
 mod scan;
 
 use oxc_ast::ast::*;
 use oxc_semantic::{Scoping, SemanticBuilder};
 
 use flow::Flow;
-use paths::callee_name;
+use paths::{callee_name, mentions_a_script};
 
-const OWN_MARKERS: [&str; 6] = [
+const OWN_MARKERS: [&str; 7] = [
     "__filename",
+    "__dirname",
     "import.meta",
     "require.main",
     "module.filename",
     "process.argv",
     "mainModule",
 ];
+const PROCESS: &str = "process";
 const PATH_READS: [&str; 12] = [
     "readFileSync",
     "readFile",
@@ -73,7 +76,26 @@ fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: b
             break;
         }
     }
-    !settled || flow.finds(program) || flow.uses_argv(program)
+    !settled || flow.finds(program) || flow.uses_argv(program) || flow.process_escapes(program)
+}
+
+fn glances(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> bool {
+    let mut flow = Flow::new(scoping);
+    flow.commonjs = commonjs;
+    flow.finds(program) || flow.process_escapes(program)
+}
+
+type Look = fn(&Program<'_>, Option<&Scoping>, bool) -> bool;
+
+fn confirmed(program: &Program<'_>, commonjs: bool, look: Look) -> bool {
+    if !look(program, None, commonjs) {
+        return false;
+    }
+    let scoping = SemanticBuilder::new()
+        .build(program)
+        .semantic
+        .into_scoping();
+    look(program, Some(&scoping), commonjs)
 }
 
 pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
@@ -83,17 +105,16 @@ pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
         .chain(&COPIES)
         .chain(&COMMANDS)
         .any(|method| text.contains(method));
-    if !OWN_MARKERS.iter().any(|marker| text.contains(marker)) || !named_read {
+    if !named_read {
         return false;
     }
-    if !reads_and_looks(program, None, commonjs) {
-        return false;
+    if OWN_MARKERS.iter().any(|marker| text.contains(marker)) {
+        return confirmed(program, commonjs, reads_and_looks);
     }
-    let scoping = SemanticBuilder::new()
-        .build(program)
-        .semantic
-        .into_scoping();
-    reads_and_looks(program, Some(&scoping), commonjs)
+    if text.contains(PROCESS) || mentions_a_script(text) {
+        return confirmed(program, commonjs, glances);
+    }
+    false
 }
 
 #[cfg(test)]

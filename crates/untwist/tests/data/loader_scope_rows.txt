@@ -64,3 +64,8 @@ module-name-const-module|var p = ["const module = { exports: {} }; module.export
 module-name-class-exports|var p = ["class exports {}; console.log(typeof ", "exports)"]; eval(p.join(""));
 module-name-indirect-const|var E = [].constructor.constructor("return eval")(); E("const __filename = 5; console.log(__filename)");
 module-name-let-dirname|var s = "x"; var p = ["let __dirname = 2; console.log(__dirname, ", "s)"]; eval(p.join(""));
+whole-eval-let-module|eval("let module = 1; console.log(module + 1);");
+whole-eval-class-require|eval("class require {} console.log(typeof require);");
+whole-eval-strict-exports|eval("'use strict'; let exports = 2; console.log(exports);");
+whole-eval-function-module|eval("let module = 3; function f() { return module; } console.log(f());");
+whole-indirect-let-module|(0, eval)("let module = 4; console.log(module);");

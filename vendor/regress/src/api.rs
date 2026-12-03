@@ -950,8 +950,9 @@ pub mod backends {
         text: &str,
         start: usize,
         budget: usize,
+        memory: usize,
     ) -> BudgetedFind {
-        super::pikevm::find_with_step_budget(&re.cr, text, start, budget)
+        super::pikevm::find_with_step_budget(&re.cr, text, start, budget, memory)
     }
 
     /// An alias type to the default Executor.

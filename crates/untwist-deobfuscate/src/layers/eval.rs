@@ -11,6 +11,7 @@ use super::loader::{names_a_bound_global, Syntax};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::observe::observes_globals;
 use super::probe::Probe;
+use super::scope::MODULE_NAMES;
 
 pub fn decode(
     program: &Program<'_>,
@@ -96,10 +97,11 @@ pub fn verdict(
         if strict_global || found.var && deletes_a_name(program, &found.var_names) {
             return Err(Refusal::Shape);
         }
-        if shared && (program_is_strict(program) || found.lexical && found.functions) {
+        let scoped = shared || declares_a_module_name(program);
+        if scoped && (program_is_strict(program) || found.lexical && found.functions) {
             return Err(Refusal::Shape);
         }
-        return Ok(shared && found.lexical);
+        return Ok(scoped && found.lexical);
     }
     if found.lexical || program_is_strict(program) || observes_globals(program) {
         return Err(Refusal::NeedsUnsafe);
@@ -130,6 +132,14 @@ pub(super) fn declared_names(program: &Program<'_>) -> Vec<String> {
         names.extend(lexical_names(statement));
     }
     names
+}
+
+pub(super) fn declares_a_module_name(program: &Program<'_>) -> bool {
+    program
+        .body
+        .iter()
+        .flat_map(lexical_names)
+        .any(|name| MODULE_NAMES.contains(&name.as_str()))
 }
 
 pub(super) fn lexical_names(statement: &Statement<'_>) -> Vec<String> {
