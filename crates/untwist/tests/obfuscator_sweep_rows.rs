@@ -55,6 +55,8 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "switch-iterator-dead-branch",
     "one-key-forwarder-classes",
     "one-key-forwarder-functions",
+    "stateful-call-throws-alone",
+    "decoder-call-throws",
 ];
 
 const PW011_M3: &[&str] = &[

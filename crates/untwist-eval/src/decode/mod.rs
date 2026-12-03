@@ -688,7 +688,13 @@ impl InterpEvaluator {
                     self.thrown_calls = skipped;
                     break Ok(values);
                 }
-                Ok((_, thrown)) if skipped.is_empty() && shape.is_none() => skipped = thrown,
+                Ok((_, thrown))
+                    if skipped.is_empty()
+                        && (shape.is_none()
+                            || self.throw_alone(program, calls, memo, &thrown)?) =>
+                {
+                    skipped = thrown
+                }
                 Ok(_) => break Err(Bail::Unsupported(&CALL_THREW)),
                 Err(bail) => break Err(bail),
             }
@@ -697,6 +703,41 @@ impl InterpEvaluator {
         self.builtin_roots.extend(object::take_builtin_roots());
         object::set_tracing(false);
         result
+    }
+
+    fn throw_alone<'a>(
+        &mut self,
+        program: &DecoderProgram<'a>,
+        calls: &[Call<'a>],
+        memo: &mut RotationMemo,
+        thrown: &FxHashSet<usize>,
+    ) -> EvalResult<bool> {
+        for index in thrown {
+            let Some(call) = calls.get(*index) else {
+                return Ok(false);
+            };
+            if !self.throws_from_fresh_state(program, call, memo)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn throws_from_fresh_state<'a>(
+        &mut self,
+        program: &DecoderProgram<'a>,
+        call: &Call<'a>,
+        memo: &mut RotationMemo,
+    ) -> EvalResult<bool> {
+        let mut session = self.instantiate(program)?;
+        let rotated = session.apply_rotation_with(program, memo);
+        let outcome = rotated.and_then(|_| session.eval_call(call));
+        self.budget = session.interp.budget;
+        match outcome {
+            Ok(_) => Ok(false),
+            Err(Bail::Unsupported(reason)) if *reason == CALL_THREW => Ok(true),
+            Err(bail) => Err(bail),
+        }
     }
 
     fn decode_with_memo_monitored<'a>(
@@ -770,10 +811,14 @@ fn eval_calls_until_spent<'a>(
             values.push(None);
             continue;
         }
+        let writes = crate::state::watched_writes();
         match session.eval_call(call) {
             Ok(value) => values.push(Some(value)),
             Err(Bail::Budget) => break,
             Err(Bail::Unsupported(reason)) if *reason == CALL_THREW => {
+                if crate::state::watched_writes() != writes {
+                    return Err(Bail::Unsupported(&CALL_THREW));
+                }
                 thrown.insert(index);
                 values.push(None);
             }
