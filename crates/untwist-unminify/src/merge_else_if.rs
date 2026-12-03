@@ -81,11 +81,48 @@ impl MergeElseIf {
     }
 }
 
+pub const PASS: &str = "merge-else-if";
+
+fn lone_branch(branch: Option<&Statement<'_>>) -> usize {
+    match branch {
+        Some(Statement::BlockStatement(block)) => block.body.len(),
+        _ => usize::MAX,
+    }
+}
+
+pub(crate) fn branch_lengths(stmt: &Statement<'_>) -> (usize, usize) {
+    match stmt {
+        Statement::IfStatement(statement) => (
+            lone_branch(Some(&statement.consequent)),
+            lone_branch(statement.alternate.as_ref()),
+        ),
+        _ => (usize::MAX, usize::MAX),
+    }
+}
+
+pub(crate) fn merge_shrunk<'a>(
+    stmt: &mut Statement<'a>,
+    before: (usize, usize),
+    cx: &mut Cx<'a, '_>,
+) -> usize {
+    let after = branch_lengths(stmt);
+    let shrunk = after.0 < before.0 || after.1 < before.1;
+    if !shrunk || cx.opts.rule_disabled(PASS) {
+        return 0;
+    }
+    let mut pass = MergeElseIf;
+    let mut merged = 0;
+    while pass.merge_else(stmt, cx) || (cx.opts.extended && pass.invert(stmt, cx)) {
+        merged += 1;
+    }
+    merged
+}
+
 const ACTED_ON_STATEMENTS: StatementVariants = StatementVariants::of(&[StatementKind::IfStatement]);
 
 impl<'a> Pass<'a> for MergeElseIf {
     fn name(&self) -> &'static str {
-        "merge-else-if"
+        PASS
     }
 
     fn locality(&self) -> Locality {

@@ -142,6 +142,10 @@ struct Anchors {
 
 impl<'a> Visit<'a> for Anchors {
     fn visit_statement(&mut self, it: &Statement<'a>) {
+        if it.span().is_empty() {
+            walk::walk_statement(self, it);
+            return;
+        }
         let start = it.span().start;
         *self.starts.entry(start).or_default() += 1;
         for span in carried(it) {
@@ -152,7 +156,7 @@ impl<'a> Visit<'a> for Anchors {
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if let Some(first) = it.body.as_ref().and_then(|body| body.statements.first()) {
-            self.first_in_body.insert(it.span, first.span().start);
+            self.note_first(it.span, first);
         }
         walk::walk_function(self, it, flags);
     }
@@ -160,7 +164,7 @@ impl<'a> Visit<'a> for Anchors {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         if let ArrowFunctionBody::FunctionBody(body) = &it.body {
             if let Some(first) = body.statements.first() {
-                self.first_in_body.insert(it.span, first.span().start);
+                self.note_first(it.span, first);
             }
         }
         walk::walk_arrow_function_expression(self, it);
@@ -168,8 +172,21 @@ impl<'a> Visit<'a> for Anchors {
 }
 
 impl Anchors {
+    fn note_first(&mut self, function: Span, first: &Statement<'_>) {
+        if !first.span().is_empty() {
+            self.first_in_body.insert(function, first.span().start);
+        }
+    }
+
     fn unique(&self, start: u32) -> Option<u32> {
         (self.starts.get(&start) == Some(&1)).then_some(start)
+    }
+
+    fn unique_statement(&self, statement: &Statement<'_>) -> Option<u32> {
+        let span = statement.span();
+        (!span.is_empty())
+            .then(|| self.unique(span.start))
+            .flatten()
     }
 
     fn anchor(&self, program: &Program<'_>, hit: &Hit) -> Option<u32> {
@@ -177,7 +194,7 @@ impl Anchors {
             return program
                 .body
                 .first()
-                .and_then(|first| self.unique(first.span().start));
+                .and_then(|first| self.unique_statement(first));
         }
         let carried = self
             .carriers

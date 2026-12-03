@@ -31,6 +31,12 @@ pub const SUNK_TO_FIRST_USE: &str = "sunk-to-first-use";
 const REFUSED_NAMES: [&str; 5] = ["let", "yield", "await", "arguments", "eval"];
 const SMALL_NAME_SET: usize = 8;
 
+pub fn declares_a_refused_name(scoping: &Scoping) -> bool {
+    scoping
+        .symbol_names()
+        .any(|name| REFUSED_NAMES.contains(&name))
+}
+
 const WATCHED_STATEMENTS: [StatementKind; 6] = [
     StatementKind::FunctionDeclaration,
     StatementKind::SwitchStatement,

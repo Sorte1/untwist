@@ -203,15 +203,24 @@ impl Pipeline {
         shaping: Shaping,
     ) {
         let several = reservation.shared.is_some();
+        let refused = self.options.rename != RenameMode::None
+            && untwist_unminify::var_to_let::declares_a_refused_name(&sem.scoping);
         match self.lexical_stage(site, sem, several) {
             Some(sem) => {
                 let hold = self.unique_hold(reservation);
                 let sem = self.rename_stage(site, sem, reservation);
                 let sem = self.modern_stage(site, sem);
                 let sem = self.library_stage(site, sem);
-                if let Some(sem) = self.tidy_stage(site, sem) {
-                    let sem = self.rename_tidied(site, sem, (reservation, hold));
-                    self.lexical_stage(site, sem, several);
+                match self.tidy_stage(site, sem) {
+                    Some(sem) => {
+                        let sem = self.rename_tidied(site, sem, (reservation, hold));
+                        self.lexical_stage(site, sem, several);
+                    }
+                    None if refused => {
+                        let sem = untwist_core::semantic::build_scoping(site.program);
+                        self.lexical_stage(site, sem, several);
+                    }
+                    None => {}
                 }
             }
             None => {
@@ -394,8 +403,11 @@ impl Pipeline {
             let started = site.notes.len();
             let settled = self.cleanup_stage(site, sem, &mut slot);
             runs.push(("cleanup", started, site.notes.len()));
-            sem = settled.0;
-            changes = settled.1;
+            let started = site.notes.len();
+            let folded = self.dead_code_stage(site, settled.0);
+            runs.push(("dead-code", started, site.notes.len()));
+            sem = folded.0;
+            changes = settled.1.saturating_add(folded.1);
         }
         if changes > 0 {
             site.notes.push(Note {
@@ -488,6 +500,21 @@ impl Pipeline {
         let (sem, report) = run_cleanup_settling(site.alloc, site.program, sem, settling);
         let changes = report.total_changes;
         site.record("cleanup", started, report);
+        (sem, changes)
+    }
+
+    fn dead_code_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics) -> (Semantics, u32) {
+        if !self.options.deobfuscate {
+            return (sem, 0);
+        }
+        let started = self.begin("cleanup");
+        let ctors: [PassCtor<'a>; 1] = [untwist_deobfuscate::dead_code::boxed];
+        let mut group = PassGroup::from_ctors(&ctors, site.pass_opts.clone());
+        let (sem, report) = run_to_fixpoint(site.alloc, site.program, sem, &mut group);
+        let changes = report.total_changes;
+        if changes > 0 {
+            site.record("cleanup", started, report);
+        }
         (sem, changes)
     }
 
