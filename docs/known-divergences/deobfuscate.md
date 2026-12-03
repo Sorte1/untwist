@@ -1364,20 +1364,27 @@
   global object. A function the `Function` constructor builds from text that may reach the global
   object, the constructor reached by name or through `.constructor` (`({}).constructor.constructor("return this")`),
   may return anything when called, directly, by `.call`, `.apply`, `.bind`, `new` or as a tag
-  (`crates/untwist/tests/foreign_reach_rows.rs`, node-checked). **Still decoded:** the default lane
-  does not take these values for the global object, so a write through them to a built-in the
-  decoders use is not seen and the decode can be wrong:
-  - a property read off an undeclared host name (`document.defaultView`,
-    `document.createElement(…).ownerDocument`);
-  - a parameter of a callback that host code calls (`host.listen(function (e) { e.view… })`);
-  - a default parameter or destructuring default (`function f(a = window)`);
-  - a generator's return value (`g().next().value`);
-  - a function bound with no receiver and then called (`(function () { return this; }).bind()()`);
-  - the value of `super()` or of a default constructor when the parent constructor returns the
-    global object.
-  These shapes are pinned in `ROWS_THE_DEFAULT_LANE_STILL_DECODES` in
-  `crates/untwist/tests/host_alias_rows.rs`; the points-to analysis would close them, but it
-  ships switched off.
+  (`crates/untwist/tests/foreign_reach_rows.rs`, node-checked). When that write scan refuses
+  nothing, a points-to analysis of the whole program also runs and refuses the unit when a write
+  may reach a built-in the decoders use through a host value: a property read off an undeclared
+  host name (`document.defaultView`, `document.createElement(…).ownerDocument`), a parameter of a
+  callback that host code calls (`host.listen(function (e) { e.view… })`), a default parameter or
+  destructuring default (`function f(a = window)`), a generator's return value
+  (`g().next().value`), a function bound with no receiver and then called
+  (`(function () { return this; }).bind()()`), or the value of `super()` or of a default
+  constructor when the parent constructor returns the global object
+  (`crates/untwist/tests/host_alias_rows.rs`, node-checked). The analysis takes host code to call
+  a script's top-level functions (with the global object as `this`) but not to rewrite its
+  top-level bindings (premise 1). Code text may rewrite them: text handed to `Function` or `eval`
+  by any route the analysis follows, or to a timer read by name (`setTimeout`, `setInterval`,
+  `setImmediate`, `execScript`), counts unless it is a literal that names nothing and calls,
+  assigns or declares nothing (`"debugger"`, `"while (true) {}"`) or obfuscator.io's global
+  getter (`return (function() {}.constructor("return this")( ));`); a host function of another
+  name that evaluates the text it is given is not taken for a runner. **Still decoded:** the
+  analysis runs within a step budget of 8 steps per input byte (at least 200,000); where it runs
+  out before it settles, the write scan alone decides, so on such inputs the host values above
+  are not taken for the global object and a write through them to a built-in the decoders use is
+  not seen.
   Pinned by `crates/untwist/tests/decode_behaviour.rs` (node-checked, both modes, as a module and
   as a script), `crates/untwist/tests/alias_resolver.rs`, `crates/untwist/tests/realm_shapes.rs`,
   `crates/untwist-deobfuscate/tests/instanceof_object.rs` and the files of `fixtures/behaviour/` in

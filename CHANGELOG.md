@@ -6,6 +6,17 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Changed
+
+- The points-to analysis is on in the default lane. When the built-in alias scan refuses nothing,
+  it also refuses a decode when a host value may hold the global object and a write through it
+  may replace a built-in the decoders use (`document.defaultView`, a callback parameter host code
+  supplies, a default parameter, a generator's return value, a function bound with no receiver,
+  `super()`). It takes host code not to rewrite a script's top-level bindings, counts code text
+  only where `Function`, `eval` or a timer may run it, reads number keys off built-ins as no
+  member, and works within a step budget of 8 steps per input byte; where the budget runs out,
+  the alias scan alone decides, as before.
+
 ### Fixed
 
 - `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and

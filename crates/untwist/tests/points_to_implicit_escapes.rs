@@ -7,8 +7,6 @@ use untwist_deobfuscate::proof::BUILTIN_ALIAS_BITS;
 use untwist_testing::node_rows::patched_after_named_rotator;
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data");
-const BUDGET_RAN_OUT: &str = "the points-to analysis gave up (its budget ran out)";
-const IMPLICIT_RUNS_OUT: &[&str] = &["filtered_enumeration_rows/dec-domain-lock-var-form"];
 const SUM_KEY_WRITE: &str = "var g = this; function put(k, v) { g[k + 1] = v; } put(String.fromCharCode(98, 81), function () { return 'patched'; });";
 
 fn label_like(label: &str) -> bool {
@@ -77,33 +75,14 @@ fn points_to(source: &str, keep_escaped: bool) -> Output {
     out
 }
 
-fn ran_out(out: &Output) -> bool {
-    out.notes
-        .iter()
-        .any(|note| note.message.contains(BUDGET_RAN_OUT))
-}
-
 #[test]
-fn escaped_objects_left_implicit_under_world_change_no_answer_where_the_explicit_form_settles() {
+fn escaped_objects_left_implicit_under_world_give_the_answer_of_the_explicit_form() {
     let rows = all_rows();
     assert!(rows.len() > 300, "found {} rows", rows.len());
-    let mut settled = 0;
-    let mut exhausted = Vec::new();
     let mut wrong = Vec::new();
-    let mut implicit_ran_out = Vec::new();
     for (label, source) in rows {
         let explicit = points_to(&source, true);
-        if ran_out(&explicit) {
-            exhausted.push(label);
-            continue;
-        }
-        settled += 1;
         let implicit = points_to(&source, false);
-        if IMPLICIT_RUNS_OUT.contains(&label.as_str()) {
-            assert!(ran_out(&implicit), "{label} no longer runs out");
-            implicit_ran_out.push(label);
-            continue;
-        }
         if implicit.code() != explicit.code() {
             wrong.push(format!(
                 "{label}:\nexplicit:\n{}\nimplicit:\n{}",
@@ -112,10 +91,5 @@ fn escaped_objects_left_implicit_under_world_change_no_answer_where_the_explicit
             ));
         }
     }
-    eprintln!(
-        "rows where the explicit form settles: {settled}; where it runs out: {} {exhausted:?}",
-        exhausted.len()
-    );
-    assert_eq!(implicit_ran_out, IMPLICIT_RUNS_OUT);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

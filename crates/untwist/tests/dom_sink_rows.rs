@@ -1,5 +1,4 @@
-use untwist::{Options, Pipeline};
-use untwist_deobfuscate::proof::BUILTIN_ALIAS_BITS;
+use untwist::{Options, Pipeline, TestHooks};
 
 const ROWS: &str = include_str!("data/dom_sink_rows.txt");
 
@@ -13,13 +12,12 @@ fn transformed(points_to: bool, source: &str) -> String {
     let options = Options {
         unpack: false,
         jsx: false,
-        disabled_passes: if points_to {
-            vec![BUILTIN_ALIAS_BITS]
-        } else {
-            Vec::new()
-        },
         ..Options::default()
-    };
+    }
+    .with_test_hooks(TestHooks {
+        bits_only: !points_to,
+        ..TestHooks::default()
+    });
     Pipeline::new(options).run(source).code().to_string()
 }
 
