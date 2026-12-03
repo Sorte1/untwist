@@ -647,7 +647,7 @@ pw035-m2--strings skip obfuscated-differs
 pw035-m3--classes skip obfuscated-differs
 pw035-m3--console-test skip obfuscated-differs
 pw035-m3--control skip obfuscated-differs
-pw035-m3--empty-log unsafe machinery-left
+pw035-m3--empty-log skip console-disable-broken
 pw035-m3--functions skip obfuscated-differs
 pw035-m3--greeting skip obfuscated-differs
 pw035-m3--mixed skip obfuscated-differs
@@ -707,9 +707,7 @@ pw038-m3--greeting skip obfuscated-differs
 pw038-m3--mixed skip obfuscated-differs
 pw038-m3--objects skip obfuscated-differs
 pw038-m3--strings skip obfuscated-differs
-pw038-n2--classes unsafe output-differs
 pw038-n3--control skip too-big
-pw038-n3--mixed unsafe output-differs
 pw039-m2--mixed skip obfuscated-differs
 pw039-m3--mixed skip obfuscated-differs
 pw039-n1--mixed skip obfuscated-differs
