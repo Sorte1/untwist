@@ -120,9 +120,10 @@ check against the input:
   right: a row is complete only when webpack used the whole file, the package file names nothing a
   bundler substitutes (`process`, `global`, `__dirname`, `__filename`, `define`, `typeof module`,
   a `require` or `module` other than `require("...")` and `module.exports`), the package's
-  `package.json` has no `browser` field other than a string naming its `main` file (a `browser`
-  map makes the bundler load other files than node does, so the generator writes no complete
-  rows for such a package and records why under `complete_skipped`), node resolves the row's
+  `package.json` has no `browser` field other than a string naming its `main` file and no
+  `browser` condition in its `exports` or `imports` map (either makes the bundler load other
+  files than node does, so the generator writes no complete rows for such a package and records
+  why under `complete_skipped`), node resolves the row's
   specifier to that file, and every lane gave the same shape. Shards written before this
   check are read with no complete rows, so nothing is replaced with them. A module is replaced
   only when it reads no wrapper `arguments`, requires only replaced modules of its own package and
@@ -156,7 +157,7 @@ the input.
 | `cargo xtask obf-fuzz --seed 3 --count 100` | Random programs obfuscated with random option sets and rewired decoders, both lanes | CI lint job |
 | `cargo xtask obf-options` (also `--dir fixtures/obfuscator-versions` and `--dir fixtures/js-confuser`) | Every obfuscator.io 5.9.1 option alone, pairs and presets; twenty older releases; every js-confuser option, both lanes: prints what the original prints, no machinery left, failures only as listed in `EXPECT` | Before each PR, nightly |
 | `tools/obfuscated/sweep.mjs` | A pairwise covering array over every javascript-obfuscator 5 option value, applied one to three times, both lanes; fails on a case not listed in `tools/obfuscated/EXPECT` | Release gate, nightly |
-| `tools/bla-sweep` | 276 BLA (bla-agents 3.6.1) protected sources in bubblewrap, both lanes; any WRONG fails, verdicts may not get worse than `EXPECT` | Release gate, nightly |
+| `tools/bla-sweep` | 276 BLA (bla-agents 3.6.1) protected sources in bubblewrap, both lanes; any WRONG fails, no verdict or residue count may get worse than `EXPECT` | Release gate, nightly |
 | `tools/svelte-restore/harness.mjs`, `tools/solid-restore/harness.mjs` | Restored components recompiled and rendered in jsdom beside the originals | Nightly |
 | `tools/early-parity/run.sh` | Which syntax node 22 rejects, so `SYNTAX_ERROR_REFUSED` refuses exactly that | When the parser changes |
 | Fuzz differential campaigns (`fuzz/`) | Pipeline fuzzing with every output run under node in both lanes; findings become rows above | Before a release |

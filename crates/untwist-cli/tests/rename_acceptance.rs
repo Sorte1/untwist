@@ -16,6 +16,7 @@ const MANGLE_CORPORA: [&str; 3] = [
 ];
 const IDEMPOTENCY_ALLOWLIST: &str = "tests/rename-idempotency-allowlist.txt";
 const READS_OF_A_RESERVED_BASE: usize = 400;
+const TIDY_SPLIT_FIXTURE: &str = "fixtures/reference/deobfuscate/obfuscator.io-var-functions.js";
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -218,6 +219,24 @@ fn renaming_an_already_renamed_unminify_output_changes_nothing() {
                 first_difference(&once, &twice)
             );
         }
+    }
+}
+
+#[test]
+fn renaming_the_declarations_the_tidy_split_out_changes_nothing() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = repo_root().join(TIDY_SPLIT_FIXTURE);
+    let intermediate = dir.path().join("tidied.js");
+    for mode in MODES {
+        let once = run(&path, mode);
+        std::fs::write(&intermediate, &once).expect("write intermediate");
+        let twice = run(&intermediate, mode);
+        assert_eq!(
+            once,
+            twice,
+            "a second --rename {mode} run changed {TIDY_SPLIT_FIXTURE}\n{}",
+            first_difference(&once, &twice)
+        );
     }
 }
 

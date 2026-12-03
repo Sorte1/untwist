@@ -8,17 +8,37 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
+  bla-agents names left), so a case that falls back from a perfect decode, or keeps more
+  machinery than before, fails the sweep; improvements are listed.
+- The collection generator's `browser` rule also reads a `browser` condition in a package's
+  `exports` or `imports` map, so no complete rows are written for such a package.
+- `--rename` output is a fixed point for the declarations the tidy stage splits out: when the tidy
+  splits a reassigned binding, the rename runs once more on the tidied program (unique mode
+  restarts its numbering for it), so a second run no longer renames the split versions or the
+  binding they came from. On the repository fixtures this drops the outputs a second run changes
+  under `--rename mangle` from 196 to 18 (default lane) and from 101 to 16 (`--unsafe`).
 - Own-file guard: a spelled-out path that ends in a script extension (`"/srv/app/main.js"`,
   `path.join(__dirname, "main.js")`, `` `${__dirname}/main.cjs` ``) and `process` taken as a value
   (`var p = process`, `const { argv } = process`, `f(process)`, `globalThis.process`) now count as
   the input's own path, so such an input that reads a file is passed through unchanged in both
-  lanes instead of rewritten.
+  lanes instead of rewritten. A file name computed with only its suffix spelled (webpack's
+  async-node chunk loader, `"/" + id + ".chunk.js"`) still names another file.
 - A whole-program `eval("let module = 1; ...")` in a CommonJS input is spliced inside a block under
   `--unsafe` (kept when the text is strict or also declares a function), so the output no longer
   clashes with the CommonJS wrapper's `module` and prints what node prints.
 - The regex engine's backtracking states are charged to the heap budget: a search stops with the
   budget bail when they pass what the budget has left (`/(x+)/.test(s)` on 1 Mi units held about
   100 MB outside it), and a search that fits charges its peak while it runs.
+
+### Added
+
+- A release-only rerun test (`cargo test --release -p untwist-cli --test fixed_point`) runs every
+  behaviour, reference and unminify fixture twice in both lanes, without `--rename` and with
+  `mangle` and `smart`, and fails on any output that moves and is not named in
+  `crates/untwist-cli/tests/fixed-point-allowlist.txt` (98 entries: late folds, a library banner
+  found only in the first output, var to const after a rename, smart names chained on the first
+  run's names), or on an entry that has become a fixed point.
 
 ## [0.7.0] - 2026-12-02
 
