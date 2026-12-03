@@ -546,6 +546,9 @@ pub fn wrapper_rounds(cap: usize) -> String {
 
 pub const DECODE_FUEL_SPENT: &str = "decoding stopped partway because this input's step \
      budget is spent, so the remaining decoder units were left encoded";
+pub const POINTS_TO_GAVE_UP: &str = "the points-to analysis ran out of its step budget before \
+     it settled, so only the built-in alias scan judged whether a write may replace a built-in \
+     the decoders use; a host value that may hold the global object was not checked";
 pub const DECODE_BUDGET_SPENT: &str = "decoding stopped partway because this input's heap \
      budget is spent, so the remaining call sites were left encoded";
 
@@ -702,6 +705,7 @@ catalogue!(
     DECODE_BAILED,
     DECODE_BUDGET_SPENT,
     DECODE_FUEL_SPENT,
+    POINTS_TO_GAVE_UP,
     DECODE_ERROR,
     NON_STRING_RESULTS,
     NON_PRIMITIVE_RESULT,

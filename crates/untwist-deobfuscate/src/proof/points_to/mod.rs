@@ -4,6 +4,7 @@ mod generate;
 mod model;
 mod object;
 mod query;
+mod roots;
 mod solve;
 mod text;
 
@@ -11,6 +12,7 @@ use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
+use std::cell::Cell;
 
 use super::aliased::AliasSite;
 use generate::Gen;
@@ -32,13 +34,29 @@ fn solved<'s>(
     generator
 }
 
+thread_local! {
+    static GAVE_UP: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn points_to_gave_up() -> bool {
+    GAVE_UP.with(Cell::get)
+}
+
+pub fn forget_points_to_gave_up() {
+    GAVE_UP.with(|gave_up| gave_up.set(false));
+}
+
 pub fn points_to_sites(
     program: &Program<'_>,
     scoping: &Scoping,
     decoded: &FxHashMap<Span, String>,
     skip: &[Span],
 ) -> Vec<AliasSite> {
-    solved(program, scoping, (decoded, skip), (false, None)).sites()
+    let generator = solved(program, scoping, (decoded, skip), (false, None));
+    if generator.g.exhausted() && !generator.g.out_of_time() {
+        GAVE_UP.with(|gave_up| gave_up.set(true));
+    }
+    generator.sites()
 }
 
 #[doc(hidden)]

@@ -6,21 +6,28 @@ use oxc_syntax::scope::ScopeFlags;
 use crate::calls::agnostic::global_text::returns_the_global_object;
 use crate::proof::with_parsed_text;
 
+const FUNCTION_HEADS: [&str; 4] = ["function", "async function", "function*", "async function*"];
+
 pub(super) fn inert_text(text: &str, body: bool) -> bool {
-    let wrapped;
-    let source = if body {
-        wrapped = format!("(function () {{\n{text}\n}});");
-        wrapped.as_str()
-    } else {
-        text
-    };
-    let judged = with_parsed_text(source, |program| {
-        let getter = with_parsed_text(text, returns_the_global_object)
-            .flatten()
-            .unwrap_or(false);
-        getter || effect_free(program, body)
-    });
-    judged.is_some_and(|parsed| parsed.unwrap_or(true))
+    let getter = with_parsed_text(text, returns_the_global_object)
+        .flatten()
+        .unwrap_or(false);
+    forms(text, body).iter().all(|(source, wrapper)| {
+        with_parsed_text(source, |program| getter || effect_free(program, *wrapper))
+            .is_some_and(|parsed| parsed.unwrap_or(true))
+    })
+}
+
+fn forms(text: &str, body: bool) -> Vec<(String, bool)> {
+    let mut forms = vec![(text.to_string(), false)];
+    if body {
+        forms.extend(
+            FUNCTION_HEADS
+                .iter()
+                .map(|head| (format!("({head} () {{\n{text}\n}});"), true)),
+        );
+    }
+    forms
 }
 
 fn effect_free(program: &Program<'_>, body: bool) -> bool {

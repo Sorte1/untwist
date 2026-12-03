@@ -1371,22 +1371,42 @@
   callback that host code calls (`host.listen(function (e) { e.view… })`), a default parameter or
   destructuring default (`function f(a = window)`), a generator's return value
   (`g().next().value`), a function bound with no receiver and then called
-  (`(function () { return this; }).bind()()`), or the value of `super()` or of a default
-  constructor when the parent constructor returns the global object
-  (`crates/untwist/tests/host_alias_rows.rs`, node-checked). The analysis takes host code to call
-  a script's top-level functions (with the global object as `this`) but not to rewrite its
-  top-level bindings (premise 1). Code text may rewrite them: text handed to `Function` or `eval`
+  (`(function () { return this; }).bind()()`), the value of `super()` or of a default
+  constructor when the parent constructor returns the global object (the parent is the class's
+  prototype, so `Object.setPrototypeOf(C, A)` after the declaration counts), or the value of an
+  indirect `eval` (`window.eval("({a: this})").a`), which may be anything its text computes
+  (`crates/untwist/tests/host_alias_rows.rs`, node-checked). A host value is taken for the global
+  object only where it is read through one of these names: `window`, `self`, `globalThis`,
+  `frames`, `parent`, `top`, `opener`, `defaultView`, `contentWindow`, `view`, `source`, `target`,
+  `currentTarget`, `srcElement`, `relatedTarget`, `originalTarget`, `explicitOriginalTarget`,
+  `ownerGlobal`, or through an index or a key the analysis does not know. The analysis takes host
+  code to call a script's top-level functions (with the global object as `this`) but not to
+  rewrite its top-level bindings (premise 1). A top-level `var` of a classic script may still hold
+  a host value (`var NS = NS || {}`, `var document;`): it holds one unless a top-level
+  `var x = …`, `for (var x = …;;)` or `x = …` statement assigns it before any read of it, a read
+  inside a top-level function declaration counting as before (a read inside a function expression
+  that is itself the assigned value counts as after). A top-level binding another given input
+  names may hold any host value. Code text may rewrite them: text handed to `Function` or `eval`
   by any route the analysis follows (a direct `eval` only when its text reads no name bound
   around it; any other direct `eval` or a `with` statement refuses), or to a timer read by name (`setTimeout`, `setInterval`,
   `setImmediate`, `execScript`), counts unless it is a literal that names nothing and calls,
-  assigns or declares nothing (`"debugger"`, `"while (true) {}"`), text that does not parse,
+  assigns or declares nothing (`"debugger"`, `"while (true) {}"`), text that does not parse
+  (as a script, and for `Function` also as the body of a plain, async, generator or async
+  generator function, so `"#!x\n…"` handed to `eval` counts),
   obfuscator.io's global getter (`return (function() {}.constructor("return this")( ));`), a
   function, or a built-in whose text is its native source; a host function of another name that
-  evaluates the text it is given is not taken for a runner. **Still decoded:** the
-  analysis runs within a step budget of 8 steps per input byte (at least 200,000); where it runs
-  out before it settles, the write scan alone decides, so on such inputs the host values above
-  are not taken for the global object and a write through them to a built-in the decoders use is
-  not seen.
+  evaluates the text it is given is not taken for a runner. **Still decoded:**
+  - a host value that is the global object itself but is not read through one of the names
+    above: a property read off an undeclared host name under another name
+    (`host.win[k][j] = E` with `host.win = globalThis`, a top-level `w0` the host set to the
+    global object), a parameter of a host callback (`host.pass(function (w) { w[k][j] = E; })`,
+    `host.list().forEach(function (w) { … })`), the `this` host code supplies to a strict
+    function, a caught value the host threw, or a value a host promise settles with;
+  - inputs where the analysis runs out of its step budget of 8 steps per input byte (at least
+    200,000) before it settles: the write scan alone decides there, so none of the host values
+    above is taken for the global object. A note says so (`the points-to analysis ran out of its
+    step budget …`), and a small input can force it (a 2 KB loop that links 600 objects to each
+    other).
   Pinned by `crates/untwist/tests/decode_behaviour.rs` (node-checked, both modes, as a module and
   as a script), `crates/untwist/tests/alias_resolver.rs`, `crates/untwist/tests/realm_shapes.rs`,
   `crates/untwist-deobfuscate/tests/instanceof_object.rs` and the files of `fixtures/behaviour/` in

@@ -86,7 +86,8 @@ pub(super) const GLOBAL_OBJECT_NAMES: &[&str] = &[
 fn global(name: &str) -> Read {
     match name {
         "Object" => one!(ObjectCtor),
-        "Function" | "eval" => one!(FunctionCtor),
+        "Function" => one!(FunctionCtor),
+        "eval" => one!(Method(Eval)),
         "Array" => one!(ArrayCtor),
         "String" => one!(StringCtor),
         "Number" => one!(NumberCtor),
@@ -562,6 +563,7 @@ const ALL_BUILTIN_VALUES: &[Builtin] = &[
     PrimNumber,
     PrimBoolean,
     PrimSymbol,
+    Method(Eval),
 ];
 
 pub(super) fn read_any(builtin: Builtin) -> (Vec<Builtin>, bool) {

@@ -3,7 +3,7 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::object::{Builtin, ObjectId, SiteKind};
@@ -46,6 +46,7 @@ pub(super) struct Gen<'s> {
     pub(super) global: Node,
     global_object: ObjectId,
     script: bool,
+    settled: FxHashSet<SymbolId>,
     pub(super) members: Vec<MemberSite>,
     pub(super) fallback: Option<&'static str>,
     pub(super) dump: Option<Vec<(Span, Node)>>,
@@ -94,6 +95,12 @@ impl<'s> Gen<'s> {
         let mut g = Graph::with_caps(program.source_text.len());
         let global_object = g.builtin(Builtin::Global);
         let global = g.singleton(global_object);
+        let script = !untwist_core::semantic::has_module_syntax(program);
+        let settled = if script {
+            super::roots::settled_roots(program, scoping)
+        } else {
+            FxHashSet::default()
+        };
         Gen {
             g,
             scoping,
@@ -104,7 +111,8 @@ impl<'s> Gen<'s> {
             frames: Vec::new(),
             global,
             global_object,
-            script: !untwist_core::semantic::has_module_syntax(program),
+            script,
+            settled,
             members: Vec::new(),
             fallback: None,
             dump: None,
@@ -197,6 +205,9 @@ impl<'s> Gen<'s> {
         let root = self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
         if self.script && root {
             self.g.text_visible.push(node);
+            if untwist_core::semantic::is_shared_global(self.scoping.symbol_name(symbol)) {
+                self.g.add(node, ObjectId::WORLD);
+            }
         }
         let flags = self.scoping.symbol_flags(symbol);
         let var_like =
@@ -208,6 +219,9 @@ impl<'s> Gen<'s> {
             let slot = self.g.field_node(self.global_object, field);
             self.g.copy(node, slot);
             self.g.copy(slot, node);
+            if !flags.contains(SymbolFlags::Function) && !self.settled.contains(&symbol) {
+                self.g.add(slot, ObjectId::WORLD);
+            }
             self.g.escape(node);
         }
         node
@@ -718,6 +732,7 @@ impl<'s> Gen<'s> {
             self.g.load_named(heritage, "prototype", parent);
             self.g.copy(parent, instance_proto);
         }
+        let heritage = heritage.map(|_| class_proto);
         let this = self.g.node();
         let ret = self.g.node();
         let supers = heritage.map(|_| self.g.node());
