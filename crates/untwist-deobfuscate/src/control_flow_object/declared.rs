@@ -24,7 +24,7 @@ use super::dead::{
     dead_branch_parts, dead_write_statements, mutations_only_in_dead_parts, predicate_branches,
     Branches,
 };
-use super::guarded::declares_a_call_controller;
+use super::guarded::controller_outlives_decoding;
 use super::nested::{insert_nested, PlannedEdit, Recipe};
 use super::reach::refuse_dynamic_reach;
 use super::{
@@ -361,7 +361,8 @@ fn speculated_mutations(
     {
         return false;
     }
-    if !passes_decoders_to_members(program) && !declares_a_call_controller(program, cx.scoping()) {
+    if !passes_decoders_to_members(program) && !controller_outlives_decoding(program, cx.scoping())
+    {
         return false;
     }
     let Some(mutations) = mutated_identifiers(program, uses) else {

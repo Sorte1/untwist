@@ -1,21 +1,27 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
+use untwist_core::machinery_name::is_machinery_name;
 
 use crate::self_defending::is_loose_call_controller;
 
 struct Controllers<'s> {
     scoping: &'s Scoping,
-    found: bool,
+    controller: bool,
+    machinery: bool,
 }
 
 impl<'a> VisitJs<'a> for Controllers<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        if self.found {
+        if self.machinery {
             return;
         }
-        self.found = is_controller_binding(it, self.scoping);
+        self.controller |= is_controller_binding(it, self.scoping);
         walk_js::walk_variable_declarator(self, it);
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.machinery |= is_machinery_name(it.name.as_str());
     }
 }
 
@@ -32,11 +38,12 @@ fn is_controller_binding(it: &VariableDeclarator<'_>, scoping: &Scoping) -> bool
     !scoping.symbol_is_mutated(symbol) && is_loose_call_controller(init.without_parentheses())
 }
 
-pub(super) fn declares_a_call_controller(program: &Program<'_>, scoping: &Scoping) -> bool {
-    let mut controllers = Controllers {
+pub(super) fn controller_outlives_decoding(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let mut search = Controllers {
         scoping,
-        found: false,
+        controller: false,
+        machinery: false,
     };
-    controllers.visit_program(program);
-    controllers.found
+    search.visit_program(program);
+    search.controller && !search.machinery
 }
