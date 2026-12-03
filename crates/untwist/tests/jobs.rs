@@ -171,6 +171,56 @@ fn six_unique_inputs_on_two_workers_agree_with_one_and_finish() {
     assert_eq!(parallel.codes, expected);
 }
 
+fn split_by_the_tidy(number: usize) -> String {
+    format!(
+        "var _0xstate{number} = {number} * 100;\n\
+         function _0xsplit{number}(_0x1) {{\n\
+           console.log(_0x1, _0x1);\n\
+           _0x1 = {number};\n\
+           console.log(_0x1, _0x1);\n\
+           _0x1 = 6;\n\
+           console.log(_0x1, _0x1);\n\
+         }}\n\
+         _0xsplit{number}(0);\n\
+         setTimeout(function () {{ console.log(_0xstate{number}); }}, 0);\n"
+    )
+}
+
+const TIDIED_RUNS: usize = 12;
+
+#[test]
+fn unique_names_after_the_tidy_rename_agree_with_one_job_on_every_run() {
+    let base = Options {
+        rename: RenameMode::Unique,
+        rename_all: false,
+        unpack: false,
+        unsafe_transforms: true,
+        ..Options::default()
+    };
+    let owned: Vec<String> = (1..=6).map(split_by_the_tidy).collect();
+    let sources: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let sequential = Pipeline::new(with_jobs(1, base.clone())).run_many(&sources);
+    assert!(
+        sequential
+            .stages
+            .iter()
+            .any(|stage| stage.stage == "rename" && stage.round > 1),
+        "the tidy must split a declaration so the rename runs twice"
+    );
+    for (index, code) in sequential.codes.iter().enumerate() {
+        let number = index + 1;
+        let header = format!("function _0xsplit{number}(v{number}) {{");
+        assert!(
+            code.contains(&header),
+            "input {number} reuses a name:\n{code}"
+        );
+    }
+    for _ in 0..TIDIED_RUNS {
+        let parallel = run_many_within(with_jobs(4, base.clone()), &sources, DEADLOCK_GRACE);
+        assert_eq!(sequential.codes, parallel.codes);
+    }
+}
+
 #[test]
 fn a_panicking_input_is_reported_at_the_same_index_under_four_jobs() {
     let mut plugins = Plugins::new();
