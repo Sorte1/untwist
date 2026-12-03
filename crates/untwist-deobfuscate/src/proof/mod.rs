@@ -37,7 +37,7 @@ pub use escape::{
     build_escape_context, scan_escaping_roots_resolved, scan_pending, EscapeContext, EscapeScan,
 };
 pub(crate) use escape_scan::{
-    literal_text_binds, literal_text_reaches, literal_text_runs,
+    forget_text_facts, literal_text_binds, literal_text_reaches, literal_text_runs,
     literal_text_writes, with_parsed_text,
 };
 pub use foreign::{ForeignUnits, Reliance};

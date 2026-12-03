@@ -1,7 +1,8 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use oxc_span::Span;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::cell::RefCell;
 use untwist_core::depth::{limits_for, scan_as, Goal, Limits, UNIT_STACK_BYTES};
 use untwist_core::parse::{parse_with, SourceType};
 use untwist_eval::stack::room;
@@ -75,13 +76,60 @@ pub(crate) fn with_parsed_text<R>(
     )
 }
 
-pub(crate) fn literal_text_writes(text: &str) -> bool {
+#[derive(Clone, Copy)]
+struct TextFacts {
+    writes: bool,
+    runs: bool,
+    binds: bool,
+}
+
+const TEXT_FACTS_BYTES: usize = 64 * 1024 * 1024;
+
+thread_local! {
+    static TEXT_FACTS: RefCell<(FxHashMap<Box<str>, TextFacts>, usize)> =
+        RefCell::new((FxHashMap::default(), 0));
+}
+
+pub(crate) fn forget_text_facts() {
+    TEXT_FACTS.with(|cell| *cell.borrow_mut() = (FxHashMap::default(), 0));
+}
+
+fn text_facts(text: &str) -> TextFacts {
+    if let Some(known) = TEXT_FACTS.with(|cell| cell.borrow().0.get(text).copied()) {
+        return known;
+    }
+    let facts = judged_text_facts(text);
+    TEXT_FACTS.with(|cell| {
+        let mut cell = cell.borrow_mut();
+        if cell.1.saturating_add(text.len()) > TEXT_FACTS_BYTES {
+            *cell = (FxHashMap::default(), 0);
+        }
+        cell.1 += text.len();
+        cell.0.insert(text.into(), facts);
+    });
+    facts
+}
+
+fn judged_text_facts(text: &str) -> TextFacts {
     if scan_as(text, &decoded_text_limits(text.len()), Goal::Script).is_err() {
-        return true;
+        return TextFacts {
+            writes: true,
+            runs: true,
+            binds: true,
+        };
     }
     let alloc = text_arena(text);
     let parsed = parse_with(&alloc, text, SourceType::cjs());
-    parsed.diagnostics.is_empty() && super::text_writes::writes_in_text(&parsed.program)
+    let clean = parsed.diagnostics.is_empty();
+    TextFacts {
+        writes: clean && super::text_writes::writes_in_text(&parsed.program),
+        runs: clean && super::text_writes::runs_in_text(&parsed.program),
+        binds: clean && super::text_writes::binds_in_text(&parsed.program),
+    }
+}
+
+pub(crate) fn literal_text_writes(text: &str) -> bool {
+    text_facts(text).writes
 }
 
 fn clean_text_reaches(text: &str) -> Option<bool> {
@@ -105,19 +153,9 @@ pub(crate) fn literal_text_reaches(text: &str) -> bool {
 }
 
 pub(crate) fn literal_text_binds(text: &str) -> bool {
-    if scan_as(text, &decoded_text_limits(text.len()), Goal::Script).is_err() {
-        return true;
-    }
-    let alloc = text_arena(text);
-    let parsed = parse_with(&alloc, text, SourceType::cjs());
-    parsed.diagnostics.is_empty() && super::text_writes::binds_in_text(&parsed.program)
+    text_facts(text).binds
 }
 
 pub(crate) fn literal_text_runs(text: &str) -> bool {
-    if scan_as(text, &decoded_text_limits(text.len()), Goal::Script).is_err() {
-        return true;
-    }
-    let alloc = text_arena(text);
-    let parsed = parse_with(&alloc, text, SourceType::cjs());
-    parsed.diagnostics.is_empty() && super::text_writes::runs_in_text(&parsed.program)
+    text_facts(text).runs
 }
