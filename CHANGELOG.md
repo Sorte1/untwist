@@ -19,6 +19,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--rename unique` with several inputs gives every input its own names again after the tidy
+  stage splits a declaration: the second rename no longer erases names other inputs took, so
+  `-j 2` and more give the same output as `-j 1`, and classic scripts sharing a global scope no
+  longer get the same top-level names under `--unsafe`. An input keeps its renaming turn until
+  its second rename is done.
 - `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
   bla-agents names left), so a case that falls back from a perfect decode, or keeps more
   machinery than before, fails the sweep; improvements are listed.

@@ -125,7 +125,7 @@ fn is_fixed_point(case: &Case, dir: &Path, index: usize) -> bool {
     std::fs::write(&rerun, &once).expect("write intermediate");
     let twice = run(case, &rerun);
     std::fs::remove_file(&rerun).ok();
-    twice.is_none_or(|twice| twice == once)
+    twice.is_some_and(|twice| twice == once)
 }
 
 fn moving_cases(cases: &[Case]) -> Vec<Case> {

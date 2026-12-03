@@ -205,13 +205,12 @@ impl Pipeline {
         let several = reservation.shared.is_some();
         match self.lexical_stage(site, sem, several) {
             Some(sem) => {
-                let marks = (self.options.rename == RenameMode::Unique)
-                    .then(|| untwist_rename::unique::marks(reservation.state));
+                let hold = self.unique_hold(reservation);
                 let sem = self.rename_stage(site, sem, reservation);
                 let sem = self.modern_stage(site, sem);
                 let sem = self.library_stage(site, sem);
                 if let Some(sem) = self.tidy_stage(site, sem) {
-                    let sem = self.rename_tidied(site, sem, (reservation, marks));
+                    let sem = self.rename_tidied(site, sem, (reservation, hold));
                     self.lexical_stage(site, sem, several);
                 }
             }
@@ -327,15 +326,26 @@ impl Pipeline {
         &self,
         site: &mut StageCx<'a, '_>,
         sem: Semantics,
-        (reservation, marks): (Reservation<'_>, Option<untwist_rename::unique::Marks>),
+        (reservation, hold): (Reservation<'_>, Option<untwist_rename::unique::Hold>),
     ) -> Semantics {
         if self.options.rename == RenameMode::None {
             return sem;
         }
-        if let Some(marks) = marks {
-            untwist_rename::unique::rewind(reservation.state, marks);
+        match hold {
+            Some(mut hold) => hold.rename_again(|| self.rename_stage(site, sem, reservation)),
+            None => self.rename_stage(site, sem, reservation),
         }
-        self.rename_stage(site, sem, reservation)
+    }
+
+    fn unique_hold(&self, reservation: Reservation<'_>) -> Option<untwist_rename::unique::Hold> {
+        if self.options.rename != RenameMode::Unique {
+            return None;
+        }
+        let slot = reservation.slot?;
+        Some(untwist_rename::unique::hold(
+            reservation.state,
+            slot.index(),
+        ))
     }
 
     fn tidy_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics) -> Option<Semantics> {

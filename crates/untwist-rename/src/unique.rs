@@ -35,6 +35,7 @@ pub struct UniqueState {
     taken: FxHashSet<String>,
     served: usize,
     turn: usize,
+    held: Option<usize>,
 }
 
 impl UniqueState {
@@ -112,23 +113,78 @@ pub(crate) fn take_names(state: &SharedUniqueState, names: &[(String, String, u3
     }
 }
 
-pub struct Marks {
+struct Marks {
     counters: FxHashMap<String, u32>,
     taken: FxHashSet<String>,
 }
 
-pub fn marks(state: &SharedUniqueState) -> Marks {
-    let guard = lock(state);
-    Marks {
-        counters: guard.counters.clone(),
-        taken: guard.taken.clone(),
+impl Marks {
+    fn of(state: &UniqueState) -> Self {
+        Self {
+            counters: state.counters.clone(),
+            taken: state.taken.clone(),
+        }
+    }
+
+    fn swap_into(&mut self, state: &mut UniqueState) {
+        std::mem::swap(&mut self.counters, &mut state.counters);
+        std::mem::swap(&mut self.taken, &mut state.taken);
+    }
+
+    fn merge_into(self, state: &mut UniqueState) {
+        for (base, next) in self.counters {
+            let counter = state.counters.entry(base).or_insert(next);
+            *counter = (*counter).max(next);
+        }
+        state.taken.extend(self.taken);
     }
 }
 
-pub fn rewind(state: &SharedUniqueState, marks: Marks) {
-    let mut guard = lock(state);
-    guard.counters = marks.counters;
-    guard.taken = marks.taken;
+pub struct Hold {
+    turnstile: SharedUniqueState,
+    index: usize,
+    start: Option<Marks>,
+}
+
+pub fn hold(state: &SharedUniqueState, index: usize) -> Hold {
+    let mut guard = wait_turn(state, index);
+    let owned = guard.turn == index;
+    if owned {
+        guard.held = Some(index);
+    }
+    let start = owned.then(|| Marks::of(&guard));
+    drop(guard);
+    Hold {
+        turnstile: Arc::clone(state),
+        index,
+        start,
+    }
+}
+
+impl Hold {
+    pub fn rename_again<R>(&mut self, rename: impl FnOnce() -> R) -> R {
+        let Some(start) = &self.start else {
+            return rename();
+        };
+        let mut spent = Marks {
+            counters: start.counters.clone(),
+            taken: start.taken.clone(),
+        };
+        spent.swap_into(&mut lock(&self.turnstile));
+        let renamed = rename();
+        spent.merge_into(&mut lock(&self.turnstile));
+        renamed
+    }
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut guard = lock(&self.turnstile);
+        if guard.held == Some(self.index) {
+            guard.held = None;
+        }
+        advance_turn(&self.turnstile, &mut guard, self.index);
+    }
 }
 
 pub fn release_turn(state: &SharedUniqueState, index: usize) {
@@ -235,7 +291,9 @@ impl<'a> Pass<'a> for Unique {
                         decide(collected, &usage, fresh, config, namer, &mut replayed)
                     },
                 );
-                advance_turn(&shared, &mut state, index);
+                if state.held != Some(index) {
+                    advance_turn(&shared, &mut state, index);
+                }
                 plan
             },
         );
