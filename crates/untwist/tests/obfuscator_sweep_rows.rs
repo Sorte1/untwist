@@ -52,6 +52,7 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "pw011m3-generators",
     "pw011m3-async",
     "runner-strip-next-round",
+    "switch-iterator-dead-branch",
 ];
 
 const PW011_M3: &[&str] = &[
@@ -178,6 +179,14 @@ fn a_control_flow_object_that_escapes_in_a_live_branch_prints_like_node_under_un
     let source = read("cfo-live-escape.js");
     let output = unsafe_lane(&source);
     assert!(output.contains("[f].length"), "{output}");
+    prints_the_same(&source, &output);
+}
+
+#[test]
+fn a_dispatch_iterator_read_in_a_live_branch_keeps_the_switch_under_unsafe() {
+    let source = read("switch-iterator-live-branch.js");
+    let output = unsafe_lane(&source);
+    assert!(output.contains("switch (D[V++])"), "{output}");
     prints_the_same(&source, &output);
 }
 
