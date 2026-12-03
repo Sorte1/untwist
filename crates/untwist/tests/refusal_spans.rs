@@ -14,6 +14,7 @@ fn recording(unsafe_transforms: bool, refusal_spans: bool) -> Pipeline {
         jsx: false,
         test_hooks: TestHooks {
             refusal_spans,
+            bits_only: true,
             ..TestHooks::default()
         },
         ..Options::default()

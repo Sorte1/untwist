@@ -1,4 +1,5 @@
 use oxc_span::Span;
+use rustc_hash::FxHashMap;
 
 use super::generate::{Gen, SiteKey};
 use super::object::{Obj, ObjectId, SiteKind};
@@ -92,9 +93,13 @@ impl Gen<'_> {
             return Vec::new();
         }
         let graph = &self.g;
+        let mut targets: FxHashMap<Node, Option<bool>> = FxHashMap::default();
         let mut sites: Vec<(Span, AliasSite)> = Vec::new();
         for member in &self.members {
-            let Some(functions_only) = targets_builtins(graph, member.base) else {
+            let found = *targets
+                .entry(member.base)
+                .or_insert_with(|| targets_builtins(graph, member.base));
+            let Some(functions_only) = found else {
                 continue;
             };
             let key = match &member.key {
@@ -108,7 +113,10 @@ impl Gen<'_> {
             ));
         }
         for patch in &graph.patches {
-            let Some(functions_only) = targets_builtins(graph, patch.target) else {
+            let found = *targets
+                .entry(patch.target)
+                .or_insert_with(|| targets_builtins(graph, patch.target));
+            let Some(functions_only) = found else {
                 continue;
             };
             let key = patch_key(graph, &patch.key);

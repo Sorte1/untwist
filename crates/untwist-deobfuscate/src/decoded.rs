@@ -800,7 +800,11 @@ fn judge_aliases(
         }
         return;
     };
-    let kinds: &[bool] = if points_to { &[false, true] } else { &[false] };
+    let kinds: &[bool] = match (points_to, crate::mutants::alias_scan_dropped()) {
+        (true, true) => &[true],
+        (true, false) => &[false, true],
+        (false, _) => &[false],
+    };
     for kind in kinds {
         if open.is_empty() {
             return;

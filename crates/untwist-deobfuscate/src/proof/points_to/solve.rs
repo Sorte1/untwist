@@ -1966,6 +1966,10 @@ impl Graph {
             }
             if let Some((node, watch)) = self.replays.pop() {
                 let objects = self.points_to(node);
+                self.budget.steps += objects.len() as u64;
+                if self.over_budget() {
+                    return;
+                }
                 self.handle(watch, &objects);
                 continue;
             }
@@ -2001,6 +2005,9 @@ impl Graph {
                     }
                 }
                 for watch in watches {
+                    if self.over_budget() {
+                        return;
+                    }
                     self.handle(watch, &seen);
                 }
             }
@@ -2097,6 +2104,11 @@ impl Graph {
     #[cfg(test)]
     pub(super) fn held_and_cap(&self) -> (u64, u64) {
         (self.held(), self.budget.elements_cap)
+    }
+
+    #[cfg(test)]
+    pub(super) fn stores_wired(&self) -> usize {
+        self.wired_stores.len()
     }
 
     #[cfg(test)]

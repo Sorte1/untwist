@@ -16,3 +16,4 @@ real-shapes/game-7.0-7.2-webpack4-eval.js	safe/*	decoded	xfail	the safe lane ref
 real-shapes/game-9.0-9.2-shell.js	*	decoded	xfail	a refusal keeps the string array or rotator (see warn-summary)
 real-shapes/game-9.2-base64-rc4.js	*	decoded	xfail	a refusal keeps the string array or rotator (see warn-summary)
 real-shapes/loader-6.0-7.2-selfdefending.js	*	decoded	xfail	a refusal keeps the string array or rotator (see warn-summary)
+real-shapes/loader-9.0-10.0.js	safe/*	decoded	xfail	the points-to analysis takes a read off an undeclared host name with a parameter key for the global object, and a write through it has a key that is still a decoder call

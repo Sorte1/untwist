@@ -410,3 +410,18 @@ fn a_closed_eval_is_judged_as_code_text_not_given_up() {
     assert_eq!(site_texts(writes), ["list[i].x"]);
     assert_eq!(site_texts("function f(a) { eval('a'); } f(1);").len(), 1);
 }
+
+#[test]
+fn a_store_fanned_out_past_the_budget_stops_before_its_work() {
+    let source = format!("var v = {{}};{}", "v = {}; v[w] = 1;".repeat(3_000));
+    with_program(&source, |program, scoping| {
+        let decoded = FxHashMap::default();
+        let mut generator = super::generate::Gen::new(program, scoping, &decoded, &[]);
+        generator.run(program);
+        generator.g.cap_for_tests(100_000);
+        generator.g.solve(None);
+        assert!(generator.g.exhausted());
+        let wired = generator.g.stores_wired();
+        assert!(wired < 10_000, "{wired} stores wired");
+    });
+}
