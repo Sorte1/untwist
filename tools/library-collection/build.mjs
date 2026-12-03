@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { browserSubstitution } from "./browser.mjs";
 import { owner, parseArgs } from "./common.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -215,23 +216,12 @@ function importSpecifier(packageName, file) {
   return candidates.find((specifier) => resolvesTo(specifier, path)) ?? null;
 }
 
-function sameEntry(left, right) {
-  const normal = (path) => join("/", path).replace(/\.js$/, "");
-  return normal(left) === normal(right);
-}
-
-function browserSubstitution(packageName) {
-  let data;
+function readBrowserSubstitution(packageName) {
   try {
-    data = JSON.parse(readFileSync(join(INSTALL, "node_modules", packageName, "package.json"), "utf8"));
+    return browserSubstitution(JSON.parse(readFileSync(join(INSTALL, "node_modules", packageName, "package.json"), "utf8")));
   } catch {
     return "its package.json does not parse";
   }
-  const browser = data.browser;
-  if (browser === undefined) return null;
-  if (typeof browser === "string" && typeof (data.main ?? "index.js") === "string" && sameEntry(browser, data.main ?? "index.js")) return null;
-  if (typeof browser === "string") return `its package.json browser field ${JSON.stringify(browser)} differs from main`;
-  return "its package.json browser field is a map the bundler applies and node does not";
 }
 
 const completeSkipped = new Map();
@@ -254,7 +244,7 @@ function completeModules(modules) {
     const used = module.usedExports;
     const whole = used === true || (Array.isArray(used) && Array.isArray(provided) && provided.every((key) => used.includes(key)));
     if (!whole) continue;
-    const substituted = browserSubstitution(found[1]);
+    const substituted = readBrowserSubstitution(found[1]);
     if (substituted) {
       completeSkipped.set(found[1], substituted);
       continue;

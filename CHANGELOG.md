@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
+  bla-agents names left), so a case that falls back from a perfect decode, or keeps more
+  machinery than before, fails the sweep; improvements are listed.
+- The collection generator's `browser` rule also reads a `browser` condition in a package's
+  `exports` or `imports` map, so no complete rows are written for such a package.
+
 ## [0.7.0] - 2026-12-02
 
 This is the last planned release. It adds js-confuser decoding, an external library collection,
