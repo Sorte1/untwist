@@ -5,6 +5,7 @@ mod model;
 mod object;
 mod query;
 mod solve;
+mod text;
 
 use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;

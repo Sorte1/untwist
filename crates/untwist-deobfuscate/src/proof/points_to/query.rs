@@ -81,12 +81,15 @@ impl Gen<'_> {
                 false,
             )];
         }
-        if self.g.exhausted() {
+        if self.g.out_of_time() {
             return vec![AliasSite::new(
                 Span::default(),
-                AliasKey::Fallback("its budget ran out"),
+                AliasKey::Fallback("the run reached its time budget"),
                 false,
             )];
+        }
+        if self.g.exhausted() {
+            return Vec::new();
         }
         let graph = &self.g;
         let mut sites: Vec<(Span, AliasSite)> = Vec::new();

@@ -12,7 +12,7 @@ mod flow;
 mod foreign;
 mod forward;
 mod fresh;
-mod global_text;
+pub(crate) mod global_text;
 mod holds;
 mod inert_text;
 mod instance;
