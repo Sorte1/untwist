@@ -24,16 +24,21 @@ cases. Each case has a fixed seed (`untwist-bla27/<case>`), so bla-agents writes
 every time; `DIGESTS` holds the SHA-256 of every protected file, which the sweep computes itself
 from the file (not from the generator's report), and the sweep fails when one changes or is missing. Untwist runs with `--source-type commonjs`, which is how node runs these files.
 
-Each lane gets one verdict per case, recorded in `EXPECT`:
+Each lane gets one verdict per case:
 
 - `perfect`: the output prints what the source prints and exits alike, and holds no
   `Math.imul(seed ^ k ...)` predicate and no identifier that bla-agents added.
 - `kept`: the output behaves like the source, but BLA machinery is left.
 - `WRONG`: the output behaves differently from the source. Any WRONG fails the sweep.
 
-A case where the generator refuses the source or the protected file does not behave like the
-source is `refused` or `broken`. The sweep fails when a verdict gets worse than `EXPECT` and
-lists those that got better; `--write` records a new `EXPECT` and `DIGESTS` from a full run.
+`EXPECT` records each lane's outcome as `verdict:predicates:names`, the verdict with the number
+of predicates and of bla-agents identifiers left in the output (`-1` when the output does not
+tokenize). A case where the generator refuses the source or the protected file does not behave
+like the source is `refused` or `broken`. The sweep fails when an outcome gets worse than
+`EXPECT`: a worse verdict, or the same verdict with either count higher (a fall back from
+`perfect` to `kept` included). It lists the outcomes that got better (a better verdict, or no
+count higher and one lower); `--write` records a new `EXPECT` and `DIGESTS` from a full run.
+`node --test tools/bla-sweep/test/outcome.test.mjs` checks the comparison.
 Results go to `~/.cache/untwist-tmp/bla-sweep` (`--out DIR`): `results.json`, `summary.json` and
 `cases/<id>/` for every case that is not perfect in both lanes (`--keep` keeps all).
 `--filter RE` runs the matching case ids.
