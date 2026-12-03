@@ -185,10 +185,23 @@ fn cff_value<'k, 'a>(expr: &'k Expression<'a>) -> Option<CffValue<'k, 'a>> {
     }
 }
 
-pub fn cff_props<'k, 'a>(
+type CffProps<'k, 'a> = Vec<(Cow<'k, str>, CffValue<'k, 'a>)>;
+
+pub fn cff_props<'k, 'a>(expr: &'k Expression<'a>, extended: bool) -> Option<CffProps<'k, 'a>> {
+    let props = object_props(expr)?;
+    accepted_keys(&props, extended).then_some(props)
+}
+
+pub(super) fn forwarder_props<'k, 'a>(
     expr: &'k Expression<'a>,
     extended: bool,
-) -> Option<Vec<(Cow<'k, str>, CffValue<'k, 'a>)>> {
+) -> Option<CffProps<'k, 'a>> {
+    let props = object_props(expr)?;
+    let lone = extended && matches!(props.as_slice(), [(_, CffValue::Function(_))]);
+    (lone || accepted_keys(&props, extended)).then_some(props)
+}
+
+fn object_props<'k, 'a>(expr: &'k Expression<'a>) -> Option<CffProps<'k, 'a>> {
     let Expression::ObjectExpression(object) = expr else {
         return None;
     };
@@ -209,19 +222,17 @@ pub fn cff_props<'k, 'a>(
         let name = prop_name(&property.key)?;
         props.push((name, cff_value(&property.value)?));
     }
-    if props.is_empty() || !accepted_keys(&props, extended) {
-        return None;
-    }
-    Some(props)
+    (!props.is_empty()).then_some(props)
 }
 
 pub(crate) fn is_dispatch_object(props: &[(Cow<'_, str>, CffValue<'_, '_>)]) -> bool {
     if props.iter().all(|(key, _)| is_cff_key(key)) {
         return true;
     }
-    props
-        .iter()
-        .any(|(_, value)| matches!(value, CffValue::Function(_)))
+    props.len() >= 2
+        && props
+            .iter()
+            .any(|(_, value)| matches!(value, CffValue::Function(_)))
 }
 
 fn accepted_keys(props: &[(Cow<'_, str>, CffValue<'_, '_>)], extended: bool) -> bool {
@@ -504,6 +515,20 @@ fn object_declaration<'k>(
     stmt: &'k Statement<'_>,
     extended: bool,
 ) -> Option<ObjectDeclaration<'k>> {
+    declaration_with(stmt, |init| cff_props(init, extended))
+}
+
+fn forwarder_declaration<'k>(
+    stmt: &'k Statement<'_>,
+    extended: bool,
+) -> Option<ObjectDeclaration<'k>> {
+    declaration_with(stmt, |init| forwarder_props(init, extended))
+}
+
+fn declaration_with<'k, 'a>(
+    stmt: &'k Statement<'a>,
+    props: impl FnOnce(&'k Expression<'a>) -> Option<CffProps<'k, 'a>>,
+) -> Option<ObjectDeclaration<'k>> {
     let (id, init) = single_declarator(stmt)?;
     let init = init?;
     let Expression::ObjectExpression(object) = init else {
@@ -512,10 +537,7 @@ fn object_declaration<'k>(
     let keys = if object.properties.is_empty() {
         Vec::new()
     } else {
-        cff_props(init, extended)?
-            .into_iter()
-            .map(|(key, _)| key)
-            .collect()
+        props(init)?.into_iter().map(|(key, _)| key).collect()
     };
     Some(ObjectDeclaration {
         name: id.name.as_str(),

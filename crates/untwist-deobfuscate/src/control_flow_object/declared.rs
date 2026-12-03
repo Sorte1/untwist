@@ -27,8 +27,8 @@ use super::dead::{
 use super::nested::{insert_nested, PlannedEdit, Recipe};
 use super::reach::refuse_dynamic_reach;
 use super::{
-    call_site_is_safe, cff_props, emit_logical_refusals, inline_site, nested_past_the_limit,
-    object_declaration, CffValue, Refusal, SiteSafety, PASS,
+    call_site_is_safe, emit_logical_refusals, forwarder_declaration, forwarder_props, inline_site,
+    nested_past_the_limit, CffValue, Refusal, SiteSafety, PASS,
 };
 
 pub struct DeclaredObject {
@@ -69,7 +69,7 @@ fn declared_object(
     extended: bool,
     in_function: bool,
 ) -> Option<DeclaredObject> {
-    let declared = object_declaration(stmt, extended)?;
+    let declared = forwarder_declaration(stmt, extended)?;
     let lone = match declared.keys.as_slice() {
         [key] => !in_function && !super::is_cff_key(key),
         _ => false,
@@ -241,7 +241,7 @@ fn plan_candidate<'a, 'p>(
     let props = located
         .objects
         .get(&candidate.object)
-        .and_then(|object| cff_props(object, cx.opts.extended));
+        .and_then(|object| forwarder_props(object, cx.opts.extended));
     let Some(props) = props else {
         cx.note(notes::CONTROL_FLOW_SHAPE_LOST, Some(candidate.object));
         return None;
@@ -317,7 +317,7 @@ fn substitutable_uses<'u>(
     let props = located
         .objects
         .get(&candidate.object)
-        .and_then(|object| cff_props(object, cx.opts.extended))?;
+        .and_then(|object| forwarder_props(object, cx.opts.extended))?;
     let branches = located.branches(cx.scoping());
     let dead = dead_branch_parts(branches, candidate.symbol, &props, &*cx);
     if dead.is_empty() {
