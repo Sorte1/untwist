@@ -21,7 +21,7 @@ All notable changes to this project are documented in this file. The format is b
 
 - `--unsafe` folds a control-flow object whose only escape is in a dead-code copy that reads it
   as a key (`K[B]`) inside a branch that becomes dead only after other objects are folded, also
-  when the program has no string-array decoder left but declares a call controller. As before,
+  when the program has no string array or decoder left but declares a call controller. As before,
   the input is run again without that fold unless the escape is gone from the final output. The
   two re-obfuscated sweep cases that kept a working console-disable callback, which silenced
   their output, now decode fully (pw038-n2 classes, pw038-n3 mixed).

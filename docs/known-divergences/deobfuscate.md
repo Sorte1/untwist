@@ -884,8 +884,9 @@
   gets no branch removal. A write inside a statement that is not itself wholly
   dead is left in place and noted, and a write or escape outside every dead branch refuses
   the candidate with a note of its own. The conservative comparison mode never takes this route.
-  Under `--unsafe`, when the program passes a string-array decoder to a member call or declares
-  a call controller (the obfuscator's run-once wrapper for its protections), a candidate whose
+  Under `--unsafe`, when the program passes a string-array decoder to a member call, or declares
+  a call controller (the obfuscator's run-once wrapper for its protections) and holds no string
+  array or decoder any more, a candidate whose
   writes and escapes all sit inside branches is folded anyway, and the input is run again without
   that fold unless all of those uses are gone from the final output; this reaches branches that
   only become dead once other objects are folded.
