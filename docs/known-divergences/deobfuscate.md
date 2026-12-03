@@ -1385,7 +1385,12 @@
   a host value (`var NS = NS || {}`, `var document;`): it holds one unless a top-level
   `var x = …`, `for (var x = …;;)` or `x = …` statement assigns it before any read of it, a read
   inside a top-level function declaration counting as before (a read inside a function expression
-  that is itself the assigned value counts as after). A top-level binding another given input
+  that is itself the assigned value counts as after). A function declaration counts as that
+  assignment only when it sits directly in the script body; one declared in a block (`if (c) {
+  function NS() {} }`) may leave the host value. A read of a top-level binding's name through
+  the global object (`window.NS`, `this.document`, `self["N" + "S"]`) may give a host value
+  wherever it sits, since it may come before the initialiser or the file may run as CommonJS,
+  where the binding is not a property of the global object. A top-level binding another given input
   names may hold any host value. Code text may rewrite them: text handed to `Function` or `eval`
   by any route the analysis follows (a direct `eval` only when its text reads no name bound
   around it; any other direct `eval` or a `with` statement refuses), or to a timer read by name (`setTimeout`, `setInterval`,

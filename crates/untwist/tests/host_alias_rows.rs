@@ -87,6 +87,14 @@ fn a_top_level_var_that_may_keep_a_host_value_is_refused() {
         "var NS=NS||{};NS.view[k][j]=E;",
         "var NS;NS.view[k][j]=E;",
         "var NS=typeof NS!=\"undefined\"?NS:{};NS.view[k][j]=E;",
+        "var NS=window.NS||{};NS.view[k][j]=E;",
+        "var NS=this.NS||{};NS.view[k][j]=E;",
+        "var document=window.document;document.defaultView[k][j]=E;",
+        "function get(){return window.NS;}var NS=get()||{};NS.view[k][j]=E;",
+        "var NS=window.NS||{};(function(){NS.view[k][j]=E;})();",
+        "var document={};window.document.defaultView[k][j]=E;",
+        "if(typeof NS==\"undefined\"){function NS(){}}NS.view[k][j]=E;",
+        "if(0){function document(){}}document.defaultView[k][j]=E;",
     ] {
         let source = plain_script(&format!("{patch}console.log(dec0(0x1),dec0(0x2));"));
         let code = transformed(true, &source);

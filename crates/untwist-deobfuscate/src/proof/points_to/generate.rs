@@ -47,6 +47,7 @@ pub(super) struct Gen<'s> {
     global_object: ObjectId,
     script: bool,
     settled: FxHashSet<SymbolId>,
+    body_functions: FxHashSet<SymbolId>,
     pub(super) members: Vec<MemberSite>,
     pub(super) fallback: Option<&'static str>,
     pub(super) dump: Option<Vec<(Span, Node)>>,
@@ -56,6 +57,17 @@ fn has_use_strict(directives: &[Directive<'_>]) -> bool {
     directives
         .iter()
         .any(|directive| directive.directive.as_str() == "use strict")
+}
+
+fn body_functions(program: &Program<'_>) -> FxHashSet<SymbolId> {
+    program
+        .body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Statement::FunctionDeclaration(function) => function.id.as_ref()?.symbol_id.get(),
+            _ => None,
+        })
+        .collect()
 }
 
 #[derive(Default)]
@@ -113,6 +125,7 @@ impl<'s> Gen<'s> {
             global_object,
             script,
             settled,
+            body_functions: body_functions(program),
             members: Vec::new(),
             fallback: None,
             dump: None,
@@ -219,7 +232,7 @@ impl<'s> Gen<'s> {
             let slot = self.g.field_node(self.global_object, field);
             self.g.copy(node, slot);
             self.g.copy(slot, node);
-            if !flags.contains(SymbolFlags::Function) && !self.settled.contains(&symbol) {
+            if !self.body_functions.contains(&symbol) && !self.settled.contains(&symbol) {
                 self.g.add(slot, ObjectId::WORLD);
             }
             self.g.escape(node);
