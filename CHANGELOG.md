@@ -81,15 +81,27 @@ All notable changes to this project are documented in this file. The format is b
   inlined like any control-flow object (pw039-m3 twice); and a stateful decoder unit decodes when
   a call throws from any state and writes no decoder state before it throws (rnd022-m3,
   rnd031-n3). The call that throws stays as written.
+- A second run changes less of the first run's output (the fixture entries a second run moves
+  drop from 98 to 9):
+  - a library banner for a helper at the very start of the file sits above its declaration, not
+    inside its body, so the second run no longer adds it again (statements a pass builds carry an
+    empty span at offset 0 and no longer count as sharing the declaration's start);
+  - the unminify and cleanup rounds that settle the program also run dead-code, so a test that
+    becomes constant late (`if (true)`, `true || !k`) is folded in the same run;
+  - an `else` block that holds only an `if` once var-to-let hoists its `var` out becomes
+    `else if`;
+  - a `var` named `let` (or another name var-to-let refuses) is declared `const` or `let` once
+    `--rename` has renamed it.
 
 ### Added
 
 - A release-only rerun test (`cargo test --release -p untwist-cli --test fixed_point`) runs every
   behaviour, reference and unminify fixture twice in both lanes, without `--rename` and with
   `mangle` and `smart`, and fails on any output that moves and is not named in
-  `crates/untwist-cli/tests/fixed-point-allowlist.txt` (98 entries: late folds, a library banner
-  found only in the first output, var to const after a rename, smart names chained on the first
-  run's names), or on an entry that has become a fixed point.
+  `crates/untwist-cli/tests/fixed-point-allowlist.txt` (9 entries: a decoder whose reassigned
+  parameter the tidy stage splits only at the end, an eval whose text is a literal only after
+  deobfuscation, a rename past a direct eval, smart names chained on the first run's names), or
+  on an entry that has become a fixed point.
 
 ## [0.7.0] - 2026-12-02
 
