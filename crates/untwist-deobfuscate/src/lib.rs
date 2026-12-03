@@ -51,6 +51,7 @@ pub mod self_defending;
 pub mod shell_scope;
 pub mod stamp;
 pub mod string_array;
+mod switch_speculation;
 mod units;
 pub mod unread_decoys;
 pub mod unstamp;

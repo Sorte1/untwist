@@ -79,6 +79,7 @@ thread_local! {
     static GATE_FLAGS: RefCell<Vec<Option<PropKey>>> = const { RefCell::new(Vec::new()) };
     static GATE_RESETS: RefCell<Vec<Option<PropKey>>> = const { RefCell::new(Vec::new()) };
     static GATE_LEN_MASK: Cell<u64> = const { Cell::new(0) };
+    static WATCHED_WRITES: Cell<u64> = const { Cell::new(0) };
     pub(super) static ARGUMENTS_SUB: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -154,6 +155,14 @@ pub fn take_violation() -> Option<&'static &'static str> {
     } else {
         None
     }
+}
+
+fn count_watched_write() {
+    WATCHED_WRITES.with(|writes| writes.set(writes.get().wrapping_add(1)));
+}
+
+pub(crate) fn watched_writes() -> u64 {
+    WATCHED_WRITES.with(Cell::get)
 }
 
 pub(crate) fn violation_pending() -> bool {
@@ -613,6 +622,7 @@ pub fn note_write(
     let watched_kind =
         tag & MONITOR_MARK != 0 || matches!(class, ObjClass::Function | ObjClass::Arguments);
     if watched_kind && state_tracing() {
+        count_watched_write();
         note_write_watched(container, tag, class, key, value);
     }
 }
@@ -665,6 +675,7 @@ pub fn note_delete(container: &ObjRef<'_>, _key: &PropKey) {
     if !state_tracing() {
         return;
     }
+    count_watched_write();
     let addr = address_of(container);
     if self_owner(addr).is_some() || sub_owner(addr).is_some() {
         breach();

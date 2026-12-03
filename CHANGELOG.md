@@ -41,6 +41,14 @@ All notable changes to this project are documented in this file. The format is b
 - The regex engine's backtracking states are charged to the heap budget: a search stops with the
   budget bail when they pass what the budget has left (`/(x+)/.test(s)` on 1 Mi units held about
   100 MB outside it), and a search that fits charges its peak while it runs.
+- More re-obfuscated javascript-obfuscator inputs decode fully under `--unsafe`: a wrapper runner
+  strip whose watched uses a later layer round removes is judged after that round (pw023-m3); a
+  dispatch switch whose sequence or iterator is read in a dead-code branch inside its cases is
+  unflattened, with those reads verified like other speculated escapes (rnd001-m3); a one-key
+  forwarder object inside a function, the shape a later layer's `renameProperties` leaves, is
+  inlined like any control-flow object (pw039-m3 twice); and a stateful decoder unit decodes when
+  a call throws from any state and writes no decoder state before it throws (rnd022-m3,
+  rnd031-n3). The call that throws stays as written.
 
 ### Added
 
