@@ -148,7 +148,7 @@ fn concatenated_keys_resolve_to_names() {
 
 #[test]
 fn direct_eval_falls_back_for_the_whole_program() {
-    with_program("eval('x'); var o = {};", |program, scoping| {
+    with_program("eval(s); var o = {};", |program, scoping| {
         let sites = points_to_sites(program, scoping, &FxHashMap::default(), &[]);
         assert_eq!(sites.len(), 1);
     });
@@ -398,4 +398,15 @@ fn a_number_key_read_off_a_built_in_prototype_holds_only_what_the_program_stored
     assert!(sites.is_empty(), "{sites:?}");
     let sites = site_texts("var p = Array.prototype; p[0] = Object; var i = 0; p[i].x = 1;");
     assert_eq!(sites, ["p[0]", "p[i].x"]);
+}
+
+#[test]
+fn a_closed_eval_is_judged_as_code_text_not_given_up() {
+    let inert = "function load() { var t = typeof eval('1;'); } var o = {}; o.x = 1;";
+    assert!(site_texts(inert).is_empty());
+    let host = "function load() { return typeof eval('require;'); } load();";
+    assert!(site_texts(host).is_empty());
+    let writes = "var list = [{}]; var i = 0; function f() { eval('globalThis.list = globalThis'); } f(); list[i].x = 1;";
+    assert_eq!(site_texts(writes), ["list[i].x"]);
+    assert_eq!(site_texts("function f(a) { eval('a'); } f(1);").len(), 1);
 }

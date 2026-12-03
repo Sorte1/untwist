@@ -1376,11 +1376,13 @@
   (`crates/untwist/tests/host_alias_rows.rs`, node-checked). The analysis takes host code to call
   a script's top-level functions (with the global object as `this`) but not to rewrite its
   top-level bindings (premise 1). Code text may rewrite them: text handed to `Function` or `eval`
-  by any route the analysis follows, or to a timer read by name (`setTimeout`, `setInterval`,
+  by any route the analysis follows (a direct `eval` only when its text reads no name bound
+  around it; any other direct `eval` or a `with` statement refuses), or to a timer read by name (`setTimeout`, `setInterval`,
   `setImmediate`, `execScript`), counts unless it is a literal that names nothing and calls,
-  assigns or declares nothing (`"debugger"`, `"while (true) {}"`) or obfuscator.io's global
-  getter (`return (function() {}.constructor("return this")( ));`); a host function of another
-  name that evaluates the text it is given is not taken for a runner. **Still decoded:** the
+  assigns or declares nothing (`"debugger"`, `"while (true) {}"`), text that does not parse,
+  obfuscator.io's global getter (`return (function() {}.constructor("return this")( ));`), a
+  function, or a built-in whose text is its native source; a host function of another name that
+  evaluates the text it is given is not taken for a runner. **Still decoded:** the
   analysis runs within a step budget of 8 steps per input byte (at least 200,000); where it runs
   out before it settles, the write scan alone decides, so on such inputs the host values above
   are not taken for the global object and a write through them to a built-in the decoders use is
