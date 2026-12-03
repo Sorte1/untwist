@@ -51,6 +51,7 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "pw011m3-mixed",
     "pw011m3-generators",
     "pw011m3-async",
+    "runner-strip-next-round",
 ];
 
 const PW011_M3: &[&str] = &[

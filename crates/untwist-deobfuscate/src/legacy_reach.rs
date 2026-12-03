@@ -46,6 +46,8 @@ struct Deferral {
     escape_names_opened: Vec<Vec<String>>,
     carries_names: bool,
     strips: Vec<Span>,
+    strip_names: Vec<Vec<String>>,
+    strip_names_opened: Vec<Vec<String>>,
     strips_failed: bool,
     strips_forbidden: bool,
     containers: Vec<Span>,
@@ -401,12 +403,6 @@ pub(crate) fn settle_escapes<'a>(
     DEFERRAL.with(|deferral| deferral.borrow_mut().escape_names = pending);
 }
 
-fn spans_survive(program: &Program<'_>, spans: &[Span]) -> bool {
-    let mut surviving = Surviving::new(spans, None);
-    surviving.visit_program(program);
-    surviving.unnamed || !surviving.found.is_empty()
-}
-
 pub fn settle_late_escapes(program: &Program<'_>, protections_ran: bool) {
     let (names, strips) = DEFERRAL.with(|deferral| {
         let mut deferral = deferral.borrow_mut();
@@ -425,15 +421,37 @@ pub fn settle_late_escapes(program: &Program<'_>, protections_ran: bool) {
             .collect();
         DEFERRAL.with(|deferral| deferral.borrow_mut().escape_names = kept);
     }
-    if !strips.is_empty() && spans_survive(program, &strips) {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().strips_failed = true);
+    if protections_ran {
+        settle_strips(program, &strips);
     }
+}
+
+fn settle_strips(program: &Program<'_>, strips: &[Span]) {
+    let carried = DEFERRAL.with(|deferral| !deferral.borrow().strip_names.is_empty());
+    if strips.is_empty() && !carried {
+        return;
+    }
+    let mut surviving = Surviving::new(strips, None);
+    surviving.visit_program(program);
+    if surviving.unnamed {
+        DEFERRAL.with(|deferral| deferral.borrow_mut().strips_failed = true);
+        return;
+    }
+    let mut present = Names::default();
+    present.visit_program(program);
+    DEFERRAL.with(|deferral| {
+        let mut deferral = deferral.borrow_mut();
+        let mut names = std::mem::take(&mut deferral.strip_names);
+        names.extend(surviving.found.into_iter().map(|(group, _)| group));
+        names.retain(|group| group.iter().any(|name| present.present.contains(name)));
+        deferral.strip_names = names;
+    });
 }
 
 pub fn abandon_strips() {
     DEFERRAL.with(|deferral| {
         let mut deferral = deferral.borrow_mut();
-        if !deferral.strips.is_empty() {
+        if !deferral.strips.is_empty() || !deferral.strip_names.is_empty() {
             deferral.strips.clear();
             deferral.strips_failed = true;
         }
@@ -466,7 +484,7 @@ pub(crate) fn is_runner_container(span: Span) -> bool {
 pub fn strips_failed() -> bool {
     DEFERRAL.with(|deferral| {
         let deferral = deferral.borrow();
-        deferral.strips_failed || !deferral.strips.is_empty()
+        deferral.strips_failed || !deferral.strips.is_empty() || !deferral.strip_names.is_empty()
     })
 }
 
@@ -492,6 +510,7 @@ pub fn round_opened() {
     DEFERRAL.with(|deferral| {
         let mut deferral = deferral.borrow_mut();
         deferral.escape_names_opened = deferral.escape_names.clone();
+        deferral.strip_names_opened = deferral.strip_names.clone();
     });
 }
 
@@ -499,6 +518,7 @@ pub fn round_discarded() {
     DEFERRAL.with(|deferral| {
         let mut deferral = deferral.borrow_mut();
         deferral.escape_names = std::mem::take(&mut deferral.escape_names_opened);
+        deferral.strip_names = std::mem::take(&mut deferral.strip_names_opened);
     });
 }
 
@@ -722,6 +742,8 @@ pub(crate) fn forget() {
         deferral.escape_names.clear();
         deferral.escape_names_opened.clear();
         deferral.strips.clear();
+        deferral.strip_names.clear();
+        deferral.strip_names_opened.clear();
         deferral.strips_failed = false;
         deferral.containers.clear();
         deferral.lazy_aliases.clear();
