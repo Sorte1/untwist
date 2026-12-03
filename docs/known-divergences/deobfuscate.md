@@ -1592,7 +1592,9 @@
   `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`, in any case, also before a `?` or `#`) may name the input's
   own file, since the name it is run under is not known: a literal, a concatenation or template
   whose last text part ends so (`__dirname + "/main.js"`, `` `${__dirname}/main.js` ``) and a
-  `path.join` or `resolve` whose last segment is one count as the own path. Such a path is followed
+  `path.join` or `resolve` whose last segment is one count as the own path. The file name must be
+  spelled: a text part that starts mid-name (`"/" + id + ".chunk.js"`, `` `${dir}/${name}.js` ``,
+  webpack's async-node chunk loader) names another file. Such a path is followed
   through variables only when the input also names one of the own-path markers above
   (`__filename`, `__dirname`, `import.meta`, `require.main`, `module.filename`, `process.argv`,
   `mainModule`); otherwise only a read that spells it in its own arguments counts, which keeps the

@@ -371,6 +371,18 @@ fn a_spelled_out_path_of_another_kind_of_file_is_not_its_own() {
     assert!(!reads(
         "console.log('main.js'); require('fs').readFileSync('a.txt');"
     ));
+    assert!(!reads(
+        "require('fs').readFile(require('path').join(__dirname, '' + id + '.js'), 'utf8', (e, t) => use(t));"
+    ));
+    assert!(!reads(
+        "use(require('fs').readFileSync(__dirname + '/' + name + '.js'));"
+    ));
+    assert!(!reads(
+        "var f = require('path').join(__dirname, '/' + ({}[id] || id) + '.chunk.js'); require('fs').readFile(f, 'utf-8', function (e, t) { use(t); });"
+    ));
+    assert!(!reads(
+        "use(require('fs').readFileSync(`${__dirname}/${name}.js`));"
+    ));
 }
 
 #[test]

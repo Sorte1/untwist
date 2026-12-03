@@ -57,20 +57,61 @@ const URL_TAILS: [char; 2] = ['?', '#'];
 pub(super) const SCRIPT_EXTENSIONS: [&str; 8] =
     [".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts", ".tsx"];
 
-fn ends_like_a_script(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    SCRIPT_EXTENSIONS.iter().any(|extension| {
+const SEPARATORS: [char; 2] = ['/', '\\'];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Script {
+    Named,
+    Extension,
+}
+
+fn script_tail(text: &str) -> Option<Script> {
+    let file = text.rsplit(SEPARATORS).next().unwrap_or(text);
+    let bytes = file.as_bytes();
+    let extension = SCRIPT_EXTENSIONS.iter().find(|extension| {
         bytes
             .len()
             .checked_sub(extension.len())
             .and_then(|start| bytes.get(start..))
             .is_some_and(|tail| tail.eq_ignore_ascii_case(extension.as_bytes()))
-    })
+    })?;
+    match bytes.len() > extension.len() {
+        true => Some(Script::Named),
+        false => Some(Script::Extension),
+    }
+}
+
+fn script_text(text: &str) -> Option<Script> {
+    let path = text.split(URL_TAILS).next().unwrap_or(text);
+    match (script_tail(text), script_tail(path)) {
+        (Some(Script::Named), _) | (_, Some(Script::Named)) => Some(Script::Named),
+        (Some(Script::Extension), _) | (_, Some(Script::Extension)) => Some(Script::Extension),
+        _ => None,
+    }
 }
 
 fn names_a_script(text: &str) -> bool {
-    let path = text.split(URL_TAILS).next().unwrap_or(text);
-    ends_like_a_script(text) || ends_like_a_script(path)
+    script_text(text) == Some(Script::Named)
+}
+
+fn holds_a_separator(text: &str) -> bool {
+    text.split(URL_TAILS)
+        .next()
+        .unwrap_or(text)
+        .contains(SEPARATORS)
+}
+
+fn ends_a_file_name(expression: &Expression<'_>) -> bool {
+    let text = match expression.without_parentheses() {
+        Expression::StringLiteral(text) => text.value.as_str(),
+        Expression::TemplateLiteral(template) => last_quasi_text(template),
+        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
+            return ends_a_file_name(&binary.right)
+        }
+        _ => None,
+    };
+    text.and_then(|text| text.chars().last())
+        .is_some_and(|last| !SEPARATORS.contains(&last))
 }
 
 pub(super) fn mentions_a_script(text: &str) -> bool {
@@ -209,13 +250,29 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
         }
         match expression.without_parentheses() {
             Expression::TemplateLiteral(template) => {
-                last_quasi_text(template).is_some_and(names_a_script)
+                last_quasi_text(template).is_some_and(|tail| {
+                    names_a_script(tail)
+                        && (template.expressions.is_empty() || holds_a_separator(tail))
+                })
             }
             Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
-                self.spelled(&binary.right)
+                self.spelled_tail(&binary.left, &binary.right)
             }
             Expression::StringLiteral(text) => text.value.as_str().is_some_and(names_a_script),
             _ => false,
+        }
+    }
+
+    fn spelled_tail(&self, head: &Expression<'a>, tail: &Expression<'a>) -> bool {
+        let Expression::StringLiteral(text) = tail.without_parentheses() else {
+            return self.spelled(tail);
+        };
+        let Some(text) = text.value.as_str() else {
+            return false;
+        };
+        match holds_a_separator(text) {
+            true => names_a_script(text),
+            false => script_text(text).is_some() && ends_a_file_name(head),
         }
     }
 
