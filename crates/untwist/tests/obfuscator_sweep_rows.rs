@@ -186,7 +186,7 @@ fn a_control_flow_object_that_escapes_in_a_live_branch_prints_like_node_under_un
 }
 
 #[test]
-fn a_control_flow_object_that_escapes_live_in_a_controller_callback_prints_like_node_under_unsafe() {
+fn a_live_escape_in_a_controller_callback_prints_like_node_under_unsafe() {
     let source = read("cfo-controller-live-escape.js");
     let output = unsafe_lane(&source);
     assert!(output.contains("[B] ="), "{output}");
