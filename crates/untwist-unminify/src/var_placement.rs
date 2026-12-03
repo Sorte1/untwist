@@ -379,6 +379,7 @@ struct Apply<'p, 'a, 'c, 'x> {
     hoisted: &'p [SymbolId],
     anchors: FxHashMap<ReferenceId, (SymbolId, VariableDeclarationKind)>,
     taken: Vec<(SymbolId, VariableDeclarator<'a>)>,
+    merged: usize,
     cx: &'x mut Cx<'a, 'c>,
 }
 
@@ -459,6 +460,12 @@ impl<'a> VisitMut<'a> for Apply<'_, 'a, '_, '_> {
         *it = out;
     }
 
+    fn visit_statement(&mut self, it: &mut Statement<'a>) {
+        let before = crate::merge_else_if::branch_lengths(it);
+        walk_mut::walk_statement(self, it);
+        self.merged += crate::merge_else_if::merge_shrunk(it, before, self.cx);
+    }
+
     fn visit_function(&mut self, _it: &mut Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &mut ArrowFunctionExpression<'a>) {}
@@ -503,16 +510,17 @@ pub(crate) fn apply<'a>(
         .iter()
         .map(|c| (c.reference, (c.symbol, c.kind)))
         .collect();
-    let mut taken = {
+    let (mut taken, merged) = {
         let mut apply = Apply {
             removed,
             hoisted: &plan.hoisted,
             anchors,
             taken: Vec::new(),
+            merged: 0,
             cx: &mut *cx,
         };
         apply.visit_statements(stmts);
-        apply.taken
+        (apply.taken, apply.merged)
     };
     taken.sort_by_key(|(symbol, _)| plan.hoisted.iter().position(|s| s == symbol));
     let moved = taken.len();
@@ -537,7 +545,7 @@ pub(crate) fn apply<'a>(
     if bindings_moved {
         cx.binding_moved();
     }
-    plan.converted.len() + moved
+    plan.converted.len() + moved + merged
 }
 
 fn declarator_span(declarators: &AVec<'_, VariableDeclarator<'_>>) -> oxc_span::Span {
