@@ -51,6 +51,8 @@ struct Deferral {
     strips_failed: bool,
     strips_forbidden: bool,
     containers: Vec<Span>,
+    containers_reprinted: bool,
+    containers_reprinted_opened: bool,
     reached: bool,
     lazy_aliases: Vec<String>,
 }
@@ -481,6 +483,10 @@ pub(crate) fn is_runner_container(span: Span) -> bool {
     DEFERRAL.with(|deferral| deferral.borrow().containers.contains(&span))
 }
 
+pub(crate) fn containers_reprinted() -> bool {
+    DEFERRAL.with(|deferral| deferral.borrow().containers_reprinted)
+}
+
 pub fn strips_failed() -> bool {
     DEFERRAL.with(|deferral| {
         let deferral = deferral.borrow();
@@ -511,6 +517,8 @@ pub fn round_opened() {
         let mut deferral = deferral.borrow_mut();
         deferral.escape_names_opened = deferral.escape_names.clone();
         deferral.strip_names_opened = deferral.strip_names.clone();
+        deferral.containers_reprinted_opened = deferral.containers_reprinted;
+        deferral.containers_reprinted |= !deferral.containers.is_empty();
     });
 }
 
@@ -519,6 +527,7 @@ pub fn round_discarded() {
         let mut deferral = deferral.borrow_mut();
         deferral.escape_names = std::mem::take(&mut deferral.escape_names_opened);
         deferral.strip_names = std::mem::take(&mut deferral.strip_names_opened);
+        deferral.containers_reprinted = deferral.containers_reprinted_opened;
     });
 }
 
@@ -746,6 +755,8 @@ pub(crate) fn forget() {
         deferral.strip_names_opened.clear();
         deferral.strips_failed = false;
         deferral.containers.clear();
+        deferral.containers_reprinted = false;
+        deferral.containers_reprinted_opened = false;
         deferral.lazy_aliases.clear();
     });
 }

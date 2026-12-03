@@ -1810,7 +1810,9 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for EmptyContainers {
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
         let span = it.span();
-        if crate::legacy_reach::is_runner_container(span) && is_empty_container(it) {
+        let container = crate::legacy_reach::is_runner_container(span)
+            || crate::legacy_reach::containers_reprinted();
+        if container && is_empty_container(it) {
             self.found.push(span);
             return;
         }
