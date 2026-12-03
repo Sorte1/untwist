@@ -33,6 +33,7 @@ use super::notes::{
     kept_protections, reach_refusals, unsafe_lane_hint, INTEGRITY_TEXT_CHANGED,
     SOURCE_READER_UNGUARDED,
 };
+use super::own_file::{output_may_read_own_file, OwnRead};
 use super::shell::{scope_shell_body, strip_shell};
 use super::snapshots::Snapshots;
 use super::stages::StageCx;
@@ -61,6 +62,7 @@ pub(super) struct InputResult {
     pub(super) readers: PendingReaders,
     pub(super) unbundled: bool,
     pub(super) module_goal: bool,
+    pub(super) own_file_unsure: Option<bool>,
     pub(super) snapshots: Snapshots,
     pub(super) decoded_strings: Vec<super::DecodedSite>,
     pub(super) statement_spans: Option<Vec<(u32, u32)>>,
@@ -322,6 +324,11 @@ impl Pipeline {
             if result.readers.unguarded(&code) {
                 return Some(Err(SOURCE_READER_UNGUARDED));
             }
+            if let Some(commonjs) = result.own_file_unsure {
+                if output_may_read_own_file(&code, result.module_goal, commonjs) {
+                    return Some(Err(OWN_FILE_READ));
+                }
+            }
             if untwist_deobfuscate::js_confuser::integrity_text_changed(&code) {
                 return Some(Err(INTEGRITY_TEXT_CHANGED));
             }
@@ -499,9 +506,13 @@ impl Pipeline {
             Ok(errors) => errors,
             Err(step) => return step,
         };
-        if super::own_file::may_read_own_file(&parsed.program, reservation.commonjs_named) {
-            result.parse_refusal = Some(OWN_FILE_READ);
-            return Step::Done(None);
+        match super::own_file::may_read_own_file(&parsed.program, reservation.commonjs_named) {
+            OwnRead::Reads => {
+                result.parse_refusal = Some(OWN_FILE_READ);
+                return Step::Done(None);
+            }
+            OwnRead::Unsure => result.own_file_unsure = Some(reservation.commonjs_named),
+            OwnRead::Clear => {}
         }
         result
             .notes

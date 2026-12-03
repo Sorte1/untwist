@@ -2,7 +2,7 @@ use oxc_ast::ast::*;
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
-use super::flow::{Flow, Source};
+use super::flow::{Flow, Key, Source};
 use super::paths::Paths;
 
 const CALLBACK_READS: [&str; 2] = ["arguments", "eval"];
@@ -66,18 +66,54 @@ impl<'a> VisitJs<'a> for Names {
     }
 }
 
+fn hands_a_function<'a>(flow: &Flow<'a, '_>, call: &CallExpression<'a>) -> bool {
+    let paths = Paths::new(flow, None);
+    call.arguments
+        .iter()
+        .skip_while(|argument| !argument.as_expression().is_some_and(|path| paths.own(path)))
+        .skip(1)
+        .any(|argument| {
+            matches!(
+                argument
+                    .as_expression()
+                    .map(Expression::without_parentheses),
+                Some(Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_))
+            )
+        })
+}
+
+fn passes_a_path<'a>(flow: &Flow<'a, '_>, call: &CallExpression<'a>) -> Option<Key<'a>> {
+    let Expression::Identifier(callee) = call.callee.without_parentheses() else {
+        return None;
+    };
+    let paths = Paths::new(flow, None);
+    call.arguments
+        .iter()
+        .filter_map(Argument::as_expression)
+        .any(|argument| paths.own(argument))
+        .then(|| flow.read(callee))
+}
+
 pub(super) struct Find<'k, 'a, 's> {
     flow: &'k Flow<'a, 's>,
     open: bool,
+    cheap: bool,
     pub(super) found: bool,
+    pub(super) unsure: bool,
+    pub(super) passing: Vec<Key<'a>>,
+    pub(super) aliases: bool,
 }
 
 impl<'k, 'a, 's> Find<'k, 'a, 's> {
-    pub(super) fn new(flow: &'k Flow<'a, 's>) -> Self {
+    pub(super) fn new(flow: &'k Flow<'a, 's>, cheap: bool) -> Self {
         Self {
             flow,
             open: false,
+            cheap,
             found: false,
+            unsure: false,
+            passing: Vec::new(),
+            aliases: false,
         }
     }
 
@@ -95,7 +131,16 @@ impl<'k, 'a, 's> Find<'k, 'a, 's> {
         match self.flow.source(it, None) {
             Some(Source::Sealed) => self.found = true,
             Some(Source::Content) if !open || hands_on(self.flow, it) => self.found = true,
-            _ => walk_js::walk_call_expression(self, it),
+            Some(Source::Content) => {
+                self.unsure |= self.cheap && hands_a_function(self.flow, it);
+                walk_js::walk_call_expression(self, it)
+            }
+            None => {
+                if self.aliases {
+                    self.passing.extend(passes_a_path(self.flow, it));
+                }
+                walk_js::walk_call_expression(self, it)
+            }
         }
     }
 

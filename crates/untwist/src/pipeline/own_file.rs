@@ -2,15 +2,18 @@ mod argv;
 mod collect;
 mod find;
 mod flow;
+mod modules;
 mod paths;
+mod pieces;
 mod process;
 mod scan;
 
 use oxc_ast::ast::*;
 use oxc_semantic::{Scoping, SemanticBuilder};
+use untwist_core::parse::{has_error, parse_with, script_source_type};
 
 use flow::Flow;
-use paths::{callee_name, mentions_a_script};
+use paths::{callee_name, mentions_a_script, PROCESS_MODULES};
 
 const OWN_MARKERS: [&str; 7] = [
     "__filename",
@@ -63,7 +66,25 @@ fn runs_its_own_text<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k CallExp
     }
 }
 
-fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> bool {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum OwnRead {
+    Clear,
+    Reads,
+    Unsure,
+}
+
+fn unsure_when(escapes: bool) -> OwnRead {
+    match escapes {
+        true => OwnRead::Unsure,
+        false => OwnRead::Clear,
+    }
+}
+
+pub(super) fn names_its_own_file(text: &str) -> bool {
+    OWN_MARKERS.iter().any(|marker| text.contains(marker)) || mentions_a_script(text)
+}
+
+fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> OwnRead {
     let mut flow = Flow::new(scoping);
     flow.commonjs = commonjs;
     let mut settled = false;
@@ -76,20 +97,42 @@ fn reads_and_looks(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: b
             break;
         }
     }
-    !settled || flow.finds(program) || flow.uses_argv(program) || flow.process_escapes(program)
+    if !settled || flow.finds(program) || flow.uses_argv(program) {
+        return OwnRead::Reads;
+    }
+    unsure_when(flow.process_escapes(program, false))
 }
 
-fn glances(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> bool {
+fn imports_process(program: &Program<'_>) -> bool {
+    program.body.iter().any(|statement| {
+        matches!(
+            statement,
+            Statement::ImportDeclaration(import)
+                if import.source.value.as_str().is_some_and(|source| PROCESS_MODULES.contains(&source))
+        )
+    })
+}
+
+fn glances(program: &Program<'_>, scoping: Option<&Scoping>, commonjs: bool) -> OwnRead {
     let mut flow = Flow::new(scoping);
     flow.commonjs = commonjs;
-    flow.finds(program) || flow.process_escapes(program)
+    let escapes = flow.escapes(program, true);
+    let find = flow.glance(program, escapes.has_readers());
+    if find.found {
+        return OwnRead::Reads;
+    }
+    let aliased = find.passing.iter().any(|key| escapes.reader(key));
+    if find.unsure || aliased || imports_process(program) {
+        return reads_and_looks(program, scoping, commonjs);
+    }
+    unsure_when(escapes.found(program.source_text))
 }
 
-type Look = fn(&Program<'_>, Option<&Scoping>, bool) -> bool;
+type Look = fn(&Program<'_>, Option<&Scoping>, bool) -> OwnRead;
 
-fn confirmed(program: &Program<'_>, commonjs: bool, look: Look) -> bool {
-    if !look(program, None, commonjs) {
-        return false;
+fn confirmed(program: &Program<'_>, commonjs: bool, look: Look) -> OwnRead {
+    if look(program, None, commonjs) == OwnRead::Clear {
+        return OwnRead::Clear;
     }
     let scoping = SemanticBuilder::new()
         .build(program)
@@ -98,7 +141,7 @@ fn confirmed(program: &Program<'_>, commonjs: bool, look: Look) -> bool {
     look(program, Some(&scoping), commonjs)
 }
 
-pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
+pub(crate) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> OwnRead {
     let text = program.source_text;
     let named_read = PATH_READS
         .iter()
@@ -106,7 +149,7 @@ pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
         .chain(&COMMANDS)
         .any(|method| text.contains(method));
     if !named_read {
-        return false;
+        return OwnRead::Clear;
     }
     if OWN_MARKERS.iter().any(|marker| text.contains(marker)) {
         return confirmed(program, commonjs, reads_and_looks);
@@ -114,7 +157,17 @@ pub(super) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> bool {
     if text.contains(PROCESS) || mentions_a_script(text) {
         return confirmed(program, commonjs, glances);
     }
-    false
+    OwnRead::Clear
+}
+
+pub(crate) fn output_may_read_own_file(code: &str, module: bool, commonjs: bool) -> bool {
+    let alloc = oxc_allocator::Allocator::default();
+    let kind = match module {
+        true => oxc_span::SourceType::mjs(),
+        false => script_source_type(),
+    };
+    let parsed = parse_with(&alloc, code, kind);
+    has_error(&parsed.diagnostics) || may_read_own_file(&parsed.program, commonjs) != OwnRead::Clear
 }
 
 #[cfg(test)]

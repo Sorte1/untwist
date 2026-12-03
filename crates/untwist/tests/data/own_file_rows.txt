@@ -58,3 +58,16 @@ process-alias|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } els
 process-pattern|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const { argv } = process; console.log(require("fs").readFileSync(argv[1], "utf8").length);
 process-global|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(globalThis.process.argv[1], "utf8").length);
 process-passed|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } function f(q) { return q.argv[1]; } console.log(require("fs").readFileSync(f(process), "utf8").length);
+dir-sep-name|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(__dirname + "/" + "program.cjs", "utf8").length);
+template-pieces|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(`${__dirname}/${"program.cjs"}`, "utf8").length);
+module-path|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(module.path + "/" + "program.cjs").length);
+dir-name-var|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var name = "program.cjs"; console.log(require("fs").readFileSync(__dirname + "/" + name, "utf8").length);
+process-require|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } console.log(require("fs").readFileSync(require("process").argv[1], "utf8").length);
+process-require-pattern|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } const { argv } = require("node:process"); console.log(require("fs").readFileSync(argv[1], "utf8").length);
+argv-bracket|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"); function rd(a) { console.log(fs.readFileSync(a[1], "utf8").length); } rd(process["argv"]);
+argv-optional|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"); console.log(fs.readFileSync(process?.argv[1], "utf8").length);
+global-pattern|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"); const { process: q } = globalThis; console.log(fs.readFileSync(q.argv[1], "utf8").length);
+string-concat|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"); console.log(fs.readFileSync("".concat(__dirname, "/program.cjs")).length);
+array-join|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"); console.log(fs.readFileSync([__dirname, "program.cjs"].join("/"), "utf8").length);
+path-format|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"), path = require("path"); console.log(fs.readFileSync(path.format({ dir: __dirname, base: "program.cjs" })).length);
+path-sep|var _0x1a = ["a", "b"]; function pad(x) { if (x) { return 1; } else { return 2; } } var fs = require("fs"); console.log(fs.readFileSync(__dirname + require("path").sep + "program.cjs", "utf8").length);

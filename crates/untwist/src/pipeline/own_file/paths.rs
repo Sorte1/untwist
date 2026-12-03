@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_syntax::operator::BinaryOperator;
 use untwist_core::visit_js::VisitJs;
 
 use super::flow::{Flow, Key, Params};
+use super::pieces::{Piece, Pieces};
 use super::scan::{Mode, Scan};
 
 const OWN_NAME: &str = "__filename";
@@ -42,6 +42,8 @@ const SAME_VALUE_METHODS: [&str; 13] = [
     "toUpperCase",
 ];
 const ARGV_SLICE: &str = "slice";
+const BUFFER: &str = "Buffer";
+const BUFFER_FROM: &str = "from";
 const ARGV_AT: &str = "at";
 const EXEC_PATH: [&str; 2] = ["execPath", "argv0"];
 const RERUNS: [&str; 4] = ["spawn", "spawnSync", "execFile", "execFileSync"];
@@ -56,6 +58,9 @@ const GLOBAL_OBJECTS: [&str; 4] = ["globalThis", "global", "window", "self"];
 const URL_TAILS: [char; 2] = ['?', '#'];
 pub(super) const SCRIPT_EXTENSIONS: [&str; 8] =
     [".js", ".cjs", ".mjs", ".jsx", ".ts", ".cts", ".mts", ".tsx"];
+
+pub(super) const PROCESS_MODULES: [&str; 2] = ["process", "node:process"];
+const MODULE_LOADERS: [&str; 2] = ["require", "getBuiltinModule"];
 
 const SEPARATORS: [char; 2] = ['/', '\\'];
 
@@ -101,19 +106,6 @@ fn holds_a_separator(text: &str) -> bool {
         .contains(SEPARATORS)
 }
 
-fn ends_a_file_name(expression: &Expression<'_>) -> bool {
-    let text = match expression.without_parentheses() {
-        Expression::StringLiteral(text) => text.value.as_str(),
-        Expression::TemplateLiteral(template) => last_quasi_text(template),
-        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
-            return ends_a_file_name(&binary.right)
-        }
-        _ => None,
-    };
-    text.and_then(|text| text.chars().last())
-        .is_some_and(|last| !SEPARATORS.contains(&last))
-}
-
 pub(super) fn mentions_a_script(text: &str) -> bool {
     let bytes = text.as_bytes();
     bytes
@@ -127,14 +119,6 @@ pub(super) fn mentions_a_script(text: &str) -> bool {
                     .is_some_and(|window| window.eq_ignore_ascii_case(extension.as_bytes()))
             })
         })
-}
-
-fn last_quasi_text<'k>(template: &'k TemplateLiteral<'_>) -> Option<&'k str> {
-    template
-        .quasis
-        .last()
-        .and_then(|quasi| quasi.value.cooked.as_ref())
-        .and_then(|cooked| cooked.as_str())
 }
 
 fn whole(value: f64) -> Option<u32> {
@@ -169,16 +153,30 @@ pub(super) fn callee_name<'k>(callee: &'k Expression<'_>) -> Option<&'k str> {
     }
 }
 
-fn member<'k, 'a>(expression: &'k Expression<'a>) -> Option<(&'k Expression<'a>, &'k str)> {
-    match expression.without_parentheses() {
-        Expression::StaticMemberExpression(member) => {
+fn constant_member<'k, 'a>(
+    member: &'k MemberExpression<'a>,
+) -> Option<(&'k Expression<'a>, &'k str)> {
+    match member {
+        MemberExpression::StaticMemberExpression(member) => {
             Some((&member.object, member.property.name.as_str()))
         }
-        Expression::ComputedMemberExpression(member) => match &member.expression {
+        MemberExpression::ComputedMemberExpression(member) => match &member.expression {
             Expression::StringLiteral(key) => key.value.as_str().map(|key| (&member.object, key)),
             _ => None,
         },
-        _ => None,
+        MemberExpression::PrivateFieldExpression(_) => None,
+    }
+}
+
+pub(super) fn member<'k, 'a>(
+    expression: &'k Expression<'a>,
+) -> Option<(&'k Expression<'a>, &'k str)> {
+    match expression.without_parentheses() {
+        Expression::ChainExpression(chain) => chain
+            .expression
+            .as_member_expression()
+            .and_then(constant_member),
+        other => other.as_member_expression().and_then(constant_member),
     }
 }
 
@@ -200,13 +198,27 @@ pub(super) fn text_of(expression: &Expression<'_>) -> Option<String> {
     }
 }
 
-fn empty(expression: &Expression<'_>) -> bool {
-    text_of(expression).is_some_and(|text| text.is_empty())
-}
-
 fn refers_to_itself(expression: &Expression<'_>) -> bool {
     text_of(expression)
         .is_some_and(|text| text.is_empty() || text.starts_with(SELF_REFERENCE_PREFIXES))
+}
+
+fn process_module(expression: &Expression<'_>) -> bool {
+    let named = |source: &Expression<'_>| {
+        text_of(source).is_some_and(|text| PROCESS_MODULES.contains(&text.as_str()))
+    };
+    match expression.without_parentheses() {
+        Expression::AwaitExpression(wait) => process_module(&wait.argument),
+        Expression::ImportExpression(import) => named(&import.source),
+        Expression::CallExpression(call) => {
+            callee_name(&call.callee).is_some_and(|name| MODULE_LOADERS.contains(&name))
+                && matches!(
+                    call.arguments.as_slice(),
+                    [only] if only.as_expression().is_some_and(named)
+                )
+        }
+        _ => false,
+    }
 }
 
 pub(super) struct Paths<'k, 'a, 's> {
@@ -219,7 +231,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
         Self { flow, params }
     }
 
-    fn global(&self, expression: &Expression<'a>, name: &str) -> bool {
+    pub(super) fn global(&self, expression: &Expression<'a>, name: &str) -> bool {
         let Expression::Identifier(id) = expression.without_parentheses() else {
             return matches!(
                 member(expression),
@@ -227,13 +239,14 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
             );
         };
         let key = self.flow.read(id);
+        let aliased = self.flow.aliases.get(&key) == Some(&name);
         match key {
-            Key::Name(_) => id.name == name,
-            Key::Symbol(_) => self.flow.aliases.get(&key) == Some(&name),
+            Key::Name(_) => id.name == name || aliased,
+            Key::Symbol(_) => aliased,
         }
     }
 
-    fn global_object(&self, expression: &Expression<'a>) -> bool {
+    pub(super) fn global_object(&self, expression: &Expression<'a>) -> bool {
         matches!(expression.without_parentheses(), Expression::Identifier(_))
             && GLOBAL_OBJECTS
                 .iter()
@@ -241,39 +254,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
     }
 
     pub(super) fn process(&self, expression: &Expression<'a>) -> bool {
-        self.global(expression, PROCESS)
-    }
-
-    fn spelled(&self, expression: &Expression<'a>) -> bool {
-        if self.params.is_some() {
-            return false;
-        }
-        match expression.without_parentheses() {
-            Expression::TemplateLiteral(template) => {
-                last_quasi_text(template).is_some_and(|tail| {
-                    names_a_script(tail)
-                        && (template.expressions.is_empty() || holds_a_separator(tail))
-                })
-            }
-            Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
-                self.spelled_tail(&binary.left, &binary.right)
-            }
-            Expression::StringLiteral(text) => text.value.as_str().is_some_and(names_a_script),
-            _ => false,
-        }
-    }
-
-    fn spelled_tail(&self, head: &Expression<'a>, tail: &Expression<'a>) -> bool {
-        let Expression::StringLiteral(text) = tail.without_parentheses() else {
-            return self.spelled(tail);
-        };
-        let Some(text) = text.value.as_str() else {
-            return false;
-        };
-        match holds_a_separator(text) {
-            true => names_a_script(text),
-            false => script_text(text).is_some() && ends_a_file_name(head),
-        }
+        self.global(expression, PROCESS) || process_module(expression)
     }
 
     fn argv_offset(&self, expression: &Expression<'a>) -> Option<Option<u32>> {
@@ -309,8 +290,8 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
     }
 
     pub(super) fn own(&self, expression: &Expression<'a>) -> bool {
-        if self.spelled(expression) {
-            return true;
+        if let Some(pieces) = self.pieces(expression) {
+            return self.own_pieces(&pieces);
         }
         match expression.without_parentheses() {
             Expression::Identifier(id) => self.own_name(id),
@@ -321,17 +302,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
             }
             Expression::CallExpression(call) => self.own_call(call),
             Expression::NewExpression(new) => self.own_url(new),
-            Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
-                (self.own(&binary.left) && empty(&binary.right))
-                    || (empty(&binary.left) && self.own(&binary.right))
-            }
-            Expression::TemplateLiteral(template) => {
-                let blank = template
-                    .quasis
-                    .iter()
-                    .all(|quasi| quasi.value.raw.is_empty());
-                blank && matches!(template.expressions.as_slice(), [only] if self.own(only))
-            }
+            Expression::ChainExpression(chain) => self.own_chain(expression, &chain.expression),
             Expression::ConditionalExpression(choice) => {
                 self.own(&choice.consequent) || self.own(&choice.alternate)
             }
@@ -344,6 +315,39 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
                 .is_some_and(|last| self.own(last)),
             Expression::AwaitExpression(wait) => self.own(&wait.argument),
             Expression::AssignmentExpression(assignment) => self.own(&assignment.right),
+            _ => false,
+        }
+    }
+
+    fn own_chain(&self, expression: &Expression<'a>, element: &ChainElement<'a>) -> bool {
+        match element {
+            ChainElement::CallExpression(call) => self.own_call(call),
+            ChainElement::ComputedMemberExpression(computed) => {
+                self.own_member(expression)
+                    || self.script_at(&computed.object, index_of(&computed.expression))
+            }
+            _ => self.own_member(expression),
+        }
+    }
+
+    fn own_pieces(&self, pieces: &Pieces<'_, 'a>) -> bool {
+        let list = pieces.list.as_slice();
+        let after_separator = |at: usize| {
+            at == 0
+                || matches!(list.get(at - 1), Some(Piece::Text(text)) if text.ends_with(SEPARATORS))
+        };
+        if let [.., Piece::Value(last)] = list {
+            if after_separator(list.len() - 1) && self.own(last) {
+                return true;
+            }
+        }
+        if self.params.is_some() {
+            return false;
+        }
+        match list {
+            [Piece::Text(text)] => names_a_script(text),
+            [.., Piece::Text(text)] => holds_a_separator(text) && names_a_script(text),
+            [.., Piece::Value(_)] => after_separator(list.len() - 1) && pieces.has_dir(),
             _ => false,
         }
     }
@@ -375,7 +379,9 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
                 .and_then(Argument::as_expression)
                 .is_some_and(|argument| self.own(argument))
         };
-        if SAME_PATH_CALLS.contains(&name) {
+        let buffer = name == BUFFER_FROM
+            && member(&call.callee).is_some_and(|(object, _)| self.global(object, BUFFER));
+        if SAME_PATH_CALLS.contains(&name) || buffer {
             return argument(Some(0));
         }
         if LAST_SEGMENT_CALLS.contains(&name) {
@@ -438,7 +444,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
                     Some((object, "main")) if self.global(object, REQUIRE)
                 ) || matches!(
                     member(other),
-                    Some((object, "mainModule")) if self.global(object, PROCESS)
+                    Some((object, "mainModule")) if self.process(object)
                 )
             }
         }
@@ -452,7 +458,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
             Expression::Identifier(id) => self.flow.argvs.contains(&self.flow.read(id)),
             other => matches!(
                 member(other),
-                Some((object, ARGV)) if self.global(object, PROCESS)
+                Some((object, ARGV)) if self.process(object)
             ),
         }
     }
@@ -547,7 +553,7 @@ impl<'k, 'a, 's> Paths<'k, 'a, 's> {
 
     fn runs_node(&self, expression: &Expression<'a>) -> bool {
         match member(expression) {
-            Some((object, field)) if EXEC_PATH.contains(&field) => self.global(object, PROCESS),
+            Some((object, field)) if EXEC_PATH.contains(&field) => self.process(object),
             _ => match expression.without_parentheses() {
                 Expression::ComputedMemberExpression(computed) => {
                     self.argv(&computed.object) && index_of(&computed.expression) == Some(0)

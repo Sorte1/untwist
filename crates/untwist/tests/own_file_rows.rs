@@ -8,7 +8,7 @@ const ROWS: &str = include_str!("data/own_file_rows.txt");
 const PAD: &str =
     "var _0x1a = [\"a\", \"b\"]; function pad(x) { if (x) { return 1; } else { return 2; } }";
 
-const MODULE_ROWS: [(&str, &str); 4] = [
+const MODULE_ROWS: [(&str, &str); 9] = [
     (
         "url-import",
         "import { URL } from \"node:url\"; import { readFileSync } from \"node:fs\"; console.log(readFileSync(new URL(import.meta.url), \"utf8\").length);",
@@ -24,6 +24,26 @@ const MODULE_ROWS: [(&str, &str); 4] = [
     (
         "lines",
         "import { createReadStream } from \"node:fs\"; import { createInterface } from \"node:readline\"; let n = 0; const rl = createInterface({ input: createReadStream(import.meta.filename) }); rl.on(\"line\", () => { n++; }); rl.on(\"close\", () => { console.log(n); });",
+    ),
+    (
+        "argv-import",
+        "import { argv } from \"node:process\"; import { readFileSync } from \"node:fs\"; console.log(readFileSync(argv[1], \"utf8\").length);",
+    ),
+    (
+        "process-namespace",
+        "import * as P from \"node:process\"; import { readFileSync } from \"node:fs\"; console.log(readFileSync(P.argv[1], \"utf8\").length);",
+    ),
+    (
+        "argv-renamed",
+        "import { readFileSync } from \"node:fs\"; import { argv as a } from \"process\"; console.log(readFileSync(a[1], \"utf8\").length);",
+    ),
+    (
+        "process-dynamic",
+        "import fs from \"node:fs\"; const { argv } = await import(\"node:process\"); console.log(fs.readFileSync(argv[1], \"utf8\").length);",
+    ),
+    (
+        "meta-dirname",
+        "import { readFileSync } from \"node:fs\"; console.log(readFileSync(import.meta.dirname + \"/\" + \"program.mjs\", \"utf8\").length);",
     ),
 ];
 
@@ -76,7 +96,7 @@ fn an_input_named_cjs_that_reads_its_own_file_prints_what_node_prints() {
     if node_or_skip().is_none() {
         return;
     }
-    assert_eq!(rows().len(), 60);
+    assert_eq!(rows().len(), 73);
     let wrong = commonjs_lanes(true);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

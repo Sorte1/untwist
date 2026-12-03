@@ -51,3 +51,48 @@ fn an_input_that_only_names_its_own_file_is_still_processed() {
         assert!(code.contains("\"hello\""), "{code}");
     }
 }
+
+const PAD: &str =
+    "var _0x1a = [\"a\", \"b\"]; function pad(x) { if (x) { return 1; } else { return 2; } }\n";
+
+const NO_FILE_READS: [&str; 4] = [
+    "(function (root, factory) { if (typeof exports === \"object\" && typeof require === \"function\") { module.exports = factory(); } else { root.Lib = factory(); } })(this, function () { var env = typeof process !== \"undefined\" ? process : {}; var m = /a(b)/.exec(\"xab\"); return { env: env, m: m }; });",
+    "var isNode = typeof process === \"object\" && process; var req = typeof require === \"function\" ? require : null; console.log(/x/.exec(\"x\"), isNode && 1, req && 1);",
+    "var proc = typeof process !== \"undefined\" ? process : undefined; var isNode = proc && proc.versions && proc.versions.node; if (isNode) { var cp = require(\"child_process\"); } console.log(/a/.exec(\"a\")[0], !!isNode);",
+    "console.log(/(\\w+)\\.js/.exec(\"app.js\")[1]);",
+];
+
+const DECODED_NODE_SCRIPT: &str = r#"var _0x1a = ["log", "env", "HOME", "ls"];
+function _0xd(i) { return _0x1a[i]; }
+var cp = require("child_process");
+console[_0xd(0)](typeof process[_0xd(1)][_0xd(2)]);
+cp.exec(_0xd(3), function (e, out) { console[_0xd(0)](out.length > 0); });
+"#;
+
+#[test]
+fn an_input_that_calls_reads_only_on_values_that_are_no_module_is_processed() {
+    for body in NO_FILE_READS {
+        let source = format!("{PAD}{body}");
+        for (code, refused) in lanes(&source) {
+            assert!(!refused, "{body}");
+            assert!(!code.contains("function pad(x) { if"), "{code}");
+        }
+    }
+}
+
+#[test]
+fn a_node_script_whose_process_key_is_decoded_is_processed() {
+    for (code, refused) in lanes(DECODED_NODE_SCRIPT) {
+        assert!(!refused, "{code}");
+        assert!(code.contains("process.env.HOME"), "{code}");
+    }
+}
+
+#[test]
+fn a_node_script_whose_process_key_stays_unknown_is_passed_through() {
+    let source = "var cp = require(\"child_process\");\nvar k = Date.now() > 0 ? \"argv\" : \"env\";\ncp.execSync(\"wc -c \" + process[k][1], { stdio: \"inherit\" });\n";
+    for (code, refused) in lanes(source) {
+        assert!(refused, "{code}");
+        assert_eq!(code, source);
+    }
+}
