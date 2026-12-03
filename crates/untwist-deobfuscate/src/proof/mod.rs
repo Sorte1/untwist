@@ -37,8 +37,8 @@ pub use escape::{
     build_escape_context, scan_escaping_roots_resolved, scan_pending, EscapeContext, EscapeScan,
 };
 pub(crate) use escape_scan::{
-    literal_text_binds, literal_text_reaches, literal_text_runs, literal_text_writes,
-    with_parsed_text,
+    forget_text_facts, literal_text_binds, literal_text_reaches, literal_text_runs,
+    literal_text_writes, with_parsed_text,
 };
 pub use foreign::{ForeignUnits, Reliance};
 pub use names::{
@@ -46,7 +46,10 @@ pub use names::{
     written_outside, NameScan, Write,
 };
 pub use pending::{resolve_pending_sites, PendingSite, PreScan};
-pub use points_to::{points_to_dump, points_to_sites, BUILTIN_ALIAS_BITS};
+pub use points_to::{
+    forget_points_to_gave_up, points_to_dump, points_to_gave_up, points_to_sites,
+    BUILTIN_ALIAS_BITS,
+};
 pub use rotator::{rotator_refusal_at, rotator_sealed, LiteralBindings, RotatorSite};
 pub use seal::ROTATOR_GLOBALS;
 pub(crate) use watch::watch_texts;

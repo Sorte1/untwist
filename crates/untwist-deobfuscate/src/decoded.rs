@@ -604,6 +604,9 @@ fn decode_program(
     } else {
         alias_refusals((program, scoping), &runs, limits.points_to)
     };
+    if crate::proof::points_to_gave_up() {
+        decoded.notes.push((notes::POINTS_TO_GAVE_UP.into(), None));
+    }
     let aliased_refusal = !alias_refused.is_empty();
     if aliased_refusal && !limits.defer_disabled && limits.defer_budget.get() > 0 {
         limits.defer_budget.set(limits.defer_budget.get() - 1);
@@ -755,6 +758,7 @@ thread_local! {
 
 pub(crate) fn forget_alias_refusals() {
     ALIAS_REFUSED.with(|refused| refused.borrow_mut().clear());
+    crate::proof::forget_points_to_gave_up();
 }
 
 fn alias_key(run: &UnitRun<'_, '_>) -> AliasKey {

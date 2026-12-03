@@ -12,8 +12,9 @@ use crate::obf_options::machinery::{measure, MACHINERY};
 use crate::obf_options::suggest::{cause_of, Failed, Shape};
 
 pub const WRONG_OUTPUT: &str = "wrong-output";
-const NON_CAUSES: [&str; 3] = [
+const NON_CAUSES: [&str; 4] = [
     "no checksum could be extracted from the rotator",
+    "the points-to analysis ran out of its step budget",
     "a self-defending check that reads a function's own source survived",
     "a call controller was found but a reference to it survives",
 ];

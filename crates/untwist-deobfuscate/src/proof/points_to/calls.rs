@@ -622,6 +622,15 @@ impl Graph {
                 let global = self.builtin_node(Builtin::Global);
                 self.returns(Some(global), result);
             }
+            Method::Eval => {
+                self.generic(call);
+                if let Some(code) = arg(0) {
+                    self.watch_code_text(code, false);
+                    self.returns(Some(code), result);
+                }
+                let global = self.builtin_node(Builtin::Global);
+                self.returns(Some(global), result);
+            }
             Method::Timer => {
                 self.generic(call);
                 if let Some(code) = arg(0) {

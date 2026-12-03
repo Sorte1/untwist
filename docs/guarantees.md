@@ -300,6 +300,7 @@ here is not in a catalogue.
 - `DECODE_BAILED`: the sandbox stopped decoding a call (unmodelled form or host access).
 - `DECODE_BUDGET_SPENT`: the input's decoder heap budget is spent; the remaining sites stay encoded. Raise `--max-memory`.
 - `DECODE_FUEL_SPENT`: the input's decoder step budget is spent; the remaining units stay encoded.
+- `POINTS_TO_GAVE_UP`: the points-to analysis ran out of its step budget, so only the built-in alias scan judged writes that may reach a built-in the decoders use; host values that may hold the global object were not checked.
 - `DECODE_ERROR`: a call site did not decode to a string.
 - `NON_STRING_RESULTS`: some call sites decoded to something other than a string.
 - `NON_PRIMITIVE_RESULT`: a call site decoded to an object, which has no literal form.

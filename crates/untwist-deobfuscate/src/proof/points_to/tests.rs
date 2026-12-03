@@ -425,3 +425,92 @@ fn a_store_fanned_out_past_the_budget_stops_before_its_work() {
         assert!(wired < 10_000, "{wired} stores wired");
     });
 }
+
+#[test]
+fn a_root_var_read_before_its_initialiser_may_hold_a_host_value() {
+    let sites =
+        site_texts("var k = 'String', j = 'x', E = 1; var NS = NS || {}; NS.view[k][j] = E;");
+    assert!(sites.contains(&"NS.view[k][j]".to_string()), "{sites:?}");
+    let sites = site_texts("var k = 'String', j = 'x', E = 1; var NS = typeof NS != 'undefined' ? NS : {}; NS.view[k][j] = E;");
+    assert!(sites.contains(&"NS.view[k][j]".to_string()), "{sites:?}");
+}
+
+#[test]
+fn a_root_var_without_an_initialiser_may_hold_a_host_value() {
+    let sites = site_texts(
+        "var k = 'String', j = 'x', E = 1; var document; document.defaultView[k][j] = E;",
+    );
+    assert!(
+        sites.contains(&"document.defaultView[k][j]".to_string()),
+        "{sites:?}"
+    );
+    let sites = site_texts("var k = 'String', j = 'x', E = 1; var NS; NS.view[k][j] = E;");
+    assert!(sites.contains(&"NS.view[k][j]".to_string()), "{sites:?}");
+}
+
+#[test]
+fn a_root_var_read_in_a_hoisted_function_may_hold_a_host_value() {
+    let sites = site_texts("var k = 'String', j = 'x', E = 1; f(); var o = { view: {} }; function f() { o.view[k][j] = E; }");
+    assert!(sites.contains(&"o.view[k][j]".to_string()), "{sites:?}");
+}
+
+#[test]
+fn a_root_var_initialised_before_every_read_stays_precise() {
+    let sites = site_texts(
+        "var k = 'String', j = 'x', E = 1; var o = { view: {} }; o.view[k][j] = E; var p; p = { view: {} }; p.view[k][j] = E; var q = function () { q.view[k][j] = E; }; q.view = {};",
+    );
+    assert!(sites.is_empty(), "{sites:?}");
+}
+
+#[test]
+fn a_root_binding_another_given_script_names_may_hold_a_host_value() {
+    let source = "var k = 'String', j = 'x', E = 1; var t = { view: {} }; t.view[k][j] = E; let u = { view: {} }; u.view[k][j] = E;";
+    assert!(site_texts(source).is_empty());
+    let shared = untwist_core::semantic::SharedGlobals {
+        names: ["t", "u"].iter().map(|name| name.to_string()).collect(),
+        ..Default::default()
+    };
+    let _guard = untwist_core::semantic::assume_shared_globals(Some(shared));
+    let sites = site_texts(source);
+    assert_eq!(sites, ["t.view[k][j]", "u.view[k][j]"]);
+}
+
+#[test]
+fn the_value_of_an_indirect_eval_may_be_what_its_text_computes() {
+    let sites = site_texts(
+        "var k = 'String', j = 'x', E = 1; window.eval('({a: this})').a[k][j] = E; (0, eval)('({d: document})').d.defaultView[k][j] = E;",
+    );
+    assert_eq!(
+        sites,
+        [
+            "window.eval('({a: this})').a[k][j]",
+            "(0, eval)('({d: document})').d.defaultView[k][j]"
+        ]
+    );
+}
+
+#[test]
+fn eval_text_with_a_hashbang_line_runs() {
+    let sites = site_texts(
+        "var list = [{}]; var i = 0; window.eval('#!x\\nlist = window'); list[i].x = 1;",
+    );
+    assert_eq!(sites, ["list[i].x"]);
+}
+
+#[test]
+fn text_only_an_async_or_generator_body_parses_runs() {
+    for text in ["list = window; await 0", "list = window; yield 0"] {
+        let source = format!(
+            "var list = [{{}}]; var i = 0; Object.getPrototypeOf(async function* () {{}}).constructor('{text}')(); list[i].x = 1;"
+        );
+        assert_eq!(site_texts(&source), ["list[i].x"], "{text}");
+    }
+}
+
+#[test]
+fn a_class_parent_swapped_after_the_declaration_is_the_super_constructor() {
+    let sites = site_texts(
+        "(function () { var k = 'String', j = 'x', E = 1; function A() { return document.defaultView; } class B {} class C extends B {} Object.setPrototypeOf(C, A); new C()[k][j] = E; })();",
+    );
+    assert!(sites.contains(&"new C()[k][j]".to_string()), "{sites:?}");
+}

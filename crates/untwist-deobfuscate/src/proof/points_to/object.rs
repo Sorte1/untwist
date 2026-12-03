@@ -111,6 +111,7 @@ pub(super) enum Method {
     JsonParse,
     Timer,
     TextFunction,
+    Eval,
 }
 
 impl Builtin {

@@ -7,3 +7,8 @@ ref-awaited-value|async function f(){var w=await window;w[k][j]=E;}f();
 ref-function-constructor-this|var t=Function("return this")();t[k][j]=E;
 ref-bound-without-receiver|var t=(function(){return this;}).bind()();t[k][j]=E;
 ref-tagged-template-this|(function(){return this;})`x`[k][j]=E;
+ref-eval-result-member|window.eval("({a:this})").a[k][j]=E;
+ref-eval-result-host-value|window.eval("({d:document})").d.defaultView[k][j]=E;
+ref-eval-hashbang-text|o9={m:function(w){w[k][j]=E;}};window.eval("#!x\no9.m(this)");
+ref-eval-hashbang-closure-store|var s={};window.set7=function(w){s=w;};window.eval("#!x\nset7(this)");s[k][j]=E;
+ref-class-parent-swapped|function A(){return document.defaultView;}class B{}class C extends B{}Object.setPrototypeOf(C,A);new C()[k][j]=E;

@@ -79,3 +79,36 @@ fn a_root_function_of_a_script_the_host_may_call_is_refused() {
     let code = transformed(true, &source);
     assert!(!decoded(&code), "{code}");
 }
+
+#[test]
+fn a_top_level_var_that_may_keep_a_host_value_is_refused() {
+    for patch in [
+        "var document;document.defaultView[k][j]=E;",
+        "var NS=NS||{};NS.view[k][j]=E;",
+        "var NS;NS.view[k][j]=E;",
+        "var NS=typeof NS!=\"undefined\"?NS:{};NS.view[k][j]=E;",
+    ] {
+        let source = plain_script(&format!("{patch}console.log(dec0(0x1),dec0(0x2));"));
+        let code = transformed(true, &source);
+        assert!(!decoded(&code), "{patch}\n{code}");
+    }
+}
+
+#[test]
+fn a_top_level_binding_another_given_script_writes_is_refused() {
+    let first =
+        plain_script("var t={view:{String:{}}};t.view[k][j]=E;console.log(dec0(0x1),dec0(0x2));");
+    let second = "host.listen(function(e){t=e;});";
+    let options = Options {
+        unpack: false,
+        jsx: false,
+        ..Options::default()
+    };
+    let alone = Pipeline::new(options.clone())
+        .run(&first)
+        .code()
+        .to_string();
+    assert!(decoded(&alone), "{alone}");
+    let codes = Pipeline::new(options).run_many(&[&first, second]).codes;
+    assert!(!decoded(&codes[0]), "{}", codes[0]);
+}
