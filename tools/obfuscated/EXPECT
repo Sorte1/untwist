@@ -443,7 +443,6 @@ pw021-m3--strings skip obfuscated-differs
 pw022-m3--classes skip obfuscated-differs
 pw022-m3--objects skip obfuscated-differs
 pw023-m2--mixed skip obfuscated-differs
-pw023-m3--greeting unsafe output-hangs
 pw023-m3--mixed skip obfuscated-differs
 pw023-n1--mixed skip obfuscated-differs
 pw023-n2--mixed skip obfuscated-differs
@@ -712,8 +711,6 @@ pw038-n2--classes unsafe output-differs
 pw038-n3--control skip too-big
 pw038-n3--mixed unsafe output-differs
 pw039-m2--mixed skip obfuscated-differs
-pw039-m3--classes unsafe output-differs
-pw039-m3--functions unsafe output-differs
 pw039-m3--mixed skip obfuscated-differs
 pw039-n1--mixed skip obfuscated-differs
 pw039-n2--mixed skip obfuscated-differs
@@ -775,7 +772,6 @@ rnd001-m2--greeting skip obfuscated-differs
 rnd001-m2--mixed skip obfuscated-differs
 rnd001-m2--objects skip obfuscated-differs
 rnd001-m2--strings skip obfuscated-differs
-rnd001-m3--greeting unsafe output-hangs
 rnd002-m2--mixed skip obfuscated-differs
 rnd002-m3--mixed skip obfuscated-differs
 rnd002-n1--mixed skip obfuscated-differs
@@ -1132,7 +1128,6 @@ rnd021-n3--mixed skip too-big
 rnd021-n3--objects skip too-big
 rnd021-n3--strings skip too-big
 rnd022-m2--mixed skip obfuscated-differs
-rnd022-m3--control unsafe output-hangs
 rnd022-m3--mixed skip obfuscated-differs
 rnd022-n1--mixed skip obfuscated-differs
 rnd022-n2--mixed skip obfuscated-differs
@@ -1281,6 +1276,5 @@ rnd031-n1--mixed skip obfuscated-differs
 rnd031-n2--mixed skip obfuscated-differs
 rnd031-n3--classes skip obfuscated-differs
 rnd031-n3--control skip obfuscated-differs
-rnd031-n3--empty-log unsafe machinery-left
 rnd031-n3--mixed skip obfuscated-differs
 rnd031-n3--objects skip obfuscated-differs
