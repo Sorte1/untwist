@@ -53,6 +53,8 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "pw011m3-async",
     "runner-strip-next-round",
     "switch-iterator-dead-branch",
+    "one-key-forwarder-classes",
+    "one-key-forwarder-functions",
 ];
 
 const PW011_M3: &[&str] = &[

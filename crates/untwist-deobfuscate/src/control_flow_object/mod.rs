@@ -219,10 +219,9 @@ pub(crate) fn is_dispatch_object(props: &[(Cow<'_, str>, CffValue<'_, '_>)]) -> 
     if props.iter().all(|(key, _)| is_cff_key(key)) {
         return true;
     }
-    props.len() >= 2
-        && props
-            .iter()
-            .any(|(_, value)| matches!(value, CffValue::Function(_)))
+    props
+        .iter()
+        .any(|(_, value)| matches!(value, CffValue::Function(_)))
 }
 
 fn accepted_keys(props: &[(Cow<'_, str>, CffValue<'_, '_>)], extended: bool) -> bool {
