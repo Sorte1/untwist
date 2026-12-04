@@ -1128,6 +1128,7 @@ rnd021-n3--mixed skip too-big
 rnd021-n3--objects skip too-big
 rnd021-n3--strings skip too-big
 rnd022-m2--mixed skip obfuscated-differs
+rnd022-m3--control unsafe output-hangs
 rnd022-m3--mixed skip obfuscated-differs
 rnd022-n1--mixed skip obfuscated-differs
 rnd022-n2--mixed skip obfuscated-differs
@@ -1276,5 +1277,6 @@ rnd031-n1--mixed skip obfuscated-differs
 rnd031-n2--mixed skip obfuscated-differs
 rnd031-n3--classes skip obfuscated-differs
 rnd031-n3--control skip obfuscated-differs
+rnd031-n3--empty-log unsafe machinery-left
 rnd031-n3--mixed skip obfuscated-differs
 rnd031-n3--objects skip obfuscated-differs
