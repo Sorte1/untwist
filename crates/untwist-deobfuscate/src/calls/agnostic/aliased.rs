@@ -11,26 +11,10 @@ use super::sites::span_key;
 
 const OPAQUE_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
-struct Candidates {
-    reads: FxHashMap<SymbolId, Span>,
-}
-
-impl<'a> VisitJs<'a> for Candidates {
-    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            let read = init.without_parentheses();
-            if let (Some(symbol), Some(_)) = (id.symbol_id.get(), read.as_member_expression()) {
-                self.reads.insert(symbol, read.span());
-            }
-        }
-        walk_js::walk_variable_declarator(self, it);
-    }
-}
-
 struct Uses<'s> {
     scoping: &'s Scoping,
     resolve: Resolve<'s>,
-    watched: &'s FxHashMap<SymbolId, Span>,
+    reads: FxHashMap<SymbolId, Span>,
     clear: FxHashMap<SymbolId, usize>,
     spoiled: FxHashSet<SymbolId>,
 }
@@ -40,10 +24,9 @@ impl Uses<'_> {
         let Expression::Identifier(id) = expr.without_parentheses() else {
             return None;
         };
-        let reference = self.scoping.get_reference(id.reference_id.get()?);
-        reference
+        self.scoping
+            .get_reference(id.reference_id.get()?)
             .symbol_id()
-            .filter(|symbol| self.watched.contains_key(symbol))
     }
 
     fn spoil(&mut self, member: Option<&MemberExpression<'_>>) {
@@ -64,6 +47,16 @@ fn plain_read(member: &MemberExpression<'_>, resolve: Resolve<'_>) -> bool {
 }
 
 impl<'a> VisitJs<'a> for Uses<'_> {
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            let read = init.without_parentheses();
+            if let (Some(symbol), Some(_)) = (id.symbol_id.get(), read.as_member_expression()) {
+                self.reads.insert(symbol, read.span());
+            }
+        }
+        walk_js::walk_variable_declarator(self, it);
+    }
+
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
         if plain_read(it, self.resolve) {
             self.cleared(it.object());
@@ -143,27 +136,19 @@ pub(super) fn contained_reads(
     if untwist_core::semantic::scope_hazard(scoping).is_some() {
         return FxHashSet::default();
     }
-    let mut candidates = Candidates {
-        reads: FxHashMap::default(),
-    };
-    candidates.visit_program(program);
-    candidates.reads.retain(|symbol, _| local(scoping, *symbol));
-    if candidates.reads.is_empty() {
-        return FxHashSet::default();
-    }
     let mut uses = Uses {
         scoping,
         resolve,
-        watched: &candidates.reads,
+        reads: FxHashMap::default(),
         clear: FxHashMap::default(),
         spoiled: FxHashSet::default(),
     };
     uses.visit_program(program);
-    candidates
-        .reads
+    uses.reads
         .iter()
         .filter(|(symbol, _)| {
-            !uses.spoiled.contains(*symbol)
+            local(scoping, **symbol)
+                && !uses.spoiled.contains(*symbol)
                 && uses.clear.get(*symbol).copied()
                     == Some(scoping.get_resolved_reference_ids(**symbol).len())
         })
