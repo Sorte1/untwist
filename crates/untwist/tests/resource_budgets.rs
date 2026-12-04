@@ -237,3 +237,28 @@ fn a_regexp_over_a_long_non_ascii_string_is_refused_inside_the_memory_budget() {
         "var s = \"\\u00e9\"; for (var i = 0; i < 23; i++) s += s; h = h + /y/.test(s);",
     );
 }
+
+const CACHED_SITES: usize = 50;
+const CACHED_BUDGET: u64 = 64 << 20;
+
+fn cached_decoder_sites(sites: usize) -> String {
+    let head = "function a() { var h = ['Bg9N', 'sgvSBg8Gv29YBgqH', 'y29UC29Szq', \
+                'zgvVyMz1C2nHDgu']; a = function () { return h; }; return a(); }\n\
+                function b(c, d) {\nvar e = a();\nreturn (b = function (f, g) {\nf = f - 0;\n\
+                var i = e[f];\nif (b['init'] === undefined) {\nvar atobPoly = function (input) \
+                { return input['repeat'](1000)['repeat'](1000); };\nb['decoder'] = atobPoly;\n\
+                b['cache'] = {};\nb['init'] = true;\n}\nvar first = e[0], key = f + first, \
+                hit = b['cache'][key];\nreturn !hit ? ((i = b['decoder'](i)), \
+                (b['cache'][key] = i)) : (i = hit), i;\n}), b(c, d);\n}\n";
+    format!("{head}{}", "console.log(b(0).length);\n".repeat(sites))
+}
+
+#[test]
+fn a_cached_text_inlined_at_many_sites_is_judged_inside_the_memory_budget() {
+    let output = under_memory(&cached_decoder_sites(CACHED_SITES), CACHED_BUDGET);
+    assert!(
+        output.memory_peak <= 2 * CACHED_BUDGET,
+        "peak {} B over a {CACHED_BUDGET} B budget",
+        output.memory_peak
+    );
+}

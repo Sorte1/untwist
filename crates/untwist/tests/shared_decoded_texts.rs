@@ -1,4 +1,9 @@
-use untwist::{Options, Pipeline};
+use std::alloc::System;
+
+use untwist::{CountingAlloc, Options, Pipeline};
+
+#[global_allocator]
+static ALLOCATOR: CountingAlloc<System> = CountingAlloc(System);
 
 const TEXT_UNITS: usize = 1 << 18;
 
@@ -30,6 +35,7 @@ fn peak(sites: usize) -> u64 {
 fn one_long_decoded_text_read_at_many_sites_is_held_once_by_the_alias_check() {
     let few = peak(50);
     let many = peak(400);
+    assert!(few > 0, "the counting allocator measured nothing");
     let per_site = many.saturating_sub(few) / 350;
     assert!(
         per_site < TEXT_UNITS as u64,
