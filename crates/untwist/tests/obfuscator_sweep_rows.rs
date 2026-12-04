@@ -55,8 +55,6 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "switch-iterator-dead-branch",
     "one-key-forwarder-classes",
     "one-key-forwarder-functions",
-    "stateful-call-throws-alone",
-    "decoder-call-throws",
 ];
 
 const PW011_M3: &[&str] = &[
@@ -1191,6 +1189,24 @@ const MEMO_HITS_AND_THROWS: &[&str] = &[
 #[test]
 fn a_stateful_decoder_whose_hit_path_or_thrown_call_differs_prints_like_node_in_both_lanes() {
     prints_like_node_in(MEMO_HITS_AND_THROWS, &[default_code, unsafe_lane]);
+}
+
+const THROWN_CALLS_WHOSE_SLOT_ANOTHER_CALL_FILLS: &[&str] = &[
+    "c6-hit-returns-after-a-later-fill",
+    "c6-hit-returns-after-an-earlier-fill",
+    "c6-explicit-throw-hit-returns",
+    "c6-hit-writes-then-throws",
+    "c6-hit-writes-then-throws-callee-first",
+    "stateful-call-throws-alone",
+    "decoder-call-throws",
+];
+
+#[test]
+fn a_thrown_stateful_call_whose_memo_slot_another_call_fills_prints_like_node_in_both_lanes() {
+    prints_like_node_in(
+        THROWN_CALLS_WHOSE_SLOT_ANOTHER_CALL_FILLS,
+        &[default_code, unsafe_lane],
+    );
 }
 
 const COOKIE_VARS_WRITTEN_AFTER_THE_MOVE: &[&str] = &[
