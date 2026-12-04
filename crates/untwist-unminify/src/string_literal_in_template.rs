@@ -21,18 +21,39 @@ const ACTED_ON_EXPRESSIONS: ExpressionVariants =
 
 pub struct StringLiteralInTemplate {
     unpatched: Unpatched,
+    calls_retired: bool,
+    rounds: u32,
+    saw_candidate: bool,
 }
 
 impl Default for StringLiteralInTemplate {
     fn default() -> Self {
         Self {
             unpatched: Unpatched::new(&RELIED_ON),
+            calls_retired: false,
+            rounds: 0,
+            saw_candidate: false,
         }
     }
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(StringLiteralInTemplate::default())
+}
+
+impl StringLiteralInTemplate {
+    fn unpatched_concat(&mut self, cx: &mut Cx<'_, '_>) -> bool {
+        let refused = &cx.opts.string_concat_refused;
+        if refused.is_marked() {
+            return false;
+        }
+        let holds = self.unpatched.holds(cx);
+        if !holds && self.unpatched.decided() {
+            cx.opts.string_concat_refused.mark();
+            self.calls_retired = true;
+        }
+        holds
+    }
 }
 
 fn converts_concat_calls(cx: &Cx<'_, '_>) -> bool {
@@ -167,14 +188,28 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
             | Interest::EXIT_TEMPLATE_LITERAL
     }
 
+    fn retired(&self) -> Interest {
+        if self.calls_retired {
+            Interest::EXIT_EXPRESSION
+        } else {
+            Interest::NONE
+        }
+    }
+
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if !converts_concat_calls(cx) {
+        let idle = self.rounds > 0 && !self.saw_candidate;
+        self.rounds += 1;
+        self.saw_candidate = false;
+        self.calls_retired = self.calls_retired
+            || idle
+            || !converts_concat_calls(cx)
+            || cx.opts.string_concat_refused.is_marked();
+        if self.calls_retired {
             return;
         }
-        if program.source_text.contains("concat") {
-            self.unpatched.learn_now(program, cx);
-        } else {
-            self.unpatched.learn(program, cx);
+        self.unpatched.learn(program, cx);
+        if self.unpatched.decided() {
+            self.unpatched_concat(cx);
         }
     }
 
@@ -182,7 +217,11 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
         if !converts_concat_calls(cx) || !is_ordered_concat_call(node) {
             return;
         }
-        if self.unpatched.holds(cx) && convert_concat_call(node, cx) {
+        self.saw_candidate = true;
+        if !self.unpatched_concat(cx) {
+            return;
+        }
+        if convert_concat_call(node, cx) {
             cx.changed();
         }
     }
