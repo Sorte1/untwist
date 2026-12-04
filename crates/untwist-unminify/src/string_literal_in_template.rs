@@ -3,13 +3,40 @@ use oxc_ast::ast::*;
 use oxc_span::Span;
 use oxc_str::{JSStr, Str};
 use oxc_traverse::Ancestor;
-use untwist_core::pass::{Cx, Interest, Locality, Pass};
+use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::semantic::builtins::{Reliance, Unpatched};
 
-#[derive(Default)]
-pub struct StringLiteralInTemplate;
+use crate::template_literals::{convert_concat_call, is_ordered_concat_call};
+
+static RELIED_ON: Reliance = Reliance {
+    roots: &["String"],
+    members: &[
+        ("String", false, &["prototype"]),
+        ("String", true, &["concat"]),
+    ],
+};
+
+const ACTED_ON_EXPRESSIONS: ExpressionVariants =
+    ExpressionVariants::of(&[ExpressionKind::CallExpression]);
+
+pub struct StringLiteralInTemplate {
+    unpatched: Unpatched,
+}
+
+impl Default for StringLiteralInTemplate {
+    fn default() -> Self {
+        Self {
+            unpatched: Unpatched::new(&RELIED_ON),
+        }
+    }
+}
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
-    Box::new(StringLiteralInTemplate)
+    Box::new(StringLiteralInTemplate::default())
+}
+
+fn converts_concat_calls(cx: &Cx<'_, '_>) -> bool {
+    cx.opts.extended && !cx.opts.unsafe_transforms
 }
 
 pub(crate) fn escape_template(text: &str) -> String {
@@ -136,7 +163,23 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
     }
 
     fn interest(&self) -> Interest {
-        Interest::EXIT_TEMPLATE_LITERAL
+        (Interest::ENTER_PROGRAM | Interest::EXIT_EXPRESSION).on_expressions(ACTED_ON_EXPRESSIONS)
+            | Interest::EXIT_TEMPLATE_LITERAL
+    }
+
+    fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        if converts_concat_calls(cx) {
+            self.unpatched.learn(program, cx);
+        }
+    }
+
+    fn exit_expression(&mut self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
+        if !converts_concat_calls(cx) || !is_ordered_concat_call(node) {
+            return;
+        }
+        if self.unpatched.holds(cx) && convert_concat_call(node, cx) {
+            cx.changed();
+        }
     }
 
     fn exit_template_literal(&mut self, node: &mut TemplateLiteral<'a>, cx: &mut Cx<'a, '_>) {
