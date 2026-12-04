@@ -38,6 +38,10 @@ compare_crate() {
     | sed "s#$dir/##g"
 }
 
+shared_version() {
+  python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb"))["workspace"]["package"]["version"])' "$root/Cargo.toml"
+}
+
 published_list=()
 publishable=()
 while IFS=$'\t' read -r name version; do
@@ -49,7 +53,8 @@ while IFS=$'\t' read -r name version; do
     echo "$name $version is not on crates.io"
   fi
 done < <(cargo metadata --no-deps --format-version 1 --manifest-path "$root/Cargo.toml" \
-  | jq -r '.packages[] | select(.publish != []) | [.name, .version] | @tsv')
+  | jq -r --arg shared "$(shared_version)" \
+    '.packages[] | select(.publish != [] and .version != $shared) | [.name, .version] | @tsv')
 
 if [ ${#published_list[@]} -eq 0 ]; then
   exit 0
