@@ -1548,6 +1548,9 @@ impl Graph {
                 }
             }
         } else {
+            if builtin == Some(Builtin::Global) && self.global_declared.contains(&field) {
+                self.insert(to, ObjectId::WORLD);
+            }
             let own = self.field_node(object, field);
             self.copy(own, to);
             if !field.internal() {

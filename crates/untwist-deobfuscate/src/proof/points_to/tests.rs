@@ -514,3 +514,55 @@ fn a_class_parent_swapped_after_the_declaration_is_the_super_constructor() {
     );
     assert!(sites.contains(&"new C()[k][j]".to_string()), "{sites:?}");
 }
+
+#[test]
+fn a_root_var_read_through_the_global_object_may_hold_a_host_value() {
+    for source in [
+        "var k = 'String', j = 'x', E = 1; var NS = window.NS || {}; NS.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; var NS = this.NS || {}; NS.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; var NS = self.NS = self.NS || {}; NS.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; var NS = window['N' + 'S'] || {}; NS.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; var w = window.NS; var NS = {}; w.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; function get() { return window.NS; } var NS = get() || {}; NS.view[k][j] = E;",
+    ] {
+        assert!(!site_texts(source).is_empty(), "{source}");
+    }
+    let sites = site_texts(
+        "var k = 'String', j = 'x', E = 1; var document = window.document; document.defaultView[k][j] = E;",
+    );
+    assert!(
+        sites.contains(&"document.defaultView[k][j]".to_string()),
+        "{sites:?}"
+    );
+}
+
+#[test]
+fn a_root_var_of_a_commonjs_file_read_through_the_global_object_may_be_a_host_value() {
+    let sites = site_texts(
+        "var k = 'String', j = 'x', E = 1; var document = {}; window.document.defaultView[k][j] = E;",
+    );
+    assert!(
+        sites.contains(&"window.document.defaultView[k][j]".to_string()),
+        "{sites:?}"
+    );
+}
+
+#[test]
+fn a_root_name_declared_only_by_a_block_function_may_hold_a_host_value() {
+    for source in [
+        "var k = 'String', j = 'x', E = 1; if (typeof NS == 'undefined') { function NS() {} } NS.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; NS.view[k][j] = E; if (0) function NS() {}",
+        "var k = 'String', j = 'x', E = 1; if (0) { function NS() {} } var NS; NS.view[k][j] = E;",
+        "var k = 'String', j = 'x', E = 1; if (0) { function document() {} } document.defaultView[k][j] = E;",
+    ] {
+        assert!(!site_texts(source).is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn a_root_function_declared_in_the_script_body_replaces_the_host_value() {
+    let sites = site_texts(
+        "var k = 'String', j = 'x', E = 1; function NS() {} NS.view = {}; NS.view[k][j] = E;",
+    );
+    assert!(sites.is_empty(), "{sites:?}");
+}

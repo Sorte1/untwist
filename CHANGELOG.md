@@ -33,6 +33,11 @@ All notable changes to this project are documented in this file. The format is b
   class's current prototype, so `Object.setPrototypeOf` on a derived class counts. A note says
   when the analysis runs out of its step budget. The known-divergences entry no longer claims a
   host value is the global object behind any property name: only the names it lists count.
+- Points-to: a read of a classic script's top-level binding through the global object
+  (`var NS = window.NS || {}`, `var document = window.document`, the same read in a hoisted
+  function or in a file node runs as CommonJS) may give a host value, and a top-level name
+  declared only by a function in a block (`if (typeof NS == "undefined") { function NS() {} }`)
+  may keep one; both were decoded with the host value left out.
 - Code text handed to many `Function`/`setTimeout`/`eval` sites is parsed once per distinct text
   instead of once per site (a 205 KB input with 500 `Function(s)` sites).
 - `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
