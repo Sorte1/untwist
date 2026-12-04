@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-05
+
 ### Fixed
 
 - The playground is no longer slow on files with very long lines. Tracing spans back through a
