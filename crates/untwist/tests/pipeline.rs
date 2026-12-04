@@ -49,6 +49,18 @@ fn a_literal_concat_call_becomes_a_template_in_both_lanes() {
 }
 
 #[test]
+fn a_patched_string_concat_keeps_the_call_in_the_default_lane() {
+    let src =
+        "String.prototype.concat = function () { return \"p\"; };\nvar s = \"a\".concat(b, \"c\");";
+    let safe = Pipeline::new(Options::default()).run(src);
+    assert!(
+        safe.code().contains("\"a\".concat(b, \"c\")"),
+        "{}",
+        safe.code()
+    );
+}
+
+#[test]
 fn bookmarklet_prefix_is_handled() {
     let out = Pipeline::new(Options::default()).run("javascript:alert(%22hi%22)");
     assert_eq!(out.code(), "alert(\"hi\");");

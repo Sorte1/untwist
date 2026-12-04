@@ -3,9 +3,7 @@ use oxc_ast::ast::*;
 use oxc_span::Span;
 use oxc_str::{JSStr, Str};
 use oxc_traverse::Ancestor;
-use untwist_core::pass::{
-    Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, ProgramShape,
-};
+use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
 use untwist_core::semantic::builtins::{Reliance, Unpatched};
 
 use crate::template_literals::{convert_concat_call, is_ordered_concat_call};
@@ -26,7 +24,6 @@ pub struct StringLiteralInTemplate {
     calls_retired: bool,
     rounds: u32,
     saw_candidate: bool,
-    shape: ProgramShape,
 }
 
 impl Default for StringLiteralInTemplate {
@@ -36,7 +33,6 @@ impl Default for StringLiteralInTemplate {
             calls_retired: false,
             rounds: 0,
             saw_candidate: false,
-            shape: (0, 0),
         }
     }
 }
@@ -47,12 +43,12 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 
 impl StringLiteralInTemplate {
     fn unpatched_concat(&mut self, cx: &mut Cx<'_, '_>) -> bool {
-        if cx.opts.string_concat_refused.is_marked(self.shape) {
+        if cx.opts.string_concat_refused.is_marked() {
             return false;
         }
         let holds = self.unpatched.holds(cx);
         if !holds && self.unpatched.decided() {
-            cx.opts.string_concat_refused.mark(self.shape);
+            cx.opts.string_concat_refused.mark();
             self.calls_retired = true;
         }
         holds
@@ -203,11 +199,10 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
         let idle = self.rounds > 0 && !self.saw_candidate;
         self.rounds += 1;
         self.saw_candidate = false;
-        self.shape = (program.body.len(), cx.scoping().scopes_len());
         self.calls_retired = self.calls_retired
             || idle
             || !converts_concat_calls(cx)
-            || cx.opts.string_concat_refused.is_marked(self.shape);
+            || cx.opts.string_concat_refused.is_marked();
         if self.calls_retired {
             return;
         }

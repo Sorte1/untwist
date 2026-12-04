@@ -288,6 +288,7 @@ impl Pipeline {
         if report.total_changes == 0 {
             return (sem, changes, None);
         }
+        site.pass_opts.string_concat_refused.clear();
         let latest = report.notes.len();
         site.record("protections", started, report);
         let noted = site.notes.len();
