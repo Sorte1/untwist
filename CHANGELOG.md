@@ -6,6 +6,14 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- The playground is no longer slow on files with very long lines. Tracing spans back through a
+  reprint (the `links`, refusal and decoded-string views) found each column by walking its line
+  from the start; it now jumps through the UTF-16 index kept every 4 KiB. Krunker 3.2.1 and
+  3.2.4 under `--unsafe` with the playground's views took about 400 s in wasm and now take
+  about the same as without them.
+
 ## [0.8.0] - 2026-12-04
 
 Untwist's output is now close to a fixed point: run again on its own output, it changes nothing
