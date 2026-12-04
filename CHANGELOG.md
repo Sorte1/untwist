@@ -18,6 +18,11 @@ All notable changes to this project are documented in this file. The format is b
   javascript-obfuscator 5.10 and later give every template literal. It does so only while the
   built-in scan finds `String.prototype.concat` unpatched and no argument would be converted to a
   string later than in the call (`"".concat(o, f())` stays); `--unsafe` is unchanged.
+- Faster: the early-error check now runs on the layer's own parse instead of parsing the input a
+  second time, library tables parse their rows without a vector per row, and the string-array
+  rotation memo is keyed with SipHash-1-3 instead of SHA-256. Krunker 10.0.7 runs about 1 G
+  instructions (2.6%) fewer natively and 2.4 G (2.7%) fewer in the playground's wasm build;
+  output is unchanged.
 
 ## [0.8.1] - 2026-12-05
 
