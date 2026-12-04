@@ -7,8 +7,9 @@ use untwist_core::ast_util::respan::reset_synthetic_spans;
 use untwist_core::ast_util::statements::statement_spans;
 use untwist_core::depth::{limits_for, scan};
 use untwist_core::parse::{
-    early_errors, has_error, parse_failure, parse_named_module, parse_named_script, parse_program,
-    parse_with, Early, ParseFailure, Parsed, SourceType,
+    has_error, parse_failure, parse_named_module_checked, parse_named_script_checked,
+    parse_program, parse_program_checked, parse_with_checked, Early, ParseFailure, Parsed,
+    SourceType,
 };
 use untwist_core::pass::{InputRoom, Note, NoteKind, PassOptions, RoundCapUndo};
 use untwist_core::print::pretty_codegen;
@@ -496,13 +497,13 @@ impl Pipeline {
         self.options.progress(Progress::StageBegins("parse"));
         let alloc = Allocator::default();
         let mut parsed = match (first, reservation.module_named, reservation.script_named) {
-            (true, true, _) => parse_named_module(&alloc, text),
-            (true, false, true) => parse_named_script(&alloc, text),
-            (true, false, false) => parse_program(&alloc, text),
-            (false, _, _) => parse_with(&alloc, text, SourceType::script()),
+            (true, true, _) => parse_named_module_checked(&alloc, text),
+            (true, false, true) => parse_named_script_checked(&alloc, text),
+            (true, false, false) => parse_program_checked(&alloc, text),
+            (false, _, _) => parse_with_checked(&alloc, text, SourceType::script()),
         };
         result.module_goal |= first && parsed.program.source_type.is_module();
-        let errors = match parse_outcome(text, &parsed, first, result) {
+        let errors = match parse_outcome(text, &mut parsed, first, result) {
             Ok(errors) => errors,
             Err(step) => return step,
         };
@@ -732,13 +733,13 @@ fn final_map(source: &str, result: &mut InputResult) -> OwnedSourceMap {
 
 fn parse_outcome(
     text: &str,
-    parsed: &Parsed<'_>,
+    parsed: &mut Parsed<'_>,
     first: bool,
     result: &mut InputResult,
 ) -> Result<usize, Step> {
     let parse_failed = has_error(&parsed.diagnostics);
     if !first {
-        return match parse_failed || !early_errors(&parsed.program).is_clean() {
+        return match parse_failed || !parsed.take_early().is_clean() {
             true => Err(Step::Kept(Refusal::Unparsable)),
             false => Ok(0),
         };
@@ -753,7 +754,7 @@ fn parse_outcome(
                 (failure == ParseFailure::Unsupported).then_some(PARSE_UNSUPPORTED);
             Vec::new()
         }
-        false => match early_errors(&parsed.program) {
+        false => match parsed.take_early() {
             Early::Clean => Vec::new(),
             Early::SyntaxError(found) => found,
             Early::ReadByNode(found) => {
