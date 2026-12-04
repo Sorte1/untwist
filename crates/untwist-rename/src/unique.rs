@@ -36,6 +36,7 @@ pub struct UniqueState {
     served: usize,
     turn: usize,
     held: Option<usize>,
+    origin: Option<(usize, Marks)>,
 }
 
 impl UniqueState {
@@ -113,6 +114,7 @@ pub(crate) fn take_names(state: &SharedUniqueState, names: &[(String, String, u3
     }
 }
 
+#[derive(Clone)]
 struct Marks {
     counters: FxHashMap<String, u32>,
     taken: FxHashSet<String>,
@@ -124,6 +126,11 @@ impl Marks {
             counters: state.counters.clone(),
             taken: state.taken.clone(),
         }
+    }
+
+    fn restore_into(&self, state: &mut UniqueState) {
+        state.counters.clone_from(&self.counters);
+        state.taken.clone_from(&self.taken);
     }
 
     fn swap_into(&mut self, state: &mut UniqueState) {
@@ -148,17 +155,24 @@ pub struct Hold {
 
 pub fn hold(state: &SharedUniqueState, index: usize) -> Hold {
     let mut guard = wait_turn(state, index);
-    let owned = guard.turn == index;
-    if owned {
-        guard.held = Some(index);
-    }
-    let start = owned.then(|| Marks::of(&guard));
+    let start = (guard.turn == index).then(|| begin_hold(&mut guard, index));
     drop(guard);
     Hold {
         turnstile: Arc::clone(state),
         index,
         start,
     }
+}
+
+fn begin_hold(state: &mut UniqueState, index: usize) -> Marks {
+    state.held = Some(index);
+    let origin = match &state.origin {
+        Some((owner, marks)) if *owner == index => marks.clone(),
+        _ => Marks::of(state),
+    };
+    origin.restore_into(state);
+    state.origin = Some((index, origin.clone()));
+    origin
 }
 
 impl Hold {
@@ -183,7 +197,6 @@ impl Drop for Hold {
         if guard.held == Some(self.index) {
             guard.held = None;
         }
-        advance_turn(&self.turnstile, &mut guard, self.index);
     }
 }
 

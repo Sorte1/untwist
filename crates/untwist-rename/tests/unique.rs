@@ -368,7 +368,35 @@ fn a_held_turn_keeps_the_next_slot_waiting_and_the_rename_again_keeps_its_names(
     });
     assert_eq!(again, "function fn1(){}function fn2(){}");
     drop(held);
+    assert!(
+        finished.recv_timeout(TURNSTILE_GRACE).is_err(),
+        "slot 1 renamed before slot 0 released its turn"
+    );
+    release_turn(&state, 0);
     assert_eq!(worker.join().expect("worker"), "function fn3(){}");
+}
+
+#[test]
+fn a_rerun_of_a_held_input_numbers_from_where_the_input_began() {
+    let state = shared_state();
+    let first = reserve(&state, 0).expect("slot 0");
+    let second = reserve(&state, 1).expect("slot 1");
+    for _ in 0..2 {
+        let mut held = hold(&state, 0);
+        assert_eq!(
+            unique_with_slot("function _0xa() {}", &state, first, false),
+            "function fn1(){}"
+        );
+        let again = held.rename_again(|| {
+            unique_with_slot("function fn1() {} function _0xc() {}", &state, first, false)
+        });
+        assert_eq!(again, "function fn1(){}function fn2(){}");
+    }
+    release_turn(&state, 0);
+    assert_eq!(
+        unique_with_slot("function _0xb() {}", &state, second, false),
+        "function fn3(){}"
+    );
 }
 
 fn assert_idempotent_both_ways(source: &str) -> String {
