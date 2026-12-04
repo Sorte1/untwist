@@ -84,8 +84,10 @@ All notable changes to this project are documented in this file. The format is b
   unflattened, with those reads verified like other speculated escapes (rnd001-m3); a one-key
   forwarder object inside a function, the shape a later layer's `renameProperties` leaves, is
   inlined like any control-flow object (pw039-m3 twice); and a stateful decoder unit decodes when
-  a call throws from any state and writes no decoder state before it throws (rnd022-m3,
-  rnd031-n3). The call that throws stays as written.
+  a call throws before it reads or writes any decoder state, checked after the calls before it and
+  again from a fresh decoder. The call that throws stays as written. A call that throws after it
+  reads the memo or the init flag still keeps the unit: another call of the unit can fill its memo
+  slot first, and a hit can then return or write the memo (rnd022-m3 and rnd031-n3 stay listed).
 - A second run changes less of the first run's output (the fixture entries a second run moves
   drop from 98 to 9):
   - a library banner for a helper at the very start of the file sits above its declaration, not
