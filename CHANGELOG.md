@@ -6,142 +6,197 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+Untwist's output is now close to a fixed point: run again on its own output, it changes nothing
+on all but 9 fixture outputs, which a new release test names one by one (see Known gaps for the
+rest). The points-to analysis is on in the default lane, so a built-in patched through a host
+value that may hold the global object is seen. Under `--unsafe`, all but two of the 2,188
+javascript-obfuscator sweep cases (option combinations and re-obfuscated multi-layer stacks) now
+decode fully. The own-file guard follows many more ways of reaching the input's own file, a
+whole-program `eval` that declares CommonJS names is spliced inside a block, and the regex
+engine's backtracking memory counts against the heap budget. The BLA sweep now records each
+case's exact outcome; all 276 cases still give no wrong output in either lane.
+
+### Added
+
+- A release-only rerun test (`cargo test --release -p untwist-cli --test fixed_point`) runs every
+  behaviour, reference and unminify fixture twice in both lanes, without `--rename` and with
+  `mangle` and `smart`, and fails on any output that moves (or whose second run fails) and is not
+  named in `crates/untwist-cli/tests/fixed-point-allowlist.txt`, or on an entry that has become a
+  fixed point.
+
 ### Changed
 
 - The points-to analysis is on in the default lane. When the built-in alias scan refuses nothing,
   it also refuses a decode when a host value may hold the global object and a write through it
-  may replace a built-in the decoders use (`document.defaultView`, a callback parameter host code
-  supplies, a default parameter, a generator's return value, a function bound with no receiver,
-  `super()`). It takes host code not to rewrite a script's top-level bindings, counts code text
-  only where `Function`, `eval` or a timer may run it, reads number keys off built-ins as no
-  member, and works within a step budget of 8 steps per input byte; where the budget runs out,
-  the alias scan alone decides, as before.
-
-### Fixed
-
-- A cached decoded string inlined at many sites no longer makes the points-to alias check copy
-  the text once per site: 1,000 sites of one 4 MB value peaked at 4 GB and ran past the memory
-  budget; it peaks at 120 MB again, as before the points-to analysis was turned on.
-- `--rename unique` output is a fixed point again when an input is run a second time to verify a
-  decode: the rerun numbered its names after the first attempt's (`arr9` where a rerun of the
-  output gives `arr5`). The input now keeps its renaming turn until it is done and every rerun
-  starts from the names it began with.
-- The JSON report's `memory_peak` no longer depends on which input ran before on a worker, so
-  `-j 4` and `-j 1` reports agree again.
-- `--unsafe` folds a control-flow object whose only escape is in a dead-code copy that reads it
-  as a key (`K[B]`) inside a branch that becomes dead only after other objects are folded, also
-  when the program has no string array or decoder left but declares a call controller. As before,
-  the input is run again without that fold unless the escape is gone from the final output. The
-  two re-obfuscated sweep cases that kept a working console-disable callback, which silenced
-  their output, now decode fully (pw038-n2 classes, pw038-n3 mixed).
-- The obfuscator.io sweep skips an input as `console-disable-broken` when a layer sets
-  `disableConsoleOutput`, the file prints what the source prints, and a run with the console
-  methods watched shows it assigns none of them: a later `renameProperties` layer renamed the
-  keys its callback reads the method names from, so the protection does nothing (pw035-m3
-  empty-log; its seven siblings already failed to run). Under `--unsafe`, an output that prints
-  the source only once the console methods are read-only now fails as `console-disable-left`
-  instead of `output-differs`.
-- Own-file guard, final-round fixes: a file read on any receiver not proven to be something
-  else counts again once `process` is taken as a value, so `fs` through TypeScript's
-  `__importDefault(require("fs"))`, `createRequire`, `fs-extra`, a parameter or an object field is
-  passed through as before #593; only a regular expression, a string or number literal and an
-  undeclared global object are exempt, and a local named `self`, `window`, `global` or
-  `document` that holds `fs` is no global object. A function of `fs` under another name counts
-  (`var r = fs.readFileSync`, `.bind`, `util.promisify`, an assignment, a chain, an object field,
-  a command alias), and so does a spelled-path read whose bytes are kept in a variable
-  (`var d = fs.readFileSync("./main.js")`). The recheck of a rewritten output keeps what the input
-  spelled, `__dirname.concat("/main.js")`, `join(path.sep)`, `import("process").then(...)`,
-  `({ process: q } = globalThis)` and `module.constructor._load("fs")` are followed.
-- `--rename unique` with several inputs gives every input its own names again after the tidy
-  stage splits a declaration: the second rename no longer erases names other inputs took, so
-  `-j 2` and more give the same output as `-j 1`, and classic scripts sharing a global scope no
-  longer get the same top-level names under `--unsafe`. An input keeps its renaming turn until
-  its second rename is done.
-- Points-to: a classic script's top-level `var` may hold a host value unless the script assigns
-  it before any read (`var NS = NS || {}`, `var document;`, a read inside a top-level function
-  declaration), and a top-level binding another given input names may hold any host value; the
-  value of an indirect `eval` is what its text computes (any value, the global object included),
-  not a built function; `eval` text is parsed as a script (a leading `#!` line no longer makes it
-  look harmless), and `Function` text also as an async or generator body; `super()` calls the
-  class's current prototype, so `Object.setPrototypeOf` on a derived class counts. A note says
-  when the analysis runs out of its step budget. The known-divergences entry no longer claims a
-  host value is the global object behind any property name: only the names it lists count.
-- Points-to: a read of a classic script's top-level binding through the global object
-  (`var NS = window.NS || {}`, `var document = window.document`, the same read in a hoisted
-  function or in a file node runs as CommonJS) may give a host value, and a top-level name
-  declared only by a function in a block (`if (typeof NS == "undefined") { function NS() {} }`)
-  may keep one; both were decoded with the host value left out.
-- Code text handed to many `Function`/`setTimeout`/`eval` sites is parsed once per distinct text
-  instead of once per site (a 205 KB input with 500 `Function(s)` sites).
+  may replace a built-in the decoders use: `document.defaultView`, a parameter of a callback host
+  code calls, a default parameter, a generator's return value, a function bound with no receiver,
+  the value of `super()` (the class's current prototype, so `Object.setPrototypeOf` on a derived
+  class counts) and the value of an indirect `eval`, which may be anything its text computes.
+  A classic script's top-level `var` may hold a host value unless the script assigns it before
+  any read (`var NS = NS || {}`, `var document;`), and so may one read through the global object
+  (`var NS = window.NS || {}`), a name declared only by a function in a block, and a top-level
+  binding another given input names. The analysis takes host code not to rewrite a script's
+  top-level bindings, counts code text only where `Function`, `eval` or a timer may run it
+  (`eval` text is parsed as a script, `Function` text also as an async or generator body), reads
+  number keys off built-ins as no member, and works within a step budget of 8 steps per input byte
+  (at least 200,000). Where the budget runs out, the alias scan alone decides, as before, and a
+  note says so (`POINTS_TO_GAVE_UP`). `docs/known-divergences/deobfuscate.md` lists the names
+  behind which a host value counts as the global object. One real shape is newly kept in the
+  default lane (`fixtures/real-shapes/loader-9.0-10.0.js`).
+- `--rename unique` with several inputs: an input holds its renaming turn until the rename that
+  follows the tidy stage is done, so the closing stages of different inputs run one after
+  another (earlier stages stay parallel) and `-j N` gives the same output as `-j 1`.
 - `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
   bla-agents names left), so a case that falls back from a perfect decode, or keeps more
   machinery than before, fails the sweep; improvements are listed.
-- The collection generator's `browser` rule also reads a `browser` condition in a package's
-  `exports` or `imports` map, so no complete rows are written for such a package.
-- `--rename` output is a fixed point for the declarations the tidy stage splits out: when the tidy
-  splits a reassigned binding, the rename runs once more on the tidied program (unique mode
-  restarts its numbering for it), so a second run no longer renames the split versions or the
-  binding they came from. On the repository fixtures this drops the outputs a second run changes
-  under `--rename mangle` from 196 to 18 (default lane) and from 101 to 16 (`--unsafe`).
-- Own-file guard: a spelled-out path that ends in a script extension (`"/srv/app/main.js"`,
-  `path.join(__dirname, "main.js")`, `` `${__dirname}/main.cjs` ``) and `process` taken as a value
-  (`var p = process`, `const { argv } = process`, `f(process)`, `globalThis.process`) now count as
-  the input's own path, so such an input that reads a file is passed through unchanged in both
-  lanes instead of rewritten. A file name computed with only its suffix spelled (webpack's
-  async-node chunk loader, `"/" + id + ".chunk.js"`) still names another file.
-- Own-file guard, review fixes: a path built from constant pieces is judged as one text
-  (`__dirname + "/" + "main.js"`, `"./" + "x.cjs"`, `` `${__dirname}/${"x.cjs"}` ``,
-  `"".concat(__dirname, "/x.cjs")`, `[__dirname, "x.cjs"].join("/")`, `path.format`, `path.sep`,
-  `Buffer.from`), and a directory (`__dirname`, `process.cwd()`, `module.path`,
-  `import.meta.dirname`) joined with a name that is not spelled may be the own file. `process`
-  reached through its module (`require("process").argv`, `import { argv } from "node:process"`,
-  a namespace import, `await import("node:process")`) and `process["argv"]`, `process?.argv` and
-  `const { process: q } = globalThis` are followed. A spelled path read with a callback or
-  through an aliased reader (`var read = fs.readFileSync`, `import { readFileSync as r }`) is seen
-  without an own-path marker. A call counts as a file read only when it is reached from `fs`,
-  `fs/promises` or `child_process`, or its receiver is unknown and the input names its own file;
-  `/re/.exec(...)` and `window.open(...)` no longer count, so UMD wrappers that test for
-  `process` and `require` are processed again. When `process` taken as a value is the only
-  reason left, the input is rewritten and the guard judges the output again (passing the input
-  through if the output may still read its own file), so an obfuscated node script whose
-  `process[decoder(...)]` decodes to `process.env` is deobfuscated again.
+- The obfuscator.io sweep skips an input as `console-disable-broken` when a layer sets
+  `disableConsoleOutput`, the file prints what the source prints, and a run with the console
+  methods watched shows it assigns none of them (a later `renameProperties` layer renamed the keys
+  its callback reads, as in pw035-m3 empty-log). Under `--unsafe`, an output that prints the source
+  only once the console methods are read-only fails as `console-disable-left` instead of
+  `output-differs`.
+
+### Fixed
+
+- A second run changes much less of the first run's output. With `--rename mangle`, 196 fixture
+  outputs (default lane) and 101 (`--unsafe`) moved on a second run; now 1 and 2 do.
+  - When the tidy stage splits a reassigned binding and a rename mode is on, the rename runs once
+    more on the tidied program (unique mode restarts its numbering for it), so a second run no
+    longer renames the split versions or the binding they came from.
+  - A library banner for a helper at the very start of the file sits above its declaration, not
+    inside its body, so the second run no longer adds it again.
+  - The unminify and cleanup rounds that settle the program also run dead-code, so a test that
+    becomes constant late (`if (true)`, `true || !k`) is folded in the same run.
+  - An `else` block that holds only an `if` once var-to-let hoists its `var` out becomes
+    `else if`.
+  - A `var` named `let` (or another name var-to-let refuses) is declared `const` or `let` once
+    `--rename` has renamed it.
+  - `--rename unique` output stays a fixed point when an input is run a second time to verify a
+    decode: every rerun starts from the names the input began with, instead of numbering after
+    the first attempt's (`arr9` where a rerun of the output gives `arr5`).
+- Own-file guard: more ways of reaching the input's own file are followed, so such an input that
+  reads a file is passed through unchanged in both lanes instead of rewritten.
+  - A spelled-out path that ends in a script extension (`"/srv/app/main.js"`,
+    `path.join(__dirname, "main.js")`, `` `${__dirname}/main.cjs` ``), judged as one text after
+    its constant pieces are joined (`__dirname + "/" + "main.js"`, templates, `"".concat`,
+    `__dirname.concat(...)`, array `join`, `join(path.sep)`, `path.format`, `Buffer.from`). A
+    directory (`__dirname`, `process.cwd()`, `module.path`, `import.meta.dirname`) joined with a
+    name that is not spelled may be the own file. A file name computed with only its suffix
+    spelled (webpack's async-node chunk loader, `"/" + id + ".chunk.js"`) still names another
+    file.
+  - `process` taken as a value (`var p = process`, `const { argv } = process`, `f(process)`,
+    `globalThis.process`, `({ process: q } = globalThis)`) or reached through its module
+    (`require("process")`, `import { argv } from "node:process"`, `await import("node:process")`,
+    `import("process").then(...)`), `process["argv"]`, `process?.argv` and
+    `module.constructor._load("fs")`.
+  - A read through a reader under another name (`var r = fs.readFileSync`,
+    `import { readFileSync as r }`, `.bind`, `util.promisify`, an assignment, a chain, an object
+    field, a command alias), a read with a callback, and a spelled-path read whose bytes are kept
+    (`var d = fs.readFileSync("./main.js")`).
+  - A call counts as a file read when it is reached from `fs`, `fs/promises` or `child_process`,
+    or, once the input names its own file or takes `process` as a value, on any receiver not
+    proven to be something else (`__importDefault(require("fs"))`, `createRequire`, `fs-extra`, a
+    parameter or an object field). Only a regular expression, a string or number literal and an
+    undeclared global object are exempt (a local named `self`, `window`, `global` or `document` is
+    no global object), so `/re/.exec(...)` and `window.open(...)` no longer count and UMD wrappers
+    that test for `process` and `require` are processed again.
+  - When `process` taken as a value is the only reason, the input is rewritten and the guard
+    judges the output again, keeping what the input spelled, and passes the input through if the
+    output may still read its own file. An obfuscated node script whose `process[decoder(...)]`
+    decodes to `process.env` is deobfuscated again.
 - A whole-program `eval("let module = 1; ...")` in a CommonJS input is spliced inside a block under
   `--unsafe` (kept when the text is strict or also declares a function), so the output no longer
   clashes with the CommonJS wrapper's `module` and prints what node prints.
 - The regex engine's backtracking states are charged to the heap budget: a search stops with the
   budget bail when they pass what the budget has left (`/(x+)/.test(s)` on 1 Mi units held about
   100 MB outside it), and a search that fits charges its peak while it runs.
-- More re-obfuscated javascript-obfuscator inputs decode fully under `--unsafe`: a wrapper runner
-  strip whose watched uses a later layer round removes is judged after that round (pw023-m3); a
-  dispatch switch whose sequence or iterator is read in a dead-code branch inside its cases is
-  unflattened, with those reads verified like other speculated escapes (rnd001-m3); a one-key
-  forwarder object inside a function, the shape a later layer's `renameProperties` leaves, is
-  inlined like any control-flow object (pw039-m3 twice); and a stateful decoder unit decodes when
-  a call throws before it reads or writes any decoder state, checked after the calls before it and
-  again from a fresh decoder. The call that throws stays as written. A call that throws after it
-  reads the memo or the init flag still keeps the unit: another call of the unit can fill its memo
-  slot first, and a hit can then return or write the memo (rnd022-m3 and rnd031-n3 stay listed).
-- A second run changes less of the first run's output (the fixture entries a second run moves
-  drop from 98 to 9):
-  - a library banner for a helper at the very start of the file sits above its declaration, not
-    inside its body, so the second run no longer adds it again (statements a pass builds carry an
-    empty span at offset 0 and no longer count as sharing the declaration's start);
-  - the unminify and cleanup rounds that settle the program also run dead-code, so a test that
-    becomes constant late (`if (true)`, `true || !k`) is folded in the same run;
-  - an `else` block that holds only an `if` once var-to-let hoists its `var` out becomes
-    `else if`;
-  - a `var` named `let` (or another name var-to-let refuses) is declared `const` or `let` once
-    `--rename` has renamed it.
+- More re-obfuscated javascript-obfuscator inputs decode fully under `--unsafe`:
+  - a wrapper runner strip whose watched uses a later layer round removes is judged after that
+    round (pw023-m3);
+  - a dispatch switch whose sequence or iterator is read in a dead-code branch inside its cases is
+    unflattened, with those reads verified like other speculated escapes (rnd001-m3);
+  - a one-key forwarder object inside a function, the shape a later layer's `renameProperties`
+    leaves, is inlined like any control-flow object (pw039-m3 twice);
+  - a control-flow object whose only escape is a dead-code copy that reads it as a key (`K[B]`)
+    inside a branch that becomes dead only after other objects are folded is folded also when the
+    program has no string array or decoder left but declares a call controller; as before, the
+    input is run again without that fold unless the escape is gone from the final output. This
+    removes the working console-disable callback that silenced pw038-n2 classes and pw038-n3
+    mixed.
+- A stateful decoder unit decodes past a call that throws, in both lanes, when the call throws
+  without any watched read or write of decoder state (memo, init flag, its containers), both after
+  the calls before it and from a fresh decoder. The call that throws stays as written. A
+  captured-closure memo, or a thrown call that touches decoder state, still keeps the unit.
+- The JSON report's `memory_peak` no longer depends on which input ran before on a worker, so
+  `-j 4` and `-j 1` reports agree again.
+- Code text handed to many `Function`/`setTimeout`/`eval` sites is parsed once per distinct text
+  instead of once per site (a 205 KB input with 500 `Function(s)` sites: 9.0 s to 0.3 s; 518 KB
+  with 20,000 `setTimeout(s, 0)` sites: over 200 s to 2.7 s).
+- A cached decoded string inlined at many sites no longer makes the points-to alias check copy
+  the text once per site (1,000 sites of one 4 MB value peaked at 4 GB and ran past the memory
+  budget; now 120 MB, as before the analysis was turned on).
+- The collection generator's `browser` rule also reads a `browser` condition in a package's
+  `exports` or `imports` map, so no complete rows are written for such a package.
 
-### Added
+### Known gaps
 
-- A release-only rerun test (`cargo test --release -p untwist-cli --test fixed_point`) runs every
-  behaviour, reference and unminify fixture twice in both lanes, without `--rename` and with
-  `mangle` and `smart`, and fails on any output that moves and is not named in
-  `crates/untwist-cli/tests/fixed-point-allowlist.txt` (9 entries: a decoder whose reassigned
-  parameter the tidy stage splits only at the end, an eval whose text is a literal only after
-  deobfuscation, a rename past a direct eval, smart names chained on the first run's names), or
-  on an entry that has become a fixed point.
+- A second run still changes some outputs:
+  - 9 fixture outputs, listed with their causes in
+    `crates/untwist-cli/tests/fixed-point-allowlist.txt`: a decoder whose reassigned parameter the
+    tidy stage splits only at the end, so the second run decodes its calls (3 rename modes); an
+    `eval` whose text becomes a literal only after deobfuscation under `--unsafe`, peeled only on
+    the second run since peeling it late would drop the source map (3); a rename past a direct
+    `eval` (2); smart names built on the first run's names (1).
+  - The Krunker samples: 2 or 3 of the 5 move on a second run in the default lane (depending on
+    the rename mode) and 4 of 5 under `--unsafe`. Causes: a bundle skips the tidy stage's
+    reassigned-parameter split on the first run but not on its unpacked output, control-flow
+    objects that need the lexical stage's `const` proof, a few late folds, `var` order, and a
+    comment indent.
+  - A second `--unsafe` run moves 47 obfuscator.io sweep outputs (a reassigned name split after
+    the first run).
+- `--unsafe` assumes protections never fire. Where one fires on the input (obfuscator.io's console
+  disable under relayer stacks, the self-defending trap of obfuscator.io 0.x on a reformatted
+  file), the output prints what the source prints, not what the input prints. The default lane
+  keeps those protections. A console-disable callback that the unminify and lexical stages
+  reshape before the control-flow passes see it (an output made with those passes disabled, or a
+  file another tool reformatted) is kept under `--unsafe`: its dispatcher is not unflattened and
+  the template does not match.
+- Two sweep cases still fail under `--unsafe` (`rnd022-m3--control`, `rnd031-n3--empty-log`): a
+  stateful decoder unit with a call that throws after it reads the memo or the init flag is kept,
+  since another call of the unit can fill that memo slot first.
+- Points-to analysis:
+  - It runs out of its budget, and gives up quickly, on obfuscator.io self-defending and
+    console-disable code, and does not settle even at 4M steps on two adversarial rows (a definer
+    called with a spread argument, and through `Reflect.apply`). The alias scan alone decides
+    there.
+  - A host value that is the global object itself is taken for it only when read through one of
+    the names the known-divergences entry lists, so a host value under another name, a parameter
+    of a host callback, the `this` host code supplies to a strict function, a caught value or a
+    settled promise value is still decoded.
+  - The `super()` rule holds for one class level: a parent whose constructor returns the global
+    object, reached through a middle class with a default constructor
+    (`class C extends A {} class D extends C {}`), is still decoded.
+  - `Array.prototype.flat` is modelled as one level, so `[[[document.defaultView]]].flat(2)` loses
+    the element.
+- The own-file guard assumes no code reaches its own file in a way it does not follow: a path
+  without a script extension or held in a variable in an input that names no own-path marker, an
+  extension split across pieces (`"./main." + "js"`), a `join` or `resolve` reached through an
+  alias, a directory or suffix held in a variable, `String.prototype.concat.call(...)`, a reader
+  stored by a member assignment, a global object held in a variable
+  (`var g = globalThis; g.process.argv`), a marker not spelled exactly (`module["filename"]`,
+  `module?.filename`), `Object.keys(require.cache)`, a directory listing
+  (`fs.readdirSync(__dirname)`), a command text that names the file in the middle
+  (`execSync("cat main.cjs | wc -c")`), and a read hidden in a string array (the obfuscator.io
+  shape of a script that reads itself).
+- A passed-through input written to stdout gets a trailing newline, so an input that prints its
+  own length prints one more there; `-o` writes it byte for byte.
+- js-confuser lock source checks of other shapes (`Reflect.apply(r.test, r, [f])`,
+  `r[k].bind(r)(f)`, a regexp passed in or built elsewhere, a function reached through
+  `arguments.callee` or returned from an IIFE, and similar) are not recognised; none of 205
+  js-confuser outputs has one.
+- The other known divergences are listed in `docs/known-divergences/`.
 
 ## [0.7.0] - 2026-12-02
 
