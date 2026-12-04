@@ -164,16 +164,18 @@ impl InputRoom {
 #[derive(Clone, Debug, Default)]
 pub struct CodeTextSeen(Rc<Cell<bool>>);
 
+pub type ProgramShape = (usize, usize);
+
 #[derive(Clone, Debug, Default)]
-pub struct StringConcatRefused(Rc<Cell<bool>>);
+pub struct StringConcatRefused(Rc<Cell<Option<ProgramShape>>>);
 
 impl StringConcatRefused {
-    pub fn mark(&self) {
-        self.0.set(true);
+    pub fn mark(&self, shape: ProgramShape) {
+        self.0.set(Some(shape));
     }
 
-    pub fn is_marked(&self) -> bool {
-        self.0.get()
+    pub fn is_marked(&self, shape: ProgramShape) -> bool {
+        self.0.get() == Some(shape)
     }
 }
 
