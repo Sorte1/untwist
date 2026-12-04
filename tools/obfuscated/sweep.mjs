@@ -312,7 +312,10 @@ function run(command, args, cwd, timeoutMs, maxBuffer) {
 }
 
 const HOST_PRELOAD = 'globalThis.document = { domain: "example.com", location: { hostname: "example.com", href: "https://example.com/" } };\n';
-const PINNED_CONSOLE = 'for (const key of ["log", "warn", "info", "error", "exception", "table", "trace"]) Object.defineProperty(console, key, { value: console[key] ?? console.log, writable: false, configurable: false });\n';
+const CONSOLE_KEYS = '["log", "warn", "info", "error", "exception", "table", "trace"]';
+const PINNED_CONSOLE = `for (const key of ${CONSOLE_KEYS}) Object.defineProperty(console, key, { value: console[key] ?? console.log, writable: false, configurable: false });\n`;
+const CONSOLE_MARK = "console-written";
+const WATCHED_CONSOLE = `{ const mark = require("node:path").join(process.cwd(), "${CONSOLE_MARK}"); for (const key of ${CONSOLE_KEYS}) { let value = console[key]; Object.defineProperty(console, key, { get: () => value, set: (next) => { if (next !== value) require("node:fs").writeFileSync(mark, key); value = next; }, configurable: true }); } }\n`;
 
 function runNode(file, cwd, config, seconds = config.timeout, preload = "host.cjs") {
   const result = run("prlimit", ["--core=0", "timeout", "-k", "2", String(seconds), process.execPath, "--no-warnings", `--max-old-space-size=${config.nodeHeapMb}`, "--max-semi-space-size=8", "--require", join(config.out, preload), file], cwd, (seconds + 5) * 1000, 4 * 1024 * 1024);
@@ -493,24 +496,42 @@ function laneRun(lane, obfFile, dir, config, expect) {
   const outFile = join(dir, `${lane}.js`);
   writeFileSync(outFile, report.code.endsWith("\n") ? report.code : `${report.code}\n`);
   const notes = report.notes ?? [];
+  const matches = (stdout) => stdout === expect.source.stdout;
   const printed = runNode(outFile, dir, config, expect.hangs ? config.hangTimeout : config.timeout);
   const second = untwist(outFile, "unsafe", dir, config);
   const residue = { ...fingerprints(report.code), rerun: machineryCounts(second.report) };
   const leftover = residue.hits.length > 0 || Object.keys(residue.rerun).length > 0;
-  const matches = (stdout) => stdout === expect.source.stdout;
   const panicked = (report.panicked ?? []).length > 0 || report.unpack_panicked === true;
   const budget = (report.budget?.hits ?? []).map((hit) => hit.kind ?? hit.hit ?? JSON.stringify(hit));
   const out = { ...base, budget, nodeMs: printed.ms, outBytes: Buffer.byteLength(report.code), notes, residue, leftover, panicked, stderr: printed.stderr, printed: printed.stdout.slice(0, 2000), timedOut: printed.timedOut, exit: printed.status };
   const sameAsSource = matches(printed.stdout) && printed.status === expect.source.status && !printed.timedOut;
   const hangsLikeObf = expect.hangs && printed.timedOut && matches(printed.stdout);
   const sameAsObf = printed.stdout === expect.obf.stdout && ending(printed) === ending(expect.obf);
-  return judge({ ...out, sameAsSource, sameAsObf: sameAsObf || hangsLikeObf });
+  const consoleSilenced = lane === "unsafe" && !sameAsSource && expect.silences && printsSourcePinned(outFile, dir, config, expect);
+  return judge({ ...out, sameAsSource, sameAsObf: sameAsObf || hangsLikeObf, consoleSilenced });
+}
+
+function printsSourcePinned(file, dir, config, expect) {
+  const pinned = runNode(file, dir, config, expect.hangs ? config.hangTimeout : config.timeout, "host-pinned.cjs");
+  return printsLike(pinned, expect.source, expect.hangs);
+}
+
+function printsLike(run, source, hang) {
+  return run.stdout === source.stdout && (hang ? run.timedOut : !run.timedOut && run.status === source.status);
+}
+
+function writesConsole(file, dir, config, hang) {
+  const mark = join(dir, CONSOLE_MARK);
+  rmSync(mark, { force: true });
+  runNode(file, dir, config, hang ? config.hangTimeout : config.timeout, "host-watched.cjs");
+  return existsSync(mark);
 }
 
 function judge(out) {
   const refusals = out.notes.filter((note) => PREMISE_NOTE.test(note));
   const fail = (reason) => ({ ...out, refusals, verdict: "fail", reason });
   if (out.lane === "unsafe") {
+    if (out.consoleSilenced) return fail("console-disable-left");
     if (!out.sameAsSource) return fail(out.timedOut ? "output-hangs" : "output-differs");
     if (out.leftover) return fail("machinery-left");
     return { ...out, refusals, verdict: "pass", reason: undefined };
@@ -553,11 +574,14 @@ function runCase(item, config, expected) {
   const settled = hang ? obf.timedOut : !obf.timedOut;
   const same = obf.stdout === source.stdout && (hang || obf.status === source.status) && settled;
   const pinned = !same && silences(item.layers) ? runNode(obfFile, dir, config, hang ? config.hangTimeout : config.timeout, "host-pinned.cjs") : null;
-  const silenced = pinned !== null && pinned.stdout === source.stdout && (hang ? pinned.timedOut : !pinned.timedOut && pinned.status === source.status);
+  const silenced = pinned !== null && printsLike(pinned, source, hang);
   if (!same && !silenced) {
     return finish({ ...item, verdict: "skip", reason: "obfuscated-differs", detail: `exit ${(pinned ?? obf).status}${(pinned ?? obf).timedOut ? " timeout" : ""}: ${(pinned ?? obf).stderr.split("\n")[0] || (pinned ?? obf).stdout.slice(0, 120)}`, bytes: made.code.length });
   }
-  const expect = { source, obf, hangs: hang };
+  if (same && silences(item.layers) && !writesConsole(obfFile, dir, config, hang)) {
+    return finish({ ...item, verdict: "skip", reason: "console-disable-broken", detail: "a layer sets disableConsoleOutput, but the obfuscated file assigns no console method", bytes: made.code.length });
+  }
+  const expect = { source, obf, hangs: hang, silences: silences(item.layers) };
   const lanes = {};
   for (const lane of ["default", "unsafe"]) {
     lanes[lane] = laneRun(lane, obfFile, dir, config, expect);
@@ -727,6 +751,7 @@ async function main() {
   mkdirSync(config.out, { recursive: true });
   writeFileSync(join(config.out, "host.cjs"), HOST_PRELOAD);
   writeFileSync(join(config.out, "host-pinned.cjs"), HOST_PRELOAD + PINNED_CONSOLE);
+  writeFileSync(join(config.out, "host-watched.cjs"), HOST_PRELOAD + WATCHED_CONSOLE);
   for (const source of Object.keys(programs())) {
     const hits = fingerprints(programs()[source]).hits;
     if (hits.length > 0) throw new Error(`fingerprints fire on source ${source}: ${hits}`);

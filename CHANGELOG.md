@@ -19,6 +19,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- `--unsafe` folds a control-flow object whose only escape is in a dead-code copy that reads it
+  as a key (`K[B]`) inside a branch that becomes dead only after other objects are folded, also
+  when the program has no string array or decoder left but declares a call controller. As before,
+  the input is run again without that fold unless the escape is gone from the final output. The
+  two re-obfuscated sweep cases that kept a working console-disable callback, which silenced
+  their output, now decode fully (pw038-n2 classes, pw038-n3 mixed).
+- The obfuscator.io sweep skips an input as `console-disable-broken` when a layer sets
+  `disableConsoleOutput`, the file prints what the source prints, and a run with the console
+  methods watched shows it assigns none of them: a later `renameProperties` layer renamed the
+  keys its callback reads the method names from, so the protection does nothing (pw035-m3
+  empty-log; its seven siblings already failed to run). Under `--unsafe`, an output that prints
+  the source only once the console methods are read-only now fails as `console-disable-left`
+  instead of `output-differs`.
 - `--rename unique` with several inputs gives every input its own names again after the tidy
   stage splits a declaration: the second rename no longer erases names other inputs took, so
   `-j 2` and more give the same output as `-j 1`, and classic scripts sharing a global scope no
