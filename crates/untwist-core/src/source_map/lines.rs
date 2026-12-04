@@ -89,23 +89,94 @@ impl<'t> Positions<'t> {
     }
 
     pub fn offset(&self, line: u32, column: u32) -> Option<usize> {
-        let mut at = *self.lines.get(usize::try_from(line).ok()?)?;
-        let mut units = 0u32;
-        while units < column && at < self.text.len() && line_break(self.text, at) == 0 {
-            let width = char_len(self.text[at]);
-            units += match width {
-                4 => 2,
-                _ => 1,
-            };
-            at += width;
+        let index = usize::try_from(line).ok()?;
+        let start = *self.lines.get(index)?;
+        let target = self.units_before(start).saturating_add(column);
+        Some(
+            self.first_reaching(start, target)
+                .min(self.line_end(index, start)),
+        )
+    }
+
+    fn line_end(&self, index: usize, start: usize) -> usize {
+        let Some(next) = self.lines.get(index + 1).copied() else {
+            return self.text.len();
+        };
+        (next.saturating_sub(3).max(start)..next)
+            .find(|at| line_break(self.text, *at) == next - at)
+            .unwrap_or(next)
+    }
+
+    fn first_reaching(&self, from: usize, target: u32) -> usize {
+        let block = self
+            .units
+            .partition_point(|units| *units < target)
+            .saturating_sub(1);
+        let mut at = from.max(block * STRIDE).min(self.text.len());
+        let mut reached = self.units_before(at);
+        while let Some(byte) = self.text.get(at).copied() {
+            if reached >= target && utf16_len(byte) != 0 {
+                break;
+            }
+            reached = reached.saturating_add(utf16_len(byte));
+            at += 1;
         }
-        Some(at.min(self.text.len()))
+        at
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Positions;
+    use std::time::{Duration, Instant};
+
+    use super::{char_len, line_break, Positions, STRIDE};
+
+    const PIECES: [&str; 9] = [
+        "a",
+        "\u{e9}",
+        "\u{20ac}",
+        "\u{1f600}",
+        "b",
+        "\u{1f680}",
+        "\u{7ff}",
+        "c",
+        "\u{ffff}",
+    ];
+    const BREAKS: [&str; 4] = ["\n", "\r\n", "\r", "\u{2028}"];
+    const LINE_CHARS: [usize; 6] = [2_500, 9_000, 0, 1, 4_100, 700];
+
+    fn walked_columns(text: &str, start: usize) -> Vec<usize> {
+        let bytes = text.as_bytes();
+        let mut at = start;
+        let mut columns = vec![start];
+        while at < bytes.len() && line_break(bytes, at) == 0 {
+            let width = char_len(bytes[at]);
+            at += width;
+            columns.extend(std::iter::repeat_n(at, if width == 4 { 2 } else { 1 }));
+        }
+        columns.extend([at, at, at]);
+        columns
+    }
+
+    fn mixed_line(chars: usize, seed: usize) -> String {
+        (0..chars)
+            .map(|at| PIECES[(at * 7 + seed) % PIECES.len()])
+            .collect()
+    }
+
+    fn mixed_text(shift: usize) -> String {
+        let mut text = "x".repeat(shift);
+        for (index, chars) in LINE_CHARS.iter().enumerate() {
+            text.push_str(&mixed_line(*chars, index + shift));
+            text.push_str(BREAKS[index % BREAKS.len()]);
+        }
+        text.push_str(&mixed_line(1_300, shift));
+        text
+    }
+
+    fn line_starts(text: &str) -> Vec<usize> {
+        super::line_starts(text.as_bytes())
+    }
 
     #[test]
     fn an_offset_round_trips_through_its_line_and_utf16_column() {
@@ -117,5 +188,46 @@ mod tests {
         }
         assert_eq!(positions.offset(9, 0), None);
         assert_eq!(positions.offset(0, 40), Some(2));
+    }
+
+    #[test]
+    fn offsets_match_a_plain_walk_across_unit_blocks_and_multi_byte_chars() {
+        for shift in 0..4 {
+            let text = mixed_text(shift);
+            assert!(text.len() > 4 * STRIDE);
+            let positions = Positions::new(&text);
+            for (line, start) in line_starts(&text).into_iter().enumerate() {
+                let line = u32::try_from(line).unwrap();
+                for (column, expected) in walked_columns(&text, start).into_iter().enumerate() {
+                    let column = u32::try_from(column).unwrap();
+                    assert_eq!(
+                        positions.offset(line, column),
+                        Some(expected),
+                        "shift {shift} line {line} column {column}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn offsets_on_a_ten_megabyte_line_take_a_bounded_walk() {
+        let text = "a\u{e9}\u{20ac}\u{1f600}".repeat(1_000_000);
+        let positions = Positions::new(&text);
+        let started = Instant::now();
+        for step in 0..4_000usize {
+            let offset = text.len() - 1 - step * 2_477 % text.len();
+            let offset = (0..=offset)
+                .rev()
+                .find(|at| text.is_char_boundary(*at))
+                .unwrap();
+            let (line, column) = positions.of(offset);
+            assert_eq!(positions.offset(line, column), Some(offset));
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            started.elapsed()
+        );
     }
 }
