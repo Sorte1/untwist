@@ -15,6 +15,7 @@ use crate::print::{print, PrintStyle};
 use crate::semantic::{refresh_scoping, Round, Semantics, Shape};
 
 use super::settled;
+use super::trace::{record_traversal, tracing, Traversed};
 use super::{Note, NoteKind, PassGroup};
 
 pub const ITERATION_CEILING: u32 = 10_000;
@@ -121,8 +122,11 @@ fn retry_deferred_pass<'a>(
     let Some(index) = group.find_pass_index(DEFERRABLE_DECODE_PASS) else {
         return (scoping, 0);
     };
+    let edits_before = settled::edits();
+    let clock = Instant::now();
     let (redone, redo_changes) =
         group.run_single_pass_enter_program(alloc, program, scoping, index);
+    trace(group, "retry", edits_before, clock.elapsed());
     tally.ledger.absorb(group.take_notes(), tally.iterations);
     tally.last = None;
     if redo_changes > 0 {
@@ -293,6 +297,17 @@ fn held_semantics(group: &PassGroup<'_>, scoping: Scoping, stats: Stats) -> Sema
     }
 }
 
+fn trace(group: &PassGroup<'_>, kind: &'static str, edits_before: u64, elapsed: Duration) {
+    if tracing() {
+        let run = Traversed {
+            kind,
+            edits_before,
+            elapsed,
+        };
+        record_traversal(group, run);
+    }
+}
+
 fn timed_traverse<'a>(
     alloc: &'a Allocator,
     program: &mut Program<'a>,
@@ -300,9 +315,11 @@ fn timed_traverse<'a>(
     group: &mut PassGroup<'a>,
 ) -> (Scoping, IterationTiming) {
     group.begin_iteration();
+    let edits_before = settled::edits();
     let clock = Instant::now();
     let traversed = group.traverse(alloc, program, scoping);
     let timing = IterationTiming::traversed(clock.elapsed());
+    trace(group, "traverse", edits_before, timing.traverse());
     if group.total_changes() > 0 {
         settled::edited();
     }
