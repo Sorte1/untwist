@@ -58,7 +58,7 @@ fn joined_parts<'e, 'a>(call: &'e CallExpression<'a>) -> Option<(Vec<&'e Express
     };
     let separator = match call.arguments.as_slice() {
         [] => LIST_SEPARATOR.to_string(),
-        [only] => only.as_expression().and_then(text_of)?,
+        [only] => only.as_expression().and_then(separator_text)?,
         _ => return None,
     };
     let parts = array
@@ -69,16 +69,25 @@ fn joined_parts<'e, 'a>(call: &'e CallExpression<'a>) -> Option<(Vec<&'e Express
     Some((parts, separator))
 }
 
+fn separator_text(expression: &Expression<'_>) -> Option<String> {
+    match member(expression) {
+        Some((_, SEP)) => Some(SEPARATOR.to_string()),
+        _ => text_of(expression),
+    }
+}
+
 fn concatenated<'e, 'a>(
     call: &'e CallExpression<'a>,
+    joins: impl Fn(&Expression<'a>) -> bool,
 ) -> Option<(&'e Expression<'a>, Vec<&'e Expression<'a>>)> {
     let (object, CONCAT) = member(&call.callee)? else {
         return None;
     };
-    if !matches!(
+    let text = matches!(
         object.without_parentheses(),
         Expression::StringLiteral(_) | Expression::TemplateLiteral(_)
-    ) {
+    );
+    if !text && !joins(object) {
         return None;
     }
     let parts = call
@@ -148,7 +157,7 @@ impl<'a> Paths<'_, 'a, '_> {
 
     fn folds_call(&self, call: &CallExpression<'a>) -> bool {
         joined_parts(call).is_some()
-            || concatenated(call).is_some()
+            || concatenated(call, |object| self.dir(object)).is_some()
             || format_fields(call).is_some()
     }
 
@@ -205,7 +214,7 @@ impl<'a> Paths<'_, 'a, '_> {
             }
             return;
         }
-        if let Some((head, parts)) = concatenated(call) {
+        if let Some((head, parts)) = concatenated(call, |object| self.dir(object)) {
             self.fold(head, pieces);
             for part in parts {
                 self.fold(part, pieces);

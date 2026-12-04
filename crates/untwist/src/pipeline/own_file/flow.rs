@@ -101,6 +101,10 @@ impl<'a, 's> Flow<'a, 's> {
         self.aliases.extend(other.aliases);
     }
 
+    pub(super) fn scoped(&self) -> bool {
+        self.scoping.is_some()
+    }
+
     pub(super) fn bound(&self, id: &BindingIdentifier<'a>) -> Key<'a> {
         match (self.scoping, id.symbol_id.get()) {
             (Some(_), Some(symbol)) => Key::Symbol(symbol),
@@ -230,7 +234,7 @@ impl<'a, 's> Flow<'a, 's> {
     }
 
     pub(super) fn process_escapes(&self, program: &Program<'a>, fields: bool) -> bool {
-        self.escapes(program, fields).found(program.source_text)
+        self.escapes(program, fields).found()
     }
 
     pub(super) fn finds(&self, program: &Program<'a>) -> bool {

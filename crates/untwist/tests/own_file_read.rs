@@ -96,3 +96,25 @@ fn a_node_script_whose_process_key_stays_unknown_is_passed_through() {
         assert_eq!(code, source);
     }
 }
+
+const SPELLED_READS: [&str; 8] = [
+    "var fs = require(\"fs\"); var d = fs.readFileSync(\"./w01.cjs\", \"utf8\"); console.log(d.length);",
+    "var fs = require(\"fs\"); var d; d = fs.readFileSync(\"./w05.cjs\", \"utf8\"); console.log(d.length);",
+    "var fs = require(\"fs\"); var s = fs.createReadStream(\"./r10.cjs\"); var n = 0; s.on(\"data\", (c) => { n += c.length; }); s.on(\"end\", () => console.log(n));",
+    "var fs = require(\"fs\"); var read = fs.readFileSync.bind(fs); console.log(read(\"./r01.cjs\", \"utf8\").length);",
+    "var rf = require(\"util\").promisify(require(\"fs\").readFile); rf(\"./r02.cjs\", \"utf8\").then(function (d) { console.log(d.length); });",
+    "var fs = require(\"fs\"); var read; read = fs.readFileSync; console.log(read(\"./r04.cjs\", \"utf8\").length);",
+    "var fs = require(\"fs\"); var read = fs.readFileSync, r2 = read; console.log(r2(\"./r08.cjs\", \"utf8\").length);",
+    "var cp = require(\"child_process\"); var run = cp.execSync; console.log(run(\"wc -c < r13.cjs\").toString().trim());",
+];
+
+#[test]
+fn an_input_that_reads_a_spelled_script_path_by_any_route_is_passed_through() {
+    for body in SPELLED_READS {
+        let source = format!("{PAD}{body}");
+        for (code, refused) in lanes(&source) {
+            assert!(refused, "{body}");
+            assert_eq!(code, source);
+        }
+    }
+}

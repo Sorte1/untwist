@@ -1631,8 +1631,8 @@
   reads them as globals. A path spelled out that ends in a script extension (`.js`, `.cjs`, `.mjs`,
   `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`, in any case, also before a `?` or `#`) may name the input's
   own file, since the name it is run under is not known. A path is judged as one text after its
-  constant pieces are joined: a concatenation, a template, `"".concat(...)`, `[...].join(sep)`,
-  `path.format({ dir, base })` and `path.sep` (as `/`), so `__dirname + "/main.js"`,
+  constant pieces are joined: a concatenation, a template, `"".concat(...)`, `__dirname.concat(...)`,
+  `[...].join(sep)` (also `join(path.sep)`), `path.format({ dir, base })` and `path.sep` (as `/`), so `__dirname + "/main.js"`,
   `__dirname + "/" + "main.js"`, `"./" + "main.js"`, `` `${__dirname}/${"main.js"}` `` and
   `[__dirname, "main.js"].join("/")` count, and so do a `path.join` or `resolve` whose last segment
   is one and `Buffer.from` of one. The file name must be spelled: a name whose text starts
@@ -1642,34 +1642,44 @@
   file (`__dirname + "/" + name`). Such a path is followed
   through variables only when the input also names one of the own-path markers above
   (`__filename`, `__dirname`, `import.meta`, `require.main`, `module.filename`, `process.argv`,
-  `mainModule`); otherwise a read that spells it in its own arguments counts, and a read that hands
-  a callback after it or a call that spells one through a name bound to a read of `fs` or
-  `child_process` (destructured, imported or taken off the module) makes the check
-  follow variables as with a marker (so `fs.readFile("./main.js", cb)`, `var read =
-  fs.readFileSync; read("./main.js")` and `import { readFileSync as r }` are seen), which keeps the
-  check off large browser bundles. `process` reached through its module (`require("process")`,
+  `mainModule`); otherwise a read that spells it in its own arguments counts, a read whose bytes
+  are kept (a variable, an assignment, a stream, a callback) makes the check follow variables as
+  with a marker (so `var d = fs.readFileSync("./main.js")` and `fs.readFile("./main.js", cb)` are
+  seen), and a call that spells one, or names one in a command, through a name or object field
+  bound to a read of `fs` or `child_process` (destructured, imported, taken off the module,
+  assigned, chained, `.bind(...)` or `util.promisify(...)` of one, `{ read: fs.readFileSync }`)
+  counts at once, which keeps the check off large browser bundles. `process` reached through its module (`require("process")`,
   `process.getBuiltinModule("process")`, `await import("node:process")`, a default, namespace or
-  named `argv`/`mainModule` import of `process` or `node:process`) is `process`, and
+  named `argv`/`mainModule` import of `process` or `node:process`) is `process`, a promise of it
+  (`import("process").then(...)`) is `process` taken as a value, and
   `process["argv"]`, `process?.argv` and `process . argv` are `process.argv`. `process` taken as a
   value (`var p = process`, `f(process)`, `process[k]`, `const { argv } = process`, also
-  `globalThis.process`, `global.process` and `const { process: q } = globalThis`) counts when the
+  `globalThis.process`, `global.process`, `const { process: q } = globalThis` and
+  `({ process: q } = globalThis)`) counts when the
   input reaches node's modules (a free
   `require`, an `import` or literal `import()` of `fs`, `child_process`, `module`, `process`, `vm`
-  or a `node:` specifier, or a member named `require`, `getBuiltinModule` or `mainModule`) and calls a file read other than `fetch` (which cannot read a path in node), a copy
-  or a command reached from `fs`, `fs/promises` or `child_process` (a member of a `require` or
-  import of one, a binding that holds one, a destructured, imported or aliased function of one),
-  or on a receiver that may hold one when the input also names an own-path marker or a script
-  file; a call on a regular expression, a string, an array or object literal or a global
-  object (`/re/.exec(...)`, `window.open(...)`) is not a file read, there or anywhere else. A member
+  or a `node:` specifier, or a member named `require`, `getBuiltinModule`, `_load` or `mainModule`) and calls a file read
+  other than `fetch` (which cannot read a path in node), a copy or a command on any receiver
+  that is not proven to be something else, or a function of `fs`, `fs/promises` or
+  `child_process` under another name (`var r = fs.readFileSync; r(p)`); so `fs` held through
+  an interop wrapper (`__importDefault(require("fs")).default`), `createRequire`, a package such
+  as `fs-extra`, a parameter or an object field counts. A call on a regular expression, a string
+  or number literal, or a global object the input does not declare (`/re/.exec(...)`,
+  `window.open(...)`; a local named `self`, `window` or `global` is no global object) is not a
+  file read, there or anywhere else. A member
   read with a constant key (`process.env`), `typeof process` and a destructuring of keys other
   than `argv` and `mainModule` (`const { env } = process`) do not count. When `process` taken as
   a value is the only finding, the input is rewritten and the check runs again on the output
-  (the decoded `process[decoder(1)]` of an obfuscated script is `process.env`); the input is
-  passed through when the output may still read its own file or does not parse.
+  (the decoded `process[decoder(1)]` of an obfuscated script is `process.env`), taking the
+  markers, script names and read names the input spelled as spelled by the output too (a comment
+  or a string the rewrite removes still counts); the input is passed through when the output may
+  still read its own file or does not parse.
   Both lanes assume no code reaches its own file another way: a path spelled out without a script
   extension or held in a variable in an input that names no own-path marker, an extension split
   across pieces in such an input (`"./main." + "js"`), a `join` or `resolve` reached through an
-  alias (`var j = path.join`), a global object held in a variable (`var g = globalThis;
+  alias (`var j = path.join`), a directory or suffix held in a variable (`var d = __dirname + "/";
+  d + "main.js"`, `"./main.js" + e`), `String.prototype.concat.call(...)`, a reader stored by a
+  member assignment (`u.read = fs.readFileSync`), a global object held in a variable (`var g = globalThis;
   g.process.argv`), the CommonJS wrapper's `arguments`, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
   `crates/untwist/tests/own_file_rows.rs`, `tools/bla-sweep` (`self-seal`).
 - **`--unsafe` output behaves like the source where a protection fires on the input.** The

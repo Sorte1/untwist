@@ -10,8 +10,9 @@ const URL_READ: &str = "fetch";
 const NODE_SCHEME: &str = "node:";
 const FS_MODULES: [&str; 3] = ["fs", "fs/promises", "child_process"];
 const MODULE_FIELDS: [&str; 2] = ["promises", "default"];
-const LOADERS: [&str; 2] = ["require", "getBuiltinModule"];
+const LOADERS: [&str; 3] = ["require", "getBuiltinModule", "_load"];
 const PROMISIFY: &str = "promisify";
+const BIND: &str = "bind";
 const PLAIN_GLOBALS: [&str; 6] = [
     "window",
     "self",
@@ -55,6 +56,7 @@ pub(super) fn plain_callee<'a>(flow: &Flow<'a, '_>, callee: &Expression<'a>) -> 
 pub(super) struct Modules<'a> {
     modules: HashSet<Key<'a>>,
     readers: HashSet<Key<'a>>,
+    fields: HashSet<&'a str>,
     candidates: Vec<Key<'a>>,
     proven: bool,
     doubtful: bool,
@@ -64,7 +66,7 @@ impl<'a> Modules<'a> {
     pub(super) fn holder(&self, flow: &Flow<'a, '_>, expression: &Expression<'a>) -> Holder<'a> {
         match expression.without_parentheses() {
             Expression::Identifier(id) => match flow.read(id) {
-                Key::Name(name) if PLAIN_GLOBALS.contains(&name) => Holder::Plain,
+                Key::Name(name) if PLAIN_GLOBALS.contains(&name) && flow.scoped() => Holder::Plain,
                 key if self.modules.contains(&key) => Holder::Module,
                 key => Holder::Binding(key),
             },
@@ -80,9 +82,7 @@ impl<'a> Modules<'a> {
             | Expression::StringLiteral(_)
             | Expression::TemplateLiteral(_)
             | Expression::NumericLiteral(_)
-            | Expression::BooleanLiteral(_)
-            | Expression::ArrayExpression(_)
-            | Expression::ObjectExpression(_) => Holder::Plain,
+            | Expression::BooleanLiteral(_) => Holder::Plain,
             other => match member(other) {
                 Some((object, field)) if MODULE_FIELDS.contains(&field) => {
                     self.holder(flow, object)
@@ -135,16 +135,37 @@ impl<'a> Modules<'a> {
         }
     }
 
-    pub(super) fn alias(&mut self, key: Key<'a>, from: Key<'a>) {
-        if self.readers.contains(&from) {
-            self.readers.insert(key);
+    pub(super) fn reader_value(&self, flow: &Flow<'a, '_>, value: &Expression<'a>) -> bool {
+        match value.without_parentheses() {
+            Expression::Identifier(id) => self.readers.contains(&flow.read(id)),
+            Expression::CallExpression(call) => match member(&call.callee) {
+                Some((object, BIND)) => self.reader_value(flow, object),
+                _ => {
+                    callee_name(&call.callee) == Some(PROMISIFY)
+                        && call
+                            .arguments
+                            .first()
+                            .and_then(Argument::as_expression)
+                            .is_some_and(|inner| self.reader_value(flow, inner))
+                }
+            },
+            other => matches!(
+                member(other),
+                Some((object, name)) if read_name(name) && self.holder(flow, object) == Holder::Module
+            ),
         }
     }
 
-    pub(super) fn reader(&mut self, key: Key<'a>, name: &str, from: Holder<'a>) {
-        if from == Holder::Module && read_name(name) {
-            self.readers.insert(key);
-        }
+    pub(super) fn add_reader(&mut self, key: Key<'a>) {
+        self.readers.insert(key);
+    }
+
+    pub(super) fn add_field(&mut self, name: &'a str) {
+        self.fields.insert(name);
+    }
+
+    pub(super) fn field_reader(&self, name: &str) -> bool {
+        self.fields.contains(name)
     }
 
     pub(super) fn field(&mut self, key: Key<'a>, name: &str, from: Holder<'a>) {
@@ -160,18 +181,14 @@ impl<'a> Modules<'a> {
     }
 
     pub(super) fn has_readers(&self) -> bool {
-        !self.readers.is_empty()
+        !self.readers.is_empty() || !self.fields.is_empty()
     }
 
     pub(super) fn reader_key(&self, key: &Key<'a>) -> bool {
         self.readers.contains(key)
     }
 
-    pub(super) fn reads(&self, names: impl FnOnce() -> bool) -> bool {
-        let known = |key: &Key<'a>| self.modules.contains(key) || self.readers.contains(key);
-        if self.proven || self.candidates.iter().any(known) {
-            return true;
-        }
-        (self.doubtful || !self.candidates.is_empty()) && names()
+    pub(super) fn reads(&self) -> bool {
+        self.proven || self.doubtful || !self.candidates.is_empty()
     }
 }
