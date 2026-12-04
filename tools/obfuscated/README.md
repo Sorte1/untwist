@@ -72,7 +72,9 @@ combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) an
 a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
 harness error, and when a listed case did not run; `--write-expect FILE` writes the allowed
-failures and skips from the run. `tools/obfuscated/EXPECT` is the list the
+failures and skips from the run. `--obfuscator NAME` runs the sweep on another pinned package
+(`javascript-obfuscator-5.11` for 5.11.0; the default and the EXPECT list are
+`javascript-obfuscator-5`, 5.9.1). `tools/obfuscated/EXPECT` is the list the
 nightly workflow checks against. Node runs get a 96 MB heap and
 Untwist `--max-memory 768MiB`, and at most two Untwist runs on inputs over 150 KB go at once
 (`--big-jobs`), which keeps the run under the slot's 6 GB. Each case is obfuscated in a fresh node

@@ -6,7 +6,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { cover } from "./versions-cover.mjs";
-import { VERSIONS, cellName, obfuscatorOptions } from "./versions-plan.mjs";
+import { LATER_VERSIONS, VERSIONS, cellName, obfuscatorOptions } from "./versions-plan.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -23,6 +23,8 @@ const webpack = require("webpack");
 
 const PROGRAMS = ["empty-log", "greeting", "functions", "objects", "classes", "control", "strings", "mixed"];
 const COVER_SEED = 2026;
+const LATER_COVER_SEED = 2027;
+const ALL_VERSIONS = [...VERSIONS, ...LATER_VERSIONS];
 const PARALLEL = 6;
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
@@ -105,7 +107,7 @@ function parses(code) {
 
 async function probe(texts, bundles) {
   const allowed = {};
-  await inBatches(VERSIONS, async (name) => {
+  await inBatches(ALL_VERSIONS, async (name) => {
     const jobs = [];
     for (const program of PROGRAMS) {
       jobs.push({ id: `${program}/top`, code: texts[program], options: { seed: 1 } });
@@ -235,10 +237,13 @@ function clean() {
   }
 }
 
+function coverOf(names, allowed, bundles, excluded, seed) {
+  return cover({ versions: names.map(versionOf), programs: PROGRAMS, allowed: permitted(allowed, bundles), excluded }, seed);
+}
+
 function planned(allowed, bundles, excluded) {
-  const versions = VERSIONS.map(versionOf);
-  const packages = Object.fromEntries(VERSIONS.map((name) => [versionOf(name), name]));
-  const rows = cover({ versions, programs: PROGRAMS, allowed: permitted(allowed, bundles), excluded }, COVER_SEED);
+  const packages = Object.fromEntries(ALL_VERSIONS.map((name) => [versionOf(name), name]));
+  const rows = [...coverOf(VERSIONS, allowed, bundles, excluded, COVER_SEED), ...coverOf(LATER_VERSIONS, allowed, bundles, excluded, LATER_COVER_SEED)];
   return rows.map((row) => {
     const cell = cellName(row.version, row);
     return { ...row, cell, package: packages[row.version], file: `${cell}--${row.program}-1.js` };
