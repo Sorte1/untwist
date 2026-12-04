@@ -267,7 +267,10 @@ impl Gen<'_> {
             Expression::CallExpression(call) => {
                 if let Some(name) = self.decoded.get(&call.span).cloned() {
                     self.call_args(&call.arguments);
-                    return (Key::Static(self.g.name(&name)), SiteKey::Name(name));
+                    return (
+                        Key::Static(self.g.name(&name)),
+                        SiteKey::Name(name.to_string()),
+                    );
                 }
             }
             _ => {}

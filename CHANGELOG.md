@@ -19,6 +19,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- A cached decoded string inlined at many sites no longer makes the points-to alias check copy
+  the text once per site: 1,000 sites of one 4 MB value peaked at 4 GB and ran past the memory
+  budget; it peaks at 120 MB again, as before the points-to analysis was turned on.
+- `--rename unique` output is a fixed point again when an input is run a second time to verify a
+  decode: the rerun numbered its names after the first attempt's (`arr9` where a rerun of the
+  output gives `arr5`). The input now keeps its renaming turn until it is done and every rerun
+  starts from the names it began with.
+- The JSON report's `memory_peak` no longer depends on which input ran before on a worker, so
+  `-j 4` and `-j 1` reports agree again.
 - `--unsafe` folds a control-flow object whose only escape is in a dead-code copy that reads it
   as a key (`K[B]`) inside a branch that becomes dead only after other objects are folded, also
   when the program has no string array or decoder left but declares a call controller. As before,
