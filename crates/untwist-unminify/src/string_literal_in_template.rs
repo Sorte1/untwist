@@ -168,7 +168,12 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if converts_concat_calls(cx) {
+        if !converts_concat_calls(cx) {
+            return;
+        }
+        if program.source_text.contains("concat") {
+            self.unpatched.learn_now(program, cx);
+        } else {
             self.unpatched.learn(program, cx);
         }
     }

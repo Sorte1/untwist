@@ -24,9 +24,22 @@ fn unminify_can_be_disabled() {
 
 #[test]
 fn unsafe_passes_only_run_when_enabled() {
+    let src = "var s = `a${b}` + c;";
+    let safe = Pipeline::new(Options::default()).run(src);
+    assert_eq!(safe.code(), "var s = `a${b}` + c;");
+    let unsafe_out = Pipeline::new(Options {
+        unsafe_transforms: true,
+        ..Options::default()
+    })
+    .run(src);
+    assert_eq!(unsafe_out.code(), "var s = `a${b}${c}`;");
+}
+
+#[test]
+fn a_literal_concat_call_becomes_a_template_in_both_lanes() {
     let src = "var s = \"a\".concat(b, \"c\");";
     let safe = Pipeline::new(Options::default()).run(src);
-    assert_eq!(safe.code(), "var s = \"a\".concat(b, \"c\");");
+    assert_eq!(safe.code(), "var s = `a${b}c`;");
     let unsafe_out = Pipeline::new(Options {
         unsafe_transforms: true,
         ..Options::default()
