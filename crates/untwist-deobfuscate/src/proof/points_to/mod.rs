@@ -13,6 +13,7 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use std::cell::Cell;
+use std::rc::Rc;
 
 use super::aliased::AliasSite;
 use generate::Gen;
@@ -22,7 +23,7 @@ pub const BUILTIN_ALIAS_BITS: &str = "inline-decoded-strings/builtin-alias-bits"
 fn solved<'s>(
     program: &Program<'_>,
     scoping: &'s Scoping,
-    (decoded, skip): (&'s FxHashMap<Span, String>, &'s [Span]),
+    (decoded, skip): (&'s FxHashMap<Span, Rc<str>>, &'s [Span]),
     (dump, shuffle): (bool, Option<u64>),
 ) -> Gen<'s> {
     let mut generator = Gen::new(program, scoping, decoded, skip);
@@ -49,7 +50,7 @@ pub fn forget_points_to_gave_up() {
 pub fn points_to_sites(
     program: &Program<'_>,
     scoping: &Scoping,
-    decoded: &FxHashMap<Span, String>,
+    decoded: &FxHashMap<Span, Rc<str>>,
     skip: &[Span],
 ) -> Vec<AliasSite> {
     let generator = solved(program, scoping, (decoded, skip), (false, None));
@@ -63,7 +64,7 @@ pub fn points_to_sites(
 pub fn points_to_dump(
     program: &Program<'_>,
     scoping: &Scoping,
-    decoded: &FxHashMap<Span, String>,
+    decoded: &FxHashMap<Span, Rc<str>>,
     (within, shuffle): (Span, Option<u64>),
 ) -> String {
     let generator = solved(program, scoping, (decoded, &[]), (true, shuffle));

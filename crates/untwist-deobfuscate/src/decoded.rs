@@ -717,11 +717,7 @@ fn aliased_writes(
     points_to: bool,
 ) -> Vec<AliasSite> {
     if points_to {
-        let decoded = decoded
-            .iter()
-            .map(|(span, text)| (*span, text.to_string()))
-            .collect();
-        return points_to_sites(program, scoping, &decoded, &[]);
+        return points_to_sites(program, scoping, decoded, &[]);
     }
     alias_sites(
         program,

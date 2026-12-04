@@ -4,6 +4,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::object::{Builtin, ObjectId, SiteKind};
@@ -38,7 +39,7 @@ pub(super) struct Frame {
 pub(super) struct Gen<'s> {
     pub(super) g: Graph,
     pub(super) scoping: &'s Scoping,
-    pub(super) decoded: &'s FxHashMap<Span, String>,
+    pub(super) decoded: &'s FxHashMap<Span, Rc<str>>,
     skip: &'s [Span],
     bindings: FxHashMap<SymbolId, Node>,
     global_reads: FxHashMap<String, Node>,
@@ -101,7 +102,7 @@ impl<'s> Gen<'s> {
     pub(super) fn new(
         program: &Program<'_>,
         scoping: &'s Scoping,
-        decoded: &'s FxHashMap<Span, String>,
+        decoded: &'s FxHashMap<Span, Rc<str>>,
         skip: &'s [Span],
     ) -> Self {
         let mut g = Graph::with_caps(program.source_text.len());

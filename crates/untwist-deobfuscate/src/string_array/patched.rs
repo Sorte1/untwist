@@ -3,6 +3,7 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 use untwist_core::ast_util::search::statements_at;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
@@ -90,13 +91,11 @@ pub(super) fn rotator_builtins_patched(
     {
         return Some((notes::BUILTIN_PATCHED.to_string(), write.span));
     }
-    let aliases = builtin_aliases(
-        program,
-        scoping,
-        keys.iter()
-            .map(|(span, text)| (*span, text.as_str().into()))
-            .collect(),
-    );
+    let keys: FxHashMap<Span, Rc<str>> = keys
+        .into_iter()
+        .map(|(span, text)| (span, text.into()))
+        .collect();
+    let aliases = builtin_aliases(program, scoping, keys.clone());
     let sites = alias_sites(program, &aliases, &[rotator]);
     let refusal = alias_refusal(&sites, &used, program.source_text).or_else(|| {
         let sites = points_to.then(|| points_to_sites(program, scoping, &keys, &[rotator]))?;
