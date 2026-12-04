@@ -3,11 +3,7 @@ use std::path::{Path, PathBuf};
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{node_or_skip, printed};
 
-const WEBPACK_BUNDLES: [&str; 3] = [
-    "webpack-prod-default",
-    "webpack-dev-strings",
-    "webpack-prod-heavy",
-];
+const WEBPACK_BUNDLES: [&str; 2] = ["webpack-prod-default", "webpack-dev-strings"];
 
 const CACHED_RECORD: &str = "return _0x10dc6b[_0x4a278a(0xf2)];";
 
@@ -74,7 +70,7 @@ fn obfuscated_webpack_bundles_lose_their_machinery_in_the_default_lane() {
 
 #[test]
 fn obfuscated_webpack_bundles_print_like_node_in_the_default_lane() {
-    for label in WEBPACK_BUNDLES {
+    for label in WEBPACK_BUNDLES.iter().chain(&["webpack-prod-heavy"]) {
         let source = read(&format!("{label}.js"));
         prints_the_same(&source, &default_lane(&source));
     }

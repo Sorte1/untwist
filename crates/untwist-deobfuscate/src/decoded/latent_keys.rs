@@ -10,6 +10,12 @@ use crate::bridge::DecodeRequest;
 
 const WRAPPER_ROUNDS: usize = 8;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Hidden {
+    Unresolved,
+    AnyDecoding,
+}
+
 struct Forwarders<'s> {
     scoping: &'s Scoping,
     known: &'s FxHashSet<SymbolId>,
@@ -96,14 +102,15 @@ struct Latent<'s> {
     decoding: &'s FxHashSet<SymbolId>,
     names: FxHashSet<&'s str>,
     calls: &'s FxHashSet<Span>,
+    hidden: Hidden,
     inside: bool,
     found: bool,
 }
 
 impl Latent<'_> {
-    fn decodes(&self, call: &CallExpression<'_>) -> bool {
+    fn hides_a_value(&self, call: &CallExpression<'_>) -> bool {
         if self.calls.contains(&call.span) {
-            return true;
+            return self.hidden == Hidden::AnyDecoding;
         }
         let Expression::Identifier(id) = call.callee.without_parentheses() else {
             return false;
@@ -124,7 +131,7 @@ impl<'a> VisitJs<'a> for Latent<'_> {
         if self.found {
             return;
         }
-        self.found |= self.inside && self.decodes(it);
+        self.found |= self.inside && self.hides_a_value(it);
         walk_js::walk_call_expression(self, it);
     }
 
@@ -142,7 +149,7 @@ impl<'a> VisitJs<'a> for Latent<'_> {
 pub(super) fn hides_decoded_keys(
     (program, scoping): (&Program<'_>, &Scoping),
     request: &DecodeRequest<'_>,
-    reach: Span,
+    (reach, hidden): (Span, Hidden),
 ) -> bool {
     if reach.is_empty() {
         return false;
@@ -158,6 +165,7 @@ pub(super) fn hides_decoded_keys(
             .map(|symbol| scoping.symbol_name(*symbol))
             .collect(),
         calls: &calls,
+        hidden,
         inside: false,
         found: false,
     };

@@ -878,7 +878,11 @@ fn judge_runs<'p>(
         let speculated = refusal
             .filter(|(note, _)| watched && *note == notes::STRING_ARRAY_GLOBAL_REACH)
             .and_then(|(_, span)| {
-                layered::speculate_reached((program, scoping), run.request, Some(span))
+                layered::speculate_reached(
+                    (program, scoping),
+                    run.request,
+                    Some((span, latent_keys::Hidden::Unresolved)),
+                )
             });
         if let Some((note, span)) = refusal.filter(|_| speculated.is_none()) {
             #[cfg(feature = "refusal-spans")]

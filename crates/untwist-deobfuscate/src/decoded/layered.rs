@@ -10,6 +10,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::conflict::prototype_conflict;
+use super::latent_keys::{hides_decoded_keys, Hidden};
 use super::values::reaches_intrinsics;
 use crate::bridge::DecodeRequest;
 use crate::calls::agnostic::{global_observation, global_reach, guard_writes, ReachWatch};
@@ -171,16 +172,14 @@ pub(super) fn speculate(
 pub(super) fn speculate_reached(
     (program, scoping): (&Program<'_>, &Scoping),
     request: &DecodeRequest<'_>,
-    reach: Option<Span>,
+    reach: Option<(Span, Hidden)>,
 ) -> Option<String> {
     if !legacy_reach::defers() {
         return None;
     }
     let postponed = !holds_latent_layer(program, request);
     let latent = !postponed
-        || reach.is_some_and(|span| {
-            super::latent_keys::hides_decoded_keys((program, scoping), request, span)
-        });
+        || reach.is_some_and(|reach| hides_decoded_keys((program, scoping), request, reach));
     if !latent {
         return None;
     }
@@ -225,7 +224,11 @@ pub(super) fn speculate_waived(
     waive: Waive<'_>,
 ) -> bool {
     if speculated.is_none() {
-        *speculated = speculate_reached((program, scoping), request, at);
+        *speculated = speculate_reached(
+            (program, scoping),
+            request,
+            at.map(|span| (span, Hidden::AnyDecoding)),
+        );
     }
     let Some(token) = speculated else {
         return false;
