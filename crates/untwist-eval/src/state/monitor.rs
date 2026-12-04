@@ -80,6 +80,7 @@ thread_local! {
     static GATE_RESETS: RefCell<Vec<Option<PropKey>>> = const { RefCell::new(Vec::new()) };
     static GATE_LEN_MASK: Cell<u64> = const { Cell::new(0) };
     static WATCHED_WRITES: Cell<u64> = const { Cell::new(0) };
+    static WATCHED_READS: Cell<u64> = const { Cell::new(0) };
     pub(super) static ARGUMENTS_SUB: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -161,8 +162,15 @@ fn count_watched_write() {
     WATCHED_WRITES.with(|writes| writes.set(writes.get().wrapping_add(1)));
 }
 
-pub(crate) fn watched_writes() -> u64 {
-    WATCHED_WRITES.with(Cell::get)
+fn count_watched_read() {
+    WATCHED_READS.with(|reads| reads.set(reads.get().wrapping_add(1)));
+}
+
+pub(crate) fn watched_accesses() -> (u64, u64) {
+    (
+        WATCHED_READS.with(Cell::get),
+        WATCHED_WRITES.with(Cell::get),
+    )
 }
 
 pub(crate) fn violation_pending() -> bool {
@@ -701,6 +709,7 @@ fn note_read_watched(container: &ObjRef<'_>, tag: u8, key: &PropKey, value: &Val
     if !state_tracing() || (tag & MONITOR_MARK == 0 && !ARGUMENTS_SUB.with(Cell::get)) {
         return;
     }
+    count_watched_read();
     let addr = address_of(container);
     let Some(owner) = sub_owner(addr) else {
         return;
@@ -726,6 +735,7 @@ fn note_miss_watched(container: &ObjRef<'_>, tag: u8, key: &PropKey) {
     if !state_tracing() || (tag & MONITOR_MARK == 0 && !ARGUMENTS_SUB.with(Cell::get)) {
         return;
     }
+    count_watched_read();
     if super::probe::probing() || crate::mutants::memo_misses_ignored() {
         return;
     }

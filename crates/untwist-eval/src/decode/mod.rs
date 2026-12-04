@@ -690,8 +690,12 @@ impl InterpEvaluator {
                 }
                 Ok((_, thrown))
                     if skipped.is_empty()
-                        && (shape.is_none()
-                            || self.throw_alone(program, calls, memo, &thrown)?) =>
+                        && match &shape {
+                            None => true,
+                            Some(shape) => {
+                                self.throw_alone(program, calls, memo, shape, &thrown)?
+                            }
+                        } =>
                 {
                     skipped = thrown
                 }
@@ -710,13 +714,17 @@ impl InterpEvaluator {
         program: &DecoderProgram<'a>,
         calls: &[Call<'a>],
         memo: &mut RotationMemo,
+        shape: &crate::state::Shape,
         thrown: &FxHashSet<usize>,
     ) -> EvalResult<bool> {
+        if shape.captured_memo {
+            return Ok(false);
+        }
         for index in thrown {
             let Some(call) = calls.get(*index) else {
                 return Ok(false);
             };
-            if !self.throws_from_fresh_state(program, call, memo)? {
+            if !self.throws_from_fresh_state(program, call, memo, shape)? {
                 return Ok(false);
             }
         }
@@ -728,15 +736,17 @@ impl InterpEvaluator {
         program: &DecoderProgram<'a>,
         call: &Call<'a>,
         memo: &mut RotationMemo,
+        shape: &crate::state::Shape,
     ) -> EvalResult<bool> {
+        let _guard = crate::state::set_state_tracing(Some(shape));
         let mut session = self.instantiate(program)?;
         let rotated = session.apply_rotation_with(program, memo);
-        let outcome = rotated.and_then(|_| session.eval_call(call));
+        let outcome = rotated.and_then(|_| eval_watching_state(&mut session, call));
         self.budget = session.interp.budget;
-        match outcome {
-            Ok(_) => Ok(false),
-            Err(Bail::Unsupported(reason)) if *reason == CALL_THREW => Ok(true),
-            Err(bail) => Err(bail),
+        match (outcome, crate::state::take_violation()) {
+            (Ok(outcome), None) => Ok(matches!(outcome, CallOutcome::QuietThrow)),
+            (_, Some(_)) => Ok(false),
+            (Err(bail), None) => Err(bail),
         }
     }
 
@@ -811,22 +821,43 @@ fn eval_calls_until_spent<'a>(
             values.push(None);
             continue;
         }
-        let writes = crate::state::watched_writes();
-        match session.eval_call(call) {
-            Ok(value) => values.push(Some(value)),
-            Err(Bail::Budget) => break,
-            Err(Bail::Unsupported(reason)) if *reason == CALL_THREW => {
-                if crate::state::watched_writes() != writes {
-                    return Err(Bail::Unsupported(&CALL_THREW));
-                }
+        match eval_watching_state(session, call) {
+            Ok(CallOutcome::Value(value)) => values.push(Some(value)),
+            Ok(CallOutcome::QuietThrow) => {
                 thrown.insert(index);
                 values.push(None);
             }
+            Ok(CallOutcome::StatefulThrow) => return Err(Bail::Unsupported(&CALL_THREW)),
+            Err(Bail::Budget) => break,
             Err(bail) => return Err(bail),
         }
     }
     values.resize(calls.len(), None);
     Ok((values, thrown))
+}
+
+enum CallOutcome<'a> {
+    Value(Value<'a>),
+    QuietThrow,
+    StatefulThrow,
+}
+
+fn eval_watching_state<'a>(
+    session: &mut Session<'a>,
+    call: &Call<'a>,
+) -> EvalResult<CallOutcome<'a>> {
+    let before = crate::state::watched_accesses();
+    match session.eval_call(call) {
+        Ok(value) => Ok(CallOutcome::Value(value)),
+        Err(Bail::Unsupported(reason)) if *reason == CALL_THREW => {
+            if crate::state::watched_accesses() == before {
+                Ok(CallOutcome::QuietThrow)
+            } else {
+                Ok(CallOutcome::StatefulThrow)
+            }
+        }
+        Err(bail) => Err(bail),
+    }
 }
 
 impl<'a> Evaluator<'a> for InterpEvaluator {
