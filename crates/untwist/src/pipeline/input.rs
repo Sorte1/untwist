@@ -203,12 +203,12 @@ impl Pipeline {
         if announced {
             self.options.progress(Progress::InputBegins(index));
         }
-        let budget = untwist_core::budget::enter(reservation.limits);
         reset_synthetic_spans();
         untwist_deobfuscate::reset_run_state();
         let _ = crate::stats::RunStats::taken();
         untwist_deobfuscate::init_order::reset_capacity_hint();
         forget_failures();
+        let budget = untwist_core::budget::enter(reservation.limits);
         let _observers = assume_observers(self.observers());
         let _flow_rules = untwist_deobfuscate::value_flow::assume_disabled_flow_rules(
             &self.options.disabled_passes,

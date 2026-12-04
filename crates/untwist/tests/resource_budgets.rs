@@ -1,10 +1,12 @@
 use std::alloc::System;
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 use untwist::{
     BudgetHit, CountingAlloc, Options, Output, Pipeline, BUDGET_MEMORY_REACHED,
     BUDGET_TIME_REACHED, TOO_LARGE_FOR_THE_BUDGET,
 };
+use untwist_testing::read_fixture;
 
 #[global_allocator]
 static ALLOCATOR: CountingAlloc<System> = CountingAlloc(System);
@@ -261,4 +263,39 @@ fn a_cached_text_inlined_at_many_sites_is_judged_inside_the_memory_budget() {
         "peak {} B over a {CACHED_BUDGET} B budget",
         output.memory_peak
     );
+}
+
+const PEAK_RUNS: usize = 8;
+
+const PEAK_FIXTURES: [&str; 6] = [
+    "obfuscator.io-high.js",
+    "obfuscator.io-site-memo-reset.js",
+    "obfuscator.io-memo-reset-protections.js",
+    "obfuscator.io-multi-encoders.js",
+    "obfuscator.io-memo-reset-rc4.js",
+    "obfuscator.io.js",
+];
+
+fn peak_under_jobs(jobs: usize, sources: &[&str]) -> u64 {
+    Pipeline::new(Options {
+        unpack: false,
+        jobs: NonZeroUsize::new(jobs),
+        ..Options::default()
+    })
+    .run_many(sources)
+    .memory_peak
+}
+
+#[test]
+fn the_memory_peak_does_not_depend_on_which_input_ran_before_on_a_worker() {
+    let owned: Vec<String> = PEAK_FIXTURES
+        .iter()
+        .map(|name| read_fixture("deobfuscate", name))
+        .collect();
+    let sources: Vec<&str> = owned.iter().map(String::as_str).collect();
+    let sequential = peak_under_jobs(1, &sources);
+    assert!(sequential > 0, "the counting allocator measured nothing");
+    for _ in 0..PEAK_RUNS {
+        assert_eq!(peak_under_jobs(4, &sources), sequential);
+    }
 }
