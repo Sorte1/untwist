@@ -13,8 +13,8 @@ categories = ["development-tools", "parser-implementations"]
 description = "Restore compiled Svelte 5 client components to readable .svelte files"
 
 [dependencies]
-untwist-core = { path = "../untwist-core", version = "0.8.0" }
-untwist-restore = { path = "../untwist-restore", version = "0.8.0" }
+untwist-core = { path = "../untwist-core", version = "0.8.1" }
+untwist-restore = { path = "../untwist-restore", version = "0.8.1" }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true

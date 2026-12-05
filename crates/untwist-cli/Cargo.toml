@@ -24,7 +24,7 @@ test-hooks = ["untwist/test-hooks"]
 libraries-corejs = ["untwist/libraries-all"]
 
 [dependencies]
-untwist = { path = "../untwist", version = "0.8.0" }
+untwist = { path = "../untwist", version = "0.8.1" }
 clap.workspace = true
 anyhow.workspace = true
 serde.workspace = true
@@ -37,10 +37,10 @@ tokio.workspace = true
 flate2.workspace = true
 tar.workspace = true
 zip.workspace = true
-untwist-deobfuscate = { path = "../untwist-deobfuscate", version = "0.8.0" }
-untwist-jsx = { path = "../untwist-jsx", version = "0.8.0" }
-untwist-unminify = { path = "../untwist-unminify", version = "0.8.0" }
-untwist-unpack = { path = "../untwist-unpack", version = "0.8.0" }
+untwist-deobfuscate = { path = "../untwist-deobfuscate", version = "0.8.1" }
+untwist-jsx = { path = "../untwist-jsx", version = "0.8.1" }
+untwist-unminify = { path = "../untwist-unminify", version = "0.8.1" }
+untwist-unpack = { path = "../untwist-unpack", version = "0.8.1" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

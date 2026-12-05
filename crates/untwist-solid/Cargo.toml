@@ -13,8 +13,8 @@ categories = ["development-tools", "parser-implementations"]
 description = "Restore compiled SolidJS components to readable JSX"
 
 [dependencies]
-untwist-core = { path = "../untwist-core", version = "0.8.0" }
-untwist-restore = { path = "../untwist-restore", version = "0.8.0" }
+untwist-core = { path = "../untwist-core", version = "0.8.1" }
+untwist-restore = { path = "../untwist-restore", version = "0.8.1" }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_semantic.workspace = true
