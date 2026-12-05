@@ -416,6 +416,18 @@ thread_local! {
     static SEQUENCED_VALUE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+pub(crate) fn write_only_flags() -> [bool; 2] {
+    [
+        SEQUENCED_VALUE.with(std::cell::Cell::get),
+        SWEEP_PENDING.with(std::cell::Cell::get),
+    ]
+}
+
+pub(crate) fn restore_write_only_flags([sequenced, pending]: [bool; 2]) {
+    SEQUENCED_VALUE.with(|seen| seen.set(sequenced));
+    SWEEP_PENDING.with(|sweep| sweep.set(pending));
+}
+
 pub(crate) fn forget_write_only_flags() {
     SEQUENCED_VALUE.with(|seen| seen.set(false));
     SWEEP_PENDING.with(|pending| pending.set(false));

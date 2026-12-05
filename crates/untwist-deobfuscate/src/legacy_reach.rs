@@ -1,4 +1,5 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell, RefMut};
+use std::hash::{Hash, Hasher};
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
@@ -10,7 +11,7 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_str::Ident;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use untwist_core::ast_util::rename::{unique_name_avoiding, Renames};
 use untwist_core::ast_util::respan::{follow_spans, take_followed_spans};
 use untwist_core::ast_util::shorthand::{
@@ -61,6 +62,19 @@ struct Deferral {
 
 thread_local! {
     static DEFERRAL: RefCell<Deferral> = RefCell::new(Deferral::default());
+    static EDITS: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn deferral_digest() -> u64 {
+    let mut hasher = FxHasher::default();
+    EDITS.with(Cell::get).hash(&mut hasher);
+    untwist_core::ast_util::respan::respan_digest(&mut hasher);
+    hasher.finish()
+}
+
+fn edit(deferral: &RefCell<Deferral>) -> RefMut<'_, Deferral> {
+    EDITS.with(|edits| edits.set(edits.get().wrapping_add(1)));
+    deferral.borrow_mut()
 }
 
 pub(crate) struct Stage {
@@ -71,7 +85,7 @@ pub(crate) struct Stage {
 
 pub(crate) fn open_stage(on: bool) -> Stage {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         let open = on && deferral.rerunnable && !deferral.forbidden;
         Stage {
             open: std::mem::replace(&mut deferral.open, open),
@@ -84,7 +98,7 @@ pub(crate) fn open_stage(on: bool) -> Stage {
 impl Drop for Stage {
     fn drop(&mut self) {
         DEFERRAL.with(|deferral| {
-            let mut deferral = deferral.borrow_mut();
+            let mut deferral = edit(deferral);
             deferral.unverified |= !deferral.pending.is_empty();
             deferral.open = self.open;
             deferral.pending = std::mem::take(&mut self.pending);
@@ -101,7 +115,7 @@ pub(crate) struct EscapeStage {
 
 pub(crate) fn open_escape_stage(on: bool) -> EscapeStage {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         let open = on && deferral.rerunnable && !deferral.forbidden;
         EscapeStage {
             open: std::mem::replace(&mut deferral.escapes_open, open),
@@ -114,7 +128,7 @@ pub(crate) fn open_escape_stage(on: bool) -> EscapeStage {
 impl Drop for EscapeStage {
     fn drop(&mut self) {
         DEFERRAL.with(|deferral| {
-            let mut deferral = deferral.borrow_mut();
+            let mut deferral = edit(deferral);
             deferral.unverified |= !deferral.escapes.is_empty();
             deferral.escapes_open = self.open;
             deferral.escapes = std::mem::take(&mut self.escapes);
@@ -132,19 +146,18 @@ pub(crate) fn speculates_lazy_aliases() -> bool {
 }
 
 pub(crate) fn defer_lazy_aliases(decoders: Vec<String>) {
-    DEFERRAL.with(|deferral| deferral.borrow_mut().lazy_aliases.extend(decoders));
+    DEFERRAL.with(|deferral| edit(deferral).lazy_aliases.extend(decoders));
 }
 
 pub(crate) fn settle_lazy_aliases(program: &Program<'_>) {
-    let decoders =
-        DEFERRAL.with(|deferral| std::mem::take(&mut deferral.borrow_mut().lazy_aliases));
+    let decoders = DEFERRAL.with(|deferral| std::mem::take(&mut edit(deferral).lazy_aliases));
     if decoders.is_empty() {
         return;
     }
     let mut names = Names::default();
     names.visit_program(program);
     if decoders.iter().any(|name| names.present.contains(name)) {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().unverified = true);
+        DEFERRAL.with(|deferral| edit(deferral).unverified = true);
     }
 }
 
@@ -153,7 +166,7 @@ pub(crate) fn speculates_escapes() -> bool {
 }
 
 pub(crate) fn defer_escapes(decoders: &[Span]) {
-    DEFERRAL.with(|deferral| deferral.borrow_mut().escapes.extend_from_slice(decoders));
+    DEFERRAL.with(|deferral| edit(deferral).escapes.extend_from_slice(decoders));
     follow_spans(decoders);
 }
 
@@ -362,7 +375,7 @@ fn marked_survivors<'a>(
         references.visit_program(program);
     }
     if !renamed || references.count < marks.references.len() {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().unverified = true);
+        DEFERRAL.with(|deferral| edit(deferral).unverified = true);
     }
     groups
 }
@@ -373,7 +386,7 @@ pub(crate) fn settle_escapes<'a>(
     alloc: &'a Allocator,
 ) {
     let (mut escapes, carried, carries) = DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         (
             std::mem::take(&mut deferral.escapes),
             std::mem::take(&mut deferral.escape_names),
@@ -387,7 +400,7 @@ pub(crate) fn settle_escapes<'a>(
         escapes.extend(take_followed_spans());
     }
     let Some(mut survivors) = surviving_names((program, scoping), &escapes) else {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().unverified = true);
+        DEFERRAL.with(|deferral| edit(deferral).unverified = true);
         return;
     };
     let mut names = Names::default();
@@ -399,17 +412,17 @@ pub(crate) fn settle_escapes<'a>(
         return;
     }
     if !carries {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().unverified = true);
+        DEFERRAL.with(|deferral| edit(deferral).unverified = true);
         return;
     }
     let mut pending = marked_survivors((program, scoping), alloc, survivors);
     pending.extend(carried);
-    DEFERRAL.with(|deferral| deferral.borrow_mut().escape_names = pending);
+    DEFERRAL.with(|deferral| edit(deferral).escape_names = pending);
 }
 
 pub fn settle_late_escapes(program: &Program<'_>, protections_ran: bool) {
     let (names, strips) = DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         let strips = match protections_ran {
             true => std::mem::take(&mut deferral.strips),
             false => Vec::new(),
@@ -423,7 +436,7 @@ pub fn settle_late_escapes(program: &Program<'_>, protections_ran: bool) {
             .into_iter()
             .filter(|group| group.iter().any(|name| present.present.contains(name)))
             .collect();
-        DEFERRAL.with(|deferral| deferral.borrow_mut().escape_names = kept);
+        DEFERRAL.with(|deferral| edit(deferral).escape_names = kept);
     }
     if protections_ran {
         settle_strips(program, &strips);
@@ -438,13 +451,13 @@ fn settle_strips(program: &Program<'_>, strips: &[Span]) {
     let mut surviving = Surviving::new(strips, None);
     surviving.visit_program(program);
     if surviving.unnamed {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().strips_failed = true);
+        DEFERRAL.with(|deferral| edit(deferral).strips_failed = true);
         return;
     }
     let mut present = Names::default();
     present.visit_program(program);
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         let mut names = std::mem::take(&mut deferral.strip_names);
         names.extend(surviving.found.into_iter().map(|(group, _)| group));
         names.retain(|group| group.iter().any(|name| present.present.contains(name)));
@@ -454,7 +467,7 @@ fn settle_strips(program: &Program<'_>, strips: &[Span]) {
 
 pub fn abandon_strips() {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         if !deferral.strips.is_empty() || !deferral.strip_names.is_empty() {
             deferral.strips.clear();
             deferral.strips_failed = true;
@@ -470,11 +483,11 @@ pub(crate) fn strips_allowed() -> bool {
 }
 
 pub(crate) fn watch_strips(spans: &[Span]) {
-    DEFERRAL.with(|deferral| deferral.borrow_mut().strips.extend_from_slice(spans));
+    DEFERRAL.with(|deferral| edit(deferral).strips.extend_from_slice(spans));
 }
 
 pub(crate) fn note_runner_containers(spans: &[Span]) {
-    DEFERRAL.with(|deferral| deferral.borrow_mut().containers.extend_from_slice(spans));
+    DEFERRAL.with(|deferral| edit(deferral).containers.extend_from_slice(spans));
 }
 
 pub(crate) fn has_runner_containers() -> bool {
@@ -501,22 +514,20 @@ pub struct StripsForbidden(bool);
 impl StripsForbidden {
     pub fn enter() -> Self {
         Self(
-            DEFERRAL.with(|deferral| {
-                std::mem::replace(&mut deferral.borrow_mut().strips_forbidden, true)
-            }),
+            DEFERRAL.with(|deferral| std::mem::replace(&mut edit(deferral).strips_forbidden, true)),
         )
     }
 }
 
 impl Drop for StripsForbidden {
     fn drop(&mut self) {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().strips_forbidden = self.0);
+        DEFERRAL.with(|deferral| edit(deferral).strips_forbidden = self.0);
     }
 }
 
 pub fn round_opened() {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         deferral.escape_names_opened = deferral.escape_names.clone();
         deferral.strip_names_opened = deferral.strip_names.clone();
         deferral.containers_reprinted_opened = deferral.containers_reprinted;
@@ -526,7 +537,7 @@ pub fn round_opened() {
 
 pub fn round_discarded() {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         deferral.escape_names = std::mem::take(&mut deferral.escape_names_opened);
         deferral.strip_names = std::mem::take(&mut deferral.strip_names_opened);
         deferral.containers_reprinted = deferral.containers_reprinted_opened;
@@ -537,16 +548,13 @@ pub struct NameCarry(bool);
 
 impl NameCarry {
     pub fn enter(on: bool) -> Self {
-        Self(
-            DEFERRAL
-                .with(|deferral| std::mem::replace(&mut deferral.borrow_mut().carries_names, on)),
-        )
+        Self(DEFERRAL.with(|deferral| std::mem::replace(&mut edit(deferral).carries_names, on)))
     }
 }
 
 impl Drop for NameCarry {
     fn drop(&mut self) {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().carries_names = self.0);
+        DEFERRAL.with(|deferral| edit(deferral).carries_names = self.0);
     }
 }
 
@@ -558,12 +566,12 @@ pub(crate) fn defer(name: String) {
     if deferred_legacy_reach_trusted() {
         return;
     }
-    DEFERRAL.with(|deferral| deferral.borrow_mut().pending.push(name));
+    DEFERRAL.with(|deferral| edit(deferral).pending.push(name));
 }
 
 pub(crate) fn defer_layered(token: String, layered: Layered) {
     defer(token.clone());
-    DEFERRAL.with(|deferral| deferral.borrow_mut().layered.push((token, layered)));
+    DEFERRAL.with(|deferral| edit(deferral).layered.push((token, layered)));
 }
 
 pub(crate) fn defer_names(token: String, names: Vec<String>) {
@@ -586,7 +594,7 @@ pub(crate) fn defer_names(token: String, names: Vec<String>) {
 
 fn widen_newest(token: &str, widen: impl FnOnce(&mut Layered)) {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         if let Some((_, layered)) = deferral
             .layered
             .iter_mut()
@@ -619,7 +627,7 @@ pub(crate) fn widen_layered(token: &str, used: Vec<String>, points_to: bool) {
 
 pub(crate) fn drop_layered(token: &str) {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         if let Some(last) = deferral
             .pending
             .iter()
@@ -651,7 +659,7 @@ pub(crate) fn widen_root(token: &str, root: &str) {
 
 pub(crate) fn waive_observation(names: &[&str]) -> bool {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         let pending = |name: &&str| {
             deferral
                 .layered
@@ -671,7 +679,7 @@ pub(crate) fn waive_observation(names: &[&str]) -> bool {
 
 pub(crate) fn observe_at_stage_end(names: &[&str]) -> bool {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         if !deferral.open || names.is_empty() {
             return false;
         }
@@ -684,15 +692,14 @@ pub(crate) fn observe_at_stage_end(names: &[&str]) -> bool {
 }
 
 pub fn settle_observations(mut observed: impl FnMut(&[&str]) -> bool) {
-    let observations =
-        DEFERRAL.with(|deferral| std::mem::take(&mut deferral.borrow_mut().observations));
+    let observations = DEFERRAL.with(|deferral| std::mem::take(&mut edit(deferral).observations));
     let failed = observations.iter().any(|names| {
         let names: Vec<&str> = names.iter().map(String::as_str).collect();
         observed(&names)
     });
     if failed {
         DEFERRAL.with(|deferral| {
-            let mut deferral = deferral.borrow_mut();
+            let mut deferral = edit(deferral);
             deferral.unverified = true;
             deferral.reached = true;
         });
@@ -700,7 +707,7 @@ pub fn settle_observations(mut observed: impl FnMut(&[&str]) -> bool) {
 }
 
 pub(crate) fn settle_layered(mut holds: impl FnMut(&Layered) -> bool) {
-    let layered = DEFERRAL.with(|deferral| std::mem::take(&mut deferral.borrow_mut().layered));
+    let layered = DEFERRAL.with(|deferral| std::mem::take(&mut edit(deferral).layered));
     for (token, obligation) in layered {
         if obligation.postponed {
             verify_one(&token);
@@ -708,7 +715,7 @@ pub(crate) fn settle_layered(mut holds: impl FnMut(&Layered) -> bool) {
         } else if holds(&obligation) {
             verify_one(&token);
         } else {
-            DEFERRAL.with(|deferral| deferral.borrow_mut().reached = true);
+            DEFERRAL.with(|deferral| edit(deferral).reached = true);
         }
     }
 }
@@ -725,17 +732,12 @@ pub(crate) fn settle_postponed(mut holds: impl FnMut(&Layered) -> bool) {
 }
 
 pub(crate) fn verify(name: &str) {
-    DEFERRAL.with(|deferral| {
-        deferral
-            .borrow_mut()
-            .pending
-            .retain(|pending| pending != name)
-    });
+    DEFERRAL.with(|deferral| edit(deferral).pending.retain(|pending| pending != name));
 }
 
 fn verify_one(name: &str) {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         if let Some(last) = deferral.pending.iter().rposition(|pending| pending == name) {
             deferral.pending.remove(last);
         }
@@ -758,7 +760,7 @@ pub fn reach_failed() -> bool {
 
 pub(crate) fn forget() {
     DEFERRAL.with(|deferral| {
-        let mut deferral = deferral.borrow_mut();
+        let mut deferral = edit(deferral);
         deferral.unverified = false;
         deferral.reached = false;
         deferral.pending.clear();
@@ -783,15 +785,13 @@ pub struct Forbidden(bool);
 
 impl Forbidden {
     pub fn enter() -> Self {
-        Self(
-            DEFERRAL.with(|deferral| std::mem::replace(&mut deferral.borrow_mut().forbidden, true)),
-        )
+        Self(DEFERRAL.with(|deferral| std::mem::replace(&mut edit(deferral).forbidden, true)))
     }
 }
 
 impl Drop for Forbidden {
     fn drop(&mut self) {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().forbidden = self.0);
+        DEFERRAL.with(|deferral| edit(deferral).forbidden = self.0);
     }
 }
 
@@ -799,16 +799,13 @@ pub struct Rerunnable(bool);
 
 impl Rerunnable {
     pub fn enter() -> Self {
-        Self(
-            DEFERRAL
-                .with(|deferral| std::mem::replace(&mut deferral.borrow_mut().rerunnable, true)),
-        )
+        Self(DEFERRAL.with(|deferral| std::mem::replace(&mut edit(deferral).rerunnable, true)))
     }
 }
 
 impl Drop for Rerunnable {
     fn drop(&mut self) {
-        DEFERRAL.with(|deferral| deferral.borrow_mut().rerunnable = self.0);
+        DEFERRAL.with(|deferral| edit(deferral).rerunnable = self.0);
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::skip_state;
 use oxc_allocator::{CloneIn, GetAllocator};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
@@ -8,7 +9,7 @@ use untwist_core::ast_util::edit::StmtEdits;
 use untwist_core::ast_util::prop::{literal_member_parts, prop_name};
 use untwist_core::ast_util::readonly::{is_readonly_object, ObjectUses, PropRead};
 use untwist_core::ast_util::respan::fresh_spans_expression;
-use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass};
+use untwist_core::pass::{Carried, Cx, ExpressionKind, ExpressionVariants, Interest, Pass, Watch};
 use untwist_core::semantic::scope_hazard;
 
 use crate::bindings::unexposed_globals;
@@ -331,6 +332,22 @@ const ACTED_ON_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
 impl<'a> Pass<'a> for InlineObjectProps {
     fn name(&self) -> &'static str {
         PASS
+    }
+
+    fn watch(&self) -> Watch {
+        skip_state::UNCHANGED_PROGRAM
+    }
+
+    fn replayed(&self, recorded: (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        skip_state::replayed(recorded, now)
+    }
+
+    fn carried(&self) -> Carried {
+        skip_state::carried(&[], &[u64::from(self.superset_only)])
+    }
+
+    fn carry(&mut self, carried: &Carried) {
+        skip_state::carry(carried);
     }
 
     fn interest(&self) -> Interest {

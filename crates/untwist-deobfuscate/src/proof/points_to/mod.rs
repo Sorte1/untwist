@@ -43,6 +43,10 @@ pub fn points_to_gave_up() -> bool {
     GAVE_UP.with(Cell::get)
 }
 
+pub(crate) fn restore_points_to_gave_up(gave_up: bool) {
+    GAVE_UP.with(|cell| cell.set(gave_up));
+}
+
 pub fn forget_points_to_gave_up() {
     GAVE_UP.with(|gave_up| gave_up.set(false));
 }

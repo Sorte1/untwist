@@ -5,7 +5,7 @@ use std::time::Duration;
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;
-use untwist_core::ast_util::respan::synthetic_spans_exhausted;
+use untwist_core::ast_util::respan::{synthetic_spans_exhausted, synthetic_spans_used};
 use untwist_core::pass::{
     edited, edits, replay_allowed, replayed_report, run_once, run_to_fixpoint,
     run_to_fixpoint_noting_last, skip, IterationTiming, Note, NoteKind, PassCtor, PassGroup,
@@ -19,6 +19,7 @@ use crate::decoded::SharedHeap;
 use crate::init_order::clear_kept_order;
 use crate::note_set::NoteSet;
 use crate::notes;
+use crate::skip_state;
 use crate::stamp::{find_stamped, has_stamped_array, names_stamped_array, RefusedByDecode};
 use crate::{
     array_rotator, calls, control_flow_object, control_flow_switch, dead_assignment, dead_code,
@@ -175,7 +176,7 @@ fn cleanup_settling<'a>(
     let kept = slot
         .0
         .take()
-        .filter(|(kept, seen)| kept.edits == edits() && *seen == marked && replay_allowed());
+        .filter(|(kept, seen)| kept.replays() && *seen == marked);
     if let Some((kept, _)) = kept {
         return (sem, replayed_report(&group, kept.notes));
     }
@@ -188,6 +189,8 @@ fn cleanup_settling<'a>(
             let settled = Settled {
                 edits: edits(),
                 notes,
+                world: None,
+                quiet: false,
             };
             (settled, opts.code_text.is_marked())
         });
@@ -198,6 +201,16 @@ fn cleanup_settling<'a>(
 struct Settled {
     edits: u64,
     notes: Vec<Note>,
+    world: Option<u64>,
+    quiet: bool,
+}
+
+impl Settled {
+    fn replays(&self) -> bool {
+        self.edits == edits()
+            && replay_allowed()
+            && self.world.is_none_or(|world| world == skip_state::world())
+    }
 }
 
 struct Aggregate {
@@ -616,17 +629,45 @@ fn cleanup_fixpoint<'a>(
 ) -> (Semantics, RunReport) {
     let mut group = group_of(&cleanup_fixpoint_ctors(), opts.clone());
     let settled = aggregate.settled.take();
-    if let Some(kept) = settled.filter(|kept| kept.edits == edits() && replay_allowed()) {
-        return (sem, replayed_report(&group, kept.notes));
+    let audited = settled.as_ref().is_some_and(|kept| kept.world.is_some()) && skip::auditing();
+    let replayable = settled.filter(Settled::replays);
+    let (replayed, checked) = match audited {
+        true => (None, replayable),
+        false => (replayable, None),
+    };
+    if let Some(kept) = replayed {
+        let report = replayed_report(&group, kept.notes.clone());
+        aggregate.settled = (kept.quiet && skip::skipping()).then(|| Settled {
+            world: Some(skip_state::world()),
+            ..kept
+        });
+        return (sem, report);
     }
+    let spans = synthetic_spans_used();
     let (sem, report, last) = run_to_fixpoint_noting_last(alloc, program, sem, &mut group);
+    let quiet = synthetic_spans_used() == spans;
+    if let Some(kept) = checked {
+        audit_replay(&kept, &report, last.as_deref());
+    }
     if round_changes + report.total_changes > 0 {
         aggregate.settled = last.map(|notes| Settled {
             edits: edits(),
             notes,
+            world: None,
+            quiet,
         });
     }
     (sem, report)
+}
+
+fn audit_replay(kept: &Settled, report: &RunReport, last: Option<&[Note]>) {
+    if report.total_changes == 0 && last == Some(kept.notes.as_slice()) {
+        return;
+    }
+    skip::violation(format!(
+        "skip audit: the cleanup fixpoint replay differs from a run: changes {}, kept {:#?}, ran {last:#?}",
+        report.total_changes, kept.notes
+    ));
 }
 
 #[derive(Default)]
@@ -637,15 +678,14 @@ impl PreparedSlot {
         Self(notes.map(|notes| Settled {
             edits: edits(),
             notes,
+            world: None,
+            quiet: false,
         }))
     }
 }
 
 fn replay_prepared(prepared: PreparedSlot, aggregate: &mut Aggregate) -> bool {
-    let Some(kept) = prepared
-        .0
-        .filter(|kept| kept.edits == edits() && replay_allowed())
-    else {
+    let Some(kept) = prepared.0.filter(Settled::replays) else {
         return false;
     };
     aggregate.absorb_timings(&[IterationTiming::traversed(Duration::ZERO)]);

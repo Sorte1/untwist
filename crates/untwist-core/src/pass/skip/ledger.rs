@@ -139,7 +139,7 @@ pub(crate) fn plan(group: &PassGroup<'_>, program: &Program<'_>, scoping: &Scopi
         let stamps = group.stamps(scoping);
         let expected = stamps
             .as_deref()
-            .filter(|_| group.may_skip() && settled::replay_allowed())
+            .filter(|_| group.may_skip() && settled::replay_allowed() && super::skipping())
             .and_then(|stamps| matching(scope, group, stamps));
         if let (Some(effects), Some(stamps), false) = (&expected, &stamps, auditing) {
             let entry = Entry {
