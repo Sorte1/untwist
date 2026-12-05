@@ -1,6 +1,6 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
-use oxc_span::{GetSpan, Span};
+use oxc_span::GetSpan;
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
