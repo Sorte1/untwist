@@ -27,6 +27,7 @@ oxc_str.workspace = true
 oxc_syntax.workspace = true
 ryu-js.workspace = true
 sha2.workspace = true
+siphasher.workspace = true
 rustc-hash.workspace = true
 hashbrown.workspace = true
 indexmap.workspace = true

@@ -20,6 +20,15 @@ pub struct Parsed<'a> {
     pub program: Program<'a>,
     pub diagnostics: Vec<OxcDiagnostic>,
     pub source_type: SourceType,
+    early: Option<Early>,
+}
+
+impl Parsed<'_> {
+    pub fn take_early(&mut self) -> Early {
+        self.early
+            .take()
+            .unwrap_or_else(|| early_errors(&self.program))
+    }
 }
 
 pub fn script_source_type() -> SourceType {
@@ -30,15 +39,29 @@ fn module_source_type() -> SourceType {
     SourceType::mjs().with_jsx(true)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reading {
+    Plain,
+    Checked,
+}
+
 pub fn parse_program<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'a> {
-    let as_script = parse_with(alloc, source, script_source_type());
+    program_reading(alloc, source, Reading::Plain)
+}
+
+pub fn parse_program_checked<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'a> {
+    program_reading(alloc, source, Reading::Checked)
+}
+
+fn program_reading<'a>(alloc: &'a Allocator, source: &'a str, reading: Reading) -> Parsed<'a> {
+    let as_script = parse_recording(alloc, source, script_source_type(), reading).0;
     if !has_error(&as_script.diagnostics) {
         return match wrapper_names::lexical_wrapper_name(&as_script.program) {
-            Some(name) => wrapper_goal(alloc, source, as_script, &name),
+            Some(name) => wrapper_goal(alloc, source, (as_script, &name), reading),
             None => as_script,
         };
     }
-    let (as_module, module_syntax) = parse_recording(alloc, source, module_source_type());
+    let (as_module, module_syntax) = parse_recording(alloc, source, module_source_type(), reading);
     if !has_error(&as_module.diagnostics) {
         return match module_syntax || has_top_level_await(&as_module.program) {
             true => as_module,
@@ -55,10 +78,10 @@ pub fn parse_program<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'a> {
 fn wrapper_goal<'a>(
     alloc: &'a Allocator,
     source: &'a str,
-    mut as_script: Parsed<'a>,
-    name: &str,
+    (mut as_script, name): (Parsed<'a>, &str),
+    reading: Reading,
 ) -> Parsed<'a> {
-    let as_module = parse_with(alloc, source, module_source_type());
+    let as_module = parse_recording(alloc, source, module_source_type(), reading).0;
     if !has_error(&as_module.diagnostics) {
         return as_module;
     }
@@ -70,7 +93,15 @@ fn wrapper_goal<'a>(
 }
 
 pub fn parse_named_script<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'a> {
-    let mut as_script = parse_with(alloc, source, script_source_type());
+    named_script_reading(alloc, source, Reading::Plain)
+}
+
+pub fn parse_named_script_checked<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'a> {
+    named_script_reading(alloc, source, Reading::Checked)
+}
+
+fn named_script_reading<'a>(alloc: &'a Allocator, source: &'a str, reading: Reading) -> Parsed<'a> {
+    let mut as_script = parse_recording(alloc, source, script_source_type(), reading).0;
     if has_error(&as_script.diagnostics) {
         return as_script;
     }
@@ -91,35 +122,73 @@ pub fn parse_named_module<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'
     parse_with(alloc, source, module_source_type())
 }
 
+pub fn parse_named_module_checked<'a>(alloc: &'a Allocator, source: &'a str) -> Parsed<'a> {
+    parse_with_checked(alloc, source, module_source_type())
+}
+
 pub fn parse_with<'a>(
     alloc: &'a Allocator,
     source: &'a str,
     source_type: SourceType,
 ) -> Parsed<'a> {
-    parse_recording(alloc, source, source_type).0
+    parse_recording(alloc, source, source_type, Reading::Plain).0
+}
+
+pub fn parse_with_checked<'a>(
+    alloc: &'a Allocator,
+    source: &'a str,
+    source_type: SourceType,
+) -> Parsed<'a> {
+    parse_recording(alloc, source, source_type, Reading::Checked).0
 }
 
 fn parse_recording<'a>(
     alloc: &'a Allocator,
     source: &'a str,
     source_type: SourceType,
+    reading: Reading,
 ) -> (Parsed<'a>, bool) {
+    if reading == Reading::Checked {
+        if let Some((program, module_syntax, early)) =
+            early::checked_parse(alloc, source, source_type)
+        {
+            return (
+                unnamed_kept(
+                    alloc,
+                    source,
+                    (program, Vec::new(), source_type),
+                    Some(early),
+                ),
+                module_syntax,
+            );
+        }
+    }
     let options = ParseOptions {
         allow_return_outside_function: !source_type.is_module(),
         preserve_parens: false,
         ..ParseOptions::default()
     };
-    let mut ret = Parser::new(alloc, source, source_type)
+    let ret = Parser::new(alloc, source, source_type)
         .with_options(options)
         .parse();
-    unnamed::keep_unnamed(alloc, source, &mut ret.program);
     let module_syntax = ret.module_record.has_module_syntax;
-    let parsed = Parsed {
-        program: ret.program,
-        diagnostics: ret.diagnostics.into_vec(),
+    let read = (ret.program, ret.diagnostics.into_vec(), source_type);
+    (unnamed_kept(alloc, source, read, None), module_syntax)
+}
+
+fn unnamed_kept<'a>(
+    alloc: &'a Allocator,
+    source: &'a str,
+    (mut program, diagnostics, source_type): (Program<'a>, Vec<OxcDiagnostic>, SourceType),
+    early: Option<Early>,
+) -> Parsed<'a> {
+    unnamed::keep_unnamed(alloc, source, &mut program);
+    Parsed {
+        program,
+        diagnostics,
         source_type,
-    };
-    (parsed, module_syntax)
+        early,
+    }
 }
 
 pub fn has_error(diagnostics: &[OxcDiagnostic]) -> bool {

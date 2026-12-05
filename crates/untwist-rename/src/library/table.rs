@@ -413,13 +413,25 @@ impl Table {
     }
 }
 
+const ROW_FIELDS: usize = 10;
+
+fn row_fields(line: &str) -> Option<[&str; ROW_FIELDS]> {
+    let mut fields = [""; ROW_FIELDS];
+    let (mut index, mut start) = (0, 0);
+    for (at, byte) in line.bytes().enumerate() {
+        if byte == b'\t' {
+            *fields.get_mut(index)? = line.get(start..at)?;
+            index += 1;
+            start = at + 1;
+        }
+    }
+    *fields.get_mut(index)? = line.get(start..)?;
+    (index + 1 == ROW_FIELDS).then_some(fields)
+}
+
 fn parse_row(line: &str) -> Option<Row> {
-    let fields: Vec<&str> = line.split('\t').collect();
     let [loose, exact, label, versions, module, role, own, inner, outer, specific] =
-        fields.as_slice()
-    else {
-        return None;
-    };
+        row_fields(line)?;
     let number = |text: &str| -> Option<u32> { text.parse().ok() };
     Some(Row {
         loose: u32::from_str_radix(loose, 16).ok()?,
@@ -523,6 +535,16 @@ mod tests {
             outer: Vec::new(),
             specific: 3,
         }
+    }
+
+    #[test]
+    fn rows_parse_only_with_exactly_ten_fields() {
+        let ten = "0000000a\t000000000000000b\t1\t2\t3\tm\t4\t5\t6\t7";
+        let row = parse_row(ten).map(|row| (row.loose, row.exact, row.own, row.specific));
+        assert_eq!(row, Some((10, 11, 4, 7)));
+        assert!(parse_row(&format!("{ten}\t8")).is_none());
+        assert!(parse_row(ten.rsplit_once('\t').map_or("", |(head, _)| head)).is_none());
+        assert!(parse_row("").is_none());
     }
 
     #[test]
