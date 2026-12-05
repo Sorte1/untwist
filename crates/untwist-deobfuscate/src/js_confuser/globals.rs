@@ -288,7 +288,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
     }
     let refs = scan(program, scoping);
     let names = names(program, scoping);
-    let helpers = no_op_helpers(program, &refs, scoping);
+    let helpers = no_op_helpers(&program.body, &refs, scoping);
     let found = getters(program, (&refs, scoping), &names, &helpers);
     let (getter, holder) = found
         .iter()

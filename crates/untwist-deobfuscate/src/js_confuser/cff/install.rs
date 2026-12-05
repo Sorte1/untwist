@@ -10,6 +10,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::resolution::{Expected, Spans};
 use super::build::{Build, Lifted, Plan};
+use super::lifted::main_function;
 
 fn index_statements<'k, 'a>(
     statement: &'k Statement<'a>,
@@ -40,6 +41,7 @@ pub(super) struct Installer<'b, 'a> {
     pub(super) plans: &'b [Plan],
     pub(super) strings: &'b [u16],
     pub(super) helper_statements: &'b [Span],
+    pub(super) root: Span,
     pub(super) remove_helpers: bool,
     pub(super) lifted: Lifted,
     pub(super) expected: Expected,
@@ -48,6 +50,7 @@ pub(super) struct Installer<'b, 'a> {
     pub(super) failed: bool,
     pub(super) applied: usize,
     pub(super) plain: Option<&'b FxHashSet<Span>>,
+    pub(super) helper_read: bool,
 }
 
 impl<'a> Installer<'_, 'a> {
@@ -60,7 +63,7 @@ impl<'a> Installer<'_, 'a> {
             return;
         };
         let taken = statements.remove(at);
-        let Statement::FunctionDeclaration(function) = &taken else {
+        let Some(function) = main_function(&taken) else {
             self.failed = true;
             return;
         };
@@ -86,11 +89,12 @@ impl<'a> Installer<'_, 'a> {
             failed: false,
             expected: &mut self.expected,
             skip: self.skip.to_vec(),
-            branch_depth: 0,
+            helper_read: false,
         };
         let built = build.emit(&plan.out, None, false);
         let mut replacement = build.finish(built, &plan.roots);
         let failed = build.failed;
+        self.helper_read |= build.helper_read;
         drop(build);
         self.lifted = lifted;
         if failed {
@@ -144,6 +148,16 @@ fn collect_cases<'k, 'a>(body: &'k Statement<'a>, index: &mut FxHashMap<Span, &'
 }
 
 impl<'a> Installer<'_, 'a> {
+    fn prune(&mut self, body: &mut AVec<'a, Statement<'a>>) {
+        if !self.remove_helpers || self.helper_read {
+            return;
+        }
+        let before = body.len();
+        let helpers = self.helper_statements;
+        body.retain(|s| !helpers.contains(&s.span()));
+        self.failed |= before - body.len() != helpers.len();
+    }
+
     fn plain_params(&mut self, function: &mut Function<'a>) {
         let Some(rest) = function.params.rest.as_ref() else {
             return;
@@ -239,11 +253,8 @@ impl<'a> VisitMut<'a> for Installer<'_, 'a> {
         if let Some(plan) = plans.iter().find(|p| p.body == it.span) {
             self.install(&mut it.body, plan);
         }
-        if self.remove_helpers {
-            let before = it.body.len();
-            let helpers = self.helper_statements;
-            it.body.retain(|s| !helpers.contains(&s.span()));
-            self.failed |= before - it.body.len() != helpers.len();
+        if it.span == self.root {
+            self.prune(&mut it.body);
         }
     }
 
@@ -255,6 +266,9 @@ impl<'a> VisitMut<'a> for Installer<'_, 'a> {
         let plans = self.plans;
         if let Some(plan) = plans.iter().find(|p| p.body == it.span) {
             self.install(&mut it.statements, plan);
+        }
+        if it.span == self.root {
+            self.prune(&mut it.statements);
         }
     }
 }

@@ -2,18 +2,20 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_str::Ident;
+use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::naming_slot::unnamed;
 use untwist_core::ast_util::respan::fresh_span;
 use untwist_eval::fold::{const_to_expression, Const};
 
-use super::build::{member_parts, target_parts, Build};
+use super::build::{flag_set, member_parts, target_parts, Build, Context};
 use super::value::{symbol_at, Val};
 
 pub(super) struct Rewriter<'r, 'b, 'k, 'a> {
     pub(super) build: &'r mut Build<'b, 'k, 'a>,
     pub(super) values: &'r [f64],
     pub(super) rest: Option<(&'r str, SymbolId)>,
+    pub(super) functions: usize,
 }
 
 impl<'a> Rewriter<'_, '_, '_, 'a> {
@@ -39,11 +41,29 @@ impl<'a> Rewriter<'_, '_, '_, 'a> {
             || symbol == syms.states
             || symbol == syms.scope
             || symbol == syms.runtime
-            || symbol == syms.sum
-            || Some(symbol) == syms.slice
-            || Some(symbol) == syms.xor
             || (Some(symbol) == syms.arg && !rest_ok)
             || syms.entry.contains(&symbol)
+    }
+
+    fn owns_returns(&self) -> bool {
+        self.functions == 0 && self.rest.is_none()
+    }
+
+    fn strip_flag(&self, argument: &mut Expression<'a>, flag: SymbolId) {
+        let flagged = matches!(&*argument, Expression::SequenceExpression(seq)
+            if seq.expressions.len() == 2 && flag_set(&seq.expressions[0], flag, self.build.spans));
+        if !flagged {
+            return;
+        }
+        let taken = std::mem::replace(
+            argument,
+            Expression::new_null_literal(SPAN, self.build.builder),
+        );
+        if let Expression::SequenceExpression(seq) = taken {
+            if let Some(value) = seq.unbox().expressions.pop() {
+                *argument = value;
+            }
+        }
     }
 
     fn name_slot(&self, value: &mut Expression<'a>) {
@@ -206,8 +226,47 @@ impl<'a> VisitMut<'a> for Rewriter<'_, '_, '_, 'a> {
         }
     }
 
+    fn visit_return_statement(&mut self, it: &mut ReturnStatement<'a>) {
+        if let (Context::Function(flag), true) = (self.build.plan.context, self.owns_returns()) {
+            if let Some(argument) = it.argument.as_mut() {
+                self.strip_flag(argument, flag);
+            }
+        }
+        walk_mut::walk_return_statement(self, it);
+    }
+
+    fn visit_statements(&mut self, it: &mut oxc_allocator::Vec<'a, Statement<'a>>) {
+        if let (Context::Function(flag), true) = (self.build.plan.context, self.owns_returns()) {
+            let spans = self.build.spans;
+            let flagged = |s: &Statement<'_>| matches!(s, Statement::ExpressionStatement(e) if flag_set(&e.expression, flag, spans));
+            let mut at = 0;
+            while at + 1 < it.len() {
+                match flagged(&it[at]) && matches!(it[at + 1], Statement::ReturnStatement(_)) {
+                    true => drop(it.remove(at)),
+                    false => at += 1,
+                }
+            }
+        }
+        walk_mut::walk_statements(self, it);
+    }
+
+    fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
+        self.functions += 1;
+        walk_mut::walk_function(self, it, flags);
+        self.functions -= 1;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &mut ArrowFunctionExpression<'a>) {
+        self.functions += 1;
+        walk_mut::walk_arrow_function_expression(self, it);
+        self.functions -= 1;
+    }
+
     fn visit_identifier_reference(&mut self, it: &mut IdentifierReference<'a>) {
         let symbol = self.build.spans.get(&it.span).copied();
+        let syms = &self.build.plan.syms;
+        self.build.helper_read |=
+            symbol.is_some_and(|s| s == syms.sum || Some(s) == syms.slice || Some(s) == syms.xor);
         if symbol.is_some_and(|s| self.forbidden(s)) {
             self.build.failed = true;
         }

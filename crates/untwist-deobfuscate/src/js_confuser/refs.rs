@@ -447,13 +447,11 @@ fn redefines_itself_empty(
 }
 
 pub(super) fn no_op_helpers(
-    program: &Program<'_>,
+    body: &[Statement<'_>],
     refs: &Refs<'_>,
     scoping: &Scoping,
 ) -> FxHashSet<SymbolId> {
-    program
-        .body
-        .iter()
+    body.iter()
         .filter_map(|statement| match statement {
             Statement::FunctionDeclaration(function)
                 if !function.r#async && !function.generator =>
@@ -502,7 +500,7 @@ mod tests {
         let parsed = parse_program(&alloc, source);
         let sem = build_scoping(&parsed.program);
         let refs = scan(&parsed.program, &sem.scoping);
-        let mut names: Vec<String> = no_op_helpers(&parsed.program, &refs, &sem.scoping)
+        let mut names: Vec<String> = no_op_helpers(&parsed.program.body, &refs, &sem.scoping)
             .into_iter()
             .map(|symbol| sem.scoping.symbol_name(symbol).to_string())
             .collect();
