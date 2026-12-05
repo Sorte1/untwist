@@ -9,7 +9,7 @@ import { FOLDS_MARK, MARK, type StageMark } from './progress';
 import type { RunResult } from './engine/types';
 import { hashSetsLibraries, storedLibraryNames, storeLibraryNames } from './settings/library-pref';
 import { flagsFrom } from './settings/flags';
-import { LibraryCollection } from './libraries/collection';
+import { lazyLibraryCollection } from './libraries/lazy';
 import { registerServiceWorker } from './pwa/register';
 import { settingsFromHash, writeHash } from './settings/hash';
 import { createStore, type Store } from './store';
@@ -41,7 +41,7 @@ import { mountSettingsPanel } from './ui/settings-panel';
 import { mountShareLink } from './ui/share-link';
 import { mountSteps } from './ui/steps-view';
 import { mountStringsTab } from './ui/strings-tab';
-import { mountLibrariesTab } from './ui/libraries-tab';
+import { mountLibrariesWhenUsed } from './ui/libraries/mount';
 import { mountComponentsWhenRestored } from './ui/components/mount';
 import { mountLinks } from './ui/link-view';
 import { mountStatusBar } from './ui/status-bar';
@@ -174,7 +174,7 @@ function showStarsLater(engineReady: Promise<unknown>): void {
 function main(): void {
   const parsed = initialSettings(window.location.hash);
   const store = createStore(initialState(preferredTheme(), parsed.settings, parsed.problems));
-  const libraries = new LibraryCollection();
+  const libraries = lazyLibraryCollection();
   const engine = new Engine(undefined, true, libraries);
   applyTheme(store.get().theme);
   mountEditorTheme(store);
@@ -231,7 +231,7 @@ function main(): void {
   mountStringsBanner(store, start, inputView);
   mountSplitBanner(store, start);
   mountStringsTab(store, inputView);
-  mountLibrariesTab(store, outputView, libraries, run);
+  mountLibrariesWhenUsed(store, outputView, libraries, run);
   mountComponentsWhenRestored(store, run);
   mountLinks(store, inputView, outputView);
   mountDetailsToggle(store, () => flagsFrom(store.get().settings));

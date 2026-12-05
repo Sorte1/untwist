@@ -3,7 +3,7 @@ import { EditorView } from '@codemirror/view';
 import { byId, setText } from '../dom';
 import { librariesOf, type LibraryRow } from '../libraries/libraries';
 import type { ModuleHit } from '../libraries/locate';
-import type { LibraryCollection } from '../libraries/collection';
+import type { LibraryClient } from '../libraries/lazy';
 import type { CollectionIndex } from '../libraries/collection-format';
 import type { AppState } from '../state';
 import type { Store } from '../store';
@@ -35,7 +35,7 @@ function rowsOf(state: AppState): LibraryRow[] {
   return result === null ? [] : librariesOf(result.report);
 }
 
-export function mountLibrariesTab(store: Store<AppState>, output: EditorView, collection: LibraryCollection, run: () => void): void {
+export function mountLibrariesTab(store: Store<AppState>, output: EditorView, collection: LibraryClient, run: () => void, openNow: boolean): void {
   const tab = byId<HTMLButtonElement>('libraries-tab');
   const panel = byId('libraries-panel');
   const count = byId('libraries-count');
@@ -93,13 +93,20 @@ export function mountLibrariesTab(store: Store<AppState>, output: EditorView, co
       () => panel.replaceChildren(document.createTextNode('The libraries panel failed to load.')),
     );
   };
+  const countRows = (state: AppState) => {
+    rows = rowsOf(state);
+    const total = rows.reduce((sum, row) => sum + row.modules, 0);
+    setText(count, rows.length === 0 ? '' : String(rows.length));
+    tab.title = rows.length === 0 ? 'Libraries' : `${rows.length} libraries, ${total} modules`;
+  };
   tab.addEventListener('click', () => show(!open));
+  countRows(store.get());
+  if (openNow) {
+    show(true);
+  }
   store.subscribe((state, previous) => {
     if (state.run.result !== previous.run.result) {
-      rows = rowsOf(state);
-      const total = rows.reduce((sum, row) => sum + row.modules, 0);
-      setText(count, rows.length === 0 ? '' : String(rows.length));
-      tab.title = rows.length === 0 ? 'Libraries' : `${rows.length} libraries, ${total} modules`;
+      countRows(state);
     }
     if (state.run.result !== previous.run.result || state.settings.libs !== previous.settings.libs) {
       paint();

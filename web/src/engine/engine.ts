@@ -2,7 +2,8 @@ import wasmUrl from './pkg/untwist_wasm_bg.wasm?url';
 import RunWorker from './run.worker.ts?worker';
 import type { RunResult, WorkerReply } from './types';
 import type { SuppliedWasm } from '../wasm/wasm';
-import type { CollectionFiles, FetchedShard, LibraryCollection } from '../libraries/collection';
+import type { CollectionFiles, FetchedShard } from '../libraries/collection';
+import type { LibraryClient } from '../libraries/lazy';
 import type { CollectionShard } from '../libraries/collection-format';
 import { MARK, tablesOn, type StageMark } from '../progress';
 
@@ -68,12 +69,12 @@ function awaitReady(worker: Worker, module: Promise<WebAssembly.Module>): Promis
 export class Engine {
   readonly #module: Promise<WebAssembly.Module>;
   readonly #keepWarm: boolean;
-  readonly #libraries: LibraryCollection | null;
+  readonly #libraries: LibraryClient | null;
   #warm: Warm | null = null;
   #current: Current | null = null;
   #generation = 0;
 
-  constructor(source: string | Promise<WebAssembly.Module> = wasmUrl, keepWarm = true, libraries: LibraryCollection | null = null) {
+  constructor(source: string | Promise<WebAssembly.Module> = wasmUrl, keepWarm = true, libraries: LibraryClient | null = null) {
     this.#module = typeof source === 'string' ? compile(source) : source;
     this.#keepWarm = keepWarm;
     this.#libraries = libraries;
