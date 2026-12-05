@@ -4,7 +4,7 @@ use oxc_syntax::reference::{ReferenceFlags, ReferenceId};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 
-use super::{name_bit, Frame, Fresh, Walk, NO_KEY, PARAMS, REPLACED, SEEN};
+use super::{name_bit, Frame, Fresh, NameBit, Walk, NO_KEY, PARAMS, REPLACED, SEEN};
 
 impl<'a> Walk<'_, 'a> {
     pub(super) fn refer(&mut self, it: &IdentifierReference<'a>) {
@@ -20,11 +20,15 @@ impl<'a> Walk<'_, 'a> {
         self.prepare();
         match it.reference_id.get() {
             Some(id) if self.claim(id, at) => self.check(id, it, scope, flags, at),
-            _ => {
-                let symbol = self.resolve(it.name);
-                self.renew(it, symbol, (scope, flags, at));
-            }
+            _ => self.replace(it, (scope, flags, at)),
         }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn replace(&mut self, it: &IdentifierReference<'a>, placed: (ScopeId, ReferenceFlags, u32)) {
+        let symbol = self.resolve(it.name);
+        self.renew(it, symbol, placed);
     }
 
     fn take_flags(&mut self) -> ReferenceFlags {
@@ -67,8 +71,7 @@ impl<'a> Walk<'_, 'a> {
             if let Some(slot) = self.slots.get_mut(id.index()) {
                 slot.state |= REPLACED;
             }
-            let symbol = self.resolve(it.name);
-            return self.renew(it, symbol, (scope, flags, at));
+            return self.replace(it, (scope, flags, at));
         }
         if reference.flags() != flags {
             self.flag_fixes.push((id, flags));
@@ -111,7 +114,7 @@ impl<'a> Walk<'_, 'a> {
         frame: &Frame,
         early: &[SymbolId],
         name: Ident<'_>,
-        bit: u64,
+        bit: NameBit,
     ) -> Option<SymbolId> {
         let scoping = self.scoping;
         let found = if frame.in_params {
@@ -120,7 +123,7 @@ impl<'a> Walk<'_, 'a> {
                 .rev()
                 .copied()
                 .find(|&symbol| scoping.symbol_ident(symbol) == name)
-        } else if frame.names & bit == 0 {
+        } else if !frame.names.has(bit) {
             None
         } else {
             scoping.get_binding(frame.scope, name)
@@ -147,11 +150,11 @@ impl<'a> Walk<'_, 'a> {
         &self.early[start..end]
     }
 
-    fn function_binds(&self, above: usize, name: Ident<'_>, bit: u64) -> bool {
+    fn function_binds(&self, above: usize, name: Ident<'_>, bit: NameBit) -> bool {
         let mut next = self.innermost;
         while let Some(index) = next.filter(|&index| index > above) {
             let frame = &self.frames[index];
-            let binds = frame.names & bit != 0
+            let binds = frame.names.has(bit)
                 && self
                     .found_in(frame, self.early_of(index), name, bit)
                     .is_some();
@@ -163,17 +166,17 @@ impl<'a> Walk<'_, 'a> {
         false
     }
 
-    fn frame_binds(&self, above: usize, name: Ident<'_>, bit: u64) -> bool {
+    fn frame_binds(&self, above: usize, name: Ident<'_>, bit: NameBit) -> bool {
         (above + 1..self.frames.len()).any(|index| {
             let frame = &self.frames[index];
-            frame.names & bit != 0
+            frame.names.has(bit)
                 && self
                     .found_in(frame, self.early_of(index), name, bit)
                     .is_some()
         })
     }
 
-    fn shadowed(&self, above: usize, name: Ident<'_>, bit: u64) -> bool {
+    fn shadowed(&self, above: usize, name: Ident<'_>, bit: NameBit) -> bool {
         if self.frames.last().is_some_and(|frame| frame.moved) {
             self.frame_binds(above, name, bit)
         } else {
@@ -181,20 +184,35 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    fn still_resolves(&self, name: Ident<'_>, held: Option<SymbolId>) -> bool {
-        let bit = name_bit(name);
+    fn still_resolves(&mut self, name: Ident<'_>, held: Option<SymbolId>) -> bool {
         let Some(symbol) = held else {
-            return !self.shadowed(0, name, bit);
+            return !self.shadowed(0, name, name_bit(name));
         };
         let home = self.scoping.symbol_scope_id(symbol);
         let slot = self.frame_of.get(home.index()).copied().unwrap_or(0);
         let Some(index) = (slot as usize).checked_sub(1) else {
             return false;
         };
+        if self.frames.last().is_some_and(|frame| frame.moved) {
+            return self.resolves_from(index, name, symbol);
+        }
+        let Some(key) = self.memo_key(symbol, index) else {
+            return self.resolves_from(index, name, symbol);
+        };
+        if let Some(resolves) = self.memo.get(key) {
+            return resolves;
+        }
+        let resolves = self.resolves_from(index, name, symbol);
+        self.memo.put(key, resolves);
+        resolves
+    }
+
+    fn resolves_from(&self, index: usize, name: Ident<'_>, symbol: SymbolId) -> bool {
+        let bit = name_bit(name);
         if self.shadowed(index, name, bit) {
             return false;
         }
         let frame = &self.frames[index];
-        !frame.in_params || self.found_in(frame, self.early_of(index), name, bit) == held
+        !frame.in_params || self.found_in(frame, self.early_of(index), name, bit) == Some(symbol)
     }
 }

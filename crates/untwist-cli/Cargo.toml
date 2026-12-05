@@ -21,6 +21,7 @@ path = "src/main.rs"
 default = ["libraries-corejs"]
 peak-probe = []
 test-hooks = ["untwist/test-hooks"]
+check-refresh = ["untwist/check-refresh"]
 libraries-corejs = ["untwist/libraries-all"]
 
 [dependencies]

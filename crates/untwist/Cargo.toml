@@ -27,6 +27,7 @@ solid = ["dep:untwist-solid"]
 library-imports = []
 refusal-spans = ["untwist-deobfuscate/refusal-spans"]
 libraries-all = ["untwist-rename/libraries-all"]
+check-refresh = ["untwist-core/check-refresh"]
 test-hooks = ["refusal-spans", "untwist-core/test-hooks", "untwist-deobfuscate/test-hooks", "untwist-eval/test-hooks", "untwist-rename/test-hooks", "untwist-unminify/test-hooks", "untwist-types?/test-hooks"]
 
 [dependencies]

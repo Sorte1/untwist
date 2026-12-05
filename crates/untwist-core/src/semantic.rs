@@ -15,7 +15,7 @@ mod annex_b;
 mod blocked_hoists;
 pub mod builtins;
 mod commonjs;
-#[cfg(feature = "test-hooks")]
+#[cfg(any(feature = "test-hooks", feature = "check-refresh"))]
 pub mod compare;
 mod observers;
 pub mod pins;
