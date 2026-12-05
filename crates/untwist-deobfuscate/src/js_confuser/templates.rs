@@ -49,11 +49,29 @@ pub enum CffHelper {
     Hash,
 }
 
-const CFF_HELPERS: [(CffHelper, &str); 4] = [
+const CFF_HELPERS: [(CffHelper, &str); 7] = [
     (CffHelper::Sum, include_str!("templates/cff-sum.txt")),
     (CffHelper::Slice, include_str!("templates/cff-slice.txt")),
     (CffHelper::Xor, include_str!("templates/cff-xor.txt")),
+    (CffHelper::Xor, include_str!("templates/cff-xor-moved.txt")),
     (CffHelper::Hash, include_str!("templates/cff-hash.txt")),
+    (
+        CffHelper::Hash,
+        include_str!("templates/cff-hash-scrambler.txt"),
+    ),
+    (
+        CffHelper::Hash,
+        include_str!("templates/cff-hash-moved.txt"),
+    ),
+];
+
+const CFF_MINIFY_HELPERS: [(CffHelper, &str); 3] = [
+    (CffHelper::Sum, include_str!("templates/cff-sum-minify.txt")),
+    (
+        CffHelper::Slice,
+        include_str!("templates/cff-slice-minify.txt"),
+    ),
+    (CffHelper::Xor, include_str!("templates/cff-xor-minify.txt")),
 ];
 
 pub const PRELUDE_LENGTHS: [usize; 2] = [9, 3];
@@ -106,10 +124,16 @@ pub fn matches_integrity(source: &str, span: Span, names: &Names) -> bool {
 
 pub fn cff_helper(source: &str, span: Span, names: &Names) -> Option<CffHelper> {
     let found = canonical_text(source, span, names)?;
-    CFF_HELPERS
+    let plain = CFF_HELPERS
         .iter()
-        .find(|(_, template)| template.trim() == found)
-        .map(|(kind, _)| *kind)
+        .find(|(_, template)| template.trim() == found);
+    let minified = || {
+        let found = dotted_text(source, span, names)?;
+        CFF_MINIFY_HELPERS
+            .iter()
+            .find(|(_, template)| template.trim() == found)
+    };
+    plain.or_else(minified).map(|(kind, _)| *kind)
 }
 
 pub fn matches_getter(source: &str, span: Span, names: &Names) -> bool {

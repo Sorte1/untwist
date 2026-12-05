@@ -27,6 +27,7 @@ pub use strings::{boxed as strings_boxed, PASS as STRINGS_PASS};
 
 pub fn ctors<'a>() -> Vec<untwist_core::pass::PassCtor<'a>> {
     vec![
+        cff_boxed,
         integrity_boxed,
         locks_boxed,
         strings_boxed,
@@ -34,6 +35,5 @@ pub fn ctors<'a>() -> Vec<untwist_core::pass::PassCtor<'a>> {
         helpers_boxed,
         dispatcher_boxed,
         flatten_boxed,
-        cff_boxed,
     ]
 }

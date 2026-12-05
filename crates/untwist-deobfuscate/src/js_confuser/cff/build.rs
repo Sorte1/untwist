@@ -12,7 +12,7 @@ use untwist_core::ast_util::respan::fresh_span;
 use super::super::resolution::{record_expression, record_statement, Expected, Spans};
 use super::rewrite::Rewriter;
 use super::structure::Out;
-use super::value::{symbol_at, xor_decode, StateEnv};
+use super::value::{state_assignment, symbol_at, xor_decode, StateEnv};
 
 const PROTOTYPE_KEYS: [&str; 12] = [
     "constructor",
@@ -56,6 +56,7 @@ pub(super) struct Syms {
     pub(super) slice: Option<SymbolId>,
     pub(super) xor: Option<SymbolId>,
     pub(super) entry: Vec<SymbolId>,
+    pub(super) noops: Vec<SymbolId>,
 }
 
 #[derive(Clone, Copy)]
@@ -303,8 +304,45 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
             && inits.insert(key.to_string())
     }
 
+    fn unwrap_no_op(&self, statement: &mut Statement<'a>) {
+        let Statement::ExpressionStatement(statement) = statement else {
+            return;
+        };
+        let Expression::CallExpression(call) = &mut statement.expression else {
+            return;
+        };
+        let noop =
+            symbol_at(&call.callee, self.spans).is_some_and(|s| self.plan.syms.noops.contains(&s));
+        let states = self.plan.syms.states;
+        let kept_args = call
+            .arguments
+            .iter()
+            .filter(|a| {
+                a.as_expression()
+                    .is_none_or(|e| !state_assignment(e, self.spans, states))
+            })
+            .count();
+        let plain = call.arguments.iter().all(|a| a.as_expression().is_some());
+        if !noop || !plain || call.optional || kept_args == 0 {
+            return;
+        }
+        let mut kept = AVec::new_in(self.builder);
+        for argument in call.arguments.drain(..) {
+            let expression = argument.into_expression();
+            if !state_assignment(&expression, self.spans, states) {
+                kept.push(expression);
+            }
+        }
+        let span = call.span;
+        statement.expression = match kept.len() {
+            1 => kept.remove(0),
+            _ => Expression::new_sequence_expression(span, kept, self.builder),
+        };
+    }
+
     fn rewrite_statement(&mut self, statement: &Statement<'a>, frame: &Frame<'_>) -> Statement<'a> {
         let mut clone = statement.clone_in(self.alloc);
+        self.unwrap_no_op(&mut clone);
         let mut rewriter = Rewriter {
             build: self,
             values: frame.values,
@@ -640,7 +678,14 @@ fn did_return_value<'k, 'a>(
         AssignmentTarget::AssignmentTargetIdentifier(id) => build.spans.get(&id.span).copied(),
         _ => None,
     };
-    let set = matches!(&assign.right, Expression::BooleanLiteral(b) if b.value);
+    let set = match &assign.right {
+        Expression::BooleanLiteral(b) => b.value,
+        Expression::UnaryExpression(u) => {
+            u.operator == oxc_syntax::operator::UnaryOperator::LogicalNot
+                && matches!(&u.argument, Expression::NumericLiteral(n) if n.value == 0.0)
+        }
+        _ => false,
+    };
     (target == Some(flag) && set).then_some(value)
 }
 

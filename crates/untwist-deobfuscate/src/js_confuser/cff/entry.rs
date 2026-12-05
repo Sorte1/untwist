@@ -224,21 +224,69 @@ fn bare_var<'k, 'a>(
         .then_some((id.symbol_id.get()?, declarator.init.as_ref()))
 }
 
+fn declarators<'k, 'a>(
+    statement: &'k Statement<'a>,
+) -> Option<Vec<(SymbolId, Option<&'k Expression<'a>>)>> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return None;
+    };
+    if declaration.kind != VariableDeclarationKind::Var {
+        return None;
+    }
+    declaration
+        .declarations
+        .iter()
+        .map(|declarator| match &declarator.id {
+            BindingPattern::BindingIdentifier(id) => {
+                Some((id.symbol_id.get()?, declarator.init.as_ref()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+fn entry_head<'k, 'a>(
+    rest: &'k [Statement<'a>],
+) -> Option<(SymbolId, SymbolId, &'k Expression<'a>, &'k IfStatement<'a>)> {
+    match rest {
+        [flag_statement, result_statement, Statement::IfStatement(check)] => {
+            let (flag, None) = bare_var(flag_statement)? else {
+                return None;
+            };
+            let (result, Some(init)) = bare_var(result_statement)? else {
+                return None;
+            };
+            Some((flag, result, init, check))
+        }
+        [both, Statement::IfStatement(check)] => match declarators(both)?.as_slice() {
+            [(flag, None), (result, Some(init))] => Some((*flag, *result, *init, check)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn function_entry(
     rest: &[Statement<'_>],
     main: SymbolId,
     helpers: &Helpers,
     scoping: &Scoping,
 ) -> Option<Entry> {
-    let [flag_statement, result_statement, Statement::IfStatement(check)] = rest else {
-        return None;
-    };
-    let (flag, None) = bare_var(flag_statement)? else {
-        return None;
-    };
-    let (result, Some(init)) = bare_var(result_statement)? else {
-        return None;
-    };
+    let (flag, result, init, check) = entry_head(rest)?;
+    let entry = entry_from(flag, result, init, check, (main, helpers, scoping))?;
+    Some(Entry {
+        spans: rest.iter().map(GetSpan::span).collect(),
+        ..entry
+    })
+}
+
+fn entry_from(
+    flag: SymbolId,
+    result: SymbolId,
+    init: &Expression<'_>,
+    check: &IfStatement<'_>,
+    (main, helpers, scoping): (SymbolId, &Helpers, &Scoping),
+) -> Option<Entry> {
     let array = call_of(init, main, scoping)?;
     let returns = match &check.consequent {
         Statement::BlockStatement(block) => match block.body.as_slice() {
@@ -252,10 +300,58 @@ fn function_entry(
         && symbol_of(&check.test, scoping) == Some(flag)
         && returns.and_then(|r| symbol_of(r, scoping)) == Some(result);
     shaped.then(|| Entry {
-        spans: rest.iter().map(GetSpan::span).collect(),
+        spans: Vec::new(),
         vector: entry_vector(array, helpers, scoping).unwrap_or_default(),
         context: Context::Function(flag),
         extra: vec![flag, result],
+    })
+}
+
+fn assigned<'k, 'a>(
+    statement: &'k Statement<'a>,
+    scoping: &Scoping,
+) -> Option<(SymbolId, &'k Expression<'a>)> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let Expression::AssignmentExpression(assign) = &statement.expression else {
+        return None;
+    };
+    let AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left else {
+        return None;
+    };
+    let symbol = scoping.get_reference(id.reference_id.get()?).symbol_id()?;
+    (assign.operator == oxc_syntax::operator::AssignmentOperator::Assign)
+        .then_some((symbol, &assign.right))
+}
+
+fn global_undefined(expr: &Expression<'_>, scoping: &Scoping) -> bool {
+    matches!(expr.without_parentheses(), Expression::Identifier(id)
+        if id.name == "undefined"
+            && id.reference_id.get().is_some_and(|r| scoping.get_reference(r).symbol_id().is_none()))
+}
+
+fn moved_entry(
+    statements: &[Statement<'_>],
+    main: SymbolId,
+    helpers: &Helpers,
+    scoping: &Scoping,
+) -> Option<Entry> {
+    let [head, _, reset, call, Statement::IfStatement(check)] = statements else {
+        return None;
+    };
+    let declared = declarators(head)?;
+    let (flag, cleared) = assigned(reset, scoping)?;
+    let (result, init) = assigned(call, scoping)?;
+    let declares_both =
+        matches!(declared.as_slice(), [(a, None), (b, None)] if *a == flag && *b == result);
+    if !declares_both || !global_undefined(cleared, scoping) {
+        return None;
+    }
+    let entry = entry_from(flag, result, init, check, (main, helpers, scoping))?;
+    Some(Entry {
+        spans: vec![head.span(), reset.span(), call.span(), check.span],
+        ..entry
     })
 }
 
@@ -265,7 +361,11 @@ fn program_entry(
     helpers: &Helpers,
     scoping: &Scoping,
 ) -> Option<Entry> {
-    let [Statement::ExpressionStatement(statement)] = rest else {
+    let mut calls = rest
+        .iter()
+        .filter(|s| !matches!(s, Statement::FunctionDeclaration(_)));
+    let (Some(Statement::ExpressionStatement(statement)), None) = (calls.next(), calls.next())
+    else {
         return None;
     };
     let array = call_of(&statement.expression, main, scoping)?;
@@ -302,6 +402,9 @@ impl Finder<'_> {
             let entry = match in_function {
                 true if index == 0 => {
                     function_entry(rest, found.symbol, self.helpers, self.scoping)
+                }
+                true if index == 1 => {
+                    moved_entry(statements, found.symbol, self.helpers, self.scoping)
                 }
                 true => None,
                 false => program_entry(rest, found.symbol, self.helpers, self.scoping),
@@ -342,7 +445,11 @@ impl Finder<'_> {
                 "its main function is used other than through its entry and function wrappers",
             );
         }
-        let mut walker = Walker::new(found, (self.scoping, self.spans), self.helpers.sum);
+        let mut walker = Walker::new(
+            found,
+            (self.scoping, self.spans),
+            (self.helpers.sum, &self.helpers.noops),
+        );
         let graph = walker
             .graph(entry.vector)
             .ok_or("a state of its machine could not be stepped")?;
@@ -386,6 +493,7 @@ impl Finder<'_> {
                 slice: self.helpers.slice,
                 xor: self.helpers.xor,
                 entry: entry.extra,
+                noops: self.helpers.noops.iter().copied().collect(),
             },
         })
     }
