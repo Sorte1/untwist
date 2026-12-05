@@ -1,8 +1,10 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use untwist_core::clock::Instant;
+use untwist_core::pass::trace::{record_traversal, tracing, Traversed};
 use untwist_core::pass::{
-    replayed_report, scoping_after_traversal, IterationTiming, PassCtor, PassGroup, RunReport,
+    edits, replayed_report, scoping_after_traversal, IterationTiming, PassCtor, PassGroup,
+    RunReport,
 };
 use untwist_core::semantic::{Semantics, Shape};
 
@@ -72,9 +74,18 @@ pub fn run_last_traversal<'a>(
     group.opts().scoping_patched.set(sem.patched);
     group.opts().scoping_canonical.set(sem.canonical);
     let (stats, before) = (sem.stats, Shape::of(&sem.scoping));
+    let edits_before = edits();
     let started = Instant::now();
     let traversed = oxc_traverse::traverse_mut(group, alloc, program, sem.scoping, ());
     let mut timing = IterationTiming::traversed(started.elapsed());
+    if tracing() {
+        let run = Traversed {
+            kind: "last",
+            edits_before,
+            elapsed: timing.traverse(),
+        };
+        record_traversal(group, run);
+    }
     let refreshed = Instant::now();
     let kept = keep_scoping
         .then(|| scoping_after_traversal(program, traversed, stats, before, group))

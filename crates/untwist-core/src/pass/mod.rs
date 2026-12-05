@@ -3,6 +3,7 @@ pub mod group;
 pub mod interest;
 pub mod repeated;
 mod settled;
+pub mod trace;
 #[cfg(feature = "test-hooks")]
 mod work;
 
