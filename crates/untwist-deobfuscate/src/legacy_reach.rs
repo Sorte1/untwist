@@ -29,6 +29,7 @@ pub(crate) struct Layered {
     pub(crate) both_sites: bool,
     pub(crate) late_reads: Option<Vec<untwist_eval::object::ProtoRead>>,
     pub(crate) roots: Vec<String>,
+    pub(crate) postponed: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +39,7 @@ struct Deferral {
     open: bool,
     pending: Vec<String>,
     layered: Vec<(String, Layered)>,
+    postponed: Vec<Layered>,
     observations: Vec<Vec<String>>,
     unverified: bool,
     escapes_open: bool,
@@ -700,11 +702,25 @@ pub fn settle_observations(mut observed: impl FnMut(&[&str]) -> bool) {
 pub(crate) fn settle_layered(mut holds: impl FnMut(&Layered) -> bool) {
     let layered = DEFERRAL.with(|deferral| std::mem::take(&mut deferral.borrow_mut().layered));
     for (token, obligation) in layered {
-        if holds(&obligation) {
+        if obligation.postponed {
+            verify_one(&token);
+            DEFERRAL.with(|deferral| deferral.borrow_mut().postponed.push(obligation));
+        } else if holds(&obligation) {
             verify_one(&token);
         } else {
             DEFERRAL.with(|deferral| deferral.borrow_mut().reached = true);
         }
+    }
+}
+
+pub(crate) fn settle_postponed(mut holds: impl FnMut(&Layered) -> bool) {
+    let postponed = DEFERRAL.with(|deferral| std::mem::take(&mut deferral.borrow_mut().postponed));
+    if !postponed.iter().all(&mut holds) {
+        DEFERRAL.with(|deferral| {
+            let mut deferral = deferral.borrow_mut();
+            deferral.unverified = true;
+            deferral.reached = true;
+        });
     }
 }
 
@@ -730,6 +746,7 @@ pub fn unverified() -> bool {
     DEFERRAL.with(|deferral| {
         let deferral = deferral.borrow();
         deferral.unverified
+            || !deferral.postponed.is_empty()
             || !deferral.observations.is_empty()
             || !deferral.escape_names.is_empty()
     })
@@ -746,6 +763,7 @@ pub(crate) fn forget() {
         deferral.reached = false;
         deferral.pending.clear();
         deferral.layered.clear();
+        deferral.postponed.clear();
         deferral.observations.clear();
         deferral.escapes.clear();
         deferral.escape_names.clear();

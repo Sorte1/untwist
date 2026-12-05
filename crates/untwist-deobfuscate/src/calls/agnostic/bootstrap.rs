@@ -80,7 +80,10 @@ fn names(scoping: &Scoping, expr: &Expression<'_>, symbol: SymbolId) -> bool {
     matches!(expr.without_parentheses(), Expression::Identifier(id) if symbol_of(scoping, id) == Some(symbol))
 }
 
-fn key_name<'a>(member: &MemberExpression<'a>, resolve: Resolve<'_>) -> Option<Cow<'a, str>> {
+pub(super) fn key_name<'a>(
+    member: &MemberExpression<'a>,
+    resolve: Resolve<'_>,
+) -> Option<Cow<'a, str>> {
     match member {
         MemberExpression::StaticMemberExpression(m) => {
             Some(Cow::Borrowed(m.property.name.as_str()))
@@ -398,8 +401,7 @@ impl<'a> Uses<'_, 'a> {
     fn table_key(&self, expr: &Expression<'_>) -> bool {
         let key = match expr.without_parentheses() {
             Expression::NumericLiteral(number) => index_key(number.value),
-            Expression::StringLiteral(text) => Some(js_text(text.value).into_owned()),
-            _ => None,
+            other => key_text(other, self.resolve).map(Cow::into_owned),
         };
         key.is_some_and(|key| self.keys.contains(key.as_str()))
     }

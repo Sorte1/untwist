@@ -456,6 +456,10 @@ impl<'s, 'a> Bindings<'s, 'a> {
         self.tables.contains(&symbol)
     }
 
+    pub(super) fn has_tables(&self) -> bool {
+        !self.tables.is_empty()
+    }
+
     fn is_iife_owner(&self, owner: SymbolId) -> bool {
         self.params.get(&owner) == Some(&(owner, 0))
     }

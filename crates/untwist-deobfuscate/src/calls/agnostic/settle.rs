@@ -115,6 +115,11 @@ pub(super) fn run<'s, 'a>(
         !untwist_core::semantic::top_level_is_local(program),
     );
     sites.inline_budget = inline_budget(program);
+    if bindings.has_tables() {
+        sites
+            .direct
+            .extend(super::aliased::contained_reads(program, scoping, resolve));
+    }
     sites.foreign_sourced = super::foreign::sourced(program, scoping);
     sites.visit_program(program);
     sites.reach_loose();

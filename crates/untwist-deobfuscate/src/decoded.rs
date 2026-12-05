@@ -36,6 +36,7 @@ use crate::stamp::{
 
 mod budget;
 mod conflict;
+mod latent_keys;
 mod layered;
 mod reach;
 mod root_keys;
@@ -306,7 +307,7 @@ fn judge_unit(
     resolved_roots: &FxHashSet<&'static str>,
     resolved_span: Option<Span>,
     (value_map, heap, late): Judged<'_, '_>,
-    waiver: &mut dyn FnMut(layered::Waive<'_>) -> bool,
+    waiver: &mut dyn FnMut(layered::Waive<'_>, Option<Span>) -> bool,
 ) -> bool {
     let UnitRun {
         request,
@@ -333,16 +334,14 @@ fn judge_unit(
     }
     let relies_on_prototypes = !evaluator.proto_reads.is_empty()
         && resolved_roots.contains(PROTOTYPE_LINKS)
-        && !waiver(layered::Waive::Root(PROTOTYPE_LINKS));
+        && !waiver(layered::Waive::Root(PROTOTYPE_LINKS), resolved_span);
     let replaced = if builtins_assumed_pristine() {
         None
     } else if relies_on_prototypes {
         Some("an object's prototype link".to_string())
-    } else if let Some(name) = evaluator
-        .builtin_roots
-        .iter()
-        .find(|name| resolved_roots.contains(*name) && !waiver(layered::Waive::Root(name)))
-    {
+    } else if let Some(name) = evaluator.builtin_roots.iter().find(|name| {
+        resolved_roots.contains(*name) && !waiver(layered::Waive::Root(name), resolved_span)
+    }) {
         Some((*name).to_string())
     } else {
         prototype_conflict(
@@ -351,8 +350,12 @@ fn judge_unit(
             value_map,
         )
         .or_else(|| {
-            prototype_conflict(&evaluator.proto_reads, late, value_map)
-                .filter(|_| !waiver(layered::Waive::Late(&evaluator.proto_reads)))
+            prototype_conflict(&evaluator.proto_reads, late, value_map).filter(|write| {
+                !waiver(
+                    layered::Waive::Late(&evaluator.proto_reads),
+                    Some(write.span),
+                )
+            })
         })
         .map(|write| {
             #[cfg(feature = "refusal-spans")]
@@ -874,7 +877,13 @@ fn judge_runs<'p>(
         let refusal = refused_before_judging(&run, reached, &decoding);
         let speculated = refusal
             .filter(|(note, _)| watched && *note == notes::STRING_ARRAY_GLOBAL_REACH)
-            .and_then(|_| layered::speculate((program, scoping), run.request));
+            .and_then(|(_, span)| {
+                layered::speculate_reached(
+                    (program, scoping),
+                    run.request,
+                    Some((span, latent_keys::Hidden::Unresolved)),
+                )
+            });
         if let Some((note, span)) = refusal.filter(|_| speculated.is_none()) {
             #[cfg(feature = "refusal-spans")]
             if note == notes::STRING_ARRAY_GLOBAL_REACH {
@@ -907,9 +916,14 @@ fn judge_runs<'p>(
         let judged = (&value_map, &mut *heap, late.unwrap_or_default());
         let request = run.request;
         let mut speculated = speculated;
-        let mut waiver = |waive: layered::Waive<'_>| {
+        let mut waiver = |waive: layered::Waive<'_>, at: Option<Span>| {
             watched
-                && layered::speculate_waived((program, scoping), request, &mut speculated, waive)
+                && layered::speculate_waived(
+                    (program, scoping),
+                    request,
+                    (&mut speculated, at),
+                    waive,
+                )
         };
         let substituted = decoded.substitutions.len();
         let decoded_unit = judge_unit(

@@ -42,7 +42,11 @@ fn decoded(source: &str) -> bool {
     !safe_lane(source).code().contains(DECODER_CALL)
 }
 
-const DECODED_SHAPES: [(&str, &str); 4] = [
+const DECODED_SHAPES: [(&str, &str); 5] = [
+    (
+        "a built-in key that decodes to constructor, running literal text",
+        "console.log(String[b(5)](\"return 1\")());",
+    ),
     (
         "a built-in read by a decoded key",
         "console.log(String[b(0)](104, 105));",
@@ -63,8 +67,8 @@ const DECODED_SHAPES: [(&str, &str); 4] = [
 
 const PATCHING_SHAPES: [(&str, &str); 8] = [
     (
-        "a built-in key that decodes to constructor",
-        "console.log(String[b(5)](\"return 1\")());",
+        "a built-in key that decodes to constructor, running text that writes a built-in",
+        "String[b(5)](b(8) + b(9))();\nconsole.log(String.fromCharCode(65));",
     ),
     (
         "a built-in key that decodes to prototype, then written through",
