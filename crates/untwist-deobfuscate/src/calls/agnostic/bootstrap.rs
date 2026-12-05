@@ -12,10 +12,12 @@ use untwist_core::ast_util::js_text::js_text;
 use super::bind::{function_uses_this, reads_arguments};
 use untwist_eval::value::JsString;
 
+mod external;
 mod getter;
 mod outer;
 mod record;
 
+use super::node_builtins::Builtin;
 pub(super) use outer::declared_candidate;
 use outer::outers;
 use record::{dispatched_objects, module_record};
@@ -45,6 +47,8 @@ pub(super) struct Proven<'a> {
     pub(super) uncalled: Vec<u32>,
     pub(super) objects: Vec<SymbolId>,
     pub(super) getter_reads: Vec<Span>,
+    pub(super) builtins: Vec<(Span, Builtin)>,
+    pub(super) external_loads: Vec<Span>,
 }
 
 fn is_function(expr: &Expression<'_>) -> bool {
@@ -93,7 +97,7 @@ pub(super) fn key_name<'a>(
     }
 }
 
-fn key_text<'a>(expr: &Expression<'a>, resolve: Resolve<'_>) -> Option<Cow<'a, str>> {
+pub(super) fn key_text<'a>(expr: &Expression<'a>, resolve: Resolve<'_>) -> Option<Cow<'a, str>> {
     match expr.without_parentheses() {
         Expression::StringLiteral(text) => Some(js_text(text.value)),
         Expression::CallExpression(call) => resolve
@@ -286,6 +290,7 @@ struct Shape<'a> {
     offset: usize,
     aliases: Vec<usize>,
     body: &'a FunctionBody<'a>,
+    param: Option<SymbolId>,
 }
 
 fn shape<'a>(
@@ -348,7 +353,18 @@ fn shape<'a>(
         offset,
         aliases,
         body: require.body.as_ref().ok_or(DISPATCH_SHAPE)?,
+        param: sole_param(scoping, require),
     })
+}
+
+fn sole_param(scoping: &Scoping, require: &Function<'_>) -> Option<SymbolId> {
+    let [param] = require.params.items.as_slice() else {
+        return None;
+    };
+    if require.params.rest.is_some() || param.initializer.is_some() {
+        return None;
+    }
+    binding_symbol(param).filter(|symbol| !crate::calls::agnostic::rebound(scoping, *symbol))
 }
 
 #[derive(Clone, Copy)]
@@ -372,6 +388,7 @@ struct Uses<'s, 'a> {
     helper_calls: Vec<(Cow<'a, str>, &'a CallExpression<'a>)>,
     helper_reads: Vec<Cow<'a, str>>,
     forwarded_ids: Vec<SymbolId>,
+    module_calls: Vec<(Span, String)>,
 }
 
 impl<'a> Uses<'_, 'a> {
@@ -399,11 +416,15 @@ impl<'a> Uses<'_, 'a> {
     }
 
     fn table_key(&self, expr: &Expression<'_>) -> bool {
+        self.listed_key(expr).is_some()
+    }
+
+    fn listed_key(&self, expr: &Expression<'_>) -> Option<String> {
         let key = match expr.without_parentheses() {
             Expression::NumericLiteral(number) => index_key(number.value),
             other => key_text(other, self.resolve).map(Cow::into_owned),
         };
-        key.is_some_and(|key| self.keys.contains(key.as_str()))
+        key.filter(|key| self.keys.contains(key.as_str()))
     }
 
     fn module_id(&mut self, call: &CallExpression<'a>) {
@@ -425,7 +446,8 @@ impl<'a> Uses<'_, 'a> {
             }
             other => other,
         };
-        if self.table_key(value) {
+        if let Some(key) = self.listed_key(value) {
+            self.module_calls.push((call.span, key));
             return;
         }
         match value.without_parentheses() {
@@ -745,6 +767,7 @@ pub(super) fn prove<'a>(
         helper_calls: Vec::new(),
         helper_reads: Vec::new(),
         forwarded_ids: Vec::new(),
+        module_calls: Vec::new(),
     };
     uses.visit_program(program);
     if let Some(reason) = uses.failed {
@@ -753,7 +776,21 @@ pub(super) fn prove<'a>(
     if !uses.forwarded_ids_known() {
         return Err(MODULE_ID_UNKNOWN);
     }
+    let cache_read = uses.helper_reads.iter().any(|read| read == "c");
+    let module_calls = if uses.forwarded_ids.is_empty() {
+        uses.module_calls.as_slice()
+    } else {
+        &[]
+    };
+    let (builtins, external_loads) = external::builtin_calls(
+        (program, scoping, resolve),
+        (&shape, cache_read),
+        outer.elements,
+        module_calls,
+    );
     let mut proven = Proven {
+        builtins,
+        external_loads,
         table: Some(shape.table),
         objects: dispatched_objects(
             (program, scoping, resolve),

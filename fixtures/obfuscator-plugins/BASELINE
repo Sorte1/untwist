@@ -1,19 +1,18 @@
 # obfuscator-plugins option matrix baseline, written by cargo xtask obf-options --baseline
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
-gulp-heavy	9	7/9	8/9	-	0	object-keys-not-merged (2), safe-global-key-reach (1)
+gulp-heavy	9	7/9	8/9	-	0	object-keys-not-merged (3)
 gulp-strings	9	9/9	9/9	-	0	-
-rollup-global-heavy	9	7/9	8/9	-	0	object-keys-not-merged (2), safe-global-key-reach (1)
+rollup-global-heavy	9	7/9	8/9	-	0	object-keys-not-merged (3)
 rollup-global-strings	9	9/9	9/9	-	0	-
 rollup-per-module-strings	9	9/9	9/9	-	0	-
-vite-heavy	9	6/9	8/9	-	0	object-keys-not-merged (2), safe-global-key-reach (2)
-vite-strings	9	7/9	9/9	-	0	safe-global-key-reach (1), safe-global-names (1)
-webpack-dev-strings	9	8/9	9/9	-	0	safe-global-key-reach (1)
-webpack-prod-default	9	8/9	9/9	-	0	safe-global-names (1)
+vite-heavy	9	6/9	8/9	-	0	object-keys-not-merged (3), safe-global-key-reach (1)
+vite-strings	9	8/9	9/9	-	0	safe-global-key-reach (1)
+webpack-dev-strings	9	9/9	9/9	-	0	-
+webpack-prod-default	9	9/9	9/9	-	0	-
 webpack-prod-heavy	9	0/9	9/9	-	0	safe-global-key-reach (9)
 webpack-prod-self-defending	9	0/9	9/9	-	0	safe-global-key-reach (9)
-webpack-prod-strings	9	8/9	9/9	-	0	safe-global-key-reach (1)
+webpack-prod-strings	9	9/9	9/9	-	0	-
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-safe-global-key-reach	8	25	25	0	safe lane, premise 2: the program may hold the global object and reaches keys the check cannot resolve, so the unit's call sites are left alone
-object-keys-not-merged	3	3	6	0	transformObjectKeys' var o = {}; o[k] = v; x = o sequence is not merged back into one literal when a key is computed (o[tag] = ...) or a value may throw or run code (a member read, arithmetic on a binding)
-safe-global-names	2	2	2	0	safe lane, premise 2: code may observe the global object's names (a non-strict this, require), so the decoded unit's string array, decoders and rotator are kept as written
+safe-global-key-reach	4	20	20	0	safe lane, premise 2: the program may hold the global object and reaches keys the check cannot resolve, so the unit's call sites are left alone
+object-keys-not-merged	3	6	9	0	transformObjectKeys' var o = {}; o[k] = v; x = o sequence is not merged back into one literal when a key is computed (o[tag] = ...) or a value may throw or run code (a member read, arithmetic on a binding)

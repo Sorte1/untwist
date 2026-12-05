@@ -23,7 +23,15 @@ The promise holds under these premises, which no rewrite checks:
 2. **Code from outside the file** (`require` results, host functions, scripts not given to
    Untwist) writes no built-in and does not depend on the names the obfuscator picked for its
    string array and decoders. A removal that relies on this says so
-   (`MACHINERY_REMOVED_UNDER_OUTSIDE_PREMISE`).
+   (`MACHINERY_REMOVED_UNDER_OUTSIDE_PREMISE`). Node's built-in modules are outside code too: a
+   literal `require("node:X")` or `require("X")`, or a static `import`, of a module on a closed
+   list (`path` and `url`) returns node's own exports, and a call of a listed export
+   (`path.basename`, `path.join`, `url.fileURLToPath`, ...) returns a primitive or a fresh value,
+   never the global object. The default lane uses this only while the module object sits in a
+   never-written binding used for nothing but listed exports, and only for the real CommonJS
+   `require` (or a webpack external left as one); a write to the module or an export, a module
+   that escapes, a computed key, an unlisted member or a shadowed `require` keeps the program as
+   written.
 3. **No code gives `Object.prototype`** an accessor for a key the obfuscator generated, or a
    property named like a bundle's module id, chunk id or require request.
 4. **No code replaces `Function.prototype.call`, `apply` or `bind`**, or reaches node's module

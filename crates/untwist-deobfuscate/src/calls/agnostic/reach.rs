@@ -255,6 +255,7 @@ impl<'a> Sites<'_, 'a> {
             || self.collection_primitive(inner)
             || self.awaited_array_primitive(inner)
             || self.ambient_creation(inner)
+            || self.builtin_non_global(inner)
         {
             return true;
         }
