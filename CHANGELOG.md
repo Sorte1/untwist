@@ -42,7 +42,9 @@ All notable changes to this project are documented in this file. The format is b
   export, a module that escapes, an unresolved key, an unlisted member or a shadowed `require`
   keeps the old judgement. Four `mixed` cases of the plugin matrix (webpack-prod-default,
   webpack-dev-strings, webpack-prod-strings, vite-strings) are now perfect in the default lane
-  (82 of 108), and the three heavy `mixed` cases lose their string arrays too.
+  (82 of 108), and the three heavy `mixed` cases lose their string arrays too. The default lane is
+  perfect on 976 of 1,100 obfuscator-io option fixtures (was 915) and 331 of 801 version fixtures
+  (was 324); `--unsafe` is unchanged.
 - A bundler's helper prelude before a string-array rotator no longer blocks decoding under
   `--unsafe`: esbuild's, rollup's and vite's `var __defProp = Object.defineProperty;` and the
   other static reads off pristine built-ins count as inert there, and a `var` initialised with an
