@@ -58,6 +58,20 @@ pub(super) fn state_assignment(expr: &Expression<'_>, spans: &Spans, states: Sym
             if symbol_at(&m.object, spans) == Some(states)))
 }
 
+pub(super) fn sets_flag(expr: &Expression<'_>, flag: SymbolId, scoping: &Scoping) -> bool {
+    match expr.without_parentheses() {
+        Expression::AssignmentExpression(assign) => {
+            matches!(&assign.left, AssignmentTarget::AssignmentTargetIdentifier(id)
+                if id.reference_id.get().and_then(|r| scoping.get_reference(r).symbol_id()) == Some(flag))
+        }
+        Expression::SequenceExpression(seq) => seq
+            .expressions
+            .first()
+            .is_some_and(|e| sets_flag(e, flag, scoping)),
+        _ => false,
+    }
+}
+
 fn compare(op: BinaryOperator, l: f64, r: f64) -> Option<bool> {
     Some(match op {
         BinaryOperator::Equality | BinaryOperator::StrictEquality => l == r,

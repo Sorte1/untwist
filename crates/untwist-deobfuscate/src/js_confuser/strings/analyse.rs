@@ -471,7 +471,7 @@ pub(super) fn analyse(
     if refs.has_with || may_call_eval(scoping) {
         return Err("the program has a with statement or may call eval, which can rebind the machinery's names");
     }
-    let helpers = no_op_helpers(program, &refs, scoping);
+    let helpers = no_op_helpers(&program.body, &refs, scoping);
     let Some(prelude) = locate_prelude(program, (&refs, scoping, &names), &helpers, array.as_ref())
     else {
         return Err("its getGlobal and bufferToString prelude is not the js-confuser template");

@@ -73,6 +73,7 @@ pub(super) struct Wrap {
 }
 
 pub(super) struct Plan {
+    pub(super) scope: oxc_syntax::scope::ScopeId,
     pub(super) body: Span,
     pub(super) main_statement: Span,
     pub(super) entry: Vec<Span>,
@@ -81,6 +82,7 @@ pub(super) struct Plan {
     pub(super) out: Vec<Out>,
     pub(super) wrappers: FxHashMap<Span, Wrap>,
     pub(super) vectors: Vec<Vec<f64>>,
+    pub(super) block_functions: Vec<SymbolId>,
     pub(super) syms: Syms,
 }
 
@@ -194,7 +196,7 @@ pub(super) struct Build<'b, 'k, 'a> {
     pub(super) failed: bool,
     pub(super) expected: &'b mut Expected,
     pub(super) skip: Vec<SymbolId>,
-    pub(super) branch_depth: usize,
+    pub(super) helper_read: bool,
 }
 
 pub(super) struct Frame<'f> {
@@ -297,8 +299,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
 
     fn init_allowed(&self, key: &str, inits: &mut FxHashSet<String>) -> bool {
         let plan = self.plan;
-        self.branch_depth == 0
-            && !plan.roots.iter().any(|root| root == key)
+        !plan.roots.iter().any(|root| root == key)
             && !plan.wrappers.values().any(|wrap| wrap.fresh == key)
             && !self.lifted.by_scope.contains_key(key)
             && inits.insert(key.to_string())
@@ -347,6 +348,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
             build: self,
             values: frame.values,
             rest: frame.rest,
+            functions: 0,
         };
         rewriter.visit_statement(&mut clone);
         clone
@@ -358,6 +360,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
             build: self,
             values: frame.values,
             rest: frame.rest,
+            functions: 0,
         };
         rewriter.visit_expression(&mut clone);
         clone
@@ -373,16 +376,17 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
         &mut self,
         span: Span,
         frame: &Frame<'_>,
-        context: &Context,
-        wrapped: bool,
+        (flagged, wrapped): (bool, bool),
     ) -> Option<Built<'a>> {
         let Some(Statement::ReturnStatement(ret)) = self.statement(span) else {
             self.failed = true;
             return None;
         };
+        let context = self.plan.context;
         let argument = match (&ret.argument, context) {
+            (arg, Context::Function(_)) if !wrapped && flagged => arg.as_ref(),
             (Some(arg), Context::Function(flag)) if !wrapped => {
-                let Some(value) = did_return_value(arg, *flag, self) else {
+                let Some(value) = did_return_value(arg, flag, self) else {
                     self.failed = true;
                     return None;
                 };
@@ -408,6 +412,13 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
         Some(Built::Stmt(statement, self.created_since(before)))
     }
 
+    fn sets_flag(&self, statement: &Statement<'_>, wrapped: bool) -> bool {
+        let (Context::Function(flag), false) = (self.plan.context, wrapped) else {
+            return false;
+        };
+        matches!(statement, Statement::ExpressionStatement(s) if flag_set(&s.expression, flag, self.spans))
+    }
+
     pub(super) fn emit(
         &mut self,
         out: &[Out],
@@ -416,7 +427,8 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
     ) -> Vec<Built<'a>> {
         let mut built = Vec::new();
         let mut inits = FxHashSet::default();
-        for item in out {
+        let mut flagged = false;
+        for (index, item) in out.iter().enumerate() {
             if self.failed {
                 break;
             }
@@ -425,6 +437,12 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
                     let Some(statement) = self.statement(*span) else {
                         break;
                     };
+                    if self.sets_flag(statement, wrapped)
+                        && matches!(out.get(index + 1), Some(Out::Ret(..)))
+                    {
+                        flagged = true;
+                        continue;
+                    }
                     let values = self.plan.vectors[*v].clone();
                     if let Some(key) = self.init_key(statement, &values) {
                         if !self.init_allowed(&key, &mut inits) {
@@ -454,8 +472,8 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
                         values: &values,
                         rest,
                     };
-                    let context = self.plan.context;
-                    if let Some(statement) = self.returned(*span, &frame, &context, wrapped) {
+                    let flags = (std::mem::take(&mut flagged), wrapped);
+                    if let Some(statement) = self.returned(*span, &frame, flags) {
                         built.push(statement);
                     }
                 }
@@ -478,10 +496,8 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
                     let before = self.lifted.created.len();
                     let test = self.rewrite_expression(&it.test, &frame);
                     let refs = self.created_since(before);
-                    self.branch_depth += 1;
                     let then = self.emit(then, rest, wrapped);
                     let other = self.emit(other, rest, wrapped);
-                    self.branch_depth -= 1;
                     built.push(Built::If(test, then, other, refs));
                 }
             }
@@ -496,7 +512,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
             .collect()
     }
 
-    fn declare(&self, names: &[(String, Span)]) -> Option<Statement<'a>> {
+    fn declare(&mut self, names: &[(String, Span)]) -> Option<Statement<'a>> {
         if names.is_empty() {
             return None;
         }
@@ -517,12 +533,19 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
             ));
         }
         Some(Statement::new_variable_declaration(
-            SPAN,
+            self.fresh(),
             VariableDeclarationKind::Let,
             declarators,
             false,
             self.builder,
         ))
+    }
+
+    fn fresh(&mut self) -> Span {
+        fresh_span().unwrap_or_else(|| {
+            self.failed = true;
+            SPAN
+        })
     }
 
     fn initialised(
@@ -559,7 +582,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
             self.builder,
         ));
         Statement::new_variable_declaration(
-            SPAN,
+            expression.span,
             VariableDeclarationKind::Let,
             declarators,
             false,
@@ -618,11 +641,18 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
                 Built::If(test, then, other, _) => {
                     let then = self.place(Vec::new(), then, targets);
                     let other = self.place(Vec::new(), other, targets);
-                    let consequent = Statement::new_block_statement(SPAN, then, self.builder);
-                    let alternate = (!other.is_empty())
-                        .then(|| Statement::new_block_statement(SPAN, other, self.builder));
+                    let consequent =
+                        Statement::new_block_statement(self.fresh(), then, self.builder);
+                    let alternate = match other.is_empty() {
+                        true => None,
+                        false => Some(Statement::new_block_statement(
+                            self.fresh(),
+                            other,
+                            self.builder,
+                        )),
+                    };
                     out.push(Statement::new_if_statement(
-                        SPAN,
+                        self.fresh(),
                         test,
                         consequent,
                         alternate,
@@ -650,9 +680,7 @@ impl<'k, 'a> Build<'_, 'k, 'a> {
     pub(super) fn wrapper_body(&mut self, span: Span) -> Option<AVec<'a, Statement<'a>>> {
         let plan = self.plan;
         let wrap = plan.wrappers.get(&span)?;
-        let depth = std::mem::take(&mut self.branch_depth);
         let built = self.emit(&wrap.out, Some((&wrap.rest, wrap.rest_symbol)), true);
-        self.branch_depth = depth;
         let fresh = [wrap.fresh.clone()];
         Some(self.finish(built, &fresh))
     }
@@ -671,11 +699,18 @@ fn did_return_value<'k, 'a>(
     let Expression::SequenceExpression(seq) = expr.without_parentheses() else {
         return None;
     };
-    let [Expression::AssignmentExpression(assign), value] = seq.expressions.as_slice() else {
+    let [set, value] = seq.expressions.as_slice() else {
         return None;
     };
+    flag_set(set, flag, build.spans).then_some(value)
+}
+
+pub(super) fn flag_set(expr: &Expression<'_>, flag: SymbolId, spans: &Spans) -> bool {
+    let Expression::AssignmentExpression(assign) = expr else {
+        return false;
+    };
     let target = match &assign.left {
-        AssignmentTarget::AssignmentTargetIdentifier(id) => build.spans.get(&id.span).copied(),
+        AssignmentTarget::AssignmentTargetIdentifier(id) => spans.get(&id.span).copied(),
         _ => None,
     };
     let set = match &assign.right {
@@ -686,7 +721,9 @@ fn did_return_value<'k, 'a>(
         }
         _ => false,
     };
-    (target == Some(flag) && set).then_some(value)
+    assign.operator == oxc_syntax::operator::AssignmentOperator::Assign
+        && target == Some(flag)
+        && set
 }
 
 pub(super) enum MemberKey<'k, 'a> {

@@ -3,15 +3,17 @@ use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 
 use super::super::refs::Refs;
 use super::super::resolution::Spans;
 use super::build::{Context, Plan, Syms, Wrap};
+use super::lifted::lifted_main;
 use super::shape::{main, string_key, Helpers, Main};
 use super::structure::structure;
-use super::value::symbol_of;
+use super::value::{sets_flag, symbol_of};
 use super::walk::Walker;
 
 struct WrapperShape {
@@ -325,6 +327,70 @@ fn assigned<'k, 'a>(
         .then_some((symbol, &assign.right))
 }
 
+fn initialised<'k, 'a>(
+    statement: &'k Statement<'a>,
+    scoping: &Scoping,
+) -> Option<(SymbolId, &'k Expression<'a>)> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return assigned(statement, scoping);
+    };
+    let [declarator] = declaration.declarations.as_slice() else {
+        return None;
+    };
+    match (&declarator.id, &declarator.init) {
+        (BindingPattern::BindingIdentifier(id), Some(init)) => Some((id.symbol_id.get()?, init)),
+        _ => None,
+    }
+}
+
+fn inner_statements<'k, 'a>(statement: &'k Statement<'a>) -> Vec<&'k Statement<'a>> {
+    match statement {
+        Statement::BlockStatement(block) => block.body.iter().collect(),
+        Statement::IfStatement(it) => std::iter::once(&it.consequent)
+            .chain(it.alternate.as_ref())
+            .collect(),
+        Statement::ForStatement(it) => vec![&it.body],
+        Statement::ForInStatement(it) => vec![&it.body],
+        Statement::ForOfStatement(it) => vec![&it.body],
+        Statement::WhileStatement(it) => vec![&it.body],
+        Statement::DoWhileStatement(it) => vec![&it.body],
+        Statement::LabeledStatement(it) => vec![&it.body],
+        Statement::SwitchStatement(it) => it.cases.iter().flat_map(|c| &c.consequent).collect(),
+        Statement::TryStatement(it) => it
+            .block
+            .body
+            .iter()
+            .chain(it.handler.iter().flat_map(|h| &h.body.body))
+            .chain(it.finalizer.iter().flat_map(|f| &f.body))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn flag_sets<'k, 'a>(
+    statements: impl IntoIterator<Item = &'k Statement<'a>>,
+    flag: SymbolId,
+    scoping: &Scoping,
+) -> usize
+where
+    'a: 'k,
+{
+    statements
+        .into_iter()
+        .map(|statement| match statement {
+            Statement::ExpressionStatement(s) => {
+                usize::from(sets_flag(&s.expression, flag, scoping))
+            }
+            Statement::ReturnStatement(r) => usize::from(
+                r.argument
+                    .as_ref()
+                    .is_some_and(|a| sets_flag(a, flag, scoping)),
+            ),
+            other => flag_sets(inner_statements(other), flag, scoping),
+        })
+        .sum()
+}
+
 fn global_undefined(expr: &Expression<'_>, scoping: &Scoping) -> bool {
     matches!(expr.without_parentheses(), Expression::Identifier(id)
         if id.name == "undefined"
@@ -364,13 +430,17 @@ fn program_entry(
     let mut calls = rest
         .iter()
         .filter(|s| !matches!(s, Statement::FunctionDeclaration(_)));
-    let (Some(Statement::ExpressionStatement(statement)), None) = (calls.next(), calls.next())
-    else {
+    let (Some(statement), None) = (calls.next(), calls.next()) else {
         return None;
     };
-    let array = call_of(&statement.expression, main, scoping)?;
+    let call = match statement {
+        Statement::ExpressionStatement(statement) => &statement.expression,
+        Statement::ReturnStatement(statement) => statement.argument.as_ref()?,
+        _ => return None,
+    };
+    let array = call_of(call, main, scoping)?;
     Some(Entry {
-        spans: vec![statement.span],
+        spans: vec![statement.span()],
         vector: entry_vector(array, helpers, scoping)?,
         context: Context::Program,
         extra: Vec::new(),
@@ -383,32 +453,103 @@ pub(super) struct Finder<'s> {
     pub(super) refs: &'s Refs<'s>,
     pub(super) helpers: &'s Helpers,
     pub(super) plans: Vec<Plan>,
-    pub(super) mains: Vec<Span>,
+    pub(super) mains: Vec<(Span, ScopeId)>,
     pub(super) notes: Vec<&'static str>,
     pub(super) extras: Vec<SymbolId>,
+    pub(super) root: Span,
 }
 
 impl Finder<'_> {
+    fn machine<'k, 'a>(&self, statement: &'k Statement<'a>) -> Option<Main<'k, 'a>> {
+        match statement {
+            Statement::FunctionDeclaration(function) => {
+                main(function, self.scoping, self.helpers.sum)
+            }
+            other => lifted_main(other, self.scoping, self.helpers.sum),
+        }
+    }
+
+    fn entry(
+        &self,
+        statements: &[Statement<'_>],
+        (index, in_function): (usize, bool),
+        found: &Main<'_, '_>,
+    ) -> Option<Entry> {
+        let rest = &statements[index + 1..];
+        let (symbol, helpers, scoping) = (found.symbol, self.helpers, self.scoping);
+        match (in_function, found.function.id.is_none()) {
+            (true, true) => self.lifted_entry(rest, found),
+            (false, true) => None,
+            (true, false) if index == 0 => function_entry(rest, symbol, helpers, scoping),
+            (true, false) if index == 1 => moved_entry(statements, symbol, helpers, scoping),
+            (true, false) => None,
+            (false, false) => program_entry(rest, symbol, helpers, scoping),
+        }
+    }
+
+    fn lifted_entry(&self, rest: &[Statement<'_>], found: &Main<'_, '_>) -> Option<Entry> {
+        let [reset, call, Statement::IfStatement(check)] = rest else {
+            return None;
+        };
+        let (flag, cleared) = initialised(reset, self.scoping)?;
+        let (result, init) = initialised(call, self.scoping)?;
+        if !global_undefined(cleared, self.scoping) {
+            return None;
+        }
+        let helpers = self.helpers;
+        let entry = entry_from(
+            flag,
+            result,
+            init,
+            check,
+            (found.symbol, helpers, self.scoping),
+        )?;
+        let sets = found
+            .cases
+            .iter()
+            .map(|case| flag_sets(&case.consequent, flag, self.scoping))
+            .sum::<usize>();
+        let written =
+            |s: &Statement<'_>| usize::from(!matches!(s, Statement::VariableDeclaration(_)));
+        let only_entry = self.reads_writes(flag) == (1, written(reset) + sets)
+            && self.reads_writes(result) == (1, written(call));
+        only_entry.then(|| Entry {
+            spans: vec![reset.span(), call.span(), check.span],
+            ..entry
+        })
+    }
+
+    fn wrappers(&self, found: &Main<'_, '_>) -> Vec<WrapperShape> {
+        let mut scan = Scan {
+            scoping: self.scoping,
+            main: found.symbol,
+            scope: found.scope,
+            runtime: found.runtime,
+            helpers: self.helpers,
+            found: Vec::new(),
+        };
+        if let Some(body) = &found.function.body {
+            scan.visit_function_body(body);
+        }
+        scan.found
+    }
+
+    fn reads_writes(&self, symbol: SymbolId) -> (usize, usize) {
+        let refs = self.refs.of(symbol);
+        let writes = refs.iter().filter(|r| r.write).count();
+        (refs.len() - writes, writes)
+    }
+
     fn consider(&mut self, statements: &[Statement<'_>], body: Span, in_function: bool) {
         for (index, statement) in statements.iter().enumerate() {
-            let Statement::FunctionDeclaration(function) = statement else {
+            let Some(found) = self.machine(statement) else {
                 continue;
             };
-            let Some(found) = main(function, self.scoping, self.helpers.sum) else {
+            let Some(scope) = found.function.scope_id.get() else {
                 continue;
             };
-            self.mains.push(statement.span());
-            let rest = &statements[index + 1..];
-            let entry = match in_function {
-                true if index == 0 => {
-                    function_entry(rest, found.symbol, self.helpers, self.scoping)
-                }
-                true if index == 1 => {
-                    moved_entry(statements, found.symbol, self.helpers, self.scoping)
-                }
-                true => None,
-                false => program_entry(rest, found.symbol, self.helpers, self.scoping),
-            };
+            self.mains.push((statement.span(), scope));
+            let entry = self.entry(statements, (index, in_function), &found);
             let Some(entry) = entry.filter(|e| !e.vector.is_empty()) else {
                 self.notes
                     .push("its entry is not the js-confuser call form");
@@ -428,19 +569,12 @@ impl Finder<'_> {
         body: Span,
         entry: Entry,
     ) -> Result<Plan, &'static str> {
-        let mut scan = Scan {
-            scoping: self.scoping,
-            main: found.symbol,
-            scope: found.scope,
-            runtime: found.runtime,
-            helpers: self.helpers,
-            found: Vec::new(),
-        };
-        if let Some(body) = &found.function.body {
-            scan.visit_function_body(body);
-        }
-        let calls = self.refs.of(found.symbol);
-        if calls.len() != scan.found.len() + 1 || !self.refs.stable(found.symbol, self.scoping) {
+        let shapes = self.wrappers(found);
+        let refs = self.refs.of(found.symbol);
+        let writes = refs.iter().filter(|r| r.write).count();
+        let stable = self.refs.declared_once(found.symbol, self.scoping)
+            && writes == usize::from(found.assigned);
+        if refs.len() - writes != shapes.len() + 1 || !stable {
             return Err(
                 "its main function is used other than through its entry and function wrappers",
             );
@@ -450,6 +584,10 @@ impl Finder<'_> {
             (self.scoping, self.spans),
             (self.helpers.sum, &self.helpers.noops),
         );
+        walker.flag = match entry.context {
+            Context::Function(flag) => Some(flag),
+            Context::Program => None,
+        };
         let graph = walker
             .graph(entry.vector)
             .ok_or("a state of its machine could not be stepped")?;
@@ -457,7 +595,7 @@ impl Finder<'_> {
             structure(&graph).ok_or("its recovered blocks do not form nested if statements")?;
         let mut wrappers = FxHashMap::default();
         walker.wrapped = true;
-        for shape in scan.found {
+        for shape in shapes {
             let graph = walker
                 .graph(shape.vector)
                 .ok_or("a state of a flattened function could not be stepped")?;
@@ -473,8 +611,16 @@ impl Finder<'_> {
                 },
             );
         }
+        if !walker.nested_reads.iter().all(|i| walker.invariant(*i)) {
+            return Err("a nested function reads a state that changes");
+        }
         self.extras.extend(entry.extra.iter().copied());
         Ok(Plan {
+            scope: found
+                .function
+                .scope_id
+                .get()
+                .ok_or("its main function has no scope")?,
             body,
             main_statement: statement,
             entry: entry.spans,
@@ -482,6 +628,7 @@ impl Finder<'_> {
             roots: found.roots.clone(),
             out,
             wrappers,
+            block_functions: walker.block_functions,
             vectors: walker.vectors,
             syms: Syms {
                 main: found.symbol,
@@ -506,7 +653,7 @@ impl<'a> VisitJs<'a> for Finder<'_> {
     }
 
     fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
-        self.consider(&it.statements, it.span, true);
+        self.consider(&it.statements, it.span, it.span != self.root);
         walk_js::walk_function_body(self, it);
     }
 }

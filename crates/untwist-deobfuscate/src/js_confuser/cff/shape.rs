@@ -32,9 +32,9 @@ struct Declared<'k, 'a> {
     statement: Span,
 }
 
-fn top_vars<'k, 'a>(program: &'k Program<'a>) -> Vec<Declared<'k, 'a>> {
+fn top_vars<'k, 'a>(body: &'k [Statement<'a>]) -> Vec<Declared<'k, 'a>> {
     let mut found = Vec::new();
-    for statement in &program.body {
+    for statement in body {
         let Statement::VariableDeclaration(declaration) = statement else {
             continue;
         };
@@ -88,10 +88,8 @@ fn outside_symbol(refs: &Refs<'_>, scoping: &Scoping, region: Span) -> Option<Sy
     outside.all(|other| other == first).then_some(first)
 }
 
-fn runs_first(program: &Program<'_>, helpers: &[Span], declared: Span) -> bool {
-    program
-        .body
-        .iter()
+fn runs_first(body: &[Statement<'_>], helpers: &[Span], declared: Span) -> bool {
+    body.iter()
         .take_while(|statement| statement.span().end <= declared.start)
         .all(|statement| {
             matches!(statement, Statement::FunctionDeclaration(_))
@@ -99,8 +97,45 @@ fn runs_first(program: &Program<'_>, helpers: &[Span], declared: Span) -> bool {
         })
 }
 
+pub(super) struct Root<'k, 'a> {
+    pub(super) body: &'k [Statement<'a>],
+    pub(super) span: Span,
+    pub(super) packed: bool,
+}
+
+pub(super) fn root<'k, 'a>(program: &'k Program<'a>) -> Root<'k, 'a> {
+    let packed = match program.body.as_slice() {
+        [Statement::ExpressionStatement(statement)] => {
+            match statement.expression.without_parentheses() {
+                Expression::CallExpression(call) if !call.optional => {
+                    match call.callee.without_parentheses() {
+                        Expression::FunctionExpression(f) if !f.r#async && !f.generator => {
+                            f.body.as_deref()
+                        }
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    match packed {
+        Some(body) => Root {
+            body: &body.statements,
+            span: body.span,
+            packed: true,
+        },
+        None => Root {
+            body: &program.body,
+            span: program.span,
+            packed: false,
+        },
+    }
+}
+
 pub(super) fn helpers(
-    program: &Program<'_>,
+    (body, source): (&[Statement<'_>], &str),
     (refs, scoping, names): (&Refs<'_>, &Scoping, &Names),
 ) -> Option<Helpers> {
     let mut sum = None;
@@ -108,14 +143,14 @@ pub(super) fn helpers(
     let mut xor = None;
     let mut symbols = Vec::new();
     let mut statements = Vec::new();
-    for statement in &program.body {
+    for statement in body {
         let Statement::FunctionDeclaration(function) = statement else {
             continue;
         };
         let Some(symbol) = function.id.as_ref().and_then(|id| id.symbol_id.get()) else {
             continue;
         };
-        let Some(kind) = cff_helper(program.source_text, statement.span(), names) else {
+        let Some(kind) = cff_helper(source, statement.span(), names) else {
             continue;
         };
         if !refs.stable(symbol, scoping) {
@@ -131,7 +166,7 @@ pub(super) fn helpers(
         symbols.push(symbol);
         statements.push(statement.span());
     }
-    let vars = top_vars(program);
+    let vars = top_vars(body);
     let mut data = Vec::new();
     let var_of = |symbol: SymbolId, helper: Span| {
         let read_by_helper_only =
@@ -167,7 +202,7 @@ pub(super) fn helpers(
     statements.dedup();
     if !data
         .iter()
-        .all(|declared| runs_first(program, &statements, *declared))
+        .all(|declared| runs_first(body, &statements, *declared))
     {
         return None;
     }
@@ -179,7 +214,7 @@ pub(super) fn helpers(
         strings,
         symbols,
         statements,
-        noops: no_op_helpers(program, refs, scoping)
+        noops: no_op_helpers(body, refs, scoping)
             .into_iter()
             .filter(|symbol| called_only(refs, *symbol))
             .collect(),
@@ -188,6 +223,7 @@ pub(super) fn helpers(
 
 pub(super) struct Main<'k, 'a> {
     pub(super) symbol: SymbolId,
+    pub(super) assigned: bool,
     pub(super) function: &'k Function<'a>,
     pub(super) states: SymbolId,
     pub(super) scope: SymbolId,
@@ -218,7 +254,7 @@ pub(super) fn string_key(key: &PropertyKey<'_>, computed: bool) -> Option<String
     }
 }
 
-fn root_scopes(init: &Expression<'_>) -> Option<Vec<String>> {
+pub(super) fn root_scopes(init: &Expression<'_>) -> Option<Vec<String>> {
     let Expression::ObjectExpression(object) = init else {
         return None;
     };
@@ -241,7 +277,17 @@ fn dispatcher<'k, 'a>(
     (scoping, sum, states): (&Scoping, SymbolId, SymbolId),
 ) -> Option<(f64, &'k [SwitchCase<'a>], Option<String>)> {
     let body = function.body.as_ref()?;
-    let [Statement::WhileStatement(looped)] = body.statements.as_slice() else {
+    let [looped] = body.statements.as_slice() else {
+        return None;
+    };
+    machine_loop(looped, (scoping, sum, states)).filter(|_| body.directives.is_empty())
+}
+
+pub(super) fn machine_loop<'k, 'a>(
+    looped: &'k Statement<'a>,
+    (scoping, sum, states): (&Scoping, SymbolId, SymbolId),
+) -> Option<(f64, &'k [SwitchCase<'a>], Option<String>)> {
+    let Statement::WhileStatement(looped) = looped else {
         return None;
     };
     let sums = |expr: &Expression<'_>| {
@@ -282,11 +328,7 @@ fn dispatcher<'k, 'a>(
         },
         _ => return None,
     };
-    (sums(&switch.discriminant) && body.directives.is_empty()).then_some((
-        end,
-        switch.cases.as_slice(),
-        label,
-    ))
+    sums(&switch.discriminant).then_some((end, switch.cases.as_slice(), label))
 }
 
 pub(super) fn main<'k, 'a>(
@@ -316,6 +358,7 @@ pub(super) fn main<'k, 'a>(
     let (end, cases, label) = dispatcher(function, (scoping, sum, states))?;
     Some(Main {
         symbol,
+        assigned: false,
         function,
         states,
         scope: param_symbol(scope)?,

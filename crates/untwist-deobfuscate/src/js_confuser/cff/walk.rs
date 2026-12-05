@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::resolution::Spans;
 use super::shape::Main;
-use super::value::{js_sum, state_assignment, symbol_at, StateEnv, Val};
+use super::value::{js_sum, sets_flag, state_assignment, symbol_at, StateEnv, Val};
 
 const MAX_STEPS: usize = 200_000;
 const MAX_NODES: usize = 20_000;
@@ -55,6 +55,10 @@ pub(super) struct Walker<'m, 'k, 'a> {
     noops: &'m FxHashSet<SymbolId>,
     pub(super) vectors: Vec<Vec<f64>>,
     pub(super) wrapped: bool,
+    pub(super) flag: Option<SymbolId>,
+    pub(super) block_functions: Vec<SymbolId>,
+    pub(super) nested_reads: Vec<usize>,
+    seen: Option<Vec<Option<f64>>>,
     interned: FxHashMap<Vec<u64>, usize>,
     steps: usize,
 }
@@ -68,7 +72,10 @@ struct Probe {
     this_scopes: usize,
     escapes: bool,
     returns: bool,
+    unflagged: bool,
     declares: bool,
+    block_functions: Vec<SymbolId>,
+    nested_reads: Vec<usize>,
     nested_states: bool,
     writes_states: bool,
     reads_this: bool,
@@ -86,10 +93,84 @@ impl Probe {
 
 struct ProbeVisit<'s> {
     scoping: &'s Scoping,
+    flag: Option<SymbolId>,
+    flag_set: bool,
+    flag_before: bool,
     probe: Probe,
 }
 
+fn computed_key<'k, 'a>(element: &'k ClassElement<'a>) -> Option<&'k PropertyKey<'a>> {
+    match element {
+        ClassElement::MethodDefinition(m) if m.computed => Some(&m.key),
+        ClassElement::PropertyDefinition(p) if p.computed => Some(&p.key),
+        ClassElement::AccessorProperty(a) if a.computed => Some(&a.key),
+        _ => None,
+    }
+}
+
+fn decorators<'k, 'a>(element: &'k ClassElement<'a>) -> &'k [Decorator<'a>] {
+    match element {
+        ClassElement::MethodDefinition(m) => &m.decorators,
+        ClassElement::PropertyDefinition(p) => &p.decorators,
+        ClassElement::AccessorProperty(a) => &a.decorators,
+        _ => &[],
+    }
+}
+
+impl<'a> ProbeVisit<'_> {
+    fn nested_read(&self, expr: &Expression<'a>) -> Option<usize> {
+        let Expression::ComputedMemberExpression(member) = expr else {
+            return None;
+        };
+        let Expression::Identifier(object) = &member.object else {
+            return None;
+        };
+        let Expression::NumericLiteral(index) = &member.expression else {
+            return None;
+        };
+        let whole = index.value.fract() == 0.0 && index.value >= 0.0;
+        let nested = self.probe.functions > 0 && !member.optional;
+        (whole && nested && self.probe.is_states(self.scoping, object))
+            .then_some(index.value as usize)
+    }
+
+    fn visit_element_body(&mut self, element: &ClassElement<'a>) {
+        match element {
+            ClassElement::MethodDefinition(m) => {
+                self.visit_function(&m.value, ScopeFlags::Function);
+            }
+            ClassElement::PropertyDefinition(p) => {
+                if let Some(value) = &p.value {
+                    self.visit_expression(value);
+                }
+            }
+            ClassElement::AccessorProperty(a) => {
+                if let Some(value) = &a.value {
+                    self.visit_expression(value);
+                }
+            }
+            ClassElement::StaticBlock(block) => self.visit_static_block(block),
+            ClassElement::TSIndexSignature(_) => {}
+        }
+    }
+}
+
 impl<'a> VisitJs<'a> for ProbeVisit<'_> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        if let Expression::UnaryExpression(unary) = it {
+            let deletes = unary.operator == oxc_syntax::operator::UnaryOperator::Delete;
+            if deletes && self.nested_read(&unary.argument).is_some() {
+                self.probe.nested_states = true;
+                return;
+            }
+        }
+        if let Some(index) = self.nested_read(it) {
+            self.probe.nested_reads.push(index);
+            return;
+        }
+        walk_js::walk_expression(self, it);
+    }
+
     fn visit_break_statement(&mut self, it: &BreakStatement<'a>) {
         if self.probe.functions > 0 {
             return;
@@ -138,16 +219,24 @@ impl<'a> VisitJs<'a> for ProbeVisit<'_> {
                 | Statement::DoWhileStatement(_)
         );
         let switched = matches!(it, Statement::SwitchStatement(_));
+        self.flag_before = std::mem::take(&mut self.flag_set);
         self.probe.loops += usize::from(looped);
         self.probe.switches += usize::from(switched);
         walk_js::walk_statement(self, it);
         self.probe.loops -= usize::from(looped);
         self.probe.switches -= usize::from(switched);
+        self.flag_set = matches!((it, self.flag), (Statement::ExpressionStatement(s), Some(flag))
+            if self.probe.functions == 0 && sets_flag(&s.expression, flag, self.scoping));
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.is_declaration() && self.probe.functions == 0 {
-            self.probe.declares = true;
+            match it.id.as_ref().and_then(|id| id.symbol_id.get()) {
+                Some(symbol) if unique_name(self.scoping, symbol) => {
+                    self.probe.block_functions.push(symbol);
+                }
+                _ => self.probe.declares = true,
+            }
         }
         self.probe.functions += 1;
         self.probe.this_scopes += 1;
@@ -159,6 +248,12 @@ impl<'a> VisitJs<'a> for ProbeVisit<'_> {
     fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
         if self.probe.functions == 0 {
             self.probe.returns = true;
+            let flagged = it
+                .argument
+                .as_ref()
+                .zip(self.flag)
+                .is_some_and(|(argument, flag)| sets_flag(argument, flag, self.scoping));
+            self.probe.unflagged |= !flagged && !self.flag_before;
         }
         walk_js::walk_return_statement(self, it);
     }
@@ -177,8 +272,25 @@ impl<'a> VisitJs<'a> for ProbeVisit<'_> {
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
+        for decorator in it
+            .decorators
+            .iter()
+            .chain(it.body.body.iter().flat_map(decorators))
+        {
+            self.visit_decorator(decorator);
+        }
+        if let Some(heritage) = &it.heritage {
+            self.visit_expression(&heritage.expression);
+        }
+        for element in &it.body.body {
+            if let Some(key) = computed_key(element) {
+                self.visit_property_key(key);
+            }
+        }
         self.probe.functions += 1;
-        walk_js::walk_class(self, it);
+        for element in &it.body.body {
+            self.visit_element_body(element);
+        }
         self.probe.functions -= 1;
     }
 
@@ -210,6 +322,12 @@ impl<'a> VisitJs<'a> for ProbeVisit<'_> {
             .is_some_and(|r| self.scoping.get_reference(r).is_write());
         self.probe.writes_states |= write;
     }
+}
+
+fn unique_name(scoping: &Scoping, symbol: SymbolId) -> bool {
+    let name = scoping.symbol_name(symbol);
+    scoping.symbol_names().filter(|n| *n == name).count() == 1
+        && !scoping.root_unresolved_references().contains_key(name)
 }
 
 fn branch<'k, 'a>(statement: Option<&'k Statement<'a>>) -> Option<Vec<&'k Statement<'a>>> {
@@ -253,6 +371,10 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
             noops,
             vectors: Vec::new(),
             wrapped: false,
+            flag: None,
+            block_functions: Vec::new(),
+            nested_reads: Vec::new(),
+            seen: None,
             interned: FxHashMap::default(),
             steps: 0,
         }
@@ -270,7 +392,25 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
         }
     }
 
+    fn note(&mut self, values: &[f64]) {
+        let seen = self
+            .seen
+            .get_or_insert_with(|| values.iter().copied().map(Some).collect());
+        for (slot, value) in seen.iter_mut().zip(values) {
+            if slot.is_some_and(|v| v.to_bits() != value.to_bits()) {
+                *slot = None;
+            }
+        }
+    }
+
+    pub(super) fn invariant(&self, index: usize) -> bool {
+        self.seen
+            .as_ref()
+            .is_some_and(|seen| seen.get(index).is_some_and(Option::is_some))
+    }
+
     fn intern(&mut self, values: &[f64]) -> usize {
+        self.note(values);
         let key: Vec<u64> = values.iter().map(|v| v.to_bits()).collect();
         if let Some(found) = self.interned.get(&key) {
             return *found;
@@ -284,6 +424,9 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
     fn probe(&self, statement: &Statement<'a>) -> Probe {
         let mut visit = ProbeVisit {
             scoping: self.scoping,
+            flag: self.flag,
+            flag_set: false,
+            flag_before: false,
             probe: Probe {
                 states: Some(self.main.states),
                 ..Probe::default()
@@ -375,6 +518,9 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
     fn probe_all(&self, expressions: &[&Expression<'a>]) -> Probe {
         let mut visit = ProbeVisit {
             scoping: self.scoping,
+            flag: self.flag,
+            flag_set: false,
+            flag_before: false,
             probe: Probe {
                 states: Some(self.main.states),
                 ..Probe::default()
@@ -506,11 +652,14 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
             || probe.writes_states
             || probe.nested_states
             || probe.reads_this
-            || (probe.returns && !self.wrapped)
+            || (probe.returns && probe.unflagged && !self.wrapped)
             || probe.declares
         {
             return None;
         }
+        self.block_functions
+            .extend(probe.block_functions.iter().copied());
+        self.nested_reads.extend(probe.nested_reads.iter().copied());
         let id = self.intern(values);
         items.push((statement.span(), id));
         Some(())
@@ -564,12 +713,13 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
     }
 
     fn target(
-        &self,
+        &mut self,
         values: &[f64],
         nodes: &mut Vec<Node>,
         blocks: &mut FxHashMap<Vec<u64>, usize>,
         pending: &mut Vec<(usize, Vec<f64>)>,
     ) -> usize {
+        self.note(values);
         if values.iter().sum::<f64>() == self.main.end {
             return 0;
         }
@@ -588,7 +738,7 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
     }
 
     fn lower(
-        &self,
+        &mut self,
         seq: Seq,
         nodes: &mut Vec<Node>,
         blocks: &mut FxHashMap<Vec<u64>, usize>,
