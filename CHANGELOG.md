@@ -33,6 +33,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The default lane's outside-code premise now covers node's `path` and `url` modules: a literal
+  `require("node:path")` (or `path`, `node:url`, `url`), or a static import of one, returns node's
+  own module, and a call of a listed export (`basename`, `extname`, `join`, `fileURLToPath`, ...)
+  returns a primitive or a fresh value, never the global object. A program that prints
+  `path.basename(...)` therefore no longer keeps its string array, in a plain script and in a
+  webpack bundle that leaves the module as a real `require` external. A write to the module or an
+  export, a module that escapes, an unresolved key, an unlisted member or a shadowed `require`
+  keeps the old judgement. Four `mixed` cases of the plugin matrix (webpack-prod-default,
+  webpack-dev-strings, webpack-prod-strings, vite-strings) are now perfect in the default lane
+  (82 of 108), and the three heavy `mixed` cases lose their string arrays too.
 - A bundler's helper prelude before a string-array rotator no longer blocks decoding under
   `--unsafe`: esbuild's, rollup's and vite's `var __defProp = Object.defineProperty;` and the
   other static reads off pristine built-ins count as inert there, and a `var` initialised with an

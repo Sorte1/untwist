@@ -1515,7 +1515,25 @@
   `require("url")` (with or without `node:`), modules that neither print nor enumerate their
   arguments, is therefore not observed, again only while no write may rebind `require` or that
   member; a removal that relied on it carries the progress note `the machinery was dropped under
-  the outside-code premise`. The premise does not cover outside code that prints the global object
+  the outside-code premise`. **Node built-in results (PN-builtin)**: a literal
+  `require("node:path")` / `require("path")` / `require("node:url")` / `require("url")`, or a static
+  import of one of them, returns node's own exports, and a call of an export on the closed list in
+  `calls/agnostic/node_builtins.rs` (for `path`: `basename`, `dirname`, `extname`, `format`,
+  `isAbsolute`, `join`, `normalize`, `parse`, `relative`, `resolve`, with `sep` and `delimiter`
+  read as strings; for `url`: `domainToASCII`, `domainToUnicode`, `fileURLToPath`, `format`,
+  `pathToFileURL`, `resolve`) returns a primitive or a fresh object, never the global object. So
+  `console.log(path.basename(x))` does not observe the global object's names, and a key read on
+  such a module does not reach the machinery. It holds only for a never-written, unshadowed binding
+  whose every use is a call of a listed function or a read of a listed string, initialised by the
+  real CommonJS `require` (unbound, never assigned, no `with` or direct `eval`), or by a webpack
+  require call whose module only does `module.exports = require(...)` of such a module, with a
+  bootstrap whose cache and record are proven to hand back that value. Such a `require` call is
+  then neither a free name that may hold the global object nor a code runner. A write to the module or an
+  export (`path.basename = ...`, `Object.assign(path, ...)`), a module that escapes (`[path]`), a
+  computed key that does not resolve, an unlisted member (`toNamespacedPath`, which returns a
+  non-string argument as is), a `require` parameter or a `require = ...` write keeps the old
+  judgement. Pinned by `crates/untwist/tests/node_builtin_rows.rs` (node-checked, with sabotage
+  rows). The premise does not cover outside code that prints the global object
   (`require("util").inspect(globalThis)` observes, since `util` is not on the list) nor the
   program's own code. Pinned by `crates/untwist/tests/observer_rows.rs` (node-checked; every `ref-`
   row diverges when every callee is taken as quiet). Anything not proven counts as observation, and the machinery is
