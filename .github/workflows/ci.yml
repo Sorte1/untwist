@@ -28,7 +28,7 @@ jobs:
           shared-key: dev
       - run: cargo fmt --all -- --check
       - run: tools/publish-check/check.sh
-      - run: node --test crates/untwist-cli/npm/test/launcher.test.mjs tools/library-collection/test/browser.test.mjs tools/bla-sweep/test/outcome.test.mjs
+      - run: node --test crates/untwist-cli/npm/test/launcher.test.mjs tools/library-collection/test/browser.test.mjs tools/library-collection/test/policy.test.mjs tools/bla-sweep/test/outcome.test.mjs
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test -p untwist --test 'scaling*'
       - run: cargo test -p untwist-unpack --test 'scaling*'
