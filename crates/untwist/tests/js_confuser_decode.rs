@@ -2,7 +2,7 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 78] = [
+const KEPT: [(&str, &str); 81] = [
     ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
     ("kept-moved-getter-passed.js", "TextDecoder"),
     ("patched-cff-array.js", "_cff_sum"),
@@ -81,6 +81,9 @@ const KEPT: [(&str, &str); 78] = [
     ("kept-byte-sink-fractional-length.js", "TextDecoder"),
     ("kept-moved-byte-sink-fractional-length.js", "TextDecoder"),
     ("kept-moved-byte-sink-string-length.js", "TextDecoder"),
+    ("kept-cff-nested-read-changes.js", "_cff_sum"),
+    ("kept-cff-block-function-shared.js", "_cff_sum"),
+    ("kept-cff-nested-unflagged-return.js", "_cff_sum"),
 ];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -103,7 +106,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 94);
+    assert_eq!(fixtures.len(), 100);
     fixtures
 }
 
@@ -329,6 +332,47 @@ fn flattening_with_compact_false_minify_or_moved_declarations_is_undone_in_the_d
         "cff+minify--functions-1.js",
         "cff+moved-declarations--functions-1.js",
     ] {
+        let code = default_lane(&named(&matrix, name));
+        assert!(!code.contains("_cff_"), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn fixed_nested_state_reads_block_functions_and_flagged_nested_returns_are_undone_in_both_lanes() {
+    let fixtures = fixtures();
+    for name in [
+        "cff-nested-read-fixed.js",
+        "cff-block-function.js",
+        "cff-nested-flag-return.js",
+    ] {
+        let source = named(&fixtures, name);
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert!(!code.contains("_cff_"), "{name}:\n{code}");
+        }
+    }
+}
+
+#[test]
+fn flattening_around_classes_packs_dead_code_and_dispatchers_is_undone_under_unsafe() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in [
+        "cff-1--classes-1.js",
+        "cff+minify--classes-1.js",
+        "cff+pack--greeting-1.js",
+        "cff+dead-code--empty-log-1.js",
+        "cff+dead-code--functions-1.js",
+        "cff+dispatcher--classes-1.js",
+    ] {
+        let code = unsafe_lane(&named(&matrix, name));
+        assert!(!code.contains("_main("), "{name}:\n{code}");
+        assert!(code.matches("_cff_sum(").count() <= 1, "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn a_packed_flattened_program_is_undone_in_the_default_lane() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in ["cff+pack--greeting-1.js", "cff+pack--functions-1.js"] {
         let code = default_lane(&named(&matrix, name));
         assert!(!code.contains("_cff_"), "{name}:\n{code}");
     }
