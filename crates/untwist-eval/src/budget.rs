@@ -3,6 +3,7 @@ use untwist_core::depth::WASM_V8_ROOM;
 use crate::bail::{Bail, EvalResult};
 
 pub const STEP_BUDGET: u64 = 50_000_000;
+const UNMETERED_STEPS: u64 = u64::MAX >> 2;
 pub const UNSAFE_STEP_BUDGET: u64 = 1_000_000_000;
 pub const SAFE_STEPS_PER_DISTINCT_CALL: u64 = 500_000;
 pub const INPUT_FUEL_UNITS: u64 = 32;
@@ -194,6 +195,20 @@ impl Budget {
 
     pub fn call_depth(&self) -> u32 {
         u32::from(self.depth)
+    }
+
+    pub(crate) fn unmetered(self) -> Budget {
+        Budget {
+            depth: self.depth,
+            peak_depth: self.peak_depth,
+            nesting: self.nesting,
+            ..Budget::new(UNMETERED_STEPS)
+        }
+    }
+
+    pub(crate) fn raise_peak_call_depth(&mut self, depth: u32) {
+        let depth = u16::try_from(depth).unwrap_or(u16::MAX);
+        self.peak_depth = self.peak_depth.max(depth);
     }
 
     pub fn peak_call_depth(&self) -> u32 {

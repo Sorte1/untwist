@@ -1142,7 +1142,6 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
             u64::from(untwist_core::budget::tripped()),
             u64::from(self.applied),
             self.spans_recorded,
-            self.memo.borrow().stored() as u64,
         ];
         skip::carried(&self.snapshot(), &fixed)
     }
