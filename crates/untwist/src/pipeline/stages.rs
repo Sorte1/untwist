@@ -14,8 +14,8 @@ use untwist_deobfuscate::{
 };
 use untwist_rename::{rename_passes_with_state, shorthand, RenameConfig, RenameMode};
 use untwist_unminify::{
-    lexical_ctors, prepare_ctors, run_last_traversal, tidy_ctors, transpile_ctors, unminify_ctors,
-    untranspile_ctors,
+    closure_ctors, lexical_ctors, prepare_ctors, run_last_traversal, tidy_ctors, transpile_ctors,
+    unminify_ctors, untranspile_ctors,
 };
 
 use super::notes::{
@@ -301,7 +301,12 @@ impl Pipeline {
         if !self.options.unminify {
             return None;
         }
-        let lists = [transpile_ctors(), unminify_ctors(), untranspile_ctors()];
+        let lists = [
+            closure_ctors(),
+            transpile_ctors(),
+            unminify_ctors(),
+            untranspile_ctors(),
+        ];
         let mut ctors: Vec<PassCtor<'a>> = Vec::with_capacity(lists.iter().map(Vec::len).sum());
         lists.into_iter().for_each(|list| ctors.extend(list));
         Some(ctors)

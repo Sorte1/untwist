@@ -235,6 +235,11 @@
     "unsafe": false
   },
   {
+    "name": "untranspile-closure",
+    "stage": "untranspile",
+    "unsafe": false
+  },
+  {
     "name": "untranspile-helpers",
     "stage": "untranspile",
     "unsafe": false

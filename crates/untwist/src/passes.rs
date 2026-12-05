@@ -61,6 +61,7 @@ pub const PASSES: &[PassInfo] = &[
     pass("void-to-undefined", "unminify", false),
     pass("yoda", "unminify", false),
     pass("unwrap-comma-call", "unminify", false),
+    pass("untranspile-closure", "untranspile", false),
     pass("untranspile-helpers", "untranspile", false),
     pass("self-defending", "protections", false),
     pass("debug-protection", "protections", false),

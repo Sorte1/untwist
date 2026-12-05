@@ -43,7 +43,10 @@ between visits; untwist.dev runs the latest release.
   when one operand is a plain number, string or boolean (so a BigInt operand throws in both forms),
   and with `--unsafe` Babel's array index loops and loose-mode `_createForOfIteratorHelperLoose`
   loops become `for...of` when the iterated value is a fresh array, a string or a new `Map`/`Set`
-  whose iterator has no `return` for an early exit to call.
+  whose iterator has no `return` for an early exit to call. Google Closure Compiler's `$jscomp`
+  runtime (`SIMPLE` and `ADVANCED` output) is recognised by fingerprint: `$jscomp.global` becomes
+  `globalThis` and polyfill registrations that install nothing on node go; with `--unsafe` its
+  iterator loops become `for...of` and the runtime nothing reads any more is removed.
 - **Unpack.** Detects webpack 4/5 (including JSONP chunks), browserify, esbuild and Bun, rolldown
   (also Vite 8), SystemJS, AMD, UMD, Parcel, Metro, Turbopack and Closure bundles, extracts their modules and rewrites
   `require`/`import` specifiers to relative paths. Rollup and Vite scope-hoisted bundles can be
@@ -620,7 +623,7 @@ and rename. The output is byte for byte what the CLI gives for the same flags. T
 | Runs the input's code | Never; decoders run in a sandboxed, budgeted interpreter | Runs decoders in `isolated-vm` |
 | Decoding under tampering | Refuses what it cannot prove, by default | Assumes built-ins are unpatched |
 | Bundlers | webpack, browserify, esbuild/Bun, rolldown/Vite 8, SystemJS, AMD, UMD, Parcel, Metro, Turbopack, Closure, Rollup/Vite (opt-in) | webpack, browserify |
-| Untranspile helpers | TypeScript, Babel, SWC, esbuild | No |
+| Untranspile helpers | TypeScript, Babel, SWC, esbuild, Closure Compiler (`$jscomp` runtime) | No |
 | Rename modes | `mangle`, `simple`, `unique` | `mangle` |
 
 Untwist's output is checked against webcrack's with differential harnesses (`cargo xtask

@@ -98,6 +98,61 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   call spreads are not rewritten: the first keeps holes that spread would fill, and the others
   have no generated fixture yet.
 
+## `untranspile-closure` (Google Closure Compiler's `$jscomp` runtime)
+
+Closure Compiler's ES5 output starts with its runtime: the `$jscomp` namespace in `SIMPLE`
+output (`$jscomp.global`, `$jscomp.polyfill`, `$jscomp.makeIterator`, ...), and the same code
+inlined under one-letter names in `ADVANCED` output. The pass runs once, before every other
+unminify pass, on the program as the deobfuscate stage left it.
+
+- **What counts as the runtime.** In `SIMPLE` output, `var $jscomp = $jscomp || {}` at the top
+  level, and every top-level statement `$jscomp.a.b = value`. `$jscomp` must be used only as the
+  object of a static member chain: a computed key, `delete`, an update, a compound assignment or
+  any other use of the name keeps everything. Each definition's value must match a known version
+  in `crates/untwist-unminify/src/untranspile/closure/prints.rs` (the same 128-bit structural
+  fingerprint as the helper framework above), be written exactly once, never be written inside a
+  function, and, for a value that is not a function, never have a member written
+  (`$jscomp.global.x = 1` keeps `$jscomp.global`). In `ADVANCED` output a top-level function
+  declaration or `var` initialiser is a runtime helper when its fingerprint is known, its binding
+  is written only by its own body, and every helper it reads is itself known and of the expected
+  kind. A definition is trusted only when everything it reads is trusted and, for a value that
+  runs when it is defined, defined before it. Anything modified, shadowed or unknown stays as
+  written.
+- **Order.** The runtime is trusted for a rewrite only when it is defined before the first
+  statement that may run other code: anything but the runtime itself, function declarations,
+  `var`s of functions or of another binding, methods assigned to a declared function's
+  `prototype`, Closure's own `setPrototypeOf` probe, and polyfill registrations of the two kinds
+  below.
+- **`$jscomp.global` becomes `globalThis`** (default lane). Closure computes it from
+  `globalThis` when node has it, which node 22 always does. Not when the program declares
+  `globalThis`.
+- **Polyfill registrations are removed** (default lane) when the polyfilled name is one node 22
+  has (a fixed list in `closure/polyfill.rs`), the call is the trusted `$jscomp.polyfill` (or
+  its `ADVANCED` copy) with literal arguments, and the polyfill either returns node's own value
+  before it runs anything else (`if (a) return a;`, `return a ? a : …`, `return a || …`), or is
+  a known version whose feature test node 22 passes (`Map`, `Set`, `WeakMap`, `Promise`,
+  `Reflect.construct`, ...). Such a call installs nothing on node. A registration before the first
+  statement that may run other code needs nothing more: no code of the program has run yet. A
+  later one needs the built-in scan (outside the runtime and the removed calls) to find the
+  built-ins unwritten. The feature-tested ones also need no kept registration for a name node
+  has. Anything else stays, with one note.
+- **Iterator helpers (`--unsafe` only).** `var it = $jscomp.makeIterator(x), step = it.next();
+  try { for (; !step.done; step = it.next()) { … } } finally { $jscomp.iteratorClose(it, step); }`
+  becomes `for (var v of x) { … }` when the body starts with `var v = step.value` (or a fresh
+  `const` binding replaces every `step.value` read, none inside a nested function) and `it` and
+  `step` are used nowhere else. `[].concat($jscomp.arrayFromIterable(a), [1])` becomes
+  `[...a, 1]`. Assumptions: **the value is iterable** (`makeIterator` also walks an array-like
+  object by index), **`next()` does not throw** (the helper then calls `return`), **a `return`
+  result is an object**, and **an array spread through `arrayFromIterable` has no holes and the
+  default iterator** (`concat` keeps holes and reads `Symbol.isConcatSpreadable`).
+- **Removing the runtime (`--unsafe` only).** Trusted definitions nothing reads any more, and
+  the `$jscomp` namespace once nothing uses it, are removed: they are script-level bindings, so
+  this is the unsafe lane's premise that nothing reads them through the global object.
+- **Not restored yet.** `$jscomp.inherits` classes, `$jscomp.generator` state machines,
+  `$jscomp.asyncExecutePromiseGeneratorFunction`, `$jscomp.getRestArguments` and template
+  objects keep their helpers, and with them the runtime they read; the fixtures in
+  `fixtures/closure/` list each one in `EXPECT`.
+
 ## `var-to-let` and `function-to-arrow` (the lexical stage)
 
 - **A bare `var x;` in a function body moves down to the first statement that uses `x`.** A

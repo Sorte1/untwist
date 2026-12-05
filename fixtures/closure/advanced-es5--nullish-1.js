@@ -1,0 +1,1 @@
+console.log(0,"","n","u",!1);var a,b=(a={}.timeout)!=null?a:1E3;console.log(0,"",b);var c=0;function d(){c++;return null}var e,f;console.log((f=(e=d())!=null?e:d())!=null?f:"end",c);console.log("or","inner");

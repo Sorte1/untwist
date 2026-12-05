@@ -1,0 +1,8 @@
+{
+  "name": "untwist-closure-fixtures",
+  "private": true,
+  "description": "Pinned Google Closure Compiler for tools/closure/matrix.mjs, which compiles the untranspile feature sources at SIMPLE and ADVANCED to ES5 and writes fixtures/closure.",
+  "dependencies": {
+    "google-closure-compiler": "20261201.0.0"
+  }
+}

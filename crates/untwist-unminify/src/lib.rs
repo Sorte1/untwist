@@ -51,4 +51,5 @@ pub mod yoda;
 pub use prepare::prepare_ctors;
 pub use transpile::transpile_ctors;
 pub use unminify::{lexical_ctors, run_last_traversal, tidy_ctors, unminify_ctors};
+pub use untranspile::closure::closure_ctors;
 pub use untranspile::untranspile_ctors;

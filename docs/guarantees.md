@@ -454,6 +454,7 @@ a bug: the code it names is kept as written, and an issue with the input is welc
 - `UNTRANSPILE_MACHINE_KEPT`: a generator state machine does not map onto structured statements.
 - `UNTRANSPILE_ASYNC_KEPT`: a transpiled async function would change meaning as an `async` function.
 - `UNTRANSPILE_HELPER_UNTRUSTED`: the helper binding may hold something else when a call runs.
+- `UNTRANSPILE_CLOSURE_KEPT`: a Closure Compiler polyfill registration was kept: the built-in scan could not show that nothing the program ran before it wrote a built-in, or a kept registration may replace one node has.
 
 ### Unpack
 
