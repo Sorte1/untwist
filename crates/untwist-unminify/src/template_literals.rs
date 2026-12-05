@@ -291,7 +291,52 @@ fn take_receiver_or_restore<'a>(
     }
 }
 
-fn convert_concat_call<'a>(node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) -> bool {
+fn is_constant_literal(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_) => true,
+        Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+        _ => false,
+    }
+}
+
+fn coerces_without_code(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::TemplateLiteral(_)
+        | Expression::BinaryExpression(_)
+        | Expression::UnaryExpression(_)
+        | Expression::UpdateExpression(_) => true,
+        other => is_constant_literal(other),
+    }
+}
+
+fn keeps_coercion_order(arguments: &[Argument<'_>]) -> bool {
+    let mut coerced_late = false;
+    for argument in arguments {
+        let Some(value) = argument.as_expression() else {
+            return false;
+        };
+        if coerced_late && !is_constant_literal(value) {
+            return false;
+        }
+        coerced_late |= !coerces_without_code(value);
+    }
+    true
+}
+
+pub(crate) fn is_ordered_concat_call(node: &Expression<'_>) -> bool {
+    let Expression::CallExpression(call) = node else {
+        return false;
+    };
+    !call.optional
+        && concat_receiver(&call.callee).is_some()
+        && keeps_coercion_order(&call.arguments)
+}
+
+pub(crate) fn convert_concat_call<'a>(node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) -> bool {
     let Expression::CallExpression(call) = &*node else {
         return false;
     };

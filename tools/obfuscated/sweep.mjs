@@ -11,7 +11,17 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
 const SOURCES = join(HERE, "sources");
 const require = createRequire(join(HERE, "package.json"));
-const PACKAGE = "javascript-obfuscator-5";
+const DEFAULT_PACKAGE = "javascript-obfuscator-5";
+const PACKAGE_ENV = "UNTWIST_SWEEP_OBFUSCATOR";
+
+function obfuscatorPackage() {
+  const flag = process.argv.indexOf("--obfuscator");
+  if (flag >= 0 && process.argv[flag + 1]) return process.argv[flag + 1];
+  return process.env[PACKAGE_ENV] ?? DEFAULT_PACKAGE;
+}
+
+const PACKAGE = obfuscatorPackage();
+process.env[PACKAGE_ENV] = PACKAGE;
 const PACKAGE_DIR = dirname(require.resolve(`${PACKAGE}/package.json`));
 const TYPINGS = join(PACKAGE_DIR, "typings/src");
 
@@ -624,6 +634,7 @@ function parseArgs(argv) {
     rejudge: null,
     expect: null,
     writeExpect: null,
+    obfuscator: PACKAGE,
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -647,6 +658,7 @@ function parseArgs(argv) {
     else if (flag === "--rejudge") config.rejudge = resolve(value());
     else if (flag === "--expect") config.expect = resolve(value());
     else if (flag === "--write-expect") config.writeExpect = resolve(value());
+    else if (flag === "--obfuscator") config.obfuscator = value();
     else throw new Error(`unknown flag ${flag}`);
   }
   return config;

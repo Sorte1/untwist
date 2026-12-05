@@ -633,8 +633,8 @@ output to keep no obfuscator machinery and to print what the original program pr
 `--suggest-expect <file>` writes a whole replacement for its `EXPECT`. Each failure is named by its
 cause, and each cause keeps the reason it already has in `EXPECT`.
 `cargo xtask obf-options --dir fixtures/obfuscator-versions` runs the same checks on the version
-matrix that `tools/obfuscated/versions.mjs` generates: twenty javascript-obfuscator releases from
-0.10.2 to 5.9.1, each with its own string array options (encoding, rotate, shuffle, index shift,
+matrix that `tools/obfuscated/versions.mjs` generates: twenty-one javascript-obfuscator releases from
+0.10.2 to 5.11.0 (5.11.0 is covered on its own, so adding it left the older cells as they were), each with its own string array options (encoding, rotate, shuffle, index shift,
 wrappers, calls transform, threshold) and one extra transform, placed at the top level, in an IIFE,
 in a webpack 4 module or around a whole webpack 4 bundle, then left as is or minified with
 uglify-js or terser. The cells cover every version × encoding × container × minifier and every

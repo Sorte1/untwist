@@ -100,6 +100,8 @@ pub struct PassOptions {
     #[doc(hidden)]
     pub code_text: CodeTextSeen,
     #[doc(hidden)]
+    pub string_concat_refused: StringConcatRefused,
+    #[doc(hidden)]
     pub keep_function_names: bool,
     #[doc(hidden)]
     pub nested_root: bool,
@@ -163,6 +165,23 @@ impl InputRoom {
 #[derive(Clone, Debug, Default)]
 pub struct CodeTextSeen(Rc<Cell<bool>>);
 
+#[derive(Clone, Debug, Default)]
+pub struct StringConcatRefused(Rc<Cell<bool>>);
+
+impl StringConcatRefused {
+    pub fn mark(&self) {
+        self.0.set(true);
+    }
+
+    pub fn clear(&self) {
+        self.0.set(false);
+    }
+
+    pub fn is_marked(&self) -> bool {
+        self.0.get()
+    }
+}
+
 impl CodeTextSeen {
     pub fn mark(&self) {
         self.0.set(true);
@@ -190,6 +209,7 @@ impl Default for PassOptions {
             changes_before_program_hook: Cell::new(0),
             changes_by_others_before_program_hook: Cell::new(0),
             code_text: CodeTextSeen::default(),
+            string_concat_refused: StringConcatRefused::default(),
             keep_function_names: false,
             nested_root: false,
             keep_script_globals: false,

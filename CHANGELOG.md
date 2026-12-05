@@ -6,6 +6,19 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- javascript-obfuscator 5.11.0 is pinned in `tools/obfuscated` and covered by the version matrix
+  (`fixtures/obfuscator-versions`, 78 new fixtures; the older cells are unchanged). `sweep.mjs
+  --obfuscator javascript-obfuscator-5.11` runs the option sweep on it.
+
+### Changed
+
+- The default lane turns `"a".concat(x, "b")` back into a template literal, the form
+  javascript-obfuscator 5.10 and later give every template literal. It does so only while the
+  built-in scan finds `String.prototype.concat` unpatched and no argument would be converted to a
+  string later than in the call (`"".concat(o, f())` stays); `--unsafe` is unchanged.
+
 ## [0.8.1] - 2026-12-05
 
 ### Fixed
