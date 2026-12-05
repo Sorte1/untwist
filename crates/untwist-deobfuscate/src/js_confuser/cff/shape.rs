@@ -3,9 +3,10 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::BinaryOperator;
 use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashSet;
 
 use super::super::names::Names;
-use super::super::refs::{inside, Refs};
+use super::super::refs::{inside, no_op_helpers, Refs};
 use super::super::templates::{cff_helper, CffHelper};
 use super::value::symbol_of;
 
@@ -17,6 +18,12 @@ pub(super) struct Helpers {
     pub(super) strings: Vec<u16>,
     pub(super) symbols: Vec<SymbolId>,
     pub(super) statements: Vec<Span>,
+    pub(super) noops: FxHashSet<SymbolId>,
+}
+
+fn called_only(refs: &Refs<'_>, symbol: SymbolId) -> bool {
+    let reads = refs.of(symbol).iter().filter(|r| !r.write).count();
+    reads == refs.calls_of(symbol).len()
 }
 
 struct Declared<'k, 'a> {
@@ -172,6 +179,10 @@ pub(super) fn helpers(
         strings,
         symbols,
         statements,
+        noops: no_op_helpers(program, refs, scoping)
+            .into_iter()
+            .filter(|symbol| called_only(refs, *symbol))
+            .collect(),
     })
 }
 

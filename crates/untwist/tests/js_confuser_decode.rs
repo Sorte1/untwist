@@ -110,7 +110,7 @@ fn fixtures() -> Vec<(String, String)> {
 fn named(fixtures: &[(String, String)], name: &str) -> String {
     fixtures
         .iter()
-        .find(|(label, _)| label.ends_with(name))
+        .find(|(label, _)| label.rsplit('/').next() == Some(name))
         .map(|(_, source)| source.clone())
         .unwrap_or_else(|| panic!("no fixture {name}"))
 }
@@ -301,4 +301,35 @@ fn a_kept_integrity_check_whose_function_text_the_output_changes_passes_the_inpu
         "lock-integrity--classes-1.js",
     );
     assert_ne!(default_lane(&classes), classes);
+}
+
+#[test]
+fn flattening_combined_with_layout_options_is_undone_under_unsafe() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in [
+        "cff+compact-false--functions-1.js",
+        "cff+minify--functions-1.js",
+        "cff+minify--strings-1.js",
+        "cff+ast-scrambler--functions-1.js",
+        "cff+ast-scrambler--objects-1.js",
+        "cff+moved-declarations--functions-1.js",
+        "cff+moved-declarations--strings-1.js",
+    ] {
+        let code = unsafe_lane(&named(&matrix, name));
+        assert!(!code.contains("_cff_"), "{name}:\n{code}");
+        assert!(!code.contains("_main("), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn flattening_with_compact_false_minify_or_moved_declarations_is_undone_in_the_default_lane() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in [
+        "cff+compact-false--functions-1.js",
+        "cff+minify--functions-1.js",
+        "cff+moved-declarations--functions-1.js",
+    ] {
+        let code = default_lane(&named(&matrix, name));
+        assert!(!code.contains("_cff_"), "{name}:\n{code}");
+    }
 }

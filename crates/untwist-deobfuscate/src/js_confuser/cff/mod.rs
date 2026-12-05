@@ -174,6 +174,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
                 .chain(p.syms.arg)
         })
         .chain(found.symbols.iter().copied())
+        .chain(found.noops.iter().copied())
         .chain(finder.extras)
         .collect();
     analysis.used = used_names(scoping, &refs);
@@ -206,7 +207,7 @@ fn removed_names(scoping: &Scoping, analysis: &Analysis) -> Vec<String> {
 fn watched_names(scoping: &Scoping, analysis: &Analysis, removed: &[String]) -> Vec<String> {
     let mut names = removed.to_vec();
     if let Some(helpers) = &analysis.helpers {
-        for symbol in &helpers.symbols {
+        for symbol in helpers.symbols.iter().chain(&helpers.noops) {
             let name = scoping.symbol_name(*symbol);
             if !names.iter().any(|n| n == name) {
                 names.push(name.to_string());

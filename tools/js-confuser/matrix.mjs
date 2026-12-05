@@ -106,7 +106,11 @@ function pairs() {
   return out;
 }
 
-const CELLS = { ...SINGLES, ...PRESETS, ...pairs(), ...LOCK_PAIRS };
+const CFF = { controlFlowFlattening: true };
+const CFF_PARTNERS = ["compact-false", "hex-numbers", "minify", "rename-variables", "rename-globals", "rename-labels", "global-concealing", "string-concealing", "string-encoding", "string-splitting", "duplicate-literals", "dispatcher", "rgf", "object-extraction", "flatten", "dead-code", "calculator", "moved-declarations", "opaque-predicates", "variable-masking", "ast-scrambler", "pack", "lock-self-defending", "lock-anti-debug", "lock-tamper", "lock-integrity"];
+const CFF_PAIRS = Object.fromEntries(CFF_PARTNERS.map((name) => [`cff+${name}`, { ...CFF, ...SINGLES[name] }]));
+
+const CELLS = { ...SINGLES, ...PRESETS, ...pairs(), ...LOCK_PAIRS, ...CFF_PAIRS };
 
 function validOptions() {
   const text = readFileSync(require.resolve(`${PACKAGE}/dist/validateOptions.js`), "utf8");

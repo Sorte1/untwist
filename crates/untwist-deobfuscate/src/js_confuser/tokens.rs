@@ -483,6 +483,10 @@ pub fn canonical_in(
             },
             other => other,
         };
+        let closes = matches!(&token, Token::Punct(p) if p == "}");
+        if closes && matches!(tokens.last(), Some(Token::Punct(p)) if p == ";") {
+            tokens.pop();
+        }
         tokens.push(token);
     }
     Some(tokens)
@@ -534,10 +538,18 @@ mod tests {
             render(&a),
             "function $0 ( $1 ) { return $1 [ \"x\" ] + 16 + \"b\" }"
         );
-        assert_eq!(
-            render(&b),
-            "function $0 ( $1 ) { return $1 [ \"x\" ] + 16 + \"b\" ; }"
+        assert_eq!(render(&b), render(&a));
+    }
+
+    #[test]
+    fn a_semicolon_before_a_closing_brace_does_not_change_the_canonical_text() {
+        let a = by_name("function f(a){for(var i=0;i<a;i++){a+=i}return a}");
+        let b = by_name(
+            "function f(a) {\n  for (var i = 0; i < a; i++) {\n    a += i;\n  }\n  return a;\n}",
         );
+        assert_eq!(render(&b), render(&a));
+        let c = by_name("for (;;) {}");
+        assert_eq!(render(&c), "for ( ; ; ) { }");
     }
 
     #[test]

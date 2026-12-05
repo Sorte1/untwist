@@ -52,6 +52,12 @@ pub(super) fn symbol_of(expr: &Expression<'_>, scoping: &Scoping) -> Option<Symb
     }
 }
 
+pub(super) fn state_assignment(expr: &Expression<'_>, spans: &Spans, states: SymbolId) -> bool {
+    matches!(expr, Expression::AssignmentExpression(a)
+        if matches!(&a.left, AssignmentTarget::ComputedMemberExpression(m)
+            if symbol_at(&m.object, spans) == Some(states)))
+}
+
 fn compare(op: BinaryOperator, l: f64, r: f64) -> Option<bool> {
     Some(match op {
         BinaryOperator::Equality | BinaryOperator::StrictEquality => l == r,

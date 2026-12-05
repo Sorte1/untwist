@@ -5,14 +5,19 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::resolution::Spans;
 use super::shape::Main;
-use super::value::{js_sum, StateEnv, Val};
+use super::value::{js_sum, state_assignment, symbol_at, StateEnv, Val};
 
 const MAX_STEPS: usize = 200_000;
 const MAX_NODES: usize = 20_000;
+
+struct NoOpSplit<'k, 'a> {
+    prefix: Vec<&'k Expression<'a>>,
+    assigns: Vec<&'k AssignmentExpression<'a>>,
+}
 
 pub(super) enum Term {
     Goto(Vec<f64>),
@@ -47,6 +52,7 @@ pub(super) struct Walker<'m, 'k, 'a> {
     pub(super) scoping: &'m Scoping,
     pub(super) spans: &'m Spans,
     pub(super) sum: SymbolId,
+    noops: &'m FxHashSet<SymbolId>,
     pub(super) vectors: Vec<Vec<f64>>,
     pub(super) wrapped: bool,
     interned: FxHashMap<Vec<u64>, usize>,
@@ -237,13 +243,14 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
     pub(super) fn new(
         main: &'m Main<'k, 'a>,
         (scoping, spans): (&'m Scoping, &'m Spans),
-        sum: SymbolId,
+        (sum, noops): (SymbolId, &'m FxHashSet<SymbolId>),
     ) -> Self {
         Walker {
             main,
             scoping,
             spans,
             sum,
+            noops,
             vectors: Vec::new(),
             wrapped: false,
             interned: FxHashMap::default(),
@@ -292,6 +299,11 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
         };
         let parts: Vec<&Expression<'a>> = match &statement.expression {
             Expression::SequenceExpression(seq) => seq.expressions.iter().collect(),
+            Expression::CallExpression(call) if self.no_op(call) => call
+                .arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .collect(),
             other => vec![other],
         };
         let assigns: Vec<&AssignmentExpression<'a>> = parts
@@ -310,6 +322,11 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
         if !any_state {
             return Some(false);
         }
+        self.apply(&assigns, values)?;
+        Some(true)
+    }
+
+    fn apply(&self, assigns: &[&AssignmentExpression<'a>], values: &mut [f64]) -> Option<()> {
         for assign in assigns {
             let at = state_index(&self.env(values), &assign.left)?;
             let (value, _) = self.env(values).eval(&assign.right)?;
@@ -321,7 +338,58 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
                 _ => return None,
             };
         }
-        Some(true)
+        Some(())
+    }
+
+    fn mixed_no_op(&self, statement: &'k Statement<'a>) -> Option<NoOpSplit<'k, 'a>> {
+        let Statement::ExpressionStatement(statement) = statement else {
+            return None;
+        };
+        let Expression::CallExpression(call) = &statement.expression else {
+            return None;
+        };
+        if !self.no_op(call) {
+            return None;
+        }
+        let args: Vec<&'k Expression<'a>> = call
+            .arguments
+            .iter()
+            .filter_map(Argument::as_expression)
+            .collect();
+        let states = |e: &Expression<'a>| state_assignment(e, self.spans, self.main.states);
+        let at = args.iter().position(|e| states(e))?;
+        let (prefix, suffix) = args.split_at(at);
+        let assigns: Vec<&'k AssignmentExpression<'a>> = suffix
+            .iter()
+            .map(|e| match e {
+                Expression::AssignmentExpression(a) if states(e) => Some(&**a),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        (!prefix.is_empty()).then(|| NoOpSplit {
+            prefix: prefix.to_vec(),
+            assigns,
+        })
+    }
+
+    fn probe_all(&self, expressions: &[&Expression<'a>]) -> Probe {
+        let mut visit = ProbeVisit {
+            scoping: self.scoping,
+            probe: Probe {
+                states: Some(self.main.states),
+                ..Probe::default()
+            },
+        };
+        for expression in expressions {
+            visit.visit_expression(expression);
+        }
+        visit.probe
+    }
+
+    fn no_op(&self, call: &CallExpression<'a>) -> bool {
+        !call.optional
+            && call.arguments.iter().all(|a| a.as_expression().is_some())
+            && symbol_at(&call.callee, self.spans).is_some_and(|s| self.noops.contains(&s))
     }
 
     fn switch_break(&self, it: &BreakStatement<'a>) -> bool {
@@ -342,6 +410,14 @@ impl<'m, 'k, 'a> Walker<'m, 'k, 'a> {
             self.steps += 1;
             if self.steps > MAX_STEPS {
                 return None;
+            }
+            if let Some(split) = self.mixed_no_op(statement) {
+                let probe = self.probe_all(&split.prefix);
+                self.plain(statement, &probe, updated, &values, &mut items)?;
+                self.apply(&split.assigns, &mut values)?;
+                updated = true;
+                at += 1;
+                continue;
             }
             if self.update(statement, &mut values)? {
                 updated = true;
