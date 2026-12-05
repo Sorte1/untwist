@@ -24,6 +24,7 @@ thread_local! {
     };
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NodeKind {
     Expression(ExpressionKind),
@@ -44,6 +45,7 @@ pub(crate) fn bump_bindings() {
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn bump_kinds(kinds: impl Iterator<Item = NodeKind>) {
     GENERATIONS.with(|generations| {
         let mut generations = generations.borrow_mut();

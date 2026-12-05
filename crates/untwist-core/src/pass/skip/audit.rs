@@ -1,11 +1,15 @@
+#[cfg(not(target_arch = "wasm32"))]
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
+#[cfg(not(target_arch = "wasm32"))]
 use oxc_ast::ast::Program;
+#[cfg(not(target_arch = "wasm32"))]
 use rustc_hash::FxHasher;
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::print::{print, PrintStyle};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -30,6 +34,12 @@ fn from_env() -> bool {
     false
 }
 
+#[cfg(target_arch = "wasm32")]
+pub fn auditing() -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn auditing() -> bool {
     match FORCED.load(Ordering::Relaxed) {
         FORCED_ON => true,
@@ -52,6 +62,7 @@ pub fn audit_skips_for_tests(on: bool) {
     FORCED.store(forced, Ordering::SeqCst);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn fingerprint(program: &Program<'_>) -> u64 {
     let mut hasher = FxHasher::default();
     print(program, PrintStyle::Compact).hash(&mut hasher);

@@ -6,7 +6,9 @@ use rustc_hash::FxHashMap;
 
 use super::super::group::{Before, Effects, PassStamp};
 use super::super::{settled, PassGroup};
-use super::audit::{auditing, fingerprint, violation};
+use super::audit::auditing;
+#[cfg(not(target_arch = "wasm32"))]
+use super::audit::{fingerprint, violation};
 
 struct Entry {
     stamps: Vec<PassStamp>,
@@ -44,6 +46,16 @@ impl Drop for SkipScope {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn seen_now(program: &Program<'_>) -> Option<(u64, u64)> {
+    auditing().then(|| (settled::edits(), fingerprint(program)))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn seen_now(_program: &Program<'_>) -> Option<(u64, u64)> {
+    None
+}
+
 fn address(program: &Program<'_>) -> usize {
     std::ptr::from_ref(program) as usize
 }
@@ -54,7 +66,7 @@ pub fn open(program: &Program<'_>) -> SkipScope {
         next.set(id + 1);
         id
     });
-    let seen = auditing().then(|| (settled::edits(), fingerprint(program)));
+    let seen = seen_now(program);
     let scope = Scope {
         id,
         program: address(program),
@@ -99,6 +111,7 @@ pub(crate) struct Pending {
     before: Before,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn check_unseen_edit(scope: &Scope, program: &Program<'_>, group: &PassGroup<'_>) {
     let Some((edits, printed)) = scope.seen else {
         return;
@@ -119,6 +132,7 @@ fn matching(scope: &Scope, group: &PassGroup<'_>, stamps: &[PassStamp]) -> Optio
 pub(crate) fn plan(group: &PassGroup<'_>, program: &Program<'_>, scoping: &Scoping) -> Plan {
     let auditing = auditing();
     let planned = with_scope(program, |scope| {
+        #[cfg(not(target_arch = "wasm32"))]
         if auditing {
             check_unseen_edit(scope, program, group);
         }
@@ -145,6 +159,7 @@ pub(crate) fn plan(group: &PassGroup<'_>, program: &Program<'_>, scoping: &Scopi
     planned.unwrap_or(Plan::Run(None))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn audit(group: &PassGroup<'_>, expected: &Effects, actual: &Effects) {
     if group.total_changes() == 0 && expected == actual {
         return;
@@ -162,13 +177,14 @@ pub(crate) fn settle(group: &PassGroup<'_>, program: &Program<'_>, pending: Opti
     };
     let watched = pending.stamps.is_some() || pending.expected.is_some();
     let actual = watched.then(|| group.effects(pending.notes_from, pending.before));
+    #[cfg(not(target_arch = "wasm32"))]
     if let (Some(expected), Some(actual)) = (&pending.expected, &actual) {
         audit(group, expected, actual);
     }
     let noted = (group.total_changes() == 0 && !group.was_steered())
         .then_some(pending.stamps.zip(actual))
         .flatten();
-    let seen = auditing().then(|| (settled::edits(), fingerprint(program)));
+    let seen = seen_now(program);
     if !watched && seen.is_none() {
         return;
     }

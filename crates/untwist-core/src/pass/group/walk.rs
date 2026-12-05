@@ -7,6 +7,7 @@ use super::super::interest::Interest;
 use super::super::Cx;
 use super::nested::Cascading;
 use super::scope::{Edit, Steer};
+#[cfg(not(target_arch = "wasm32"))]
 use super::tracked::Tracking;
 use super::{above, has_unscoped, park, unpark, Dispatched, Mode, PassGroup};
 
@@ -159,6 +160,7 @@ impl<'a> PassGroup<'a> {
         program: &mut Program<'a>,
         scoping: Scoping,
     ) -> Scoping {
+        #[cfg(not(target_arch = "wasm32"))]
         if self.scratch.kinds.tracking {
             self.scope.set_steering(false);
             return traverse_mut(&mut Tracking(self), alloc, program, scoping, ());

@@ -116,6 +116,12 @@ fn retired_bits(pass: &dyn Pass<'_>) -> u16 {
     pass.retired().hook_bits() & RETIRABLE
 }
 
+#[cfg(target_arch = "wasm32")]
+fn tracks_kinds(_passes: &[Box<dyn Pass<'_> + '_>]) -> bool {
+    false
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn tracks_kinds(passes: &[Box<dyn Pass<'_> + '_>]) -> bool {
     passes
         .iter()

@@ -11,7 +11,9 @@ use rustc_hash::FxHasher;
 use super::interest::{ExpressionVariants, StatementVariants};
 
 pub use audit::{audit_skips_for_tests, auditing, violation};
-pub(crate) use kinds::{bump_all, bump_bindings, bump_kinds, generation_of, NodeKind};
+pub(crate) use kinds::{bump_all, bump_bindings, generation_of};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use kinds::{bump_kinds, NodeKind};
 pub use kinds::{expression_generation, statement_generation};
 pub use ledger::{open, SkipScope};
 pub(crate) use ledger::{plan, settle, Plan};
