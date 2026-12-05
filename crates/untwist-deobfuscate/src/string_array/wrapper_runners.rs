@@ -302,7 +302,9 @@ struct ControllerCalls<'s> {
     outside: FxHashSet<SymbolId>,
 }
 
-impl<'a> VisitJs<'a> for ControllerCalls<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ControllerCalls<'_> {
+    untwist_core::hooks!(visit_call_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Some(symbol) = reference_symbol(it.callee.without_parentheses(), self.scoping) {
             if self.local.contains(&symbol) {
@@ -312,7 +314,7 @@ impl<'a> VisitJs<'a> for ControllerCalls<'_> {
                 self.outside.insert(symbol);
             }
         }
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 }
 
@@ -359,10 +361,10 @@ fn candidate(
         outside: FxHashSet::default(),
     };
     for stmt in &body.statements[..head] {
-        calls.visit_statement(stmt);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut calls, stmt);
     }
     for expr in &prefix {
-        calls.visit_expression(expr);
+        untwist_core::visit_js::VisitJs::visit_expression(&mut calls, expr);
     }
     let ControllerCalls {
         calls: found_calls,
@@ -460,7 +462,9 @@ impl Escapes<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Escapes<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Escapes<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(symbol) = resolved_symbol(it, self.scoping) else {
             return;
@@ -662,7 +666,7 @@ pub(super) fn strip_wrapper_runners<'a>(program: &mut Program<'a>, cx: &Cx<'a, '
         uses: vec![Vec::new(); find.found.len()],
         spoiled: FxHashSet::default(),
     };
-    escapes.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut escapes, program);
     let homes: Vec<Option<ScopeId>> = (0..find.found.len())
         .map(|index| escapes.home(index))
         .collect();

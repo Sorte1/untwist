@@ -23,6 +23,8 @@ export const VERSIONS = [
   "javascript-obfuscator-5",
 ];
 
+export const LATER_VERSIONS = ["javascript-obfuscator-5.11"];
+
 export const CONTAINERS = ["top", "iife", "wp4-module", "wp4-bundle"];
 export const MINIFIERS = ["none", "uglify", "terser"];
 

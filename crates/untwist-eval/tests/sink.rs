@@ -181,3 +181,64 @@ fn an_array_key_and_a_built_in_text_are_what_node_computes() {
         }
     );
 }
+
+#[test]
+fn a_regexp_made_by_its_constructor_prints_as_an_empty_pattern() {
+    let pool = [pooled(&["return/false/"])];
+    let found = outcome(
+        "",
+        "[eval, ([] + Function('return/false/')()['constructor']())[2]]",
+        &pool,
+    );
+    assert_eq!(
+        found,
+        SinkOutcome::Reached {
+            callee: SinkCallee::Eval,
+            texts: pooled(&["?"]),
+        }
+    );
+}
+
+#[test]
+fn atob_from_a_function_text_decodes_base64() {
+    let pool = [pooled(&["return atob"])];
+    let found = outcome("", "[eval, Function('return atob')()('000l')[2]]", &pool);
+    assert_eq!(
+        found,
+        SinkOutcome::Reached {
+            callee: SinkCallee::Eval,
+            texts: pooled(&["%"]),
+        }
+    );
+}
+
+#[test]
+fn intl_prints_as_node_prints_it() {
+    let pool = [pooled(&["return Intl"])];
+    let found = outcome(
+        "",
+        "[eval, ([] + Function('return Intl')())[3] + (Function('return Intl')().constructor === Object)]",
+        &pool,
+    );
+    assert_eq!(
+        found,
+        SinkOutcome::Reached {
+            callee: SinkCallee::Eval,
+            texts: pooled(&["jtrue"]),
+        }
+    );
+}
+
+#[test]
+fn intl_is_refused_beyond_its_text_and_constructor() {
+    let pool = [pooled(&["return Intl"])];
+    let rows = [
+        "[eval, '' + Function('return Intl')().Collator]",
+        "[eval, '' + Object.keys(Function('return Intl')())]",
+        "[eval, '' + (Function('return Intl')().x = 1)]",
+        "[eval, '' + Object.prototype.toString.call(Function('return Intl')())]",
+    ];
+    for region in rows {
+        assert_eq!(outcome("", region, &pool), SinkOutcome::Refused, "{region}");
+    }
+}

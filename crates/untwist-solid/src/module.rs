@@ -103,7 +103,7 @@ fn function_span(cx: &Cx<'_, '_>, symbol: SymbolId) -> Option<(Span, NodeId, boo
     }
 }
 
-fn inside(outer: Span, inner: Span) -> bool {
+pub fn inside(outer: Span, inner: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
@@ -201,7 +201,7 @@ impl Deps {
     }
 }
 
-fn helper_owner(cx: &Cx<'_, '_>, symbol: SymbolId) -> Option<(Span, NodeId)> {
+pub fn helper_owner(cx: &Cx<'_, '_>, symbol: SymbolId) -> Option<(Span, NodeId)> {
     let declaration = cx.scoping.symbol_declaration(symbol);
     match cx.nodes.kind(declaration) {
         AstKind::Function(function) => Some((function.span, declaration)),
@@ -229,6 +229,34 @@ fn is_function_value(cx: &Cx<'_, '_>, symbol: SymbolId) -> bool {
         ),
         _ => false,
     }
+}
+
+fn is_stateful_function(cx: &Cx<'_, '_>, symbol: SymbolId) -> bool {
+    cx.scoping.get_resolved_references(symbol).any(|reference| {
+        let at = cx.nodes.kind(reference.node_id()).span();
+        !matches!(
+            cx.nodes.parent_kind(reference.node_id()),
+            AstKind::CallExpression(call) if call.callee.without_parentheses().span() == at
+        )
+    })
+}
+
+pub fn siblings(cx: &Cx<'_, '_>, home: ScopeId, symbol: SymbolId) -> Vec<SymbolId> {
+    let Some((owner, _)) = helper_owner(cx, symbol) else {
+        return vec![symbol];
+    };
+    if !matches!(
+        cx.nodes.kind(cx.scoping.symbol_declaration(symbol)),
+        AstKind::VariableDeclarator(_)
+    ) {
+        return vec![symbol];
+    }
+    cx.scoping
+        .get_bindings(home)
+        .values()
+        .copied()
+        .filter(|other| inside(owner, cx.scoping.symbol_span(*other)))
+        .collect()
 }
 
 fn import_of(cx: &Cx<'_, '_>, symbol: SymbolId, imports: &mut Vec<Import>) -> bool {
@@ -274,12 +302,15 @@ fn import_of(cx: &Cx<'_, '_>, symbol: SymbolId, imports: &mut Vec<Import>) -> bo
 
 pub const SHARED: &str = "shared";
 
-struct Unit {
+pub struct Unit {
     head: Vec<String>,
     helpers: Vec<String>,
     bodies: Vec<String>,
     children: Vec<String>,
     outside: Vec<SymbolId>,
+    copied: Vec<SymbolId>,
+    pub reads: FxHashSet<SymbolId>,
+    pub spans: Vec<Span>,
     shares: bool,
 }
 
@@ -407,7 +438,7 @@ fn unit(
                     cx.scoping.symbol_name(symbol)
                 ));
             };
-            if !is_function_value(cx, symbol) {
+            if !is_function_value(cx, symbol) || is_stateful_function(cx, symbol) {
                 state.push(symbol);
             }
             if included.contains(&span) {
@@ -432,15 +463,18 @@ fn unit(
             deps.children.push(found.name.clone());
         }
     }
+    let copied = state.clone();
     let outside: Vec<SymbolId> = state
         .into_iter()
         .filter(|symbol| {
-            cx.scoping
-                .get_resolved_references(*symbol)
-                .any(|reference| {
-                    let span = cx.nodes.kind(reference.node_id()).span();
-                    !included.iter().any(|outer| inside(*outer, span))
-                })
+            siblings(cx, home, *symbol).into_iter().any(|sibling| {
+                cx.scoping
+                    .get_resolved_references(sibling)
+                    .any(|reference| {
+                        let span = cx.nodes.kind(reference.node_id()).span();
+                        !included.iter().any(|outer| inside(*outer, span))
+                    })
+            })
         })
         .collect();
     helper_texts.sort_by_key(|(start, _)| *start);
@@ -484,6 +518,9 @@ fn unit(
         bodies,
         children: deps.children,
         outside,
+        copied,
+        reads: handled,
+        spans: included,
         shares: !shared_names.is_empty(),
     })
 }
@@ -566,6 +603,25 @@ fn shared_unit(
     Ok((assemble(&built.head, built.helpers, main), built.children))
 }
 
+fn is_constant(cx: &Cx<'_, '_>, symbol: SymbolId) -> bool {
+    let declaration = cx.scoping.symbol_declaration(symbol);
+    let AstKind::VariableDeclarator(declarator) = cx.nodes.kind(declaration) else {
+        return false;
+    };
+    let constant = matches!(cx.nodes.parent_kind(declaration), AstKind::VariableDeclaration(list) if list.kind == oxc_ast::ast::VariableDeclarationKind::Const);
+    constant
+        && declarator.init.as_ref().is_some_and(|init| {
+            matches!(
+                init.without_parentheses(),
+                Expression::StringLiteral(_)
+                    | Expression::NumericLiteral(_)
+                    | Expression::BooleanLiteral(_)
+                    | Expression::NullLiteral(_)
+                    | Expression::BigIntLiteral(_)
+            ) || matches!(init.without_parentheses(), Expression::TemplateLiteral(template) if template.expressions.is_empty())
+        })
+}
+
 fn library(cx: &Cx<'_, '_>, home: ScopeId) -> FxHashSet<SymbolId> {
     let mut reached: FxHashSet<SymbolId> = FxHashSet::default();
     let mut queue: Vec<SymbolId> = cx.runtime.symbols.keys().copied().collect();
@@ -580,6 +636,37 @@ fn library(cx: &Cx<'_, '_>, home: ScopeId) -> FxHashSet<SymbolId> {
         }
     }
     reached
+}
+
+struct Done {
+    name: String,
+    text: String,
+    children: Vec<String>,
+    reads: FxHashSet<SymbolId>,
+}
+
+fn cascade(done: &mut Vec<Done>, kept: &mut Vec<(String, String)>) {
+    loop {
+        let names: Vec<String> = kept.iter().map(|(name, _)| name.clone()).collect();
+        let Some(at) = done
+            .iter()
+            .position(|entry| entry.children.iter().any(|child| names.contains(child)))
+        else {
+            return;
+        };
+        let entry = done.remove(at);
+        let child = entry
+            .children
+            .into_iter()
+            .find(|child| names.contains(child))
+            .unwrap_or_default();
+        if entry.name != SHARED {
+            kept.push((
+                entry.name,
+                format!("its child component {child} is kept as JS"),
+            ));
+        }
+    }
 }
 
 pub fn restore_all(cx: &Cx<'_, '_>, home: ScopeId, found: &[Found]) -> Restore {
@@ -597,6 +684,8 @@ pub fn restore_all(cx: &Cx<'_, '_>, home: ScopeId, found: &[Found]) -> Restore {
     }
     let none = FxHashSet::default();
     let mut shared: FxHashSet<SymbolId> = FxHashSet::default();
+    let mut copies: rustc_hash::FxHashMap<u32, usize> = Default::default();
+    let mut copied: Vec<SymbolId> = Vec::new();
     for component in found {
         if let Ok(built) = unit(
             cx,
@@ -607,14 +696,27 @@ pub fn restore_all(cx: &Cx<'_, '_>, home: ScopeId, found: &[Found]) -> Restore {
             false,
         ) {
             shared.extend(built.outside);
+            let mut owners: Vec<u32> = built
+                .copied
+                .iter()
+                .filter_map(|symbol| helper_owner(cx, *symbol).map(|(owner, _)| owner.start))
+                .collect();
+            owners.sort_unstable();
+            owners.dedup();
+            for owner in owners {
+                *copies.entry(owner).or_default() += 1;
+            }
+            copied.extend(built.copied);
         }
     }
+    shared.extend(copied.into_iter().filter(|symbol| {
+        !is_constant(cx, *symbol)
+            && helper_owner(cx, *symbol)
+                .is_some_and(|(owner, _)| copies.get(&owner.start).is_some_and(|count| *count > 1))
+    }));
+    let effects = crate::effects::module_effects(cx, home, found);
     let mut out = Restore::default();
-    let mut done: Vec<(String, String, Vec<String>)> = Vec::new();
-    let shared_file = match shared.is_empty() {
-        true => None,
-        false => Some(shared_unit(cx, home, &shared, found)),
-    };
+    let mut done: Vec<Done> = Vec::new();
     for component in found {
         let built = unit(
             cx,
@@ -624,13 +726,21 @@ pub fn restore_all(cx: &Cx<'_, '_>, home: ScopeId, found: &[Found]) -> Restore {
             &shared,
             false,
         )
-        .and_then(|built| match (&shared_file, built.shares) {
-            (Some(Err(reason)), true) => Err(reason.clone()),
-            _ if !built.outside.is_empty() => fail(format!(
+        .and_then(|built| match built.outside.first() {
+            Some(symbol) => fail(format!(
                 "it shares the module binding `{}` with code outside it",
-                cx.scoping.symbol_name(built.outside[0])
+                cx.scoping.symbol_name(*symbol)
             )),
-            _ => Ok(built),
+            None => match effects
+                .iter()
+                .find(|effect| effect.touches(cx, home, &built, &shared))
+            {
+                Some(effect) => fail(format!(
+                    "the module statement `{}` changes what it reads",
+                    effect.line
+                )),
+                None => Ok(built),
+            },
         });
         match built {
             Ok(built) => {
@@ -644,44 +754,49 @@ pub fn restore_all(cx: &Cx<'_, '_>, home: ScopeId, found: &[Found]) -> Restore {
                     .map(|body| main_text(component, body))
                     .into_iter()
                     .collect();
-                done.push((
-                    component.name.clone(),
-                    assemble(&built.head, built.helpers, main),
+                let reads = built.reads.intersection(&shared).copied().collect();
+                done.push(Done {
+                    name: component.name.clone(),
+                    text: assemble(&built.head, built.helpers, main),
                     children,
-                ));
+                    reads,
+                });
             }
             Err(reason) => out.kept.push((component.name.clone(), reason)),
         }
     }
-    if let Some(Ok((text, children))) = shared_file {
-        if done
-            .iter()
-            .any(|(_, _, children)| children.iter().any(|child| child == SHARED))
-        {
-            done.push((SHARED.to_string(), text, children));
-        }
-    }
-    loop {
-        let kept: Vec<String> = out.kept.iter().map(|(name, _)| name.clone()).collect();
-        let Some(at) = done
-            .iter()
-            .position(|(_, _, children)| children.iter().any(|child| kept.contains(child)))
-        else {
-            break;
-        };
-        let (name, _, children) = done.remove(at);
-        let child = children
-            .into_iter()
-            .find(|child| kept.contains(child))
-            .unwrap_or_default();
-        if name != SHARED {
-            out.kept
-                .push((name, format!("its child component {child} is kept as JS")));
+    cascade(&mut done, &mut out.kept);
+    let used: FxHashSet<SymbolId> = done
+        .iter()
+        .flat_map(|entry| entry.reads.iter().copied())
+        .collect();
+    if !used.is_empty() {
+        match shared_unit(cx, home, &used, found) {
+            Ok((text, children)) => done.push(Done {
+                name: SHARED.to_string(),
+                text,
+                children,
+                reads: FxHashSet::default(),
+            }),
+            Err(reason) => {
+                let (sharing, rest): (Vec<Done>, Vec<Done>) =
+                    done.into_iter().partition(|entry| !entry.reads.is_empty());
+                done = rest;
+                out.kept.extend(
+                    sharing
+                        .into_iter()
+                        .map(|entry| (entry.name, reason.clone())),
+                );
+                cascade(&mut done, &mut out.kept);
+            }
         }
     }
     out.components = done
         .into_iter()
-        .map(|(name, text, _)| Component { name, text })
+        .map(|entry| Component {
+            name: entry.name,
+            text: entry.text,
+        })
         .collect();
     out
 }

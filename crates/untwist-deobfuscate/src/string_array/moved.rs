@@ -1,5 +1,5 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
@@ -24,14 +24,30 @@ struct Moved {
     vars: Vec<Option<SymbolId>>,
 }
 
-impl<'a> VisitJs<'a> for Moved {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Moved {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_await_expression,
+        visit_yield_expression,
+        visit_return_statement,
+        visit_break_statement,
+        visit_continue_statement,
+        visit_for_of_statement,
+        visit_identifier_reference,
+        visit_variable_declaration
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
         self.escapes |= it.is_declaration();
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.arrows += 1;
-        walk_js::walk_arrow_function_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         self.arrows -= 1;
     }
 
@@ -69,7 +85,7 @@ impl<'a> VisitJs<'a> for Moved {
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.escapes |= it.r#await;
-        walk_js::walk_for_of_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_for_of_statement(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -85,13 +101,13 @@ impl<'a> VisitJs<'a> for Moved {
             }
             self.vars.extend(names.found);
         }
-        walk_js::walk_variable_declaration(self, it);
+        untwist_core::visit_js::walk_js::walk_variable_declaration(self, it);
     }
 }
 
 pub(super) fn moved_vars(stmt: &Statement<'_>) -> Option<Vec<SymbolId>> {
     let mut moved = Moved::default();
-    moved.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut moved, stmt);
     if moved.escapes {
         return None;
     }
@@ -112,22 +128,29 @@ struct Closures<'s> {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for Closures<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Closures<'_> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.depth += 1;
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.depth -= 1;
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.depth += 1;
-        walk_js::walk_arrow_function_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_arrow_function_expression(self, it);
         self.depth -= 1;
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
         self.depth += 1;
-        walk_js::walk_class(self, it);
+        untwist_core::visit_js::walk_js::walk_class(self, it);
         self.depth -= 1;
     }
 
@@ -147,7 +170,7 @@ pub(super) fn read_by_closure(stmt: &Statement<'_>, scoping: &Scoping, symbol: S
         depth: 0,
         found: false,
     };
-    closures.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut closures, stmt);
     closures.found
 }
 

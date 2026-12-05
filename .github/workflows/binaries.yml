@@ -1,0 +1,106 @@
+name: Binaries
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: the version in the archive names
+        type: string
+        required: true
+  pull_request:
+    paths:
+      - .github/workflows/binaries.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            launch: ""
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            launch: ""
+          - target: x86_64-apple-darwin
+            os: macos-15
+            launch: arch -x86_64
+          - target: aarch64-apple-darwin
+            os: macos-15
+            launch: ""
+          - target: x86_64-pc-windows-msvc
+            os: windows-2025
+            launch: ""
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version || 'dev' }}
+      TARGET: ${{ matrix.target }}
+      LAUNCH: ${{ matrix.launch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+
+      - name: Build the CLI
+        env:
+          UNTWIST_PORTABLE_GLIBC: "1"
+        run: cargo build --release --locked -p untwist-cli --target "$TARGET"
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          bin="target/$TARGET/release/untwist"
+          read -ra launch <<< "$LAUNCH"
+          untwist() { ${launch[@]+"${launch[@]}"} "$bin" "$@"; }
+          untwist --version
+          printf 'var a = ["x"];\nconsole.log(a[0]);\n' > "$RUNNER_TEMP/smoke.js"
+          untwist "$RUNNER_TEMP/smoke.js" | tee "$RUNNER_TEMP/smoke.out"
+          grep -q 'console.log' "$RUNNER_TEMP/smoke.out"
+          untwist update --help | grep -q 'signature'
+          mkdir -p "$RUNNER_TEMP/mcp-workspace"
+          request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
+          printf '%s\n' "$request" | untwist mcp --workspace "$RUNNER_TEMP/mcp-workspace" --no-auto-update | tee "$RUNNER_TEMP/mcp.out"
+          grep -q '"serverInfo"' "$RUNNER_TEMP/mcp.out"
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          name="untwist-$VERSION-$TARGET"
+          stage="$RUNNER_TEMP/$name"
+          mkdir -p "$stage" "$RUNNER_TEMP/dist"
+          cp README.md LICENSE-MIT LICENSE-APACHE NOTICE "$stage/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/$TARGET/release/untwist.exe" "$stage/"
+            archive="$name.zip"
+            (cd "$RUNNER_TEMP" && 7z a -tzip "dist/$archive" "$name" >/dev/null)
+            (cd "$RUNNER_TEMP/dist" && sha256sum "$archive" > "$archive.sha256")
+          else
+            cp "target/$TARGET/release/untwist" "$stage/"
+            archive="$name.tar.gz"
+            tar -C "$RUNNER_TEMP" -czf "$RUNNER_TEMP/dist/$archive" "$name"
+            (cd "$RUNNER_TEMP/dist" && shasum -a 256 "$archive" > "$archive.sha256")
+          fi
+          echo "dist=$RUNNER_TEMP/dist" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: binary-${{ matrix.target }}
+          path: ${{ steps.package.outputs.dist }}/
+          if-no-files-found: error
+          retention-days: 7

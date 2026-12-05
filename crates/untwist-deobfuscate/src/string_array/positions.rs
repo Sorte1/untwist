@@ -47,54 +47,68 @@ impl Positions<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Positions<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_call_expression,
+        visit_new_expression,
+        visit_tagged_template_expression,
+        visit_member_expression,
+        visit_spread_element,
+        visit_for_of_statement,
+        visit_yield_expression,
+        visit_variable_declarator,
+        visit_assignment_expression
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.covers(it.span()) {
-            walk_js::walk_statement(self, it);
+            untwist_core::visit_js::walk_js::walk_statement(self, it);
         }
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.covers(it.span()) {
-            walk_js::walk_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_expression(self, it);
         }
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.consumes(&it.callee);
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
         self.consumes(&it.callee);
-        walk_js::walk_new_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_new_expression(self, it);
     }
 
     fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
         self.consumes(&it.tag);
-        walk_js::walk_tagged_template_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_tagged_template_expression(self, it);
     }
 
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
         self.consumes(it.object());
-        walk_js::walk_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_member_expression(self, it);
     }
 
     fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
         self.consumes(&it.argument);
-        walk_js::walk_spread_element(self, it);
+        untwist_core::visit_js::walk_js::walk_spread_element(self, it);
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.consumes(&it.right);
-        walk_js::walk_for_of_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_for_of_statement(self, it);
     }
 
     fn visit_yield_expression(&mut self, it: &YieldExpression<'a>) {
         if let (true, Some(argument)) = (it.delegate, it.argument.as_ref()) {
             self.consumes(argument);
         }
-        walk_js::walk_yield_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_yield_expression(self, it);
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
@@ -102,7 +116,7 @@ impl<'a> VisitJs<'a> for Positions<'_> {
         if let (true, Some(init)) = (pattern, it.init.as_ref()) {
             self.consumes(init);
         }
-        walk_js::walk_variable_declarator(self, it);
+        untwist_core::visit_js::walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -113,7 +127,7 @@ impl<'a> VisitJs<'a> for Positions<'_> {
         ) {
             self.consumes(&it.right);
         }
-        walk_js::walk_assignment_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
     }
 }
 
@@ -127,6 +141,6 @@ pub(super) fn reads_not_values(program: &Program<'_>, reads: &[Span]) -> FxHashS
         targets: &targets,
         found: FxHashSet::default(),
     };
-    positions.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut positions, program);
     positions.found
 }

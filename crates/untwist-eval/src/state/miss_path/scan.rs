@@ -5,11 +5,11 @@ use oxc_ast::ast::{
     SimpleAssignmentTarget, Statement, Super, ThisExpression, UnaryExpression, VariableDeclarator,
     WhileStatement, WithStatement,
 };
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::helpers::Helpers;
 use super::names::{skipped, FORBIDDEN_KEYS, FORBIDDEN_NAMES, INTRINSICS};
@@ -200,6 +200,32 @@ impl<'s, 'a> Scanner<'s, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Scanner<'_, 'a> {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_statement,
+        visit_expression,
+        visit_identifier_reference,
+        visit_member_expression,
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_variable_declarator,
+        visit_call_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_for_statement,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_while_statement,
+        visit_do_while_statement,
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_with_statement,
+        visit_import_expression,
+        visit_assignment_target_pattern
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }

@@ -5,7 +5,7 @@ use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
-use oxc_syntax::symbol::SymbolId;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::ast_util::inline::{inline_function_call, param_names, returned_expression};
@@ -21,7 +21,7 @@ use crate::call_checks::{call_checks_apply, is_plain_function};
 use crate::init_order::try_scan_init_order;
 use crate::mutants::wrapper_guards_dropped;
 use crate::notes;
-use crate::primitive_names::PrimitiveNames;
+use crate::primitive_names::{runs_in_the_declaring_function, PrimitiveNames};
 use crate::probe::{expression_contains, holds_own_scope};
 use crate::proof::refuse_annex_b_bindings;
 use crate::proof::{kept_in_its_block, placed_in_its_block};
@@ -152,7 +152,9 @@ struct BodyScan<'s> {
     escapes: bool,
 }
 
-impl<'a> VisitJs<'a> for BodyScan<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for BodyScan<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_expression);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if is_machinery_name(it.name.as_str()) {
             return;
@@ -178,7 +180,7 @@ impl<'a> VisitJs<'a> for BodyScan<'_> {
             self.escapes = true;
             return;
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 }
 
@@ -207,7 +209,7 @@ pub(crate) fn body_is_self_contained(
         forwards: 0,
         escapes: false,
     };
-    scan.visit_expression(returned);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut scan, returned);
     !scan.escapes && scan.forwards == usize::from(forwards_to.is_some())
 }
 
@@ -242,6 +244,152 @@ pub(crate) fn arguments_hold_a_scope(arguments: &AVec<'_, Argument<'_>>) -> bool
             .as_expression()
             .is_some_and(|expr| expression_contains(expr, holds_own_scope))
     })
+}
+
+const ALWAYS_DECLARED: [&str; 3] = ["undefined", "NaN", "Infinity"];
+
+#[derive(Default)]
+struct LexicalEnds {
+    ends: FxHashMap<SymbolId, u32>,
+    params: FxHashMap<SymbolId, Span>,
+    end: u32,
+}
+
+impl<'a> VisitJs<'a> for LexicalEnds {
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind.is_lexical() {
+            for declarator in &it.declarations {
+                self.end = declarator.span.end;
+                self.visit_binding_pattern(&declarator.id);
+                self.end = 0;
+            }
+        }
+        walk_js::walk_variable_declaration(self, it);
+    }
+
+    fn visit_formal_parameters(&mut self, it: &FormalParameters<'a>) {
+        let patterns = it
+            .items
+            .iter()
+            .map(|param| &param.pattern)
+            .chain(it.rest.iter().map(|rest| &rest.rest.argument));
+        for pattern in patterns {
+            for id in pattern.get_binding_identifiers() {
+                if let Some(symbol) = id.symbol_id.get() {
+                    self.params.insert(symbol, it.span);
+                }
+            }
+        }
+        walk_js::walk_formal_parameters(self, it);
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if let (Some(symbol), true) = (it.symbol_id.get(), self.end > 0) {
+            self.ends.insert(symbol, self.end);
+        }
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        if let (Some(symbol), true) = (
+            it.id.as_ref().and_then(|id| id.symbol_id.get()),
+            it.is_declaration(),
+        ) {
+            self.ends.insert(symbol, it.span.end);
+        }
+        walk_js::walk_class(self, it);
+    }
+}
+
+fn lexical_ends(program: &Program<'_>) -> LexicalEnds {
+    let mut ends = LexicalEnds::default();
+    ends.visit_program(program);
+    ends
+}
+
+struct Declared<'r> {
+    scoping: &'r Scoping,
+    lexical: &'r LexicalEnds,
+    view: &'r SiteView<'r>,
+}
+
+impl Declared<'_> {
+    fn may_be_in_its_dead_zone(&self, id: &IdentifierReference<'_>, symbol: SymbolId) -> bool {
+        let scoping = self.scoping;
+        if self
+            .lexical
+            .params
+            .get(&symbol)
+            .is_some_and(|params| params.start <= id.span.start && id.span.end <= params.end)
+        {
+            return true;
+        }
+        let flags = scoping.symbol_flags(symbol);
+        let lexical = flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
+            && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable);
+        if !lexical || self.view.holds_a_primitive(id) {
+            return false;
+        }
+        let Some(reference) = id.reference_id.get() else {
+            return true;
+        };
+        let after = self
+            .lexical
+            .ends
+            .get(&symbol)
+            .is_some_and(|end| *end <= id.span.start);
+        !(after
+            && runs_in_the_declaring_function(
+                scoping,
+                scoping.symbol_scope_id(symbol),
+                scoping.get_reference(reference).scope_id(),
+            ))
+    }
+
+    fn reads_an_undeclared_name(&self, expr: &Expression<'_>) -> bool {
+        let scoping = self.scoping;
+        let resolved = |id: &IdentifierReference<'_>| {
+            id.reference_id
+                .get()
+                .and_then(|reference| scoping.get_reference(reference).symbol_id())
+        };
+        match expr.without_parentheses() {
+            Expression::Identifier(id) => match resolved(id) {
+                None => !ALWAYS_DECLARED.contains(&id.name.as_str()),
+                Some(symbol) => self.may_be_in_its_dead_zone(id, symbol),
+            },
+            Expression::UnaryExpression(unary)
+                if unary.operator == UnaryOperator::Typeof
+                    && matches!(
+                        unary.argument.without_parentheses(),
+                        Expression::Identifier(id) if resolved(id).is_none()
+                    ) =>
+            {
+                false
+            }
+            Expression::UnaryExpression(unary) => self.reads_an_undeclared_name(&unary.argument),
+            Expression::BinaryExpression(binary) => {
+                self.reads_an_undeclared_name(&binary.left)
+                    || self.reads_an_undeclared_name(&binary.right)
+            }
+            Expression::CallExpression(call) => {
+                self.reads_an_undeclared_name(&call.callee)
+                    || call
+                        .arguments
+                        .iter()
+                        .filter_map(Argument::as_expression)
+                        .any(|argument| self.reads_an_undeclared_name(argument))
+            }
+            _ => false,
+        }
+    }
+
+    fn any_argument(&self, arguments: &AVec<'_, Argument<'_>>) -> bool {
+        arguments
+            .iter()
+            .filter_map(Argument::as_expression)
+            .filter(|expression| is_substitutable_argument(expression))
+            .any(|expression| self.reads_an_undeclared_name(expression))
+    }
 }
 
 struct WrapperSearch<'p, 's> {
@@ -396,6 +544,8 @@ struct Round<'r, 'p, 'a, 'x> {
     view: SiteView<'r>,
     checked: bool,
     speculated: &'r FxHashMap<SymbolId, Vec<Span>>,
+    lexical: &'r LexicalEnds,
+    declared_view: SiteView<'r>,
     cx: &'r Cx<'a, 'x>,
 }
 
@@ -459,6 +609,15 @@ impl<'p, 'a> Round<'_, 'p, 'a, '_> {
         }
         if arguments_hold_a_scope(site.arguments) {
             return Outcome::Kept(notes::wrapper_site_scoped_argument());
+        }
+        let unsafe_lane = self.cx.opts.unsafe_transforms;
+        let declared = Declared {
+            scoping: self.cx.scoping(),
+            lexical: self.lexical,
+            view: &self.declared_view,
+        };
+        if unsafe_lane && declared.any_argument(site.arguments) {
+            return Outcome::Kept(notes::wrapper_site_undeclared_argument());
         }
         let (inlined, refusal) = if arguments_are_substitutable(site.arguments) {
             self.plain(wrapper, site)
@@ -740,12 +899,21 @@ fn plan_round<'p, 'a>(
             chain.add(shape, function);
         }
     }
+    let (lexical, unsafe_primitives) = match cx.opts.unsafe_transforms {
+        true => (
+            lexical_ends(program),
+            PrimitiveNames::collect(program, cx.scoping()),
+        ),
+        false => (LexicalEnds::default(), PrimitiveNames::default()),
+    };
     let round = Round {
         sites: &sites,
         chain: &chain,
         view: SiteView::new(cx.scoping(), &primitives),
         checked,
         speculated: &speculated,
+        lexical: &lexical,
+        declared_view: SiteView::new(cx.scoping(), &unsafe_primitives),
         cx,
     };
     let mut plan = RoundPlan {

@@ -721,6 +721,10 @@ impl<'a> Realm<'a> {
         self.refuse_global_object(obj).err()
     }
 
+    pub(crate) fn add_hostile(&mut self, obj: ObjRef<'a>, name: &'static str) {
+        self.hostile_objects.push((obj, name));
+    }
+
     pub fn hostile_name(&self, obj: &ObjRef<'a>) -> Option<String> {
         match obj.borrow().kind {
             ObjKind::Native(id, _) if self.bail_id == id => return Some(native_hostile_name(obj)),

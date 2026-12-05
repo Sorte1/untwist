@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::{binding_symbol, is_function, names, symbol_of};
 
@@ -81,6 +81,12 @@ impl DefinitionUses<'_> {
 }
 
 impl<'a> VisitJs<'a> for DefinitionUses<'_> {
+    untwist_core::hooks!(
+        visit_call_expression,
+        visit_object_property,
+        visit_identifier_reference
+    );
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let owns = matches!(it.callee.without_parentheses(), Expression::StaticMemberExpression(m) if m.property.name == "o");
         if let (true, [object, key]) = (owns, it.arguments.as_slice()) {

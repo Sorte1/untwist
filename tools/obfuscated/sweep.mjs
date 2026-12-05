@@ -11,7 +11,17 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
 const SOURCES = join(HERE, "sources");
 const require = createRequire(join(HERE, "package.json"));
-const PACKAGE = "javascript-obfuscator-5";
+const DEFAULT_PACKAGE = "javascript-obfuscator-5";
+const PACKAGE_ENV = "UNTWIST_SWEEP_OBFUSCATOR";
+
+function obfuscatorPackage() {
+  const flag = process.argv.indexOf("--obfuscator");
+  if (flag >= 0 && process.argv[flag + 1]) return process.argv[flag + 1];
+  return process.env[PACKAGE_ENV] ?? DEFAULT_PACKAGE;
+}
+
+const PACKAGE = obfuscatorPackage();
+process.env[PACKAGE_ENV] = PACKAGE;
 const PACKAGE_DIR = dirname(require.resolve(`${PACKAGE}/package.json`));
 const TYPINGS = join(PACKAGE_DIR, "typings/src");
 
@@ -312,7 +322,10 @@ function run(command, args, cwd, timeoutMs, maxBuffer) {
 }
 
 const HOST_PRELOAD = 'globalThis.document = { domain: "example.com", location: { hostname: "example.com", href: "https://example.com/" } };\n';
-const PINNED_CONSOLE = 'for (const key of ["log", "warn", "info", "error", "exception", "table", "trace"]) Object.defineProperty(console, key, { value: console[key] ?? console.log, writable: false, configurable: false });\n';
+const CONSOLE_KEYS = '["log", "warn", "info", "error", "exception", "table", "trace"]';
+const PINNED_CONSOLE = `for (const key of ${CONSOLE_KEYS}) Object.defineProperty(console, key, { value: console[key] ?? console.log, writable: false, configurable: false });\n`;
+const CONSOLE_MARK = "console-written";
+const WATCHED_CONSOLE = `{ const mark = require("node:path").join(process.cwd(), "${CONSOLE_MARK}"); for (const key of ${CONSOLE_KEYS}) { let value = console[key]; Object.defineProperty(console, key, { get: () => value, set: (next) => { if (next !== value) require("node:fs").writeFileSync(mark, key); value = next; }, configurable: true }); } }\n`;
 
 function runNode(file, cwd, config, seconds = config.timeout, preload = "host.cjs") {
   const result = run("prlimit", ["--core=0", "timeout", "-k", "2", String(seconds), process.execPath, "--no-warnings", `--max-old-space-size=${config.nodeHeapMb}`, "--max-semi-space-size=8", "--require", join(config.out, preload), file], cwd, (seconds + 5) * 1000, 4 * 1024 * 1024);
@@ -493,24 +506,42 @@ function laneRun(lane, obfFile, dir, config, expect) {
   const outFile = join(dir, `${lane}.js`);
   writeFileSync(outFile, report.code.endsWith("\n") ? report.code : `${report.code}\n`);
   const notes = report.notes ?? [];
+  const matches = (stdout) => stdout === expect.source.stdout;
   const printed = runNode(outFile, dir, config, expect.hangs ? config.hangTimeout : config.timeout);
   const second = untwist(outFile, "unsafe", dir, config);
   const residue = { ...fingerprints(report.code), rerun: machineryCounts(second.report) };
   const leftover = residue.hits.length > 0 || Object.keys(residue.rerun).length > 0;
-  const matches = (stdout) => stdout === expect.source.stdout;
   const panicked = (report.panicked ?? []).length > 0 || report.unpack_panicked === true;
   const budget = (report.budget?.hits ?? []).map((hit) => hit.kind ?? hit.hit ?? JSON.stringify(hit));
   const out = { ...base, budget, nodeMs: printed.ms, outBytes: Buffer.byteLength(report.code), notes, residue, leftover, panicked, stderr: printed.stderr, printed: printed.stdout.slice(0, 2000), timedOut: printed.timedOut, exit: printed.status };
   const sameAsSource = matches(printed.stdout) && printed.status === expect.source.status && !printed.timedOut;
   const hangsLikeObf = expect.hangs && printed.timedOut && matches(printed.stdout);
   const sameAsObf = printed.stdout === expect.obf.stdout && ending(printed) === ending(expect.obf);
-  return judge({ ...out, sameAsSource, sameAsObf: sameAsObf || hangsLikeObf });
+  const consoleSilenced = lane === "unsafe" && !sameAsSource && expect.silences && printsSourcePinned(outFile, dir, config, expect);
+  return judge({ ...out, sameAsSource, sameAsObf: sameAsObf || hangsLikeObf, consoleSilenced });
+}
+
+function printsSourcePinned(file, dir, config, expect) {
+  const pinned = runNode(file, dir, config, expect.hangs ? config.hangTimeout : config.timeout, "host-pinned.cjs");
+  return printsLike(pinned, expect.source, expect.hangs);
+}
+
+function printsLike(run, source, hang) {
+  return run.stdout === source.stdout && (hang ? run.timedOut : !run.timedOut && run.status === source.status);
+}
+
+function writesConsole(file, dir, config, hang) {
+  const mark = join(dir, CONSOLE_MARK);
+  rmSync(mark, { force: true });
+  runNode(file, dir, config, hang ? config.hangTimeout : config.timeout, "host-watched.cjs");
+  return existsSync(mark);
 }
 
 function judge(out) {
   const refusals = out.notes.filter((note) => PREMISE_NOTE.test(note));
   const fail = (reason) => ({ ...out, refusals, verdict: "fail", reason });
   if (out.lane === "unsafe") {
+    if (out.consoleSilenced) return fail("console-disable-left");
     if (!out.sameAsSource) return fail(out.timedOut ? "output-hangs" : "output-differs");
     if (out.leftover) return fail("machinery-left");
     return { ...out, refusals, verdict: "pass", reason: undefined };
@@ -553,11 +584,14 @@ function runCase(item, config, expected) {
   const settled = hang ? obf.timedOut : !obf.timedOut;
   const same = obf.stdout === source.stdout && (hang || obf.status === source.status) && settled;
   const pinned = !same && silences(item.layers) ? runNode(obfFile, dir, config, hang ? config.hangTimeout : config.timeout, "host-pinned.cjs") : null;
-  const silenced = pinned !== null && pinned.stdout === source.stdout && (hang ? pinned.timedOut : !pinned.timedOut && pinned.status === source.status);
+  const silenced = pinned !== null && printsLike(pinned, source, hang);
   if (!same && !silenced) {
     return finish({ ...item, verdict: "skip", reason: "obfuscated-differs", detail: `exit ${(pinned ?? obf).status}${(pinned ?? obf).timedOut ? " timeout" : ""}: ${(pinned ?? obf).stderr.split("\n")[0] || (pinned ?? obf).stdout.slice(0, 120)}`, bytes: made.code.length });
   }
-  const expect = { source, obf, hangs: hang };
+  if (same && silences(item.layers) && !writesConsole(obfFile, dir, config, hang)) {
+    return finish({ ...item, verdict: "skip", reason: "console-disable-broken", detail: "a layer sets disableConsoleOutput, but the obfuscated file assigns no console method", bytes: made.code.length });
+  }
+  const expect = { source, obf, hangs: hang, silences: silences(item.layers) };
   const lanes = {};
   for (const lane of ["default", "unsafe"]) {
     lanes[lane] = laneRun(lane, obfFile, dir, config, expect);
@@ -598,6 +632,9 @@ function parseArgs(argv) {
     keep: false,
     planOnly: false,
     rejudge: null,
+    expect: null,
+    writeExpect: null,
+    obfuscator: PACKAGE,
   };
   for (let i = 0; i < argv.length; i++) {
     const flag = argv[i];
@@ -619,6 +656,9 @@ function parseArgs(argv) {
     else if (flag === "--keep") config.keep = true;
     else if (flag === "--plan") config.planOnly = true;
     else if (flag === "--rejudge") config.rejudge = resolve(value());
+    else if (flag === "--expect") config.expect = resolve(value());
+    else if (flag === "--write-expect") config.writeExpect = resolve(value());
+    else if (flag === "--obfuscator") config.obfuscator = value();
     else throw new Error(`unknown flag ${flag}`);
   }
   return config;
@@ -645,6 +685,61 @@ function summarise(rows) {
   return { total: rows.length, ran: ran.length, skips, table };
 }
 
+const LANE_NAMES = ["default", "unsafe"];
+
+function failures(rows) {
+  return rows
+    .filter((row) => row.verdict === "ran")
+    .flatMap((row) => LANE_NAMES.filter((lane) => row.lanes[lane].verdict === "fail").map((lane) => ({ key: `${row.id} ${lane}`, reason: row.lanes[lane].reason })));
+}
+
+function readExpect(file) {
+  return new Set(
+    readFileSync(file, "utf8")
+      .split("\n")
+      .map((line) => line.replace(/#.*/, "").trim())
+      .filter(Boolean)
+      .map((line) => line.split(/\s+/).slice(0, 2).join(" ")),
+  );
+}
+
+function skipped(rows) {
+  return rows.filter((row) => row.verdict === "skip").map((row) => ({ key: `${row.id} skip`, reason: row.reason }));
+}
+
+function writeExpect(file, rows) {
+  const lines = [...failures(rows), ...skipped(rows).filter(({ reason }) => reason !== "harness-error")].map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
+  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. Rewrite with --write-expect.\n";
+  writeFileSync(file, header + lines.map((line) => `${line}\n`).join(""));
+}
+
+function checkExpect(file, rows, planned, complete) {
+  const allowed = readExpect(file);
+  const failing = failures(rows);
+  const failingKeys = new Set(failing.map(({ key }) => key));
+  const ran = new Set(rows.filter((row) => row.verdict === "ran").flatMap((row) => LANE_NAMES.map((lane) => `${row.id} ${lane}`)));
+  const ranIds = new Set(rows.filter((row) => row.verdict === "ran").map((row) => row.id));
+  const unexpected = failing.filter(({ key }) => !allowed.has(key));
+  const fixed = [...allowed].filter((key) => ran.has(key) && !failingKeys.has(key));
+  const skips = skipped(rows);
+  const harness = skips.filter(({ reason }) => reason === "harness-error");
+  const newSkips = skips.filter(({ key, reason }) => reason !== "harness-error" && !allowed.has(key));
+  const nowRuns = [...allowed].filter((key) => key.endsWith(" skip") && ranIds.has(key.slice(0, -" skip".length)));
+  const missing = [...allowed].filter((key) => {
+    const [id, lane] = key.split(" ");
+    if (!planned.has(id)) return complete;
+    return lane !== "skip" && !ranIds.has(id);
+  });
+  for (const key of fixed) process.stderr.write(`now passes (remove from EXPECT): ${key}\n`);
+  for (const key of nowRuns) process.stderr.write(`now runs (remove from EXPECT): ${key}\n`);
+  for (const { key, reason } of unexpected) process.stderr.write(`REGRESSION: ${key} ${reason ?? ""}\n`);
+  for (const { key, reason } of newSkips) process.stderr.write(`NEW SKIP: ${key} ${reason ?? ""}\n`);
+  for (const { key } of harness) process.stderr.write(`HARNESS ERROR: ${key}\n`);
+  for (const key of missing) process.stderr.write(`DID NOT RUN: ${key}\n`);
+  process.stderr.write(`expect: ${failing.length} failing, ${unexpected.length} not in ${file}, ${fixed.length} listed now pass; ${skips.length} skipped, ${newSkips.length} not in ${file}, ${harness.length} harness errors, ${nowRuns.length} listed now run; ${missing.length} listed did not run\n`);
+  return unexpected.length === 0 && newSkips.length === 0 && harness.length === 0 && missing.length === 0;
+}
+
 function rejudge(dir) {
   const rows = readFileSync(join(dir, "results.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
   const judged = rows.map((row) => (row.verdict === "ran" ? { ...row, lanes: Object.fromEntries(Object.entries(row.lanes).map(([lane, out]) => [lane, "sameAsSource" in out ? judge(out) : out])) } : row));
@@ -668,6 +763,7 @@ async function main() {
   mkdirSync(config.out, { recursive: true });
   writeFileSync(join(config.out, "host.cjs"), HOST_PRELOAD);
   writeFileSync(join(config.out, "host-pinned.cjs"), HOST_PRELOAD + PINNED_CONSOLE);
+  writeFileSync(join(config.out, "host-watched.cjs"), HOST_PRELOAD + WATCHED_CONSOLE);
   for (const source of Object.keys(programs())) {
     const hits = fingerprints(programs()[source]).hits;
     if (hits.length > 0) throw new Error(`fingerprints fire on source ${source}: ${hits}`);
@@ -712,6 +808,9 @@ async function main() {
   const summary = { ...summarise(rows), seconds: Math.round((performance.now() - started) / 1000), jobs: config.jobs, untwist: config.untwist, node: process.version };
   writeFileSync(join(config.out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  if (config.writeExpect) writeExpect(config.writeExpect, rows);
+  const complete = !config.filter && config.limit === Infinity;
+  if (config.expect && !checkExpect(config.expect, rows, new Set(cases.map((item) => item.id)), complete)) process.exitCode = 1;
 }
 
 if (isMainThread && process.argv[2] === "--obfuscate") {

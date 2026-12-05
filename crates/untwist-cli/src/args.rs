@@ -7,7 +7,11 @@ use clap::{Parser, ValueEnum};
 #[command(
     name = "untwist",
     version,
-    about = "Deobfuscate, unminify and unpack bundled JavaScript"
+    about = "Deobfuscate, unminify and unpack bundled JavaScript",
+    after_help = "Commands: `untwist libraries` (the cached library collection), `untwist update` \
+                  (replace this binary with the latest release) and `untwist mcp` (the MCP \
+                  server). A first argument with one of these names runs the command; to read a \
+                  file named like one, pass ./NAME."
 )]
 pub struct Args {
     #[arg(
@@ -114,6 +118,32 @@ pub struct Args {
                 --unsafe does not turn this on"
     )]
     pub modern: Option<untwist::ModernBaseline>,
+    #[arg(
+        long = "libraries",
+        value_name = "SRC",
+        value_parser = crate::libraries::source,
+        help = "library fingerprints to match against (repeatable): cache (the default: the \
+                collection `untwist libraries update` fetched, if any, beside the compiled-in \
+                tables), builtin (only the compiled-in tables), none (drop the compiled-in \
+                tables), a directory holding a collection.json with its shards, a single \
+                .table.gz, or an http(s) URL of a collection, the only source that uses the \
+                network; a collection loads only the packages whose bloom filter the program's \
+                shapes hit"
+    )]
+    pub libraries: Vec<crate::libraries::Source>,
+    #[arg(
+        long = "library-imports",
+        help = "opt-in, with -o: replace a CommonJS module that is a whole, unpatched file of a \
+                library package (an exact whole-module match against complete rows of a \
+                collection built for it) by the package itself and write the pinned versions to \
+                package.json; a module at node_modules/PKG/FILE is not written (npm install puts \
+                the file there), one elsewhere becomes `module.exports = require(\"PKG/FILE\")`. \
+                Nothing is replaced unless every module under node_modules/ is, since npm \
+                install would remove or overwrite the kept ones; a module whose requires, \
+                bundler state, location or version window do not allow it is kept and listed \
+                in the report"
+    )]
+    pub library_imports: bool,
     #[cfg(feature = "test-hooks")]
     #[arg(long = "conservative", hide = true)]
     pub conservative: bool,
@@ -139,6 +169,17 @@ pub struct Args {
                 `// ==== input N ====` banners and a single input is written bare"
     )]
     pub single_file: bool,
+    #[arg(
+        long = "view-split",
+        value_name = "DIR",
+        help = "also write a read-only view of a single-file output into DIR: index.json, \
+                index.md and one file per unit (bundler runtime, each module of a module table, \
+                or groups of top-level statements), labelled with the library the collection \
+                matched, each a slice of the real output under a one-line banner with its line \
+                range; the output itself is unchanged and the unit files do not run on their own \
+                (--report json carries the same index as view_split)"
+    )]
+    pub view_split: Option<PathBuf>,
     #[arg(
         long = "max-input-mb",
         value_name = "MB",
@@ -288,6 +329,17 @@ pub struct Args {
     )]
     pub restore: Vec<RestoreArg>,
     #[arg(
+        long = "source-type",
+        value_enum,
+        value_name = "KIND",
+        help = "how node or the browser loads every input: script (a classic script, its top-level \
+                names are globals), module (an ES module) or commonjs (a CommonJS module, run \
+                inside node's module wrapper, so its top-level names are its own); without it, a \
+                .mjs file is a module, a .cjs file is CommonJS and any other file may be a \
+                classic script or CommonJS"
+    )]
+    pub source_type: Option<SourceTypeArg>,
+    #[arg(
         long = "list-passes",
         help = "print every pass the engine can run, with its stage, and exit"
     )]
@@ -343,6 +395,13 @@ pub enum ReportFormat {
 pub enum RestoreArg {
     Svelte,
     Solid,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum SourceTypeArg {
+    Script,
+    Module,
+    Commonjs,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -445,6 +504,7 @@ impl Args {
             types: self.types.map(TypesArg::mode),
             svelte: self.restore.contains(&RestoreArg::Svelte),
             solid: self.restore.contains(&RestoreArg::Solid),
+            library_imports: self.library_imports,
             ..untwist::Options::default()
         }
     }

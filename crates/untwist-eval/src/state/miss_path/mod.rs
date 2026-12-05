@@ -4,10 +4,10 @@ mod pollution;
 mod scan;
 
 use oxc_ast::ast::{AssignmentTarget, BindingPattern, Expression, Function, Statement};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::decode::{DecoderProgram, FnRef};
 use crate::stack;
@@ -46,6 +46,16 @@ struct Own<'a> {
 }
 
 impl<'a> VisitJs<'a> for Own<'a> {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_expression,
+        visit_statement,
+        visit_binding_identifier,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }
@@ -107,6 +117,14 @@ impl<'a> Finder<'_, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Finder<'_, 'a> {
+    untwist_core::hooks!(
+        visit_assignment_target,
+        visit_binding_pattern,
+        visit_expression,
+        visit_statement,
+        visit_function
+    );
+
     fn visit_assignment_target(&mut self, it: &AssignmentTarget<'a>) {
         stack::maybe_grow_dyn(&mut || walk_js::walk_assignment_target(self, it));
     }

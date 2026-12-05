@@ -1,0 +1,5 @@
+0,1,2,3,4 1,4,7
+[{"value":"first","done":false},{"value":"got x","done":false},{"value":"inner-done","done":false},{"value":"try","done":false},{"value":"cleanup","done":false},{"value":7,"done":true},{"done":true}]
+1,2
+{"value":"caught boom","done":false} {"done":true}
+0,1,1,2,3,5,8,13

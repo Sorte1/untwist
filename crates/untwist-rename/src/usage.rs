@@ -1,11 +1,11 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::hash_map::Entry;
 use untwist_core::ast_util::prop::{literal_key, member_parts};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::collect::{module_export_name, reference_symbol};
 use crate::human::looks_human_written;
@@ -450,6 +450,25 @@ impl<const CLASS_HINTS: bool> UsageWalker<'_, CLASS_HINTS> {
 }
 
 impl<'a, const CLASS_HINTS: bool> VisitJs<'a> for UsageWalker<'_, CLASS_HINTS> {
+    untwist_core::hooks!(
+        visit_variable_declarator,
+        visit_function,
+        visit_class,
+        visit_method_definition,
+        visit_property_definition,
+        visit_assignment_expression,
+        visit_binary_expression,
+        visit_unary_expression,
+        visit_update_expression,
+        visit_computed_member_expression,
+        visit_call_expression,
+        visit_new_expression,
+        visit_expression,
+        visit_object_property,
+        visit_binding_property,
+        visit_import_specifier
+    );
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if !CLASS_HINTS {
             return walk_js::walk_variable_declarator(self, it);

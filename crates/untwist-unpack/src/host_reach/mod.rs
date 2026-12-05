@@ -1,11 +1,11 @@
 use oxc_allocator::{Address, GetAddress};
 use oxc_ast::ast::*;
 use oxc_ast::AstKind;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::{LogicalOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::host_keys::{const_key, literal_data, runner_key, Keys, Write, Writes, NAME_LISTERS};
 use crate::host_text::CONSTRUCTOR;
@@ -548,6 +548,8 @@ impl<'a> Reach<'_, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Reach<'_, 'a> {
+    untwist_core::hooks!(enter_node, leave_node);
+
     fn enter_node(&mut self, kind: AstKind<'a>) {
         self.stack.push(kind);
         match self.phase {
@@ -594,6 +596,15 @@ struct MayReach {
 }
 
 impl<'a> VisitJs<'a> for MayReach {
+    untwist_core::hooks!(
+        visit_computed_member_expression,
+        visit_static_member_expression,
+        visit_identifier_reference,
+        visit_with_statement,
+        visit_object_pattern,
+        visit_object_assignment_target
+    );
+
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
         self.found |= const_key(&it.expression).is_none_or(|key| runner_key(&key));
         walk_js::walk_computed_member_expression(self, it);
@@ -637,6 +648,8 @@ struct Arguments {
 }
 
 impl<'a> VisitJs<'a> for Arguments {
+    untwist_core::hooks!(visit_identifier_reference, visit_function);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == "arguments";
     }

@@ -1,8 +1,8 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::SourceType;
 use untwist_core::parse::{has_error, parse_with};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::host_request::{import_source, is_relative, literal_request, HostUse, REQUIRE};
 use crate::model::Bundle;
@@ -54,6 +54,14 @@ impl Relative {
 }
 
 impl<'a> VisitJs<'a> for Relative {
+    untwist_core::hooks!(
+        visit_import_declaration,
+        visit_export_from_declaration,
+        visit_export_all_declaration,
+        visit_import_expression,
+        visit_call_expression
+    );
+
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
         self.push(it.source.value.as_str());
     }

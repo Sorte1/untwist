@@ -1,4 +1,4 @@
-use oxc_allocator::Allocator;
+use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::Program;
 use untwist_core::clock::StageInstant as Instant;
 use untwist_core::pass::{
@@ -14,8 +14,8 @@ use untwist_deobfuscate::{
 };
 use untwist_rename::{rename_passes_with_state, shorthand, RenameConfig, RenameMode};
 use untwist_unminify::{
-    lexical_ctors, prepare_ctors, run_last_traversal, transpile_ctors, unminify_ctors,
-    untranspile_ctors,
+    closure_ctors, lexical_ctors, prepare_ctors, run_last_traversal, tidy_ctors, transpile_ctors,
+    unminify_ctors, untranspile_ctors,
 };
 
 use super::notes::{
@@ -59,6 +59,8 @@ pub(super) struct StageCx<'a, 'r> {
     pub(super) heap_peak: &'r mut u64,
     pub(super) snapshots: &'r mut Snapshots,
     pub(super) trail: &'r mut Trail<'a>,
+    pub(super) untidied: &'r mut Option<Program<'a>>,
+    pub(super) shell: bool,
 }
 
 impl StageCx<'_, '_> {
@@ -79,6 +81,25 @@ pub(super) fn round_of(stages: &[StageReport], name: &str) -> u32 {
 fn record_sweep(site: &mut StageCx<'_, '_>, started: Instant, report: RunReport) {
     drop_cleared_observation(site.notes, &report);
     site.record("deobfuscate", started, report);
+}
+
+pub const FOREIGN_BANNERS: &str = "input comments in the library banner form";
+
+#[cfg(feature = "view-split")]
+fn foreign_banners(program: &Program<'_>) -> usize {
+    program
+        .comments
+        .iter()
+        .filter(|comment| {
+            comment.kind == oxc_ast::CommentKind::Line
+                && untwist_unpack::view::is_banner(comment.span.source_text(program.source_text))
+        })
+        .count()
+}
+
+#[cfg(not(feature = "view-split"))]
+fn foreign_banners(_program: &Program<'_>) -> usize {
+    0
 }
 
 fn settle_notes(site: &mut StageCx<'_, '_>, runs: &[StageRun], latest: Option<usize>) {
@@ -181,16 +202,34 @@ impl Pipeline {
         reservation: Reservation<'_>,
         shaping: Shaping,
     ) {
-        match self.lexical_stage(site, sem, reservation.shared.is_some()) {
+        let several = reservation.shared.is_some();
+        let refused = self.options.rename != RenameMode::None
+            && untwist_unminify::var_to_let::declares_a_refused_name(&sem.scoping);
+        match self.lexical_stage(site, sem, several) {
             Some(sem) => {
+                let hold = self.unique_hold(reservation);
                 let sem = self.rename_stage(site, sem, reservation);
                 let sem = self.modern_stage(site, sem);
-                self.library_stage(site, sem);
+                let sem = self.library_stage(site, sem);
+                match self.tidy_stage(site, sem) {
+                    Some(sem) => {
+                        let sem = self.rename_tidied(site, sem, (reservation, hold));
+                        self.lexical_stage(site, sem, several);
+                    }
+                    None if refused => {
+                        let sem = untwist_core::semantic::build_scoping(site.program);
+                        self.lexical_stage(site, sem, several);
+                    }
+                    None => {}
+                }
             }
             None => {
                 let sem = untwist_core::semantic::build_scoping(site.program);
                 let sem = self.modern_stage(site, sem);
-                self.library_stage(site, sem);
+                let sem = self.library_stage(site, sem);
+                if let Some(sem) = self.tidy_stage(site, sem) {
+                    self.lexical_stage(site, sem, several);
+                }
             }
         }
         settle_notes(site, &shaping.runs, shaping.latest);
@@ -218,8 +257,20 @@ impl Pipeline {
         {
             return sem;
         }
+        let foreign = foreign_banners(site.program);
         let passes = vec![untwist_rename::library::pass::boxed()];
-        self.stage_group("library", passes, site, (sem, site.pass_opts.clone()))
+        let sem = self.stage_group("library", passes, site, (sem, site.pass_opts.clone()));
+        if foreign > 0 {
+            site.notes.push(Note {
+                pass: untwist_rename::library::pass::NAME,
+                kind: NoteKind::Progress,
+                message: format!(
+                    "library: {FOREIGN_BANNERS}: {foreign}; the view split labels no unit as a library"
+                ),
+                span: None,
+            });
+        }
+        sem
     }
 
     fn late_protections_stage<'a>(
@@ -237,6 +288,7 @@ impl Pipeline {
         if report.total_changes == 0 {
             return (sem, changes, None);
         }
+        site.pass_opts.string_concat_refused.clear();
         let latest = report.notes.len();
         site.record("protections", started, report);
         let noted = site.notes.len();
@@ -249,7 +301,12 @@ impl Pipeline {
         if !self.options.unminify {
             return None;
         }
-        let lists = [transpile_ctors(), unminify_ctors(), untranspile_ctors()];
+        let lists = [
+            closure_ctors(),
+            transpile_ctors(),
+            unminify_ctors(),
+            untranspile_ctors(),
+        ];
         let mut ctors: Vec<PassCtor<'a>> = Vec::with_capacity(lists.iter().map(Vec::len).sum());
         lists.into_iter().for_each(|list| ctors.extend(list));
         Some(ctors)
@@ -280,6 +337,57 @@ impl Pipeline {
         kept
     }
 
+    fn rename_tidied<'a>(
+        &self,
+        site: &mut StageCx<'a, '_>,
+        sem: Semantics,
+        (reservation, hold): (Reservation<'_>, Option<untwist_rename::unique::Hold>),
+    ) -> Semantics {
+        if self.options.rename == RenameMode::None {
+            return sem;
+        }
+        match hold {
+            Some(mut hold) => hold.rename_again(|| self.rename_stage(site, sem, reservation)),
+            None => self.rename_stage(site, sem, reservation),
+        }
+    }
+
+    fn unique_hold(&self, reservation: Reservation<'_>) -> Option<untwist_rename::unique::Hold> {
+        if self.options.rename != RenameMode::Unique {
+            return None;
+        }
+        let slot = reservation.slot?;
+        Some(untwist_rename::unique::hold(
+            reservation.state,
+            slot.index(),
+        ))
+    }
+
+    fn tidy_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics) -> Option<Semantics> {
+        let bundled = self.options.unpack
+            && (self.options.split_assume_modules
+                || untwist_unpack::holds_a_bundle_with(site.program, self.unpack_options()));
+        let libraries = untwist_rename::library::pass::summaries(
+            site.notes
+                .iter()
+                .filter(|note| note.pass == untwist_rename::library::pass::NAME)
+                .map(|note| note.message.as_str()),
+        );
+        if !self.options.unminify || bundled || !libraries.is_empty() {
+            return None;
+        }
+        let restores = self.options.svelte || self.options.solid;
+        let untidied = restores.then(|| site.program.clone_in(site.alloc));
+        let mut group = PassGroup::from_ctors(&tidy_ctors(), site.pass_opts.clone());
+        let (_, report) = run_last_traversal(site.alloc, site.program, sem, &mut group, false);
+        let tidied = report.total_changes > 0;
+        if tidied {
+            *site.untidied = untidied;
+        }
+        site.notes.extend(report.notes);
+        tidied.then(|| untwist_core::semantic::build_scoping(site.program))
+    }
+
     fn settle<'a>(
         &self,
         site: &mut StageCx<'a, '_>,
@@ -301,8 +409,11 @@ impl Pipeline {
             let started = site.notes.len();
             let settled = self.cleanup_stage(site, sem, &mut slot);
             runs.push(("cleanup", started, site.notes.len()));
-            sem = settled.0;
-            changes = settled.1;
+            let started = site.notes.len();
+            let folded = self.dead_code_stage(site, settled.0);
+            runs.push(("dead-code", started, site.notes.len()));
+            sem = folded.0;
+            changes = settled.1.saturating_add(folded.1);
         }
         if changes > 0 {
             site.notes.push(Note {
@@ -395,6 +506,21 @@ impl Pipeline {
         let (sem, report) = run_cleanup_settling(site.alloc, site.program, sem, settling);
         let changes = report.total_changes;
         site.record("cleanup", started, report);
+        (sem, changes)
+    }
+
+    fn dead_code_stage<'a>(&self, site: &mut StageCx<'a, '_>, sem: Semantics) -> (Semantics, u32) {
+        if !self.options.deobfuscate {
+            return (sem, 0);
+        }
+        let started = self.begin("cleanup");
+        let ctors: [PassCtor<'a>; 1] = [untwist_deobfuscate::dead_code::boxed];
+        let mut group = PassGroup::from_ctors(&ctors, site.pass_opts.clone());
+        let (sem, report) = run_to_fixpoint(site.alloc, site.program, sem, &mut group);
+        let changes = report.total_changes;
+        if changes > 0 {
+            site.record("cleanup", started, report);
+        }
         (sem, changes)
     }
 

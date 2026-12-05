@@ -1,28 +1,35 @@
-use std::sync::{Arc, OnceLock, RwLock};
-
 use rustc_hash::FxHashMap;
 
 use super::hash::mix;
 
 pub const HEADER: &str = "#untwist-library-table";
 pub const FORMAT: &str = "v2";
+pub const COMPLETE_CHECKED: &str = "complete-checked";
 const UNKNOWN: &str = "-";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Role {
     Module,
+    Complete,
     Wrapper,
     Export,
     Function,
+    Order,
 }
 
 impl Role {
+    pub fn is_module(self) -> bool {
+        matches!(self, Role::Module | Role::Complete)
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             Role::Module => "module",
             Role::Wrapper => "wrapper",
             Role::Export => "export",
             Role::Function => "function",
+            Role::Order => "order",
+            Role::Complete => "complete",
         }
     }
 
@@ -32,6 +39,8 @@ impl Role {
             Role::Wrapper => 'w',
             Role::Export => 'e',
             Role::Function => 'f',
+            Role::Order => 'o',
+            Role::Complete => 'c',
         }
     }
 
@@ -41,6 +50,8 @@ impl Role {
             "w" => Some(Role::Wrapper),
             "e" => Some(Role::Export),
             "f" => Some(Role::Function),
+            "o" => Some(Role::Order),
+            "c" => Some(Role::Complete),
             _ => None,
         }
     }
@@ -52,6 +63,10 @@ pub fn loose_key(loose: (u32, u64)) -> u32 {
 
 pub fn exact_key(exact: u128) -> u64 {
     (exact >> 64) as u64 ^ exact as u64
+}
+
+pub fn order_key(loose: (u32, u64)) -> u64 {
+    mix(loose.1.rotate_left(17) ^ u64::from(loose.0))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +95,7 @@ pub struct Row {
     inner: u32,
     outer: u32,
     pub specific: u32,
+    pub collection: bool,
 }
 
 #[derive(Default)]
@@ -122,8 +138,10 @@ pub struct Table {
     strings: Vec<String>,
     lists: Vec<Vec<u32>>,
     pub rows: Vec<Row>,
+    pub order: Vec<Row>,
     loose: rustc_hash::FxHashSet<u32>,
     exact: FxHashMap<u64, (u32, u32)>,
+    collection: bool,
 }
 
 impl Table {
@@ -143,12 +161,15 @@ impl Table {
                 inner: interner.list(&row.inner),
                 outer: interner.list(&row.outer),
                 specific: row.specific,
+                collection: false,
             })
             .collect();
         Self::assemble(interner.strings, interner.lists, compact)
     }
 
-    fn assemble(strings: Vec<String>, lists: Vec<Vec<u32>>, mut rows: Vec<Row>) -> Self {
+    fn assemble(strings: Vec<String>, lists: Vec<Vec<u32>>, rows: Vec<Row>) -> Self {
+        let (mut order, mut rows): (Vec<Row>, Vec<Row>) =
+            rows.into_iter().partition(|row| row.role == Role::Order);
         rows.sort_by_key(|row| row.exact);
         let mut table = Table {
             strings,
@@ -156,8 +177,24 @@ impl Table {
             rows,
             ..Table::default()
         };
+        order.sort_by(|a, b| {
+            (
+                table.label(a),
+                table.module(a),
+                a.specific,
+                table.versions(a),
+            )
+                .cmp(&(
+                    table.label(b),
+                    table.module(b),
+                    b.specific,
+                    table.versions(b),
+                ))
+        });
+        table.order = order;
         table.loose.reserve(table.rows.len());
         table.exact.reserve(table.rows.len());
+        table.collection = table.rows.iter().any(|row| row.collection);
         for (index, row) in table.rows.iter().enumerate() {
             table.loose.insert(row.loose);
             let index = u32::try_from(index).unwrap_or(u32::MAX);
@@ -184,7 +221,7 @@ impl Table {
                     .into_iter()
                     .map(|list| list.into_iter().map(|id| id + string_base).collect()),
             );
-            rows.extend(table.rows.into_iter().map(|row| Row {
+            rows.extend(table.rows.into_iter().chain(table.order).map(|row| Row {
                 label: row.label + string_base,
                 versions: row.versions + string_base,
                 module: row.module + string_base,
@@ -199,6 +236,28 @@ impl Table {
 
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
+    }
+
+    pub fn has_collection_rows(&self) -> bool {
+        self.collection
+    }
+
+    pub fn has_exact(&self, exact: u64) -> bool {
+        self.exact.contains_key(&exact)
+    }
+
+    pub fn into_collection(self, known: &Table) -> Self {
+        let rows = self
+            .rows
+            .into_iter()
+            .filter(|row| !known.has_exact(row.exact))
+            .chain(self.order)
+            .map(|row| Row {
+                collection: true,
+                ..row
+            })
+            .collect();
+        Self::assemble(self.strings, self.lists, rows)
     }
 
     pub fn has_loose(&self, key: u32) -> bool {
@@ -278,8 +337,12 @@ impl Table {
     }
 
     pub fn write(&self, id: &str) -> String {
+        let checked = match self.rows.iter().any(|row| row.role == Role::Complete) {
+            true => format!("\t{COMPLETE_CHECKED}"),
+            false => String::new(),
+        };
         let mut text = format!(
-            "{HEADER}\t{FORMAT}\t{id}\n#strings\t{}\n",
+            "{HEADER}\t{FORMAT}\t{id}{checked}\n#strings\t{}\n",
             self.strings.len()
         );
         for string in &self.strings {
@@ -292,8 +355,8 @@ impl Table {
             text.push_str(&ids.join(" "));
             text.push('\n');
         }
-        text.push_str(&format!("#rows\t{}\n", self.rows.len()));
-        for row in &self.rows {
+        text.push_str(&format!("#rows\t{}\n", self.rows.len() + self.order.len()));
+        for row in self.rows.iter().chain(&self.order) {
             text.push_str(&format!(
                 "{:08x}\t{:016x}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 row.loose,
@@ -317,6 +380,7 @@ impl Table {
         if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
             return None;
         }
+        let checked = header.nth(1) == Some(COMPLETE_CHECKED);
         let count = |line: Option<&str>, tag: &str| -> Option<usize> {
             let (found, count) = line?.split_once('\t')?;
             (found == tag).then(|| count.parse().ok()).flatten()
@@ -336,19 +400,38 @@ impl Table {
         let rows_count = count(lines.next(), "#rows")?;
         let mut rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
         for line in lines.take(rows_count) {
-            rows.push(parse_row(line)?);
+            let row = parse_row(line)?;
+            rows.push(match (row.role, checked) {
+                (Role::Complete, false) => Row {
+                    role: Role::Module,
+                    ..row
+                },
+                _ => row,
+            });
         }
         Some(Self::assemble(strings, lists, rows))
     }
 }
 
+const ROW_FIELDS: usize = 10;
+
+fn row_fields(line: &str) -> Option<[&str; ROW_FIELDS]> {
+    let mut fields = [""; ROW_FIELDS];
+    let (mut index, mut start) = (0, 0);
+    for (at, byte) in line.bytes().enumerate() {
+        if byte == b'\t' {
+            *fields.get_mut(index)? = line.get(start..at)?;
+            index += 1;
+            start = at + 1;
+        }
+    }
+    *fields.get_mut(index)? = line.get(start..)?;
+    (index + 1 == ROW_FIELDS).then_some(fields)
+}
+
 fn parse_row(line: &str) -> Option<Row> {
-    let fields: Vec<&str> = line.split('\t').collect();
     let [loose, exact, label, versions, module, role, own, inner, outer, specific] =
-        fields.as_slice()
-    else {
-        return None;
-    };
+        row_fields(line)?;
     let number = |text: &str| -> Option<u32> { text.parse().ok() };
     Some(Row {
         loose: u32::from_str_radix(loose, 16).ok()?,
@@ -361,6 +444,7 @@ fn parse_row(line: &str) -> Option<Row> {
         inner: number(inner)?,
         outer: number(outer)?,
         specific: number(specific)?,
+        collection: false,
     })
 }
 
@@ -409,19 +493,13 @@ impl LibraryTables {
     pub fn ids(&self) -> &[String] {
         &self.ids
     }
+
+    pub(super) fn into_parts(self) -> (Vec<String>, Table) {
+        (self.ids, self.table)
+    }
 }
 
-struct Loaded {
-    ids: Vec<String>,
-    table: Arc<Table>,
-}
-
-fn registry() -> &'static RwLock<Option<Loaded>> {
-    static REGISTRY: OnceLock<RwLock<Option<Loaded>>> = OnceLock::new();
-    REGISTRY.get_or_init(|| RwLock::new(None))
-}
-
-fn builtin_loaded() -> Loaded {
+pub(super) fn builtin_tables() -> (Vec<String>, Table) {
     let mut ids = Vec::new();
     let mut tables = Vec::new();
     for (id, data) in builtin_sources() {
@@ -435,48 +513,60 @@ fn builtin_loaded() -> Loaded {
         1 => tables.into_iter().next().unwrap_or_default(),
         _ => Table::merge(tables),
     };
-    Loaded {
-        ids,
-        table: Arc::new(table),
-    }
+    (ids, table)
 }
 
-pub fn current() -> Arc<Table> {
-    if let Some(loaded) = registry()
-        .read()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(|loaded| Arc::clone(&loaded.table)))
-    {
-        return loaded;
-    }
-    let mut guard = match registry().write() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    Arc::clone(&guard.get_or_insert_with(builtin_loaded).table)
-}
+pub use super::registry::{current, load, loaded_ids};
 
-pub fn load(extra: LibraryTables) -> bool {
-    current();
-    let mut guard = match registry().write() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    let loaded = guard.get_or_insert_with(builtin_loaded);
-    if extra.ids.iter().all(|id| loaded.ids.contains(id)) {
-        return false;
-    }
-    let merged = Table::merge(vec![(*loaded.table).clone(), extra.table]);
-    loaded.ids.extend(extra.ids);
-    loaded.table = Arc::new(merged);
-    true
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub fn loaded_ids() -> Vec<String> {
-    current();
-    registry()
-        .read()
-        .ok()
-        .and_then(|guard| guard.as_ref().map(|loaded| loaded.ids.clone()))
-        .unwrap_or_default()
+    fn complete_row() -> RowData {
+        RowData {
+            loose: 7,
+            exact: 9,
+            label: "ieee754".to_string(),
+            versions: "1.2.1".to_string(),
+            module: "index.js".to_string(),
+            role: Role::Complete,
+            own: Some("ieee754/index.js".to_string()),
+            inner: Vec::new(),
+            outer: Vec::new(),
+            specific: 3,
+        }
+    }
+
+    #[test]
+    fn rows_parse_only_with_exactly_ten_fields() {
+        let ten = "0000000a\t000000000000000b\t1\t2\t3\tm\t4\t5\t6\t7";
+        let row = parse_row(ten).map(|row| (row.loose, row.exact, row.own, row.specific));
+        assert_eq!(row, Some((10, 11, 4, 7)));
+        assert!(parse_row(&format!("{ten}\t8")).is_none());
+        assert!(parse_row(ten.rsplit_once('\t').map_or("", |(head, _)| head)).is_none());
+        assert!(parse_row("").is_none());
+    }
+
+    #[test]
+    fn complete_rows_survive_only_in_a_table_marked_checked() {
+        let text = Table::from_rows(&[complete_row()]).write("t");
+        assert!(text.starts_with(&format!("{HEADER}\t{FORMAT}\tt\t{COMPLETE_CHECKED}\n")));
+        let checked = Table::parse(&text).expect("the table parses");
+        assert_eq!(checked.rows[0].role, Role::Complete);
+        let unmarked = text.replacen(&format!("\t{COMPLETE_CHECKED}"), "", 1);
+        let old = Table::parse(&unmarked).expect("the old table parses");
+        assert_eq!(old.rows[0].role, Role::Module);
+        assert_eq!(old.own(&old.rows[0]), Some("ieee754/index.js"));
+    }
+
+    #[test]
+    fn a_table_without_complete_rows_keeps_the_old_header() {
+        let row = RowData {
+            role: Role::Module,
+            own: None,
+            ..complete_row()
+        };
+        let text = Table::from_rows(&[row]).write("t");
+        assert!(text.starts_with(&format!("{HEADER}\t{FORMAT}\tt\n")));
+    }
 }

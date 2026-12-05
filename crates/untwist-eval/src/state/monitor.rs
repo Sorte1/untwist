@@ -72,13 +72,15 @@ thread_local! {
     static VIOLATION: Cell<bool> = const { Cell::new(false) };
     static EPOCH: Cell<u64> = const { Cell::new(0) };
     static ACTIVE_SHAPE: RefCell<Shape> = RefCell::new(Shape::default());
-    static TABLE: RefCell<FxHashMap<(usize, PropKey), TableEntry>> =
+    static TABLE: RefCell<FxHashMap<usize, FxHashMap<PropKey, TableEntry>>> =
         RefCell::new(FxHashMap::default());
     static FRAME_STACK: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
     static GATE_DEPTH: Cell<usize> = const { Cell::new(0) };
     static GATE_FLAGS: RefCell<Vec<Option<PropKey>>> = const { RefCell::new(Vec::new()) };
     static GATE_RESETS: RefCell<Vec<Option<PropKey>>> = const { RefCell::new(Vec::new()) };
     static GATE_LEN_MASK: Cell<u64> = const { Cell::new(0) };
+    static WATCHED_WRITES: Cell<u64> = const { Cell::new(0) };
+    static WATCHED_READS: Cell<u64> = const { Cell::new(0) };
     pub(super) static ARGUMENTS_SUB: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -156,6 +158,21 @@ pub fn take_violation() -> Option<&'static &'static str> {
     }
 }
 
+fn count_watched_write() {
+    WATCHED_WRITES.with(|writes| writes.set(writes.get().wrapping_add(1)));
+}
+
+fn count_watched_read() {
+    WATCHED_READS.with(|reads| reads.set(reads.get().wrapping_add(1)));
+}
+
+pub(crate) fn watched_accesses() -> (u64, u64) {
+    (
+        WATCHED_READS.with(Cell::get),
+        WATCHED_WRITES.with(Cell::get),
+    )
+}
+
 pub(crate) fn violation_pending() -> bool {
     VIOLATION.with(Cell::get)
 }
@@ -192,7 +209,7 @@ pub fn note_object_drop(object: &JsObject<'_>) {
 #[inline(never)]
 fn forget_object(addr: usize) {
     if super::registry::forget(addr) {
-        TABLE.with(|table| table.borrow_mut().retain(|(entry, _), _| *entry != addr));
+        TABLE.with(|table| table.borrow_mut().remove(&addr));
         super::probe::forget(addr);
     }
 }
@@ -403,8 +420,8 @@ fn record_new_entry(owner: usize, addr: usize, key: PropKey, value: &Value<'_>) 
         mark_innermost_frame_read(owner, stored.clone());
     }
     TABLE.with(|table| {
-        table.borrow_mut().insert(
-            (addr, key),
+        table.borrow_mut().entry(addr).or_default().insert(
+            key,
             TableEntry {
                 read_args,
                 epoch,
@@ -428,7 +445,7 @@ fn check_and_record(owner: usize, addr: usize, key: PropKey, value: &Value<'_>, 
     }
     let verdict = TABLE.with(|table| {
         let table = table.borrow();
-        let entry = table.get(&(addr, key.clone()))?;
+        let entry = table.get(&addr)?.get(&key)?;
         let same_frame = FRAME_STACK.with(|stack| {
             stack
                 .borrow()
@@ -613,6 +630,7 @@ pub fn note_write(
     let watched_kind =
         tag & MONITOR_MARK != 0 || matches!(class, ObjClass::Function | ObjClass::Arguments);
     if watched_kind && state_tracing() {
+        count_watched_write();
         note_write_watched(container, tag, class, key, value);
     }
 }
@@ -665,6 +683,7 @@ pub fn note_delete(container: &ObjRef<'_>, _key: &PropKey) {
     if !state_tracing() {
         return;
     }
+    count_watched_write();
     let addr = address_of(container);
     if self_owner(addr).is_some() || sub_owner(addr).is_some() {
         breach();
@@ -690,6 +709,7 @@ fn note_read_watched(container: &ObjRef<'_>, tag: u8, key: &PropKey, value: &Val
     if !state_tracing() || (tag & MONITOR_MARK == 0 && !ARGUMENTS_SUB.with(Cell::get)) {
         return;
     }
+    count_watched_read();
     let addr = address_of(container);
     let Some(owner) = sub_owner(addr) else {
         return;
@@ -715,6 +735,7 @@ fn note_miss_watched(container: &ObjRef<'_>, tag: u8, key: &PropKey) {
     if !state_tracing() || (tag & MONITOR_MARK == 0 && !ARGUMENTS_SUB.with(Cell::get)) {
         return;
     }
+    count_watched_read();
     if super::probe::probing() || crate::mutants::memo_misses_ignored() {
         return;
     }

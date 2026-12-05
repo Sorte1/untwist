@@ -154,11 +154,18 @@ struct Shadowing<'s, 'k, 'a> {
     hoisted_depth: usize,
 }
 
-impl<'a> VisitJs<'a> for Shadowing<'_, '_, 'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Shadowing<'_, '_, 'a> {
+    untwist_core::hooks!(
+        visit_function,
+        enter_scope,
+        leave_scope,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         let hoisted = usize::from(it.is_declaration());
         self.hoisted_depth += hoisted;
-        walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.hoisted_depth -= hoisted;
     }
 
@@ -256,7 +263,7 @@ pub(super) fn collapse_object_aliases<'a>(program: &mut Program<'a>, cx: &mut Cx
         seen: FxHashMap::default(),
         hoisted_depth: 0,
     };
-    shadowing.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut shadowing, program);
     let (refused, seen) = (shadowing.refused, shadowing.seen);
     collapses.retain(|symbol, collapse| {
         let outside = seen.get(symbol).copied().unwrap_or(0);

@@ -24,15 +24,40 @@ fn unminify_can_be_disabled() {
 
 #[test]
 fn unsafe_passes_only_run_when_enabled() {
+    let src = "var s = `a${b}` + c;";
+    let safe = Pipeline::new(Options::default()).run(src);
+    assert_eq!(safe.code(), "var s = `a${b}` + c;");
+    let unsafe_out = Pipeline::new(Options {
+        unsafe_transforms: true,
+        ..Options::default()
+    })
+    .run(src);
+    assert_eq!(unsafe_out.code(), "var s = `a${b}${c}`;");
+}
+
+#[test]
+fn a_literal_concat_call_becomes_a_template_in_both_lanes() {
     let src = "var s = \"a\".concat(b, \"c\");";
     let safe = Pipeline::new(Options::default()).run(src);
-    assert_eq!(safe.code(), "var s = \"a\".concat(b, \"c\");");
+    assert_eq!(safe.code(), "var s = `a${b}c`;");
     let unsafe_out = Pipeline::new(Options {
         unsafe_transforms: true,
         ..Options::default()
     })
     .run(src);
     assert_eq!(unsafe_out.code(), "var s = `a${b}c`;");
+}
+
+#[test]
+fn a_patched_string_concat_keeps_the_call_in_the_default_lane() {
+    let src =
+        "String.prototype.concat = function () { return \"p\"; };\nvar s = \"a\".concat(b, \"c\");";
+    let safe = Pipeline::new(Options::default()).run(src);
+    assert!(
+        safe.code().contains("\"a\".concat(b, \"c\")"),
+        "{}",
+        safe.code()
+    );
 }
 
 #[test]
@@ -368,6 +393,7 @@ fn all_pass_ctors_holds_every_group() {
         + untwist_unminify::prepare_ctors().len()
         + untwist_unminify::transpile_ctors().len()
         + untwist_unminify::unminify_ctors().len()
+        + untwist_unminify::tidy_ctors().len()
         + untwist_unminify::lexical_ctors().len()
         + untwist_deobfuscate::deobfuscate_ctors().len()
         + untwist_deobfuscate::cleanup_fixpoint_ctors().len()

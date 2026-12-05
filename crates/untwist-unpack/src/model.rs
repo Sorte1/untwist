@@ -75,6 +75,7 @@ pub struct Module<'a> {
     pub node_module: bool,
     pub named_path: bool,
     pub strict_source: bool,
+    pub own_helpers: Option<Vec<String>>,
     program: Program<'a>,
 }
 
@@ -90,6 +91,7 @@ impl<'a> Module<'a> {
             node_module: false,
             named_path: false,
             strict_source: false,
+            own_helpers: None,
             program,
         };
         module.assign_default_path(is_entry);

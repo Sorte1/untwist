@@ -7,15 +7,16 @@ use untwist_core::ast_util::respan::reset_synthetic_spans;
 use untwist_core::ast_util::statements::statement_spans;
 use untwist_core::depth::{limits_for, scan};
 use untwist_core::parse::{
-    early_errors, has_error, parse_failure, parse_named_module, parse_named_script, parse_program,
-    parse_with, Early, ParseFailure, Parsed, SourceType,
+    has_error, parse_failure, parse_named_module_checked, parse_named_script_checked,
+    parse_program, parse_program_checked, parse_with_checked, Early, ParseFailure, Parsed,
+    SourceType,
 };
 use untwist_core::pass::{InputRoom, Note, NoteKind, PassOptions, RoundCapUndo};
 use untwist_core::print::pretty_codegen;
 use untwist_core::reflow::{print_placing, Check, GuardRecord, PendingReaders, Printed};
 use untwist_core::semantic::{
-    assume_observers, assume_shared_globals, build_scoping, forget_failures, Observers, Semantics,
-    SharedGlobals,
+    assume_commonjs, assume_observers, assume_shared_globals, build_scoping, forget_failures,
+    reads_the_wrapper, Observers, Semantics, SharedGlobals,
 };
 use untwist_core::source_map::{self, Mapped, OwnedSourceMap, Recording};
 use untwist_core::type_space::{declares_an_interface, holds_type_space};
@@ -30,15 +31,17 @@ use super::boundary::Boundary;
 use super::layer::{Counters, InlineSite, Layering, Peeled, RoomSeed};
 use super::notes::{
     carry_kept_protections, carry_reach, consolidate_reach, dedupe_spanned, guard_notes,
-    kept_protections, reach_refusals, unsafe_lane_hint, SOURCE_READER_UNGUARDED,
+    kept_protections, reach_refusals, unsafe_lane_hint, INTEGRITY_TEXT_CHANGED,
+    SOURCE_READER_UNGUARDED,
 };
+use super::own_file::{output_may_read_own_file, OwnRead, Recheck};
 use super::shell::{scope_shell_body, strip_shell};
 use super::snapshots::Snapshots;
 use super::stages::StageCx;
 use super::trail::Trail;
 use super::{
-    summarize_diagnostics, Pipeline, Reservation, ANNEX_B_UNMODELLED, PANICKED, PARSE_UNSUPPORTED,
-    TYPESCRIPT_IN_JAVASCRIPT,
+    summarize_diagnostics, Pipeline, Reservation, ANNEX_B_UNMODELLED, OWN_FILE_READ, PANICKED,
+    PARSE_UNSUPPORTED, TYPESCRIPT_IN_JAVASCRIPT,
 };
 use crate::options::Progress;
 use crate::report::StageReport;
@@ -60,6 +63,7 @@ pub(super) struct InputResult {
     pub(super) readers: PendingReaders,
     pub(super) unbundled: bool,
     pub(super) module_goal: bool,
+    pub(super) own_file_unsure: Option<Recheck>,
     pub(super) snapshots: Snapshots,
     pub(super) decoded_strings: Vec<super::DecodedSite>,
     pub(super) statement_spans: Option<Vec<(u32, u32)>>,
@@ -68,6 +72,8 @@ pub(super) struct InputResult {
     pub(super) refusal_sites: Vec<super::RefusalSite>,
     pub(super) mapped: Option<Mapped>,
     pub(super) source_map: Option<OwnedSourceMap>,
+    pub(super) untidied: Option<(Printed, Respelling)>,
+    pub(super) restore_code: Option<String>,
 }
 
 impl InputResult {
@@ -172,8 +178,14 @@ impl Pipeline {
         self.options.module_goal || self.named(index, ".mjs")
     }
 
+    pub(super) fn commonjs_named(&self, index: usize) -> bool {
+        !self.module_named(index)
+            && !self.options.script_goal
+            && (self.options.commonjs_goal || self.named(index, ".cjs"))
+    }
+
     fn script_named(&self, index: usize) -> bool {
-        !self.module_named(index) && (self.options.script_goal || self.named(index, ".cjs"))
+        !self.module_named(index) && (self.options.script_goal || self.commonjs_named(index))
     }
 
     pub(super) fn run_input(
@@ -185,18 +197,19 @@ impl Pipeline {
         let reservation = Reservation {
             module_named: self.module_named(index),
             script_named: self.script_named(index),
+            commonjs_named: self.commonjs_named(index),
             ..reservation
         };
         let announced = !self.options.isolation.refused.contains(&index);
         if announced {
             self.options.progress(Progress::InputBegins(index));
         }
-        let budget = untwist_core::budget::enter(reservation.limits);
         reset_synthetic_spans();
         untwist_deobfuscate::reset_run_state();
         let _ = crate::stats::RunStats::taken();
         untwist_deobfuscate::init_order::reset_capacity_hint();
         forget_failures();
+        let budget = untwist_core::budget::enter(reservation.limits);
         let _observers = assume_observers(self.observers());
         let _flow_rules = untwist_deobfuscate::value_flow::assume_disabled_flow_rules(
             &self.options.disabled_passes,
@@ -216,6 +229,10 @@ impl Pipeline {
         result.module_goal |= reservation.module_named;
         if !result.refused {
             result.code = kept_module_goal(std::mem::take(&mut result.code), result.module_goal);
+            result.restore_code = result
+                .restore_code
+                .take()
+                .map(|code| kept_module_goal(code, result.module_goal));
         }
         result.note_budget(peak, hit);
         let taken = crate::stats::RunStats::taken();
@@ -308,8 +325,17 @@ impl Pipeline {
             if result.readers.unguarded(&code) {
                 return Some(Err(SOURCE_READER_UNGUARDED));
             }
+            if let Some(recheck) = result.own_file_unsure {
+                if output_may_read_own_file(&code, result.module_goal, recheck) {
+                    return Some(Err(OWN_FILE_READ));
+                }
+            }
+            if untwist_deobfuscate::js_confuser::integrity_text_changed(&code) {
+                return Some(Err(INTEGRITY_TEXT_CHANGED));
+            }
             result.notes.extend(guard_notes(guards.tally()));
             result.guards = guards;
+            result.restore_code = self.untidied_code(&mut result);
             Some(Ok(code))
         }));
         let outcome = match outcome {
@@ -351,6 +377,13 @@ impl Pipeline {
             *unbundled = !held;
         }
         (code, record)
+    }
+
+    fn untidied_code(&self, result: &mut InputResult) -> Option<String> {
+        let (printed, how) = result.untidied.take()?;
+        let mut unbundled = result.unbundled;
+        let (code, _) = self.reflow(printed, &mut unbundled);
+        Some(respelled_as(code, how))
     }
 
     fn printed<'a>(&self, alloc: &'a Allocator, program: &mut Program<'a>, clean: bool) -> Printed {
@@ -454,22 +487,37 @@ impl Pipeline {
         let foreign = reservation.shared.cloned().map(SharedGlobals::foreign_only);
         let _foreign = assume_shared_globals(foreign);
         let first = layering.peeled() == 0;
+        let reservation = Reservation {
+            commonjs_named: first && reservation.commonjs_named,
+            ..reservation
+        };
         if layering.start_run() {
             fresh_tree_state(room.as_ref());
         }
         self.options.progress(Progress::StageBegins("parse"));
         let alloc = Allocator::default();
         let mut parsed = match (first, reservation.module_named, reservation.script_named) {
-            (true, true, _) => parse_named_module(&alloc, text),
-            (true, false, true) => parse_named_script(&alloc, text),
-            (true, false, false) => parse_program(&alloc, text),
-            (false, _, _) => parse_with(&alloc, text, SourceType::script()),
+            (true, true, _) => parse_named_module_checked(&alloc, text),
+            (true, false, true) => parse_named_script_checked(&alloc, text),
+            (true, false, false) => parse_program_checked(&alloc, text),
+            (false, _, _) => parse_with_checked(&alloc, text, SourceType::script()),
         };
         result.module_goal |= first && parsed.program.source_type.is_module();
-        let errors = match parse_outcome(text, &parsed, first, result) {
+        let errors = match parse_outcome(text, &mut parsed, first, result) {
             Ok(errors) => errors,
             Err(step) => return step,
         };
+        match super::own_file::may_read_own_file(&parsed.program, reservation.commonjs_named) {
+            OwnRead::Reads => {
+                result.parse_refusal = Some(OWN_FILE_READ);
+                return Step::Done(None);
+            }
+            OwnRead::Unsure => {
+                let recheck = Recheck::new(reservation.commonjs_named, parsed.program.source_text);
+                result.own_file_unsure = Some(recheck.joined(result.own_file_unsure));
+            }
+            OwnRead::Clear => {}
+        }
         result
             .notes
             .extend(super::notes::vm_interpreter_notes(&parsed.program));
@@ -518,8 +566,9 @@ impl Pipeline {
             )
         });
         let mut trail = Trail::default();
+        let mut untidied = None;
         let staged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let tree = (&alloc, &mut parsed.program, &mut trail);
+            let tree = (&alloc, &mut parsed.program, &mut trail, &mut untidied);
             let checked = first && errors == 0;
             let layer = (reservation, room, checked, scoped);
             self.stage_layer(tree, (layer, undo), layering, result)
@@ -561,6 +610,11 @@ impl Pipeline {
                         });
                 }
                 result.respelling = respelling(&parsed.program, printed.text());
+                result.untidied = untidied.map(|mut program| {
+                    let printed = self.printed(&alloc, &mut program, errors == 0);
+                    let how = respelling(&program, printed.text());
+                    (printed, how)
+                });
                 Step::Done(Some(printed))
             }
             Err(_) => {
@@ -575,7 +629,12 @@ impl Pipeline {
 
     fn stage_layer<'a>(
         &self,
-        (alloc, program, trail): (&'a Allocator, &mut Program<'a>, &mut Trail<'a>),
+        (alloc, program, trail, untidied): (
+            &'a Allocator,
+            &mut Program<'a>,
+            &mut Trail<'a>,
+            &mut Option<Program<'a>>,
+        ),
         ((reservation, room, checked, scoped), undo): (
             (Reservation<'_>, Option<InputRoom>, bool, bool),
             RoundCapUndo,
@@ -584,7 +643,9 @@ impl Pipeline {
         result: &mut InputResult,
     ) -> Staged {
         let stripped = strip_shell((alloc, program), &mut result.stages, &mut result.notes);
-        let nested_root = stripped || scoped;
+        let commonjs = reservation.commonjs_named && !reads_the_wrapper(program);
+        let _commonjs = assume_commonjs(commonjs.then_some(program.source_text));
+        let nested_root = stripped || scoped || commonjs;
         let pass_opts = PassOptions {
             room,
             nested_root,
@@ -600,6 +661,8 @@ impl Pipeline {
             heap_peak: &mut result.heap_peak,
             snapshots: &mut result.snapshots,
             trail,
+            untidied,
+            shell: stripped || scoped,
         };
         let own_globals = !nested_root && !site.program.source_type.is_module();
         let shared = reservation.shared.cloned().map(|shared| match own_globals {
@@ -612,8 +675,11 @@ impl Pipeline {
             return Staged::TypeScript;
         }
         let staged = self.run_layer_stages(&mut site, sem, reservation, layering);
-        if nested_root && matches!(staged, Staged::Done) {
+        if (stripped || scoped) && matches!(staged, Staged::Done) {
             scope_shell_body((alloc, program), scoped, &mut result.notes);
+            if let Some(untidied) = untidied.as_mut() {
+                scope_shell_body((alloc, untidied), scoped, &mut Vec::new());
+            }
         }
         staged
     }
@@ -667,13 +733,13 @@ fn final_map(source: &str, result: &mut InputResult) -> OwnedSourceMap {
 
 fn parse_outcome(
     text: &str,
-    parsed: &Parsed<'_>,
+    parsed: &mut Parsed<'_>,
     first: bool,
     result: &mut InputResult,
 ) -> Result<usize, Step> {
     let parse_failed = has_error(&parsed.diagnostics);
     if !first {
-        return match parse_failed || !early_errors(&parsed.program).is_clean() {
+        return match parse_failed || !parsed.take_early().is_clean() {
             true => Err(Step::Kept(Refusal::Unparsable)),
             false => Ok(0),
         };
@@ -688,7 +754,7 @@ fn parse_outcome(
                 (failure == ParseFailure::Unsupported).then_some(PARSE_UNSUPPORTED);
             Vec::new()
         }
-        false => match early_errors(&parsed.program) {
+        false => match parsed.take_early() {
             Early::Clean => Vec::new(),
             Early::SyntaxError(found) => found,
             Early::ReadByNode(found) => {
@@ -878,6 +944,7 @@ mod tests {
             shared_cause: None,
             module_named: false,
             script_named: false,
+            commonjs_named: false,
         };
         let printed = pipeline
             .process(

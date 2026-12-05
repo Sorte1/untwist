@@ -1,6 +1,6 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::operator::AssignmentOperator;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::fresh::Bound;
 use super::sites::Sites;
@@ -50,6 +50,8 @@ struct MemberTarget {
 }
 
 impl<'a> VisitJs<'a> for MemberTarget {
+    untwist_core::hooks!(visit_simple_assignment_target);
+
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         self.found |= it.as_member_expression().is_some();
         walk_js::walk_simple_assignment_target(self, it);

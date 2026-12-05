@@ -1,0 +1,16 @@
+# Fixed-point allowlist, read by crates/untwist-cli/tests/fixed_point.rs (release-only: cargo test
+# --release -p untwist-cli --test fixed_point), which runs every script in fixtures/behaviour,
+# fixtures/reference/deobfuscate, fixtures/reference/unpack and fixtures/unminify through untwist in
+# both lanes, without --rename and with --rename mangle and smart, feeds the output back once and
+# requires the two outputs to be byte-identical. One line per `<lane> <rename> <path> # <cause>`
+# naming an output that is NOT a fixed point. The test fails on any moving output this list does not
+# name and on any listed output that has become a fixed point, so the list only shrinks.
+safe mangle fixtures/behaviour/119-wrapper-alias-read-by-a-clone.js # the reach check reads the decoder's reassigned parameter as unknown and keeps the calls; the tidy stage splits the parameter only at the end, so the second run decodes
+safe none fixtures/behaviour/119-wrapper-alias-read-by-a-clone.js # the reach check reads the decoder's reassigned parameter as unknown and keeps the calls; the tidy stage splits the parameter only at the end, so the second run decodes
+safe smart fixtures/behaviour/116-lifted-let-in-a-cloned-function.js # smart names a parameter from a call-site argument name that the first run produced
+safe smart fixtures/behaviour/119-wrapper-alias-read-by-a-clone.js # the reach check reads the decoder's reassigned parameter as unknown and keeps the calls; the tidy stage splits the parameter only at the end, so the second run decodes
+unsafe mangle fixtures/behaviour/var-direct-eval.js # --rename renames past a direct eval (rename.md); the renamed var no longer clashes with the eval text, so the second run inlines it
+unsafe mangle fixtures/reference/deobfuscate/simple-string-array.js # late fold under --unsafe: an eval whose text is a literal only after deobfuscation is inlined only on the second run; peeling it late would drop the source map, which a layer does not have
+unsafe none fixtures/reference/deobfuscate/simple-string-array.js # late fold under --unsafe: an eval whose text is a literal only after deobfuscation is inlined only on the second run; peeling it late would drop the source map, which a layer does not have
+unsafe smart fixtures/behaviour/var-direct-eval.js # --rename renames past a direct eval (rename.md); the renamed var no longer clashes with the eval text, so the second run inlines it
+unsafe smart fixtures/reference/deobfuscate/simple-string-array.js # late fold under --unsafe: an eval whose text is a literal only after deobfuscation is inlined only on the second run; peeling it late would drop the source map, which a layer does not have

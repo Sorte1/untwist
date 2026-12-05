@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::decode::DecoderProgram;
 use untwist_eval::object::PROTOTYPE_LINKS;
 
@@ -29,6 +29,11 @@ impl<'a> RootReads<'_, 'a> {
 }
 
 impl<'a> VisitJs<'a> for RootReads<'_, 'a> {
+    untwist_core::hooks!(
+        visit_static_member_expression,
+        visit_computed_member_expression
+    );
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if let Some(root) = self.root_name(&it.object) {
             self.keys.push((root, Some(it.property.name.as_str())));

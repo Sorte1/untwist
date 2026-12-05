@@ -1,6 +1,5 @@
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{Span, SPAN};
 use oxc_str::Ident;
@@ -12,6 +11,7 @@ use untwist_core::ast_util::matcher::{call_parts, infinite_loop_body};
 use untwist_core::ast_util::prop::{identifier_name, member_parts};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::{eval_payload_names, has_module_syntax, may_call_eval, AnnexBWrites};
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{fold_to_const, Const, FoldOptions};
 
 use crate::calls::agnostic::{global_reach, ReachWatch};
@@ -300,6 +300,13 @@ impl CaseExits {
 }
 
 impl<'a> VisitJs<'a> for CaseExits {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_statement
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -445,6 +452,8 @@ struct CaseReferences<'s> {
 }
 
 impl<'a> VisitJs<'a> for CaseReferences<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id
@@ -488,14 +497,29 @@ fn shared_declaration(switch: &SwitchStatement<'_>, scoping: &Scoping) -> Option
         .find_map(|case| binding_used_outside_its_case(case, scoping))
 }
 
-fn plan(stmts: &[Statement<'_>], reach: &Reach, cx: &mut Cx<'_, '_>) -> Option<Vec<String>> {
+struct Planned {
+    sequence: Vec<String>,
+    speculated: Vec<Span>,
+}
+
+fn private_or_speculated(prelude: &Prelude<'_, '_>, cx: &Cx<'_, '_>) -> Option<Vec<Span>> {
+    if bindings_are_private(&prelude.bindings, cx.scoping()) {
+        return Some(Vec::new());
+    }
+    crate::switch_speculation::guarded_dispatch_reads(
+        prelude.switch,
+        &prelude.bindings,
+        PRELUDE_REFERENCES,
+        cx,
+    )
+}
+
+fn plan(stmts: &[Statement<'_>], reach: &Reach, cx: &mut Cx<'_, '_>) -> Option<Planned> {
     let prelude = prelude_switch(stmts)?;
     let switch = prelude.switch;
     let labels = case_labels(switch)?;
     let scope = switch.scope_id.get()?;
-    if !bindings_are_private(&prelude.bindings, cx.scoping()) {
-        return None;
-    }
+    let speculated = private_or_speculated(&prelude, cx)?;
     if let Some(note) = binding_hazard(&prelude.bindings, &reach.writes, cx.scoping()) {
         cx.note(note, Some(switch.span));
         return None;
@@ -528,7 +552,10 @@ fn plan(stmts: &[Statement<'_>], reach: &Reach, cx: &mut Cx<'_, '_>) -> Option<V
         cx.note(notes::SWITCH_FALLTHROUGH, Some(case.span));
         return None;
     }
-    Some(prelude.sequence)
+    Some(Planned {
+        sequence: prelude.sequence,
+        speculated,
+    })
 }
 
 fn switch_in_loop<'p>(stmt: &'p Statement<'p>) -> Option<&'p SwitchStatement<'p>> {
@@ -632,10 +659,14 @@ fn commit<'a>(
 }
 
 fn flatten<'a>(stmts: &mut AVec<'a, Statement<'a>>, reach: &Reach, cx: &mut Cx<'a, '_>) -> usize {
-    let Some(sequence) = plan(stmts, reach, cx) else {
+    let Some(planned) = plan(stmts, reach, cx) else {
         return 0;
     };
-    commit(stmts, &sequence, cx)
+    let changes = commit(stmts, &planned.sequence, cx);
+    if changes > 0 {
+        crate::legacy_reach::defer_escapes(&planned.speculated);
+    }
+    changes
 }
 
 #[derive(Default)]

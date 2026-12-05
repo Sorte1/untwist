@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::prop::number_key;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::browserify::requests::package_name;
 use crate::host_request::{is_builtin, reaches_the_loader};
@@ -152,6 +152,8 @@ impl Unmapped<'_> {
 }
 
 impl<'a> VisitJs<'a> for Unmapped<'_> {
+    untwist_core::hooks!(visit_call_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let named =
             matches!(&it.callee, Expression::Identifier(callee) if callee.name == self.name);

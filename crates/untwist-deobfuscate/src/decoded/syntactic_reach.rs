@@ -95,7 +95,7 @@ impl Reach<'_, '_> {
             reach: self,
             found: false,
         };
-        probe.visit_expression(expr);
+        untwist_core::visit_js::VisitJs::visit_expression(&mut probe, expr);
         probe.found
     }
 
@@ -284,13 +284,15 @@ struct Spelling<'r, 's, 'm> {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for Spelling<'_, '_, '_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Spelling<'_, '_, '_> {
+    untwist_core::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Text::Known(text) = self.reach.text_of(it, true) {
             self.found |= names_a_token(&text, self.reach.names);
             return;
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 }
 

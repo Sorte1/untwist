@@ -80,7 +80,10 @@ fn names(scoping: &Scoping, expr: &Expression<'_>, symbol: SymbolId) -> bool {
     matches!(expr.without_parentheses(), Expression::Identifier(id) if symbol_of(scoping, id) == Some(symbol))
 }
 
-fn key_name<'a>(member: &MemberExpression<'a>, resolve: Resolve<'_>) -> Option<Cow<'a, str>> {
+pub(super) fn key_name<'a>(
+    member: &MemberExpression<'a>,
+    resolve: Resolve<'_>,
+) -> Option<Cow<'a, str>> {
     match member {
         MemberExpression::StaticMemberExpression(m) => {
             Some(Cow::Borrowed(m.property.name.as_str()))
@@ -212,7 +215,9 @@ struct Mentions<'s> {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for Mentions<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= symbol_of(self.scoping, it) == Some(self.symbol);
     }
@@ -224,7 +229,7 @@ fn mentions(scoping: &Scoping, expr: &Expression<'_>, symbol: SymbolId) -> bool 
         symbol,
         found: false,
     };
-    scan.visit_expression(expr);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut scan, expr);
     scan.found
 }
 
@@ -396,8 +401,7 @@ impl<'a> Uses<'_, 'a> {
     fn table_key(&self, expr: &Expression<'_>) -> bool {
         let key = match expr.without_parentheses() {
             Expression::NumericLiteral(number) => index_key(number.value),
-            Expression::StringLiteral(text) => Some(js_text(text.value).into_owned()),
-            _ => None,
+            other => key_text(other, self.resolve).map(Cow::into_owned),
         };
         key.is_some_and(|key| self.keys.contains(key.as_str()))
     }

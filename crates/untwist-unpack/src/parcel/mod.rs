@@ -1,4 +1,5 @@
 mod build;
+mod callee;
 mod layout;
 mod link;
 pub mod links;
@@ -9,9 +10,9 @@ mod verify;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Note;
+use untwist_core::visit_js::VisitJs;
 
 use crate::esbuild::mentions::{closure, mentioned};
 use crate::frame::Frame;
@@ -130,7 +131,7 @@ fn helper_init(init: &Expression<'_>) -> bool {
     match init {
         Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => true,
         Expression::Identifier(id) => id.name == "globalThis",
-        _ => false,
+        other => callee::global_chain(other),
     }
 }
 
@@ -158,6 +159,8 @@ struct Named<'a> {
 }
 
 impl<'a> VisitJs<'a> for Named<'a> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.names.insert(it.name.as_str());
     }

@@ -4,7 +4,8 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 
 use crate::builtins::{self, Owner, Param};
-use crate::facts::{Ctx, Facts, FnRef, Source};
+use crate::facts::{Ctx, Facts, FnRef, SlotKind, Source};
+use crate::shapes::{self, Made, Shape};
 use crate::ty::{Kind, Ty, Val};
 
 const ROUNDS: usize = 64;
@@ -18,6 +19,7 @@ pub struct Env<'f, 'a> {
     pub builtins: bool,
     pub promises: bool,
     depth: std::cell::Cell<usize>,
+    trusted: std::cell::RefCell<FxHashMap<SymbolId, Option<Shape>>>,
 }
 
 pub fn global_name<'a>(cx: &Ctx<'_, 'a>, ident: &IdentifierReference<'a>) -> Option<&'a str> {
@@ -128,6 +130,7 @@ impl<'f, 'a> Env<'f, 'a> {
             builtins,
             promises,
             depth: std::cell::Cell::new(0),
+            trusted: std::cell::RefCell::default(),
         }
     }
 
@@ -437,10 +440,121 @@ impl<'f, 'a> Env<'f, 'a> {
         if let Some(root) = self.static_owner(&member.object) {
             return self.row_val(builtins::find(Owner::Static(leak(root)), key, true), call);
         }
+        if let Some(shape) = self.shape(&member.object) {
+            return self.row_val(builtins::find(Owner::Shape(shape), key, true), call);
+        }
         match self.receiver_kind(&member.object) {
             Some(kind) => self.row_val(builtins::find(Owner::Proto(kind), key, true), call),
             None => Val::Top,
         }
+    }
+
+    pub fn shape(&self, expression: &Expression<'a>) -> Option<Shape> {
+        if !self.builtins {
+            return None;
+        }
+        let depth = self.depth.get();
+        if depth > EVAL_DEPTH {
+            return None;
+        }
+        self.depth.set(depth + 1);
+        let shape = self.shape_at(expression);
+        self.depth.set(depth);
+        shape
+    }
+
+    fn shape_at(&self, expression: &Expression<'a>) -> Option<Shape> {
+        match expression.without_parentheses() {
+            Expression::ArrayExpression(_) => Some(Shape::Array),
+            Expression::RegExpLiteral(_) => Some(Shape::RegExp),
+            Expression::NewExpression(new) => match new.callee.without_parentheses() {
+                Expression::Identifier(ident) => {
+                    global_name(self.cx, ident).and_then(shapes::constructed)
+                }
+                _ => None,
+            },
+            Expression::CallExpression(call) if !call.optional => self.made_by(call),
+            Expression::Identifier(ident) => self.trusted_shape(resolved(self.cx, ident)?),
+            _ => None,
+        }
+    }
+
+    fn made_by(&self, call: &CallExpression<'a>) -> Option<Shape> {
+        let (made, receiver) = match call.callee.without_parentheses() {
+            Expression::Identifier(ident) => {
+                let name = global_name(self.cx, ident)?;
+                (shapes::made(Owner::Global, name)?, None)
+            }
+            Expression::StaticMemberExpression(member) if !member.optional => {
+                let key = member.property.name.as_str();
+                if let Some(root) = self.static_owner(&member.object) {
+                    (shapes::made(Owner::Static(leak(root)), key)?, None)
+                } else if let Some(shape) = self.shape(&member.object) {
+                    (shapes::made(Owner::Shape(shape), key)?, Some(shape))
+                } else {
+                    let kind = self.receiver_kind(&member.object)?;
+                    let made = shapes::made(Owner::Proto(kind), key)?;
+                    let separator = call.arguments.is_empty() || self.plain_pattern(call);
+                    (separator.then_some(made)?, None)
+                }
+            }
+            _ => return None,
+        };
+        match made {
+            Made::Fresh(shape) => Some(shape),
+            Made::Receiver => receiver,
+        }
+    }
+
+    fn single_init(&self, symbol: SymbolId) -> Option<&'a Expression<'a>> {
+        let slot = self.facts.slots.get(&symbol)?;
+        if !matches!(
+            slot.kind,
+            SlotKind::Binding {
+                in_loop_head: false,
+                ..
+            }
+        ) {
+            return None;
+        }
+        let declarator = slot.declarator?;
+        let init = declarator.init.as_ref()?;
+        let only_init = matches!(slot.sources.as_slice(), [Source::Expr(expression)] if std::ptr::eq(*expression, init));
+        let reachable_outside = self.cx.open_root(symbol)
+            || self
+                .cx
+                .exports
+                .iter()
+                .any(|span| span.contains_inclusive(declarator.span));
+        (only_init && !reachable_outside).then_some(init)
+    }
+
+    fn trusted_shape(&self, symbol: SymbolId) -> Option<Shape> {
+        if let Some(held) = self.trusted.borrow().get(&symbol) {
+            return *held;
+        }
+        self.trusted.borrow_mut().insert(symbol, None);
+        let shape = self.single_init(symbol).and_then(|init| self.shape(init));
+        let trusted = shape.filter(|shape| {
+            self.cx
+                .scoping
+                .get_resolved_references(symbol)
+                .all(|reference| shapes::inert_use(self.cx, reference.node_id(), *shape))
+        });
+        self.trusted.borrow_mut().insert(symbol, trusted);
+        trusted
+    }
+
+    pub fn holds_array(&self, expression: &Expression<'a>) -> bool {
+        if self.shape(expression) == Some(Shape::Array) {
+            return true;
+        }
+        let Expression::Identifier(ident) = expression.without_parentheses() else {
+            return false;
+        };
+        resolved(self.cx, ident)
+            .and_then(|symbol| self.single_init(symbol))
+            .is_some_and(|init| self.builtins && self.shape(init) == Some(Shape::Array))
     }
 
     fn read(&self, member: &StaticMemberExpression<'a>) -> Val {
@@ -457,16 +571,19 @@ impl<'f, 'a> Env<'f, 'a> {
         if key == "length" && self.receiver_kind(&member.object) == Some(Kind::String) {
             return Val::Known(Ty::number());
         }
-        Val::Top
+        if key == "length" && self.holds_array(&member.object) {
+            return Val::Known(Ty::number());
+        }
+        match self.shape(&member.object) {
+            Some(shape) => match builtins::find(Owner::Shape(shape), key, false) {
+                Some(row) => Val::Known(row.proof.ty()),
+                None => Val::Top,
+            },
+            None => Val::Top,
+        }
     }
 }
 
 fn leak(root: &str) -> &'static str {
-    builtins::ROWS
-        .iter()
-        .find_map(|row| match row.owner {
-            Owner::Static(name) if name == root => Some(name),
-            _ => None,
-        })
-        .unwrap_or("")
+    builtins::static_root(root)
 }

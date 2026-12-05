@@ -5,11 +5,14 @@ jjencode-dollar--*	safe	machinery	xfail	enc-prefix: the default lane keeps the e
 jjencode-word--*	safe	machinery	xfail	enc-prefix: the default lane keeps the encoder's setup statements, whose writes go to globals another script could read
 loader-reverse--closures-1.js	safe	machinery	xfail	enc-prefix: the default lane keeps the encoder's setup statements, whose writes go to globals another script could read
 loader-reverse--greeting-1.js	safe	machinery	xfail	enc-prefix: the default lane keeps the encoder's setup statements, whose writes go to globals another script could read
+loader-reverse--loops-1.js	safe	machinery	xfail	enc-prefix: the default lane keeps the encoder's setup statements, whose writes go to globals another script could read
 jscrewit--lexical-1.js	safe	machinery	xfail	enc-eval-lexical: the eval text declares let, const or class at top level, which become script bindings when it is peeled, so only --unsafe peels it
 jscrewit-eval--lexical-1.js	safe	machinery	xfail	enc-eval-lexical: the eval text declares let, const or class at top level, which become script bindings when it is peeled, so only --unsafe peels it
 loader-xor--lexical-1.js	safe	machinery	xfail	enc-eval-lexical: the eval text declares let, const or class at top level, which become script bindings when it is peeled, so only --unsafe peels it
 jsfuck--closures-1.js	*	machinery	xfail	enc-global-text: JSFuck 0.4.0 reads [ from the text of the global object (Function("return this")() + ""), which depends on the host
 jsfuck--greeting-1.js	*	machinery	xfail	enc-global-text: JSFuck 0.4.0 reads [ from the text of the global object (Function("return this")() + ""), which depends on the host
+jsfuck--loops-1.js	*	machinery	xfail	enc-global-text: JSFuck 0.4.0 reads [ from the text of the global object (Function("return this")() + ""), which depends on the host
 jsfuck--tiny-1.js	*	machinery	xfail	enc-global-text: JSFuck 0.4.0 reads [ from the text of the global object (Function("return this")() + ""), which depends on the host
+jsfuck--choices-1.js	*	machinery	xfail	enc-date: JSFuck 0.4.0 builds G, M or T from the text of new Date(), which depends on the clock and the host's time zone, so the evaluator does not model it
 jscrewit-node--*	*	machinery	xfail	enc-array-iterator: JScrewIt's NODE_22 output reads the text of an array iterator ([].entries() + ""), which the evaluator does not model
 jscrewit--empty-log-1.js	*	machinery	xfail	enc-express: JScrewIt calls console through Function("return console")() instead of handing a text to a code runner, so there is no layer to peel

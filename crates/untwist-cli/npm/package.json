@@ -1,0 +1,42 @@
+{
+  "name": "untwist-mcp",
+  "version": "0.8.1",
+  "description": "MCP server for the untwist JavaScript deobfuscator: downloads the matching untwist release binary and runs `untwist mcp`",
+  "license": "MIT OR Apache-2.0",
+  "author": "sorte1",
+  "homepage": "https://github.com/Sorte1/untwist/blob/main/docs/mcp.md",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Sorte1/untwist.git",
+    "directory": "crates/untwist-cli/npm"
+  },
+  "bugs": {
+    "url": "https://github.com/Sorte1/untwist/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "javascript",
+    "deobfuscator",
+    "unminify",
+    "unpack"
+  ],
+  "type": "module",
+  "bin": {
+    "untwist-mcp": "bin/untwist-mcp.mjs"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "checksums.json",
+    "README.md",
+    "LICENSE-MIT",
+    "LICENSE-APACHE"
+  ],
+  "scripts": {
+    "test": "node --test test/launcher.test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

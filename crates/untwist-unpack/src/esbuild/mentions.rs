@@ -84,7 +84,9 @@ struct Named<'w> {
     bound: FxHashSet<String>,
 }
 
-impl<'a> VisitJs<'a> for Named<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Named<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_binding_identifier);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if let Some((name, _)) = self.wanted.get_key_value(it.name.as_str()) {
             self.read.insert(name.as_str());
@@ -111,7 +113,7 @@ pub fn free_mentions(
         read: FxHashSet::default(),
         bound: FxHashSet::default(),
     };
-    named.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut named, program);
     let read: Vec<&str> = named
         .read
         .iter()
@@ -140,7 +142,9 @@ struct ScopedMentions<'w, 's> {
     found: FxHashSet<usize>,
 }
 
-impl<'a> VisitJs<'a> for ScopedMentions<'_, '_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ScopedMentions<'_, '_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(&index) = self.wanted.get(it.name.as_str()) else {
             return;
@@ -178,7 +182,7 @@ pub fn scoped_closure(
             wanted: candidates,
             found: FxHashSet::default(),
         };
-        mentions.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut mentions, statement);
         for found in mentions.found {
             if moved.insert(found) {
                 pending.push(found);
@@ -221,7 +225,9 @@ impl Prefixed<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Prefixed<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Prefixed<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_binding_identifier);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.saw(it.name.as_str());
     }
@@ -236,7 +242,7 @@ pub fn fresh_name(program: &Program<'_>, base: &str) -> String {
         prefix: base,
         found: FxHashSet::default(),
     };
-    prefixed.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut prefixed, program);
     (1..)
         .map(|index| match index {
             1 => base.to_string(),

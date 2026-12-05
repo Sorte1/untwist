@@ -1,7 +1,6 @@
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_ast::builder::GetAstBuilder;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_str::Ident;
@@ -11,6 +10,7 @@ use rustc_hash::FxHashSet;
 use untwist_core::ast_util::matcher::call_parts;
 use untwist_core::ast_util::prop::{identifier_name, member_parts, prop_name};
 use untwist_core::pass::{Cx, Interest, NoteKind, Pass, RepeatedSites, Safety};
+use untwist_core::visit_js::VisitJs;
 
 use crate::build;
 use crate::common::{self, Convert};
@@ -95,6 +95,8 @@ struct FreeIdentifiers<'s> {
 }
 
 impl<'a> VisitJs<'a> for FreeIdentifiers<'_> {
+    untwist_core::hooks!(visit_binding_identifier, visit_identifier_reference);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         if let Some(symbol) = it.symbol_id.get() {
             self.declared.insert(symbol);

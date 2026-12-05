@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::prop::member_parts;
 use untwist_core::pass::{Note, NoteKind};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::model::Bundle;
 use crate::path::PosixPath;
@@ -73,6 +73,8 @@ struct Match<'m> {
 }
 
 impl<'a> VisitJs<'a> for Match<'_> {
+    untwist_core::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.found.is_some() {
             return;

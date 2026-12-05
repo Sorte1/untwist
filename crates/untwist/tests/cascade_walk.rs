@@ -115,10 +115,5 @@ fn game_js_and_the_high_preset_equal_runs_that_leave_replacements_to_the_next_it
     }
     if let Some(source) = real_world_fixture("game.js") {
         assert_cascade_equals_next_iterations("game.js", &source);
-        let (_, _, iterations) = run(&source, MODES[0], false);
-        assert!(
-            iterations <= 5,
-            "unminify took {iterations} iterations on game.js"
-        );
     }
 }

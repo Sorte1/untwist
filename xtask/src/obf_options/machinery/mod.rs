@@ -1,3 +1,4 @@
+mod closure;
 mod confuser;
 mod encoder;
 mod names;
@@ -49,6 +50,7 @@ pub const SIMPLIFY: [&str; 8] = [
     "quoted_keys",
 ];
 
+pub use closure::CLOSURE;
 pub use confuser::CONFUSER;
 pub use encoder::ENCODER;
 
@@ -56,11 +58,14 @@ pub const CONFUSER_DIR: &str = "fixtures/js-confuser";
 
 pub const ENCODER_DIR: &str = "fixtures/encoders";
 
+pub const CLOSURE_DIR: &str = "fixtures/closure";
+
 pub fn all_machinery() -> Vec<&'static str> {
     MACHINERY
         .iter()
         .chain(CONFUSER.iter())
         .chain(ENCODER.iter())
+        .chain(CLOSURE.iter())
         .copied()
         .collect()
 }
@@ -70,6 +75,7 @@ pub fn measure_in(dir: &str, source: &str) -> Found {
     match dir {
         CONFUSER_DIR => confuser::measure_into(source, &mut found),
         ENCODER_DIR => encoder::measure_into(source, &mut found),
+        CLOSURE_DIR => closure::measure_into(source, &mut found),
         _ => {}
     }
     found

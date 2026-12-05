@@ -341,6 +341,17 @@ pub(crate) fn builtin_aliases_trusted() -> bool {
     BUILTIN_ALIASES_TRUSTED.load(Ordering::Relaxed)
 }
 
+static ALIAS_SCAN_DROPPED: AtomicBool = AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn drop_alias_scan_for_tests(on: bool) {
+    ALIAS_SCAN_DROPPED.store(on, Ordering::SeqCst);
+}
+
+pub(crate) fn alias_scan_dropped() -> bool {
+    ALIAS_SCAN_DROPPED.load(Ordering::Relaxed)
+}
+
 static FUNCTION_METHOD_WRITES_IGNORED: AtomicBool = AtomicBool::new(false);
 
 #[doc(hidden)]
@@ -573,4 +584,15 @@ pub fn drop_world_constructors_for_tests(on: bool) {
 
 pub(crate) fn world_constructors_dropped() -> bool {
     WORLD_CONSTRUCTORS_OFF.load(Ordering::Relaxed)
+}
+
+static ESCAPED_OBJECTS_KEPT: AtomicBool = AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn keep_escaped_objects_for_tests(on: bool) {
+    ESCAPED_OBJECTS_KEPT.store(on, Ordering::SeqCst);
+}
+
+pub(crate) fn escaped_objects_kept() -> bool {
+    ESCAPED_OBJECTS_KEPT.load(Ordering::Relaxed)
 }

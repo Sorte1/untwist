@@ -14,7 +14,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod annex_b;
 mod blocked_hoists;
 pub mod builtins;
-#[cfg(feature = "test-hooks")]
+mod commonjs;
+#[cfg(any(feature = "test-hooks", feature = "check-refresh"))]
 pub mod compare;
 mod observers;
 pub mod pins;
@@ -30,6 +31,9 @@ pub use annex_b::{
     AnnexBWrites, ScopeOwners,
 };
 pub use blocked_hoists::{hoist_blockers, hoist_shadowing_catches, repair_blocked_hoists};
+pub use commonjs::{
+    assume_commonjs, is_commonjs, reads_the_wrapper, top_level_is_local, CommonJsGuard,
+};
 pub use observers::{
     assume_observers, assumed_hazard, closed_eval_names, closed_evals_kept, eval_payload_names,
     is_closed_eval_at, may_call_eval, observers, observing_open, open_eval_sites, with_observes,
@@ -169,7 +173,9 @@ struct BatchWriteScan<'s> {
     spans: FxHashMap<SymbolId, Vec<Span>>,
 }
 
-impl<'a> VisitJs<'a> for BatchWriteScan<'_> {
+impl<'a> crate::visit_js::VisitJs<'a> for BatchWriteScan<'_> {
+    crate::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::AssignmentExpression(assignment) = it {
             if assignment.operator == AssignmentOperator::Assign {
@@ -184,7 +190,7 @@ impl<'a> VisitJs<'a> for BatchWriteScan<'_> {
                 }
             }
         }
-        walk_js::walk_expression(self, it);
+        crate::visit_js::walk_js::walk_expression(self, it);
     }
 }
 
@@ -198,7 +204,7 @@ pub fn write_spans(
         symbols,
         spans: FxHashMap::default(),
     };
-    scan.visit_program(program);
+    crate::visit_js::VisitJs::visit_program(&mut scan, program);
     scan.spans
 }
 

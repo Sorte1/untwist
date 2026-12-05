@@ -903,10 +903,12 @@ struct ConsoleNamed {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for ConsoleNamed {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ConsoleNamed {
+    untwist_core::hooks!(visit_static_member_expression, visit_string_literal);
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         self.found |= it.property.name == CONSOLE;
-        walk_js::walk_static_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_static_member_expression(self, it);
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
@@ -919,7 +921,9 @@ struct RemovedConsole {
     named: ConsoleNamed,
 }
 
-impl<'a> VisitJs<'a> for RemovedConsole {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for RemovedConsole {
+    untwist_core::hooks!(visit_statement);
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.named.found {
             return;
@@ -928,7 +932,7 @@ impl<'a> VisitJs<'a> for RemovedConsole {
             self.named.visit_statement(it);
             return;
         }
-        walk_js::walk_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_statement(self, it);
     }
 }
 
@@ -937,7 +941,7 @@ fn removes_console_silencing(program: &Program<'_>, spans: &[Span]) -> bool {
         spans: spans.iter().copied().collect(),
         named: ConsoleNamed::default(),
     };
-    removed.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut removed, program);
     removed.named.found
 }
 
@@ -1232,7 +1236,7 @@ impl Removals<'_> {
             Some(body) if !armed.is_empty() => {
                 self.visit_list(body, FxHashSet::default(), armed.clone());
             }
-            _ => walk_js::walk_statement(self, stmt),
+            _ => untwist_core::visit_js::walk_js::walk_statement(self, stmt),
         }
     }
 
@@ -1269,14 +1273,16 @@ impl Removals<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Removals<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Removals<'_> {
+    untwist_core::hooks!(visit_statements, visit_with_statement, visit_switch_case);
+
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         self.visit_list(it, FxHashSet::default(), FxHashSet::default());
     }
 
     fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
         self.with_depth += 1;
-        walk_js::walk_with_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_with_statement(self, it);
         self.with_depth -= 1;
     }
 
@@ -1356,7 +1362,7 @@ fn removals<'k>(
         placed_anywhere: inputs.unsafe_lane,
         with_depth: 0,
     };
-    removals.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut removals, program);
     removals
 }
 
@@ -1799,20 +1805,24 @@ struct EmptyContainers {
     found: Vec<Span>,
 }
 
-impl<'a> VisitJs<'a> for EmptyContainers {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for EmptyContainers {
+    untwist_core::hooks!(visit_statement);
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         let span = it.span();
-        if crate::legacy_reach::is_runner_container(span) && is_empty_container(it) {
+        let container = crate::legacy_reach::is_runner_container(span)
+            || crate::legacy_reach::containers_reprinted();
+        if container && is_empty_container(it) {
             self.found.push(span);
             return;
         }
-        walk_js::walk_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_statement(self, it);
     }
 }
 
 fn remove_empty_containers<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> usize {
     let mut containers = EmptyContainers::default();
-    containers.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut containers, program);
     if containers.found.is_empty() {
         return 0;
     }

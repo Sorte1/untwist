@@ -51,6 +51,11 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "pw011m3-mixed",
     "pw011m3-generators",
     "pw011m3-async",
+    "runner-strip-next-round",
+    "switch-iterator-dead-branch",
+    "one-key-forwarder-classes",
+    "one-key-forwarder-functions",
+    "console-callback-dead-copy",
 ];
 
 const PW011_M3: &[&str] = &[
@@ -177,6 +182,22 @@ fn a_control_flow_object_that_escapes_in_a_live_branch_prints_like_node_under_un
     let source = read("cfo-live-escape.js");
     let output = unsafe_lane(&source);
     assert!(output.contains("[f].length"), "{output}");
+    prints_the_same(&source, &output);
+}
+
+#[test]
+fn a_live_escape_in_a_controller_callback_prints_like_node_under_unsafe() {
+    let source = read("cfo-controller-live-escape.js");
+    let output = unsafe_lane(&source);
+    assert!(output.contains("[B] ="), "{output}");
+    prints_the_same(&source, &output);
+}
+
+#[test]
+fn a_dispatch_iterator_read_in_a_live_branch_keeps_the_switch_under_unsafe() {
+    let source = read("switch-iterator-live-branch.js");
+    let output = unsafe_lane(&source);
+    assert!(output.contains("switch (D[V++])"), "{output}");
     prints_the_same(&source, &output);
 }
 
@@ -1177,6 +1198,24 @@ const MEMO_HITS_AND_THROWS: &[&str] = &[
 #[test]
 fn a_stateful_decoder_whose_hit_path_or_thrown_call_differs_prints_like_node_in_both_lanes() {
     prints_like_node_in(MEMO_HITS_AND_THROWS, &[default_code, unsafe_lane]);
+}
+
+const THROWN_CALLS_WHOSE_SLOT_ANOTHER_CALL_FILLS: &[&str] = &[
+    "c6-hit-returns-after-a-later-fill",
+    "c6-hit-returns-after-an-earlier-fill",
+    "c6-explicit-throw-hit-returns",
+    "c6-hit-writes-then-throws",
+    "c6-hit-writes-then-throws-callee-first",
+    "stateful-call-throws-alone",
+    "decoder-call-throws",
+];
+
+#[test]
+fn a_thrown_stateful_call_whose_memo_slot_another_call_fills_prints_like_node_in_both_lanes() {
+    prints_like_node_in(
+        THROWN_CALLS_WHOSE_SLOT_ANOTHER_CALL_FILLS,
+        &[default_code, unsafe_lane],
+    );
 }
 
 const COOKIE_VARS_WRITTEN_AFTER_THE_MOVE: &[&str] = &[

@@ -1,6 +1,7 @@
 # obfuscator-io option matrix baseline, written by cargo xtask obf-options --baseline
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
+# cause	cells	fixtures	lane-runs	parity-gap-cells	reason
 0.10.2--b64-norot-t1-cff--iife--none	1	0/1	0/1	-	0	decoder-reads-outer-binding (1)
 0.10.2--b64-norot-t1-dead--top--terser	1	0/1	1/1	-	0	decoder-reads-outer-binding (1)
 0.10.2--b64-norot-t1-self--wp4-module--uglify	1	0/1	1/1	-	0	decoder-reads-outer-binding (1)
@@ -299,7 +300,7 @@
 1.6.0--b64-rot-noshuf-t1-dead--iife--terser	1	1/1	1/1	-	0	-
 1.6.0--b64-rot-noshuf-t1-keys--top--terser	1	1/1	1/1	-	0	-
 1.6.0--b64-rot-noshuf-t75-cff--iife--none	1	0/1	1/1	-	0	builtin-alias-patched (1)
-1.6.0--b64-rot-noshuf-t75-numbers--top--none	1	0/1	1/1	-	0	legacy-array-reached (1)
+1.6.0--b64-rot-noshuf-t75-numbers--top--none	1	1/1	1/1	-	0	-
 1.6.0--b64-rot-shuf-t75-cff--iife--uglify	1	1/1	1/1	-	0	-
 1.6.0--plain-norot-noshuf-t1--iife--uglify	1	1/1	1/1	-	0	-
 1.6.0--plain-norot-noshuf-t1-numbers--wp4-bundle--none	1	0/1	1/1	-	0	legacy-array-reached (1)
@@ -361,7 +362,7 @@
 2.11.1--rc4-rot-shuf-noshift-inum-w1-t75-dead--top--none	1	0/1	1/1	-	0	safe-global-names (1)
 2.11.1--rc4-rot-shuf-noshift-istr-w2f5-t1-mangled--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 2.11.1--rc4-rot-shuf-shift-inum-w1-t75-self--wp4-bundle--uglify	1	0/1	1/1	-	0	legacy-array-reached (1)
-2.13.0--b64-norot-noshuf-noshift-istr-w0-t1--top--uglify	1	0/1	1/1	-	0	legacy-array-reached (1)
+2.13.0--b64-norot-noshuf-noshift-istr-w0-t1--top--uglify	1	1/1	1/1	-	0	-
 2.13.0--b64-norot-noshuf-shift-istr-w2f5-t1-mangled--wp4-bundle--terser	1	0/1	1/1	-	0	namespace-by-key (1)
 2.13.0--b64-norot-shuf-noshift-inum-w2f5-t1-unicode--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 2.13.0--b64-norot-shuf-shift-inum-w3f-t1-split--iife--uglify	1	1/1	1/1	-	0	-
@@ -397,7 +398,7 @@
 2.13.0--rc4-rot-shuf-noshift-inum-w3f-t75-self--top--terser	1	0/1	1/1	-	0	safe-global-names (1)
 2.13.0--rc4-rot-shuf-shift-inum-w2u-t75-unicode--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 2.13.0--rc4-rot-shuf-shift-istr-w2f5-t1-unicode--wp4-bundle--terser	1	0/1	1/1	-	0	legacy-array-reached (1)
-2.14.0--b64-norot-noshuf-noshift-inum-w3f-t75-self--top--terser	1	0/1	1/1	-	0	legacy-array-reached (1)
+2.14.0--b64-norot-noshuf-noshift-inum-w3f-t75-self--top--terser	1	1/1	1/1	-	0	-
 2.14.0--b64-norot-shuf-noshift-istr-w0-t75-unicode--iife--terser	1	1/1	1/1	-	0	-
 2.14.0--b64-norot-shuf-noshift-istr-w1-t75-self--iife--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 2.14.0--b64-norot-shuf-noshift-istr-w2f5-t1-cff--top--none	1	1/1	1/1	-	0	-
@@ -649,7 +650,7 @@
 3.2.7--rc4-rot-noshuf-noshift-istr-w2u-calls-t75--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 3.2.7--rc4-rot-noshuf-shift-inum-w1-nocalls-t1-split--top--none	1	1/1	1/1	-	0	-
 3.2.7--rc4-rot-noshuf-shift-inum-w2f5-calls-t75-cff--iife--terser	1	0/1	1/1	-	0	builtin-alias-patched (1)
-3.2.7--rc4-rot-noshuf-shift-inum-w3f-nocalls-t75-dead--top--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+3.2.7--rc4-rot-noshuf-shift-inum-w3f-nocalls-t75-dead--top--terser	1	1/1	1/1	-	0	-
 3.2.7--rc4-rot-shuf-noshift-inum-w3f-nocalls-t1-numbers--wp4-bundle--uglify	1	0/1	1/1	-	0	namespace-by-key (1)
 3.2.7--rc4-rot-shuf-shift-istr-w3f-calls-t1-numbers--wp4-bundle--terser	1	0/1	1/1	-	0	builtin-alias-patched (1)
 4.2.2--b64-norot-noshuf-noshift-inum-w2f5-calls-t1-dead--wp4-bundle--terser	1	0/1	1/1	-	0	safe-global-key-reach (1)
@@ -660,7 +661,7 @@
 4.2.2--b64-norot-shuf-noshift-istr-w2f5-nocalls-t75-keys--iife--terser	1	1/1	1/1	-	0	-
 4.2.2--b64-rot-shuf-noshift-istr-w1-calls-t1-dead--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 4.2.2--b64-rot-shuf-noshift-istr-w2f5-calls-t1-cff--top--uglify	1	1/1	1/1	-	0	-
-4.2.2--b64-rot-shuf-shift-istr-w0-calls-t75-self--top--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+4.2.2--b64-rot-shuf-shift-istr-w0-calls-t75-self--top--terser	1	1/1	1/1	-	0	-
 4.2.2--b64-rot-shuf-shift-istr-w1-nocalls-t1-unicode--wp4-bundle--uglify	1	0/1	1/1	-	0	namespace-by-key (1)
 4.2.2--b64-rot-shuf-shift-istr-w2u-calls-t1-keys--wp4-module--uglify	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 4.2.2--b64-rot-shuf-shift-istr-w3f-calls-t75-dead--iife--uglify	1	1/1	1/1	-	0	-
@@ -677,7 +678,7 @@
 4.2.2--plain-rot-shuf-noshift-inum-w2u-nocalls-t1-split--iife--uglify	1	0/1	0/1	-	0	wrapper-alias-redeclared (2)
 4.2.2--plain-rot-shuf-shift-istr-w0-nocalls-t75-numbers--top--terser	1	1/1	1/1	-	0	-
 4.2.2--rc4-norot-noshuf-shift-istr-w0-calls-t75-keys--wp4-bundle--none	1	0/1	1/1	-	0	namespace-by-key (1)
-4.2.2--rc4-norot-shuf-noshift-inum-w1-calls-t75-cff--top--uglify	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+4.2.2--rc4-norot-shuf-noshift-inum-w1-calls-t75-cff--top--uglify	1	1/1	1/1	-	0	-
 4.2.2--rc4-norot-shuf-noshift-inum-w2f5-calls-t1-cff--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 4.2.2--rc4-norot-shuf-noshift-istr-w3f-calls-t75-mangled--wp4-module--uglify	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 4.2.2--rc4-norot-shuf-shift-istr-w2u-calls-t1-keys--iife--terser	1	1/1	1/1	-	0	-
@@ -688,6 +689,84 @@
 4.2.2--rc4-rot-noshuf-shift-inum-w3f-nocalls-t75-mangled--wp4-bundle--uglify	1	0/1	1/1	-	0	safe-global-key-reach (1)
 4.2.2--rc4-rot-shuf-noshift-istr-w1-nocalls-t1-numbers--top--terser	1	1/1	1/1	-	0	-
 4.2.2--rc4-rot-shuf-shift-istr-w2u-nocalls-t75-keys--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-norot-noshuf-noshift-istr-w1-calls-t1-self--top--terser	1	0/1	1/1	-	0	safe-global-names (1)
+5.11.0--b64-norot-noshuf-noshift-istr-w1-nocalls-t75-dead--wp4-bundle--uglify	1	0/1	0/1	-	0	safe-global-key-reach (1), stateful-decoder-state (1)
+5.11.0--b64-norot-noshuf-noshift-istr-w2f5-calls-t1-split--iife--terser	1	0/1	1/1	-	0	builtin-alias-patched (1)
+5.11.0--b64-norot-noshuf-noshift-istr-w3f-calls-t1-unicode--wp4-module--uglify	1	0/1	0/1	-	0	builtin-alias-patched (1), stateful-decoder-state (1)
+5.11.0--b64-norot-noshuf-shift-istr-w0-calls-t1-keys--top--uglify	1	0/1	0/1	-	0	builtin-alias-patched (1), stateful-decoder-state (1)
+5.11.0--b64-norot-noshuf-shift-istr-w1-calls-t1-mangled--iife--uglify	1	0/1	0/1	-	0	decoder-does-more (2)
+5.11.0--b64-norot-noshuf-shift-istr-w1-nocalls-t1-keys--top--terser	1	1/1	1/1	-	0	-
+5.11.0--b64-norot-noshuf-shift-istr-w3f-calls-t1--wp4-module--uglify	1	0/1	0/1	-	0	builtin-alias-patched (1), stateful-decoder-state (1)
+5.11.0--b64-norot-shuf-noshift-inum-w0-calls-t1-unicode--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-norot-shuf-noshift-inum-w2u-calls-t75-numbers--iife--uglify	1	0/1	0/1	-	0	stateful-decoder-state (2)
+5.11.0--b64-norot-shuf-noshift-inum-w3f-calls-t75-mangled--wp4-bundle--none	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--b64-norot-shuf-noshift-istr-w1-nocalls-t75--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-norot-shuf-noshift-istr-w2f5-calls-t1-self--iife--terser	1	1/1	1/1	-	0	-
+5.11.0--b64-norot-shuf-noshift-istr-w2u-calls-t75-mangled--iife--none	1	1/1	1/1	-	0	-
+5.11.0--b64-rot-noshuf-noshift-inum-w3f-calls-t75-numbers--wp4-module--none	1	1/1	1/1	-	0	-
+5.11.0--b64-rot-noshuf-noshift-istr-w2u-nocalls-t75-unicode--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-rot-noshuf-noshift-istr-w3f-calls-t1-keys--iife--none	1	1/1	1/1	-	0	-
+5.11.0--b64-rot-shuf-noshift-inum-w0-nocalls-t1-self--iife--uglify	1	0/1	0/1	-	0	decoder-does-more (2)
+5.11.0--b64-rot-shuf-noshift-inum-w2f5-nocalls-t75--iife--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-rot-shuf-noshift-inum-w2f5-nocalls-t75-split--iife--none	1	1/1	1/1	-	0	-
+5.11.0--b64-rot-shuf-noshift-istr-w0-calls-t1-numbers--wp4-bundle--none	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--b64-rot-shuf-noshift-istr-w1-nocalls-t1-split--wp4-module--uglify	1	0/1	0/1	-	0	wrapper-alias-redeclared (2)
+5.11.0--b64-rot-shuf-noshift-istr-w3f-nocalls-t75-cff--top--none	1	1/1	1/1	-	0	-
+5.11.0--b64-rot-shuf-shift-inum-w1-nocalls-t75-unicode--iife--none	1	1/1	1/1	-	0	-
+5.11.0--b64-rot-shuf-shift-inum-w2u-nocalls-t1-keys--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-rot-shuf-shift-istr-w2f5-calls-t1-cff--iife--uglify	1	0/1	0/1	-	0	stateful-decoder-state (2)
+5.11.0--b64-rot-shuf-shift-istr-w2f5-calls-t1-self--iife--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-rot-shuf-shift-istr-w2f5-nocalls-t1--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--b64-rot-shuf-shift-istr-w3f-calls-t1-unicode--wp4-bundle--uglify	1	0/1	0/1	-	0	builtin-alias-patched (1), stateful-decoder-state (1)
+5.11.0--b64-rot-shuf-shift-istr-w3f-calls-t75-self--wp4-bundle--none	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--b64-rot-shuf-shift-istr-w3f-nocalls-t1-cff--wp4-bundle--terser	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--plain-norot-noshuf-noshift-inum-w0-calls-t75--wp4-bundle--uglify	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-noshuf-noshift-inum-w2u-calls-t1-unicode--top--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-noshuf-noshift-istr-w1-calls-t75-mangled--wp4-module--uglify	1	0/1	0/1	-	0	decoder-inlined-at-call (2)
+5.11.0--plain-norot-noshuf-noshift-istr-w2u-calls-t1-unicode--top--none	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-noshuf-shift-inum-w0-calls-t1-cff--iife--uglify	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-noshuf-shift-inum-w2u-nocalls-t1--wp4-bundle--uglify	1	0/1	0/1	-	0	safe-global-key-reach (1), wrapper-alias-read-early (1)
+5.11.0--plain-norot-noshuf-shift-istr-w1-calls-t75-cff--top--none	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-shuf-noshift-inum-w2f5-calls-t75-dead--wp4-bundle--none	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--plain-norot-shuf-noshift-inum-w2f5-nocalls-t75-keys--wp4-module--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-shuf-noshift-inum-w3f-nocalls-t75-keys--iife--none	1	1/1	1/1	-	0	-
+5.11.0--plain-norot-shuf-shift-inum-w2f5-calls-t1-keys--wp4-bundle--terser	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--plain-norot-shuf-shift-istr-w1-calls-t75-split--wp4-bundle--uglify	1	0/1	0/1	-	0	safe-global-key-reach (1), wrapper-alias-read-early (1)
+5.11.0--plain-norot-shuf-shift-istr-w2u-nocalls-t1--iife--uglify	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-noshuf-noshift-istr-w0-calls-t75-cff--top--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-noshuf-noshift-istr-w2f5-calls-t75-dead--top--uglify	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-noshuf-shift-inum-w3f-nocalls-t75-dead--wp4-bundle--terser	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--plain-rot-noshuf-shift-istr-w0-nocalls-t75-dead--top--none	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-noshuf-shift-istr-w2f5-nocalls-t1-numbers--top--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-noshuf-shift-istr-w3f-calls-t1-dead--wp4-module--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-noshuf-shift-istr-w3f-calls-t1-mangled--iife--terser	1	0/1	0/1	-	0	builtin-alias-patched (1), decoder-reads-tdz-binding (1)
+5.11.0--plain-rot-shuf-noshift-inum-w2f5-calls-t1-numbers--wp4-module--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-shuf-noshift-inum-w2u-calls-t75-dead--top--uglify	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-shuf-noshift-istr-w0-calls-t75--iife--terser	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-shuf-shift-inum-w0-nocalls-t1-mangled--wp4-bundle--terser	1	0/1	0/1	-	0	rotator-reads-outside (2)
+5.11.0--plain-rot-shuf-shift-inum-w1-nocalls-t75-split--top--uglify	1	1/1	1/1	-	0	-
+5.11.0--plain-rot-shuf-shift-inum-w2u-nocalls-t1-self--wp4-module--none	1	0/1	1/1	-	0	builtin-alias-patched (1)
+5.11.0--plain-rot-shuf-shift-inum-w3f-calls-t1-mangled--iife--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-noshuf-noshift-inum-w1-nocalls-t1-numbers--iife--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-noshuf-noshift-inum-w3f-calls-t1--top--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-noshuf-shift-istr-w2u-calls-t75-cff--wp4-module--uglify	1	0/1	0/1	-	0	builtin-alias-patched (1), stateful-decoder-state (1)
+5.11.0--rc4-norot-noshuf-shift-istr-w3f-calls-t1-mangled--top--none	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-shuf-noshift-inum-w0-nocalls-t1-dead--iife--none	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-shuf-noshift-inum-w2u-calls-t75-numbers--wp4-bundle--uglify	1	0/1	0/1	-	0	decoder-used-as-value (1), safe-global-key-reach (1)
+5.11.0--rc4-norot-shuf-noshift-istr-w3f-calls-t75-dead--iife--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-shuf-shift-inum-w1-calls-t1-keys--wp4-bundle--uglify	1	0/1	0/1	-	0	safe-global-key-reach (1), wrapper-alias-read-early (1)
+5.11.0--rc4-norot-shuf-shift-inum-w2f5-nocalls-t75-cff--top--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-norot-shuf-shift-istr-w2f5-nocalls-t75-self--top--uglify	1	0/1	0/1	-	0	decoder-does-more (1), safe-global-key-reach (1)
+5.11.0--rc4-rot-noshuf-noshift-inum-w1-nocalls-t1-self--top--uglify	1	0/1	0/1	-	0	decoder-does-more (1), safe-global-key-reach (1)
+5.11.0--rc4-rot-noshuf-noshift-inum-w2f5-calls-t1-mangled--top--none	1	1/1	1/1	-	0	-
+5.11.0--rc4-rot-noshuf-noshift-istr-w2u-calls-t1-split--iife--uglify	1	0/1	0/1	-	0	rotator-reads-outside (2)
+5.11.0--rc4-rot-noshuf-noshift-istr-w3f-calls-t75-split--wp4-bundle--none	1	0/1	1/1	-	0	safe-global-key-reach (1)
+5.11.0--rc4-rot-noshuf-shift-inum-w1-calls-t1-unicode--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--rc4-rot-noshuf-shift-istr-w2f5-nocalls-t75-unicode--wp4-bundle--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-rot-shuf-shift-inum-w0-nocalls-t75-numbers--wp4-module--terser	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--rc4-rot-shuf-shift-inum-w2f5-calls-t1-cff--iife--terser	1	1/1	1/1	-	0	-
+5.11.0--rc4-rot-shuf-shift-istr-w0-calls-t1-split--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+5.11.0--rc4-rot-shuf-shift-istr-w0-nocalls-t1-numbers--top--uglify	1	0/1	0/1	-	0	rotator-reads-outside (2)
 5.9.1--b64-norot-noshuf-noshift-inum-w0-calls-t75--wp4-bundle--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
 5.9.1--b64-norot-noshuf-shift-istr-w2u-calls-t1-dead--top--uglify	1	0/1	0/1	-	0	builtin-alias-patched (1), stateful-decoder-state (1)
 5.9.1--b64-norot-noshuf-shift-istr-w3f-calls-t75-numbers--iife--terser	1	1/1	1/1	-	0	-
@@ -724,22 +803,24 @@
 5.9.1--rc4-rot-shuf-noshift-inum-w3f-nocalls-t75-self--top--terser	1	0/1	1/1	-	0	sd-machinery-keys (1)
 5.9.1--rc4-rot-shuf-shift-inum-w0-calls-t75-cff--iife--uglify	1	0/1	0/1	-	0	array-reached-outside (2)
 5.9.1--rc4-rot-shuf-shift-istr-w2u-nocalls-t1-keys--top--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
-# cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-legacy-array-reached	128	128	128	0	safe lane: code may reach the plain string array by name through the global object (an undecoded obj[dec(k)](...) may run code), a with statement or a direct eval, so it is not lifted and the unit is left undecoded
-builtin-replaced-decoded-key	77	77	77	0	a call or write on a built-in whose key is itself a decoder call is judged as a possible built-in patch, so a stateful base64 or rc4 unit is refused
-builtin-alias-patched	61	61	61	0	safe lane: a write through a variable, parameter, this or computed object that may hold a standard built-in (an alias of a prototype, constructor or the global object) could replace a built-in the decoders or rotator use, so the unit is left undecoded
+legacy-array-reached	125	125	125	0	safe lane: code may reach the plain string array by name through the global object (an undecoded obj[dec(k)](...) may run code), a with statement or a direct eval, so it is not lifted and the unit is left undecoded
+builtin-replaced-decoded-key	84	84	84	0	a call or write on a built-in whose key is itself a decoder call is judged as a possible built-in patch, so a stateful base64 or rc4 unit is refused
+builtin-alias-patched	69	69	69	0	safe lane: a write through a variable, parameter, this or computed object that may hold a standard built-in (an alias of a prototype, constructor or the global object) could replace a built-in the decoders or rotator use, so the unit is left undecoded
 decoder-reads-outer-binding	58	58	59	0	a decoder reads a binding outside itself that is not a standard global (the old atob polyfill's window fallback), so the unit's calls are left alone
 namespace-by-key	48	48	48	0	safe lane: namespace read by unproven key; a read keyed by a decoder call, which the check cannot resolve before decoding, off a holder not proven to be something other than the global object is pinned like a spelled Reflect or Object (R51-RX8)
-safe-global-names	26	26	26	0	safe lane, premise 2: code may observe the global object's names (a non-strict this, require), so the decoded unit's string array, decoders and rotator are kept as written
-safe-global-key-reach	10	10	10	0	safe lane, premise 2: the program may hold the global object and reaches keys the check cannot resolve, so the unit's call sites are left alone
+safe-global-names	27	27	27	0	safe lane, premise 2: code may observe the global object's names (a non-strict this, require), so the decoded unit's string array, decoders and rotator are kept as written
+safe-global-key-reach	25	25	25	0	safe lane, premise 2: the program may hold the global object and reaches keys the check cannot resolve, so the unit's call sites are left alone
+stateful-decoder-state	14	14	19	0	decoding bails: a stateful decoder keeps state that is not a proven memo or init gate
 sd-machinery-keys	10	10	10	0	safe lane: decoder machinery this version keeps as written (a string-keyed cache, a minified rc4 or base64 decoder, a webpack module map) reads a computed key that may be __proto__ or constructor, so the self-defending callback's built-ins are not proven unpatched and the block is kept
 self-defending-passed-through	9	9	11	0	a self-defending check reads the source text of a function the output would print across lines (a minified or older template untwist cannot keep on one line), so the input is passed through unchanged
 array-reached-outside	6	6	12	0	the string array is reachable from code outside its declaration, decoders and a recognised rotator, so the unit's calls are left alone
 object-keys-not-merged	6	6	7	0	transformObjectKeys' var o = {}; o[k] = v; x = o sequence is not merged back into one literal when a key is computed (o[tag] = ...) or a value may throw or run code (a member read, arithmetic on a binding)
-stateful-decoder-state	6	6	9	0	decoding bails: a stateful decoder keeps state that is not a proven memo or init gate
-decoder-used-as-value	3	3	6	0	a decoder of the unit is used other than as the callee of a call, so it may run from where no call site was collected, and the unit's calls are left alone
-rotator-reads-outside	3	3	6	0	the rotator reads or writes something other than its own bindings, the string array and its decoders, so its effect is not proven
-wrapper-alias-read-early	3	3	5	0	a decoder alias may be read before its declaration runs, so it is left in place
-wrapper-alias-redeclared	3	3	5	0	a decoder alias is not declared exactly once by a single-declarator declaration in a statement list, so it is left in place
+rotator-reads-outside	6	6	12	0	the rotator reads or writes something other than its own bindings, the string array and its decoders, so its effect is not proven
+wrapper-alias-read-early	6	6	8	0	a decoder alias may be read before its declaration runs, so it is left in place
+decoder-does-more	4	4	6	0	a decoder does more than read from the string array, so its calls may change or expose the array and are left alone
+decoder-used-as-value	4	4	7	0	a decoder of the unit is used other than as the callee of a call, so it may run from where no call site was collected, and the unit's calls are left alone
+wrapper-alias-redeclared	4	4	7	0	a decoder alias is not declared exactly once by a single-declarator declaration in a statement list, so it is left in place
 stateful-decoder-escape	2	2	2	0	a stateful base64 or rc4 decoder is also reached through calls whose arguments are not proven (wrappers reading locals of an enclosing function, or the decoder handed on as a value), so decoding the collected calls ahead of those could change its state, and the unit's calls are left alone
+decoder-inlined-at-call	1	1	2	0	uglify-js inlines the only decoder call into an immediately called function expression (function (e) { return e = +e, arr()[e]; })("0x0"), which is not stamped as a decoder, so the stamped machinery is incomplete and no call site is decoded
+decoder-reads-tdz-binding	1	1	1	0	decoding bails: a decoder wrapper reads a const of the rotator that the evaluator cannot prove is initialised when the wrapper runs
 wrapper-reads-outside	1	1	2	0	a decoder wrapper body reads something other than its own parameters and the stamped machinery, so it is not inlined

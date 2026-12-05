@@ -160,9 +160,9 @@ impl<'p> Assembled<'p> {
 
     pub(super) fn reaches_its_receiver(&self) -> bool {
         let mut scan = ThisFree { found: false };
-        scan.visit_object_expression(self.object);
+        untwist_core::visit_js::VisitJs::visit_object_expression(&mut scan, self.object);
         for (_, value) in &self.added {
-            scan.visit_expression(value);
+            untwist_core::visit_js::VisitJs::visit_expression(&mut scan, value);
         }
         scan.found
     }
@@ -215,7 +215,13 @@ struct ThisFree {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for ThisFree {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ThisFree {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_super,
+        visit_identifier_reference
+    );
+
     fn visit_this_expression(&mut self, _: &ThisExpression) {
         self.found = true;
     }
@@ -236,16 +242,24 @@ struct LiveThisFree<'d> {
     scan: ThisFree,
 }
 
-impl<'a> VisitJs<'a> for LiveThisFree<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for LiveThisFree<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_this_expression,
+        visit_super,
+        visit_identifier_reference
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if !self.dead.contains(&(std::ptr::from_ref(it) as usize)) {
-            walk_js::walk_statement(self, it);
+            untwist_core::visit_js::walk_js::walk_statement(self, it);
         }
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if !self.dead.contains(&(std::ptr::from_ref(it) as usize)) {
-            walk_js::walk_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_expression(self, it);
         }
     }
 
@@ -273,7 +287,11 @@ fn this_free_function(value: &Expression<'_>, dead: &FxHashSet<usize>) -> bool {
         dead,
         scan: ThisFree { found: false },
     };
-    live.visit_function(function, oxc_syntax::scope::ScopeFlags::Function);
+    untwist_core::visit_js::VisitJs::visit_function(
+        &mut live,
+        function,
+        oxc_syntax::scope::ScopeFlags::Function,
+    );
     !live.scan.found
 }
 

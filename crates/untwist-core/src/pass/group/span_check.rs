@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_ast::ast::{Expression, Program, Statement};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 
 use super::super::interest::ExpressionKind;
@@ -32,6 +32,8 @@ struct SharedSpans {
 }
 
 impl<'a> VisitJs<'a> for SharedSpans {
+    crate::hooks!(visit_expression, visit_statement);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         let span = it.span();
         let kind = ExpressionKind::of(it);

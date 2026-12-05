@@ -1,6 +1,7 @@
+use std::cell::RefCell;
+
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator};
@@ -9,11 +10,16 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
-use untwist_core::semantic::{has_module_syntax, is_foreign_global, may_call_eval};
+use untwist_core::semantic::{
+    declared_in_block, has_module_syntax, is_foreign_global, may_call_eval,
+};
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{const_to_expression, Const};
 
 use super::names::{names, Names};
-use super::refs::{inside, judge_replaced, names_observed, scan, Refs};
+use super::refs::{
+    inside, judge_replaced, names_observed, scan, shared_elsewhere, Refs, FUNCTION_KEYS,
+};
 use super::templates::{matches_integrity, INTEGRITY_LENGTHS};
 use super::tokens::FIXED;
 use crate::pure_calls::literal_data;
@@ -146,8 +152,24 @@ fn cached_hash<'k, 'a>(
     (assign.operator == AssignmentOperator::Assign && same_target).then_some((owner, key, call))
 }
 
+fn plain_params<'k>(function: &'k Function<'_>) -> Option<Vec<&'k str>> {
+    if function.params.rest.is_some() {
+        return None;
+    }
+    function
+        .params
+        .items
+        .iter()
+        .map(|param| match (&param.pattern, &param.initializer) {
+            (BindingPattern::BindingIdentifier(id), None) => Some(id.name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn guard(function: &Function<'_>, hash: SymbolId, scoping: &Scoping) -> Option<Guard> {
     let own = function.id.as_ref()?.symbol_id.get()?;
+    let params = plain_params(function)?;
     let body = function.body.as_ref()?;
     let [Statement::VariableDeclaration(cache), Statement::IfStatement(check)] =
         body.statements.as_slice()
@@ -160,6 +182,9 @@ fn guard(function: &Function<'_>, hash: SymbolId, scoping: &Scoping) -> Option<G
     let BindingPattern::BindingIdentifier(local) = &declarator.id else {
         return None;
     };
+    if params.contains(&local.name.as_str()) {
+        return None;
+    }
     let (owner, key, call) = cached_hash(declarator.init.as_ref()?, scoping)?;
     let [Argument::Identifier(target), Argument::NumericLiteral(seed)] = call.arguments.as_slice()
     else {
@@ -199,6 +224,8 @@ struct Guards<'s> {
 }
 
 impl<'a> VisitJs<'a> for Guards<'_> {
+    untwist_core::hooks!(visit_function);
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.is_declaration() {
             if let Some(found) = guard(it, self.hash, self.scoping) {
@@ -243,37 +270,113 @@ struct Plan {
     caches: Vec<Span>,
     region: Vec<Span>,
     symbols: Vec<SymbolId>,
+    watched: Vec<SymbolId>,
 }
 
-fn function_spans(program: &Program<'_>) -> rustc_hash::FxHashMap<SymbolId, Span> {
-    struct Spans {
+fn function_spans(
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> rustc_hash::FxHashMap<SymbolId, Span> {
+    struct Spans<'s> {
+        scoping: &'s Scoping,
+        listed: rustc_hash::FxHashSet<Span>,
         out: rustc_hash::FxHashMap<SymbolId, Span>,
     }
-    impl<'a> VisitJs<'a> for Spans {
+    impl Spans<'_> {
+        fn list(&mut self, statements: &[Statement<'_>]) {
+            self.listed.extend(
+                statements
+                    .iter()
+                    .filter(|s| matches!(s, Statement::FunctionDeclaration(_)))
+                    .map(GetSpan::span),
+            );
+        }
+    }
+    impl<'a> VisitJs<'a> for Spans<'_> {
+        untwist_core::hooks!(visit_program, visit_function_body, visit_function);
+
+        fn visit_program(&mut self, it: &Program<'a>) {
+            self.list(&it.body);
+            walk_js::walk_program(self, it);
+        }
+
+        fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+            self.list(&it.statements);
+            walk_js::walk_function_body(self, it);
+        }
+
         fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-            if let (true, Some(symbol)) = (
-                it.is_declaration(),
-                it.id.as_ref().and_then(|id| id.symbol_id.get()),
-            ) {
+            let direct = it.is_declaration()
+                && self.listed.contains(&it.span)
+                && !declared_in_block(self.scoping, it.scope_id.get());
+            if let (true, Some(symbol)) = (direct, it.id.as_ref().and_then(|id| id.symbol_id.get()))
+            {
                 self.out.insert(symbol, it.span);
             }
             walk_js::walk_function(self, it, flags);
         }
     }
     let mut spans = Spans {
+        scoping,
+        listed: rustc_hash::FxHashSet::default(),
         out: rustc_hash::FxHashMap::default(),
     };
     spans.visit_program(program);
     spans.out
 }
 
-fn analyse(program: &Program<'_>, scoping: &Scoping) -> Result<Plan, &'static str> {
+const NEVER_PRINTED: &str = " ";
+
+thread_local! {
+    static KEPT_TEXTS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+}
+
+pub fn integrity_text_changed(output: &str) -> bool {
+    KEPT_TEXTS.with(|kept| {
+        let kept = kept.borrow();
+        if kept.is_empty() {
+            return false;
+        }
+        let printed: String = output.chars().filter(|c| !SENSITIVE.contains(c)).collect();
+        kept.iter().any(|text| !printed.contains(text.as_str()))
+    })
+}
+
+pub fn forget_kept_integrity() {
+    KEPT_TEXTS.with(|kept| kept.borrow_mut().clear());
+}
+
+fn keep_checked_texts(texts: Vec<String>) {
+    KEPT_TEXTS.with(|kept| kept.borrow_mut().extend(texts));
+}
+
+fn checked_texts(program: &Program<'_>, scoping: &Scoping, found: &[Guard]) -> Vec<String> {
+    let functions = function_spans(program, scoping);
+    found
+        .iter()
+        .map(|guard| match functions.get(&guard.target) {
+            Some(span) => hashed(program.source_text, *span),
+            None => NEVER_PRINTED.to_string(),
+        })
+        .collect()
+}
+
+struct Analysed {
+    plan: Result<Plan, &'static str>,
+    checked: Vec<String>,
+}
+
+fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analysed {
+    let unchecked = |plan| Analysed {
+        plan,
+        checked: Vec::new(),
+    };
     if has_module_syntax(program) || !program.source_text.contains(MARK) {
-        return Ok(Plan::default());
+        return unchecked(Ok(Plan::default()));
     }
     let names = names(program, scoping);
     let Some(region) = find_region(program, &names) else {
-        return Ok(Plan::default());
+        return unchecked(Ok(Plan::default()));
     };
     let mut guards = Guards {
         scoping,
@@ -281,6 +384,18 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Result<Plan, &'static st
         found: Vec::new(),
     };
     guards.visit_program(program);
+    Analysed {
+        plan: judge(program, scoping, nested_root, (&region, &guards.found)),
+        checked: checked_texts(program, scoping, &guards.found),
+    }
+}
+
+fn judge(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    nested_root: bool,
+    (region, found_guards): (&Region, &[Guard]),
+) -> Result<Plan, &'static str> {
     let refs = scan(program, scoping);
     if refs.has_with || may_call_eval(scoping) {
         return Err("the program has a with statement or may call eval");
@@ -307,9 +422,9 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Result<Plan, &'static st
     {
         return Err("code before its hash functions may call a checked function");
     }
-    let functions = function_spans(program);
+    let functions = function_spans(program, scoping);
     let mut plan = Plan::default();
-    for found in &guards.found {
+    for found in found_guards {
         let Some(target) = functions.get(&found.target) else {
             return Err("a checked function is not a function declaration");
         };
@@ -320,10 +435,14 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Result<Plan, &'static st
         let mentions = program.source_text.matches(found.key.as_str()).count();
         let cyrb_seed =
             found.seed.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&found.seed);
+        if FUNCTION_KEYS.contains(&found.key.as_str()) {
+            return Err("a cache key is a property functions already have");
+        }
         if !target_uses_inside
             || mentions != KEY_MENTIONS
             || !cyrb_seed
             || refs.of(found.local).len() != 1
+            || !refs.declared_once(found.local, scoping)
         {
             return Err("a checked function or its cache key is used elsewhere");
         }
@@ -335,13 +454,15 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Result<Plan, &'static st
         }
         plan.tests.push(found.test);
         plan.caches.push(found.cache);
+        plan.watched.extend([found.target, found.owner]);
     }
-    let names: Vec<&str> = region_symbols
+    let named: Vec<SymbolId> = region_symbols
         .iter()
-        .map(|s| scoping.symbol_name(*s))
+        .chain(plan.watched.iter())
+        .copied()
         .collect();
-    if names.iter().any(|n| is_foreign_global(n)) {
-        return Err("another input names its hash functions");
+    if shared_elsewhere(program, scoping, nested_root, &named) {
+        return Err("another input names its hash functions or a checked function");
     }
     let removed: Vec<Span> = region
         .statements
@@ -355,7 +476,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Result<Plan, &'static st
             .all(|r| removed.iter().any(|span| inside(*span, r.span)))
     });
     if unused_elsewhere {
-        plan.region = region.statements;
+        plan.region = region.statements.clone();
     }
     plan.symbols = region_symbols;
     Ok(plan)
@@ -375,10 +496,15 @@ impl<'a> Pass<'a> for RemoveIntegrity {
             return;
         }
         self.settled = true;
-        let plan = match analyse(program, cx.scoping()) {
-            Ok(plan) if plan.tests.is_empty() && plan.region.is_empty() => return,
+        let Analysed { plan, checked } = analyse(program, cx.scoping(), cx.opts.nested_root);
+        let plan = match plan {
+            Ok(plan) if plan.tests.is_empty() && plan.region.is_empty() => {
+                keep_checked_texts(checked);
+                return;
+            }
             Ok(plan) => plan,
             Err(reason) => {
+                keep_checked_texts(checked);
                 cx.note(format!("js-confuser integrity checks kept: {reason}"), None);
                 return;
             }
@@ -389,6 +515,7 @@ impl<'a> Pass<'a> for RemoveIntegrity {
             .filter_map(|span| Some((*span, const_to_expression(&Const::Bool(true), *span, &*cx)?)))
             .collect();
         if replacements.len() != plan.tests.len() {
+            keep_checked_texts(checked);
             return;
         }
         let stripped: Vec<Span> = plan
@@ -397,26 +524,32 @@ impl<'a> Pass<'a> for RemoveIntegrity {
             .chain(plan.caches.iter())
             .copied()
             .collect();
-        let Some(judged) = judge_replaced(
-            program,
-            cx,
-            replacements,
-            (&HASHED, &stripped),
-            &plan.symbols,
-        ) else {
+        let symbols: Vec<SymbolId> = plan
+            .symbols
+            .iter()
+            .chain(plan.watched.iter())
+            .copied()
+            .collect();
+        let Some(judged) =
+            judge_replaced(program, cx, replacements, (&HASHED, &stripped), &symbols)
+        else {
+            keep_checked_texts(checked);
             return;
         };
         if !cx.opts.unsafe_transforms && !judged.intact {
+            keep_checked_texts(checked);
             cx.note("js-confuser integrity checks kept: the program may replace a built-in the hash reads (Math.imul, Function.prototype.toString, String.prototype.replace, RegExp)", None);
             return;
         }
         if judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some() {
-            cx.note("js-confuser integrity checks kept: code may reach its hash functions through the global object or code text", None);
+            keep_checked_texts(checked);
+            cx.note("js-confuser integrity checks kept: code may reach its hash functions or a checked function through the global object or code text", None);
             return;
         }
         let mut folds = ExprEdits::new();
         for span in &plan.tests {
             let Some(value) = const_to_expression(&Const::Bool(true), *span, &*cx) else {
+                keep_checked_texts(checked);
                 return;
             };
             folds.insert(*span, value);
@@ -425,6 +558,7 @@ impl<'a> Pass<'a> for RemoveIntegrity {
         let applied = folds.apply(program, cx.allocator(), cx.scoping_mut());
         cx.changed_by(applied);
         if applied != wanted {
+            keep_checked_texts(checked);
             return;
         }
         let mut removals = StmtEdits::new();

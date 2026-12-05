@@ -13,7 +13,7 @@ categories = ["development-tools", "parser-implementations"]
 description = "Bundle detection and module extraction for webpack, browserify, esbuild, Parcel and other bundles"
 
 [dependencies]
-untwist-core = { path = "../untwist-core", version = "0.6.0" }
+untwist-core = { path = "../untwist-core", version = "0.8.1" }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true
@@ -29,9 +29,10 @@ sha2.workspace = true
 
 [features]
 boundaries = []
+view = []
 
 [dev-dependencies]
-untwist-unpack = { path = ".", features = ["boundaries"] }
+untwist-unpack = { path = ".", features = ["boundaries", "view"] }
 untwist-testing = { path = "../untwist-testing" }
 untwist-unminify = { path = "../untwist-unminify" }
 insta.workspace = true

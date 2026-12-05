@@ -5,8 +5,11 @@ use untwist::{printable, Output, StopReason};
 
 use crate::budget::{bytes_text, Limits};
 
+const REPORT_SCHEMA_VERSION: u32 = 1;
+
 #[derive(Serialize)]
 struct OutputJson<'a> {
+    schema_version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -21,6 +24,10 @@ struct OutputJson<'a> {
     notes: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     libraries: Vec<LibraryJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    collection: Option<CollectionJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    library_imports: Option<&'a untwist::ImportsReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
     types: Option<&'a untwist::TypesReport>,
     parse_diagnostics: &'a [String],
@@ -39,6 +46,8 @@ struct OutputJson<'a> {
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     wasm_unresolved: &'a [untwist::WasmReference],
     budget: BudgetJson,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    view_split: Option<&'a untwist::ViewSplit>,
     #[cfg(feature = "test-hooks")]
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     refusal_span: &'a [String],
@@ -64,6 +73,23 @@ fn libraries_json(output: &Output) -> Vec<LibraryJson> {
             modules: summary.modules,
         })
         .collect()
+}
+
+#[derive(Serialize)]
+struct CollectionJson {
+    version: String,
+    epoch: u32,
+    packages: usize,
+    shards_loaded: Vec<String>,
+}
+
+fn collection_json() -> Option<CollectionJson> {
+    untwist::libraries::collection_status().map(|status| CollectionJson {
+        version: status.version,
+        epoch: status.epoch,
+        packages: status.packages,
+        shards_loaded: status.shards_loaded,
+    })
 }
 
 #[derive(Serialize)]
@@ -118,6 +144,7 @@ pub struct Written {
     pub path: Option<PathBuf>,
     pub files: Vec<String>,
     pub unwritten_modules: Vec<usize>,
+    pub view_split: Option<untwist::ViewSplit>,
 }
 
 pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json::Result<String> {
@@ -130,6 +157,7 @@ pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json
         .collect();
     let single_file = output.single_file.then(|| output.concatenated());
     let json = OutputJson {
+        schema_version: REPORT_SCHEMA_VERSION,
         code: output_path
             .is_none()
             .then(|| single_file.as_deref().unwrap_or(output.code())),
@@ -143,6 +171,8 @@ pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json
         stages,
         notes,
         libraries: libraries_json(output),
+        collection: collection_json(),
+        library_imports: output.library_imports.as_ref(),
         types: output.types.as_ref(),
         parse_diagnostics: &output.parse_diagnostics,
         parse_errors: output.parse_errors,
@@ -154,6 +184,7 @@ pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json
         wasm: &output.wasm,
         wasm_unresolved: &output.wasm_unresolved,
         budget: budget_json(output, limits),
+        view_split: written.view_split.as_ref(),
         #[cfg(feature = "test-hooks")]
         refusal_span: &output.refusal_spans,
     };

@@ -6,9 +6,7 @@ use untwist_testing::real_world_fixture;
 const GAME_SELF_DEFENDING_STATEMENTS_REMOVED: u32 = 3;
 const GAME_DEBUG_PROTECTIONS_REMOVED: u32 = 0;
 const GAME_SELF_DEFENDING_MARKER: &str = "search(\"(((.+)+)+)+$\")";
-const GAME_PROMOTED_PROLOGUE: &str = "(function () {\n  \"use strict\";\n";
-const GAME_INERT_PROLOGUE: &str =
-    "var b475796ed633d5fd0485;\nvar f9e2c8d63a4b7128b031;\n(function () {\n  (\"use strict\");\n";
+const GAME_RESTORED_PROLOGUE: &str = "  (function () {\n    \"use strict\";\n";
 
 fn assert_the_protections_stage_cleared_the_self_defending_block(out: &Output) {
     let protections = out
@@ -30,12 +28,8 @@ fn assert_the_protections_stage_cleared_the_self_defending_block(out: &Output) {
         "the self-defending callback survived"
     );
     assert!(
-        !out.code().contains(GAME_PROMOTED_PROLOGUE),
-        "the string the obfuscator put after its block became a directive, so sloppy code turned strict"
-    );
-    assert!(
-        out.code().contains(GAME_INERT_PROLOGUE),
-        "the string the removed block left at the head is not printed as an inert expression"
+        out.code().contains(GAME_RESTORED_PROLOGUE),
+        "--unsafe did not restore the prologue the self-defending block displaced"
     );
 }
 
@@ -52,18 +46,8 @@ fn assert_the_decode_peak_is_under_a_fifth_of_the_heap_budget(out: &Output, inpu
     );
 }
 
-#[test]
-#[cfg_attr(
-    debug_assertions,
-    ignore = "10.7 MB fixture; run with cargo test --release -p untwist --test real_world"
-)]
-fn game_js_unminifies_to_a_fixpoint_and_the_result_is_stable() {
-    let Some(source) = real_world_fixture("game.js") else {
-        return;
-    };
-    let pipeline = Pipeline::new(Options::default());
-
-    let first = pipeline.run(&source);
+fn runs_to_a_fixpoint(options: Options, source: &str) -> Output {
+    let first = Pipeline::new(options).run(source);
     assert_eq!(first.parse_errors, 0, "{:?}", first.parse_diagnostics);
     for stage in &first.stages {
         assert_eq!(
@@ -75,9 +59,6 @@ fn game_js_unminifies_to_a_fixpoint_and_the_result_is_stable() {
         );
     }
 
-    assert_the_protections_stage_cleared_the_self_defending_block(&first);
-    assert_the_decode_peak_is_under_a_fifth_of_the_heap_budget(&first, source.len());
-
     let alloc = Allocator::default();
     let reparsed = parse_program(&alloc, first.code());
     assert!(
@@ -85,8 +66,11 @@ fn game_js_unminifies_to_a_fixpoint_and_the_result_is_stable() {
         "{:?}",
         reparsed.diagnostics
     );
+    first
+}
 
-    let second = pipeline.run(first.code());
+fn reruns_unchanged(options: Options, first: &Output) {
+    let second = Pipeline::new(options).run(first.code());
     for stage in &second.stages {
         assert_eq!(
             (stage.iterations, stage.changes),
@@ -96,4 +80,31 @@ fn game_js_unminifies_to_a_fixpoint_and_the_result_is_stable() {
         );
     }
     assert_eq!(second.code(), first.code());
+}
+
+#[test]
+#[cfg_attr(
+    debug_assertions,
+    ignore = "10.7 MB fixture; run with cargo test --release -p untwist --test real_world"
+)]
+fn game_js_unminifies_to_a_fixpoint_and_the_result_is_stable() {
+    let Some(source) = real_world_fixture("game.js") else {
+        return;
+    };
+    let unsafe_options = Options {
+        unsafe_transforms: true,
+        ..Options::default()
+    };
+    let unsafe_lane = runs_to_a_fixpoint(unsafe_options.clone(), &source);
+    assert_the_protections_stage_cleared_the_self_defending_block(&unsafe_lane);
+    assert_the_decode_peak_is_under_a_fifth_of_the_heap_budget(&unsafe_lane, source.len());
+
+    let default = runs_to_a_fixpoint(Options::default(), &source);
+    assert!(
+        !default.code().contains(GAME_RESTORED_PROLOGUE),
+        "the default lane turned the string after the self-defending block into a directive"
+    );
+
+    reruns_unchanged(unsafe_options, &unsafe_lane);
+    reruns_unchanged(Options::default(), &default);
 }

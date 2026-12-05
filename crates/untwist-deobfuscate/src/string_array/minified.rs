@@ -1,6 +1,6 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, SPAN};
 use oxc_str::Ident;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
@@ -8,6 +8,7 @@ use untwist_core::ast_util::matcher::{infinite_loop_body, is_plain_declaration};
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::is_hoisted_block_function;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::checksum::{parsed_statement, sees_its_parameters, unused_name};
 use super::inlined::used_only_in_with;
@@ -85,6 +86,20 @@ struct LoopEscapes {
 }
 
 impl<'a> VisitJs<'a> for LoopEscapes {
+    untwist_core::hooks!(
+        visit_return_statement,
+        visit_break_statement,
+        visit_continue_statement,
+        visit_labeled_statement,
+        visit_yield_expression,
+        visit_await_expression,
+        visit_function,
+        visit_class,
+        visit_with_statement,
+        visit_for_of_statement,
+        visit_variable_declaration
+    );
+
     fn visit_return_statement(&mut self, _it: &ReturnStatement<'a>) {
         self.found = true;
     }
@@ -139,6 +154,12 @@ struct LoopBindings {
 }
 
 impl<'a> VisitJs<'a> for LoopBindings {
+    untwist_core::hooks!(
+        visit_variable_declaration,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
         if it.kind == VariableDeclarationKind::Var {
             for declarator in &it.declarations {
@@ -170,6 +191,8 @@ struct ReadNames {
 }
 
 impl<'a> VisitJs<'a> for ReadNames {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.names.push(it.name.to_string());
     }
@@ -323,6 +346,14 @@ struct LexicalUses {
 }
 
 impl<'a> VisitJs<'a> for LexicalUses {
+    untwist_core::hooks!(
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_identifier_reference,
+        visit_expression
+    );
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found = true;
     }
@@ -390,23 +421,44 @@ fn arrow_as_function<'a>(callee: &mut Expression<'a>, cx: &Cx<'a, '_>) -> bool {
         return false;
     };
     let arrow = arrow.unbox();
+    let scope_id = arrow.scope_id.get();
+    let (pure, pife) = (arrow.pure, arrow.pife);
     let ArrowFunctionBody::FunctionBody(body) = arrow.body else {
         return false;
     };
-    *target = Expression::new_function_expression(
-        arrow.span,
-        FunctionType::FunctionExpression,
-        None,
-        false,
-        false,
-        false,
-        None,
-        None,
-        arrow.params,
-        None,
-        Some(body),
-        cx,
-    );
+    *target = match scope_id {
+        Some(scope_id) => Expression::new_function_expression_with_scope_id_and_pure_and_pife(
+            arrow.span,
+            FunctionType::FunctionExpression,
+            None,
+            false,
+            false,
+            false,
+            None,
+            None,
+            arrow.params,
+            None,
+            Some(body),
+            scope_id,
+            pure,
+            pife,
+            cx,
+        ),
+        None => Expression::new_function_expression(
+            arrow.span,
+            FunctionType::FunctionExpression,
+            None,
+            false,
+            false,
+            false,
+            None,
+            None,
+            arrow.params,
+            None,
+            Some(body),
+            cx,
+        ),
+    };
     true
 }
 

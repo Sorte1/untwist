@@ -1,8 +1,9 @@
 use oxc_ast::ast::{Expression, ImportDeclarationSpecifier, Program, Statement};
 use oxc_ast::AstKind;
 use oxc_semantic::{AstNodes, Scoping};
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Rt {
@@ -251,14 +252,14 @@ impl Runtime {
                 }
             }
         }
+        let marks = crate::fingerprint::Marks::of(nodes, scoping);
+        let prints = crate::fingerprint::bound_functions(source, &marks, scoping, nodes);
         if runtime.namespaces.is_empty() && runtime.symbols.is_empty() {
-            runtime.hoisted(scoping, nodes);
+            runtime.hoisted(source, printed_block(&prints, scoping), scoping, nodes);
         }
         if runtime.imports_svelte {
             return runtime;
         }
-        let marks = crate::fingerprint::Marks::of(nodes, scoping);
-        let prints = crate::fingerprint::bound_functions(source, &marks, scoping, nodes);
         if runtime.is_empty() && runtime.ambiguous.is_empty() {
             runtime.fingerprinted(source, &marks, &prints, scoping, nodes);
         }
@@ -297,9 +298,10 @@ impl Runtime {
                 Some(rt) => found.entry(rt).or_default().push(*symbol),
             }
         }
-        if !found.contains_key(&Rt::FromHtml) {
+        let Some(templates) = found.get(&Rt::FromHtml).cloned() else {
             return;
-        }
+        };
+        let end = region_end(source, &templates, scoping, nodes);
         for node in nodes.iter() {
             let AstKind::CallExpression(call) = node.kind() else {
                 continue;
@@ -318,15 +320,23 @@ impl Runtime {
         }
         for (rt, symbols) in found {
             match symbols.as_slice() {
-                [only] => {
+                [only] if in_region(rt, *only, end, scoping) => {
                     self.symbols.insert(*only, rt);
                 }
+                [_] => {}
                 _ => self.ambiguous.extend(symbols),
             }
         }
     }
 
-    fn hoisted(&mut self, scoping: &Scoping, nodes: &AstNodes<'_>) {
+    fn hoisted(
+        &mut self,
+        source: &str,
+        block: Option<(u32, u32)>,
+        scoping: &Scoping,
+        nodes: &AstNodes<'_>,
+    ) {
+        let fence = block.map(|(_, last)| last);
         let mut candidates: FxHashMap<&str, Vec<SymbolId>> = FxHashMap::default();
         for symbol in scoping.symbol_ids() {
             let name = bare(scoping.symbol_name(symbol));
@@ -339,6 +349,21 @@ impl Runtime {
         if !candidates.contains_key("from_html") && !candidates.contains_key("template") {
             return;
         }
+        let templates: Vec<SymbolId> = ["from_html", "template"]
+            .iter()
+            .filter_map(|name| candidates.get(name))
+            .flatten()
+            .copied()
+            .collect();
+        let home = scoping.symbol_scope_id(templates[0]);
+        let (limit, end) = match region(source, &templates, scoping, nodes) {
+            (end, true) => (end, end),
+            (end, false) => (
+                end,
+                last_rooted(&candidates, home, fence, scoping, nodes)
+                    .map_or(end, |rooted| end.min(rooted + 1)),
+            ),
+        };
         for (name, mut symbols) in candidates {
             let mut picked = false;
             if let (true, Some((_, arity))) = (
@@ -371,10 +396,16 @@ impl Runtime {
                 .keys()
                 .filter(|bound| bare(bound.as_str()) == name)
                 .count();
+            let placed = in_block(rt, *only, block, scoping);
             match twins == 1 || picked {
-                true => {
+                true if !placed => {}
+                true if in_region(rt, *only, end, scoping)
+                    || (in_region(rt, *only, limit, scoping)
+                        && compiler_called(*only, scoping, nodes)) =>
+                {
                     self.symbols.insert(*only, rt);
                 }
+                true => {}
                 false => self.ambiguous.push(*only),
             }
         }
@@ -403,6 +434,223 @@ impl Runtime {
             _ => None,
         }
     }
+}
+
+fn statements_of<'a>(
+    scoping: &Scoping,
+    nodes: &AstNodes<'a>,
+    scope: ScopeId,
+) -> Option<&'a [Statement<'a>]> {
+    match nodes.kind(scoping.get_node_id(scope)) {
+        AstKind::Program(program) => Some(program.body.as_slice()),
+        AstKind::Function(function) => function
+            .body
+            .as_ref()
+            .map(|body| body.statements.as_slice()),
+        AstKind::ArrowFunctionExpression(arrow) => arrow
+            .get_function_body()
+            .map(|body| body.statements.as_slice()),
+        _ => None,
+    }
+}
+
+fn runs_at_top(scoping: &Scoping, from: ScopeId, home: ScopeId) -> bool {
+    for scope in scoping.scope_ancestors(from) {
+        if scope == home {
+            return true;
+        }
+        if scoping.scope_flags(scope).is_function() {
+            return false;
+        }
+    }
+    false
+}
+
+fn is_disclosure(source: &str, statement: &Statement<'_>) -> bool {
+    if matches!(
+        statement,
+        Statement::FunctionDeclaration(_) | Statement::ClassDeclaration(_)
+    ) {
+        return false;
+    }
+    let span = oxc_span::GetSpan::span(statement);
+    let text = &source[span.start as usize..span.end as usize];
+    text.contains("__svelte") && text.contains(".v") && text.contains("new Set")
+}
+
+fn is_component_shape(statement: &Statement<'_>) -> bool {
+    let Statement::FunctionDeclaration(function) = statement else {
+        return false;
+    };
+    function.params.items.first().is_some_and(|param| {
+        matches!(&param.pattern, oxc_ast::ast::BindingPattern::BindingIdentifier(ident) if ident.name == "$$anchor")
+    })
+}
+
+fn in_region(rt: Rt, symbol: SymbolId, end: u32, scoping: &Scoping) -> bool {
+    matches!(rt, Rt::Window | Rt::Document) || scoping.symbol_span(symbol).start < end
+}
+
+pub fn region_end(
+    source: &str,
+    templates: &[SymbolId],
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> u32 {
+    region(source, templates, scoping, nodes).0
+}
+
+fn region(
+    source: &str,
+    templates: &[SymbolId],
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> (u32, bool) {
+    let Some(first) = templates.first() else {
+        return (u32::MAX, false);
+    };
+    let home = scoping.symbol_scope_id(*first);
+    let declared = templates
+        .iter()
+        .map(|symbol| scoping.symbol_span(*symbol).start)
+        .min()
+        .unwrap_or(0);
+    let mut end = u32::MAX;
+    for symbol in templates {
+        for reference in scoping.get_resolved_references(*symbol) {
+            let node = nodes.get_node(reference.node_id());
+            if runs_at_top(scoping, node.scope_id(), home) {
+                end = end.min(oxc_span::GetSpan::span(&node.kind()).start);
+            }
+        }
+    }
+    for statement in statements_of(scoping, nodes, home).unwrap_or_default() {
+        let start = oxc_span::GetSpan::span(statement).start;
+        let disclosed = start > declared && is_disclosure(source, statement);
+        if is_component_shape(statement) || disclosed {
+            return (end.min(start), disclosed && start < end);
+        }
+    }
+    (end, false)
+}
+
+fn compiler_called(symbol: SymbolId, scoping: &Scoping, nodes: &AstNodes<'_>) -> bool {
+    scoping.get_resolved_references(symbol).any(|reference| {
+        let AstKind::CallExpression(call) = nodes.parent_kind(reference.node_id()) else {
+            return false;
+        };
+        let at = oxc_span::GetSpan::span(&nodes.kind(reference.node_id()));
+        oxc_span::GetSpan::span(call.callee.without_parentheses()) == at
+            && call.arguments.iter().any(|argument| {
+                matches!(
+                    argument.as_expression().map(Expression::without_parentheses),
+                    Some(Expression::Identifier(ident))
+                        if ident.name.starts_with("$$")
+                            && symbol_of(ident, scoping).is_some_and(|bound| {
+                                scoping.symbol_flags(bound).is_function_scoped_declaration()
+                                    && matches!(
+                                        nodes.kind(scoping.symbol_declaration(bound)),
+                                        AstKind::FormalParameter(_) | AstKind::FormalParameters(_)
+                                    )
+                            })
+                )
+            })
+    })
+}
+
+fn printed_block(
+    prints: &[(SymbolId, crate::fingerprint::Print)],
+    scoping: &Scoping,
+) -> Option<(u32, u32)> {
+    let starts = || {
+        prints
+            .iter()
+            .filter(|(_, print)| crate::fingerprints::lookup(print.hash).is_some())
+            .map(|(symbol, _)| scoping.symbol_span(*symbol).start)
+    };
+    starts().min().zip(starts().max())
+}
+
+fn in_block(rt: Rt, symbol: SymbolId, block: Option<(u32, u32)>, scoping: &Scoping) -> bool {
+    matches!(rt, Rt::Window | Rt::Document)
+        || block.is_some_and(|(first, _)| scoping.symbol_span(symbol).start >= first)
+}
+
+fn early_reads(
+    home: ScopeId,
+    fence: Option<u32>,
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> Vec<u32> {
+    let Some(fence) = fence else {
+        return Vec::new();
+    };
+    let mut reads: Vec<u32> = scoping
+        .get_bindings(home)
+        .values()
+        .filter(|symbol| scoping.symbol_span(**symbol).start <= fence)
+        .flat_map(|symbol| scoping.get_resolved_references(*symbol))
+        .filter(|reference| !is_callee(reference.node_id(), nodes))
+        .map(|reference| oxc_span::GetSpan::span(&nodes.kind(reference.node_id())).start)
+        .collect();
+    reads.sort_unstable();
+    reads
+}
+
+fn is_callee(node: oxc_semantic::NodeId, nodes: &AstNodes<'_>) -> bool {
+    let AstKind::CallExpression(call) = nodes.parent_kind(node) else {
+        return false;
+    };
+    oxc_span::GetSpan::span(call.callee.without_parentheses())
+        == oxc_span::GetSpan::span(&nodes.kind(node))
+}
+
+fn reads_early(helper: SymbolId, early: &[u32], scoping: &Scoping, nodes: &AstNodes<'_>) -> bool {
+    let span = oxc_span::GetSpan::span(&nodes.kind(scoping.symbol_declaration(helper)));
+    let from = early.partition_point(|at| *at < span.start);
+    early.get(from).is_some_and(|at| *at < span.end)
+}
+
+fn last_rooted(
+    candidates: &FxHashMap<&str, Vec<SymbolId>>,
+    home: ScopeId,
+    fence: Option<u32>,
+    scoping: &Scoping,
+    nodes: &AstNodes<'_>,
+) -> Option<u32> {
+    let symbols: FxHashSet<SymbolId> = candidates.values().flatten().copied().collect();
+    let mut spans: Vec<(oxc_span::Span, SymbolId)> = symbols
+        .iter()
+        .filter(|symbol| scoping.symbol_scope_id(**symbol) == home)
+        .map(|symbol| {
+            let declaration = nodes.get_node(scoping.symbol_declaration(*symbol));
+            (oxc_span::GetSpan::span(&declaration.kind()), *symbol)
+        })
+        .collect();
+    spans.sort_unstable_by_key(|(span, _)| span.start);
+    let early = early_reads(home, fence, scoping, nodes);
+    let mut rooted: Option<u32> = None;
+    for helper in scoping.get_bindings(home).values() {
+        let user = fence.is_some_and(|fence| {
+            scoping.symbol_span(*helper).start > fence
+                && !reads_early(*helper, &early, scoping, nodes)
+        });
+        if symbols.contains(helper) || user {
+            continue;
+        }
+        for reference in scoping.get_resolved_references(*helper) {
+            let at = oxc_span::GetSpan::span(&nodes.kind(reference.node_id())).start;
+            let index = spans.partition_point(|(span, _)| span.start <= at);
+            let Some((span, symbol)) = index.checked_sub(1).map(|index| spans[index]) else {
+                continue;
+            };
+            if at < span.end {
+                let start = scoping.symbol_span(symbol).start;
+                rooted = Some(rooted.map_or(start, |known| known.max(start)));
+            }
+        }
+    }
+    rooted
 }
 
 fn global_aliases(scoping: &Scoping, nodes: &AstNodes<'_>, global: &str) -> Vec<SymbolId> {

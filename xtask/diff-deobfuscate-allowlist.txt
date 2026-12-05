@@ -14,3 +14,8 @@ fixtures/real-world/game.js
 # machinery is bound" in the ## Deobfuscate section of
 # docs/known-divergences/deobfuscate.md.
 fixtures/reference/deobfuscate/obfuscator.io-var-functions.js
+# inline-decoded-strings leaves the call sites encoded, also under --unsafe: since #250 the patch
+# check no longer takes a write under an unknown computed key as known, so the sample's
+# `prototype[key] = ...` writes count as replacing a built-in its decoders use (a replacement
+# that is seen, not assumed away by --unsafe); the reference deobfuscator decodes regardless.
+fixtures/reference/deobfuscate/obfuscator.io-site-memo-reset.js

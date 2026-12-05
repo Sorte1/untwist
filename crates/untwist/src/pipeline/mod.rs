@@ -5,6 +5,7 @@ mod input;
 mod ladder;
 mod layer;
 mod notes;
+mod own_file;
 #[cfg(feature = "parallel")]
 mod parallel;
 mod plugins;
@@ -55,11 +56,12 @@ pub use types::{TYPES_KEPT_JS_NAMES, TYPES_NOT_BUILT, TYPES_PASS, TYPES_WITH_SOU
 pub use notes::{
     ADMIT_PANICKED, ANNEX_B_UNMODELLED, ANONYMOUS_SHELL_KEPT, ANONYMOUS_SHELL_SCOPED,
     ANONYMOUS_SHELL_STRIPPED, BUDGET_MEMORY_REACHED, BUDGET_TIME_REACHED, BUDGET_UNPACK,
-    GUARD_KEPT_ACROSS_LINES, GUARD_ON_ONE_LINE, NESTED_TOO_DEEP, OVER_MEMORY_REFUSED,
-    OVER_TIME_REFUSED, PANICKED, PARENTHESES_TOO_DEEP, PARSE_UNSUPPORTED, PIPELINE_NOTES,
-    PRINT_TOO_LARGE, SOURCE_READER_UNGUARDED, SOURCE_READER_UNGUARDED_MODULE, SYNTAX_ERROR_REFUSED,
-    TOO_LARGE_FOR_THE_BUDGET, TYPESCRIPT_IN_JAVASCRIPT, UNPACK_PANICKED, UNPACK_TEXT_TOO_DEEP,
-    UNSAFE_LANE_DECODES, WORKER_DIED,
+    GUARD_KEPT_ACROSS_LINES, GUARD_ON_ONE_LINE, INTEGRITY_TEXT_CHANGED, NESTED_TOO_DEEP,
+    OVER_MEMORY_REFUSED, OVER_TIME_REFUSED, OWN_FILE_READ, PANICKED, PARENTHESES_TOO_DEEP,
+    PARSE_UNSUPPORTED, PIPELINE_NOTES, PRINT_TOO_LARGE, SOURCE_READER_UNGUARDED,
+    SOURCE_READER_UNGUARDED_MODULE, SYNTAX_ERROR_REFUSED, TOO_LARGE_FOR_THE_BUDGET,
+    TYPESCRIPT_IN_JAVASCRIPT, UNPACK_PANICKED, UNPACK_TEXT_TOO_DEEP, UNSAFE_LANE_DECODES,
+    WORKER_DIED,
 };
 
 pub struct Output {
@@ -95,6 +97,7 @@ pub struct Output {
     pub types: Option<crate::types::TypesReport>,
     pub svelte: Vec<SvelteFile>,
     pub solid: Vec<RestoredFile>,
+    pub library_imports: Option<crate::library_imports::ImportsReport>,
 }
 
 pub(crate) fn admits_reparse(text: &str) -> bool {
@@ -104,6 +107,14 @@ pub(crate) fn admits_reparse(text: &str) -> bool {
 impl Output {
     pub fn code(&self) -> &str {
         self.codes.first().map_or("", String::as_str)
+    }
+
+    pub fn banners_trusted(&self) -> bool {
+        self.stages.iter().any(|stage| stage.stage == "library")
+            && !self
+                .notes
+                .iter()
+                .any(|note| note.message.contains(stages::FOREIGN_BANNERS))
     }
 
     pub fn libraries(&self) -> Vec<untwist_rename::library::pass::LibrarySummary> {
@@ -141,6 +152,7 @@ struct Reservation<'r> {
     shared_cause: Option<&'r str>,
     module_named: bool,
     script_named: bool,
+    commonjs_named: bool,
 }
 
 struct Batch<'s> {
@@ -154,7 +166,12 @@ struct Batch<'s> {
 }
 
 impl<'s> Batch<'s> {
-    fn new(sources: &'s [&'s str], limits: Limits, unsafe_transforms: bool) -> Self {
+    fn new(
+        sources: &'s [&'s str],
+        commonjs: &[bool],
+        limits: Limits,
+        unsafe_transforms: bool,
+    ) -> Self {
         let rename_state = shared_state();
         let slots = (0..sources.len())
             .map(|index| reserve(&rename_state, index))
@@ -166,7 +183,7 @@ impl<'s> Batch<'s> {
             stack: StackReserve::default(),
             stats: std::sync::Mutex::default(),
             limits,
-            shared: shared_scan::shared_globals(sources, unsafe_transforms),
+            shared: shared_scan::shared_globals(sources, commonjs, unsafe_transforms),
         }
     }
 
@@ -181,6 +198,7 @@ impl<'s> Batch<'s> {
             shared_cause: self.shared.causes.get(index).and_then(Option::as_deref),
             module_named: false,
             script_named: false,
+            commonjs_named: false,
         }
     }
 }
@@ -211,6 +229,7 @@ struct OutputParts {
     refusal_sites: Vec<RefusalSite>,
     source_maps: Vec<Option<OwnedSourceMap>>,
     module_goals: Vec<bool>,
+    restore_codes: Vec<Option<String>>,
 }
 
 impl OutputParts {
@@ -240,6 +259,7 @@ impl OutputParts {
             parts.source_maps.push(result.source_map);
             parts.module_goals.push(result.module_goal);
             parts.codes.push(result.code);
+            parts.restore_codes.push(result.restore_code);
             parts.stages.extend(result.stages);
             parts.notes.extend(result.notes);
             parts.parse_diagnostics.extend(result.parse_diagnostics);
@@ -304,6 +324,7 @@ impl OutputParts {
             types: None,
             svelte: Vec::new(),
             solid: Vec::new(),
+            library_imports: None,
         }
     }
 }
@@ -365,7 +386,15 @@ impl Pipeline {
 
     fn run_batch(&self, sources: &[&str], trust_the_reflow: bool) -> Output {
         let ladder = Ladder::new(self.options.hooks());
-        let batch = Batch::new(sources, self.limits(), self.options.unsafe_transforms);
+        let commonjs: Vec<bool> = (0..sources.len())
+            .map(|index| self.commonjs_named(index))
+            .collect();
+        let batch = Batch::new(
+            sources,
+            &commonjs,
+            self.limits(),
+            self.options.unsafe_transforms,
+        );
         let pooled = self.run_pooled(&batch, &ladder);
         ladder::on_a_worker_stack(&ladder, |_| {
             let mut results = pooled.unwrap_or_else(|| self.run_sequentially(&batch));
@@ -381,15 +410,28 @@ impl Pipeline {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             parts.stats = inputs.merged(crate::stats::RunStats::taken());
+            let untidied = std::mem::take(&mut parts.restore_codes);
             let mut output = Output {
                 wasm_check: self.options.wasm_check,
                 ..parts.into_output(bundle, self.options.single_file)
             };
-            self.restore_stage(&mut output);
+            self.restore_stage(&mut output, &untidied);
             self.types_stage(&mut output);
+            self.imports_stage(&mut output);
             output
         })
     }
+
+    #[cfg(feature = "library-imports")]
+    fn imports_stage(&self, output: &mut Output) {
+        if !self.options.library_imports || self.options.single_file {
+            return;
+        }
+        output.library_imports = output.bundle.as_mut().map(crate::library_imports::apply);
+    }
+
+    #[cfg(not(feature = "library-imports"))]
+    fn imports_stage(&self, _output: &mut Output) {}
 
     fn limits(&self) -> Limits {
         Limits {

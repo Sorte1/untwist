@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use untwist_core::semantic::build_scoping;
 
@@ -611,6 +611,15 @@ impl Captures<'_> {
 }
 
 impl<'a> VisitJs<'a> for Captures<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_this_expression,
+        visit_new_target,
+        visit_import_meta,
+        visit_super,
+        visit_function
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if self.depth == 0 && it.name == "arguments" {
             self.note("a helper reads the prelude's arguments".to_string());

@@ -1,6 +1,7 @@
 mod arguments;
 pub(crate) use arguments::needs_arguments_object;
 mod call;
+mod fresh;
 pub(crate) use call::{detach_when_scope_ends, function_expression_name};
 pub mod lexical;
 mod shared;
@@ -62,6 +63,7 @@ pub struct Interp<'a> {
     regexes: shared::SharedRegexes,
     sources: shared::SharedSources,
     pub(crate) sink: Option<Box<sink::SinkState<'a>>>,
+    pub(crate) fresh: Option<Box<fresh::FreshWatch>>,
     pub(crate) watch: sink::Watch,
 }
 
@@ -123,6 +125,7 @@ impl<'a> Interp<'a> {
             regexes: shared::SharedRegexes::default(),
             sources: shared::SharedSources::default(),
             sink: None,
+            fresh: None,
             watch: sink::Watch::Off,
         }
     }
@@ -331,6 +334,23 @@ pub fn closed_script_value(
     crate::fold::value_to_const(&value)
 }
 
+pub fn closed_script_value_untouched(
+    program: &Program<'_>,
+    fuel: u64,
+    heap: u64,
+) -> Option<crate::fold::Const> {
+    let mut interp = Interp::new(program.source_text, Budget::new(fuel));
+    interp.set_heap(Some(HeapLedger::new(heap)));
+    lexical::refuse_program_dead_zones(program).ok()?;
+    interp.watch_fresh_objects();
+    let value =
+        crate::builtins::regexp::refusing_regexps(|| run_script(&mut interp, program)).ok()?;
+    if interp.touched_old_object() {
+        return None;
+    }
+    crate::fold::value_to_const(&value)
+}
+
 #[cfg_attr(not(feature = "value-api"), allow(dead_code))]
 pub fn eval_script_in<'a, R>(
     program: &'a Program<'a>,
@@ -460,6 +480,10 @@ impl<'a> Host<'a> for Interp<'a> {
         self.budget.spend(steps)
     }
 
+    fn object_tag(&self, obj: &ObjRef<'a>) -> Option<&'static str> {
+        self.sink_tag(obj)
+    }
+
     fn shared_regex(&mut self, pattern: &str, flags: &str) -> Option<regress::Regex> {
         self.regexes.get(pattern, flags)
     }
@@ -477,6 +501,13 @@ impl<'a> Host<'a> for Interp<'a> {
 
     fn reserve_live(&mut self, bytes: u64) -> EvalResult<Option<Charge>> {
         self.reserve(bytes)
+    }
+
+    fn heap_room(&self) -> u64 {
+        match &self.heap {
+            Some(ledger) => ledger.limit().saturating_sub(ledger.live()),
+            None => crate::budget::HEAP_BUDGET_FLOOR,
+        }
     }
 
     fn charges_heap(&self) -> bool {
@@ -566,7 +597,7 @@ impl<'a> Host<'a> for Interp<'a> {
             },
             Value::Object(obj) => {
                 if let Some(name) = self.realm.hostile_name(obj) {
-                    if !self.sink_reads_hostile(obj) {
+                    if !self.sink_reads_hostile(obj, key) {
                         return Err(Bail::hostile_global(name).into());
                     }
                 }

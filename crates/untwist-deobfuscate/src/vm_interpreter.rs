@@ -137,7 +137,7 @@ impl<'a> VisitJs<'a> for Loops {
 
 fn interpreter_dispatch(body: &Statement<'_>) -> Option<Dispatch> {
     let mut fetches = Fetches::default();
-    fetches.visit_statement(body);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut fetches, body);
     if fetches.names.is_empty() {
         return None;
     }
@@ -145,7 +145,7 @@ fn interpreter_dispatch(body: &Statement<'_>) -> Option<Dispatch> {
         names: &fetches.names,
         found: None,
     };
-    dispatches.visit_statement(body);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut dispatches, body);
     dispatches.found
 }
 
@@ -177,7 +177,14 @@ struct Fetches<'a> {
     names: Vec<&'a str>,
 }
 
-impl<'a> VisitJs<'a> for Fetches<'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Fetches<'a> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_variable_declarator,
+        visit_assignment_expression
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -188,7 +195,7 @@ impl<'a> VisitJs<'a> for Fetches<'a> {
                 self.names.push(id.name.as_str());
             }
         }
-        walk_js::walk_variable_declarator(self, it);
+        untwist_core::visit_js::walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -197,7 +204,7 @@ impl<'a> VisitJs<'a> for Fetches<'a> {
                 self.names.push(id.name.as_str());
             }
         }
-        walk_js::walk_assignment_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
     }
 }
 
@@ -231,7 +238,14 @@ fn dense_opcodes(cases: &[SwitchCase<'_>]) -> bool {
     highest + 1.0 <= values.len() as f64 * MAX_OPCODE_SPREAD
 }
 
-impl<'a> VisitJs<'a> for Dispatches<'_, 'a> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Dispatches<'_, 'a> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_switch_statement,
+        visit_call_expression
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: oxc_syntax::scope::ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -240,7 +254,7 @@ impl<'a> VisitJs<'a> for Dispatches<'_, 'a> {
         if self.found.is_none() && self.is_fetched(&it.discriminant) && dense_opcodes(&it.cases) {
             self.found = Some(Dispatch::Switch(it.cases.len()));
         }
-        walk_js::walk_switch_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_switch_statement(self, it);
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
@@ -251,6 +265,6 @@ impl<'a> VisitJs<'a> for Dispatches<'_, 'a> {
                 }
             }
         }
-        walk_js::walk_call_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 }

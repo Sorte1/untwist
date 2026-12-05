@@ -60,7 +60,7 @@ pub struct TestHooks {
     pub hog: Option<usize>,
     pub layer_stub: Option<&'static [(&'static str, &'static str)]>,
     pub refusal_spans: bool,
-    pub points_to: bool,
+    pub bits_only: bool,
     pub types_assert: bool,
 }
 
@@ -117,8 +117,10 @@ pub struct Options {
     pub module_goal: bool,
     pub types: Option<TypesMode>,
     pub script_goal: bool,
+    pub commonjs_goal: bool,
     pub svelte: bool,
     pub solid: bool,
+    pub library_imports: bool,
 }
 
 impl Default for Options {
@@ -160,8 +162,10 @@ impl Default for Options {
             module_goal: false,
             types: None,
             script_goal: false,
+            commonjs_goal: false,
             svelte: false,
             solid: false,
+            library_imports: false,
         }
     }
 }

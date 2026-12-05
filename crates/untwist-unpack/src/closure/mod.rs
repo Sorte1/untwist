@@ -10,7 +10,6 @@ use oxc_ast::ast::{
     Statement, UnaryExpression,
 };
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{SourceType, SPAN};
 use oxc_syntax::operator::UnaryOperator;
@@ -19,6 +18,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::{Note, NoteKind};
 use untwist_core::semantic::build_scoping;
+use untwist_core::visit_js::VisitJs;
 
 use crate::closed::captured_by_statement;
 use crate::closure::build::{assemble, mentioned, NAMESPACE_EXPORT, VARS_EXPORT};
@@ -98,11 +98,17 @@ impl RootWrite<'_> {
 }
 
 impl<'a> VisitJs<'a> for RootWrite<'_> {
+    untwist_core::hooks!(
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_function
+    );
+
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         self.found |= it
             .as_member_expression()
             .is_some_and(|member| self.root_member(member));
-        oxc_ast_visit::walk_js::walk_simple_assignment_target(self, it);
+        untwist_core::visit_js::walk_js::walk_simple_assignment_target(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
@@ -112,12 +118,12 @@ impl<'a> VisitJs<'a> for RootWrite<'_> {
                 .without_parentheses()
                 .as_member_expression()
                 .is_some_and(|member| self.root_member(member));
-        oxc_ast_visit::walk_js::walk_unary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.functions += 1;
-        oxc_ast_visit::walk_js::walk_function(self, it, flags);
+        untwist_core::visit_js::walk_js::walk_function(self, it, flags);
         self.functions -= 1;
     }
 }
@@ -162,7 +168,7 @@ fn proven(
             .filter(|(_, role)| **role != Role::Prelude)
             .all(|(statement, _)| {
                 let mut stray = Stray::new(scoping);
-                oxc_ast_visit::VisitJs::visit_statement(&mut stray, statement);
+                untwist_core::visit_js::VisitJs::visit_statement(&mut stray, statement);
                 !stray.found && captured_by_statement(scoping, statement, &shared).is_none()
             })
 }

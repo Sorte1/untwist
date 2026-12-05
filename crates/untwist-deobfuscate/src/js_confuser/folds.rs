@@ -1,6 +1,5 @@
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
@@ -10,10 +9,14 @@ use rustc_hash::FxHashSet;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
-use untwist_core::semantic::{has_module_syntax, is_foreign_global, may_call_eval};
+use untwist_core::semantic::{has_module_syntax, may_call_eval};
+use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{const_to_expression, fold_binary, Const};
 
-use super::refs::{inside, literal_value, names_observed, scan, unpatched_outside, Refs};
+use super::refs::{
+    inside, literal_value, names_observed, scan, shared_elsewhere, unpatched_outside, Refs,
+    FUNCTION_KEYS,
+};
 use crate::calls::agnostic::{global_reach, ReachWatch};
 use crate::pure_calls::literal_data;
 
@@ -29,29 +32,6 @@ const CALCULATOR_OPERATORS: [BinaryOperator; 4] = [
     BinaryOperator::Subtraction,
     BinaryOperator::Multiplication,
     BinaryOperator::Division,
-];
-
-const FUNCTION_KEYS: [&str; 20] = [
-    "length",
-    "name",
-    "prototype",
-    "arguments",
-    "caller",
-    "constructor",
-    "apply",
-    "bind",
-    "call",
-    "toString",
-    "__defineGetter__",
-    "__defineSetter__",
-    "hasOwnProperty",
-    "__lookupGetter__",
-    "__lookupSetter__",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "valueOf",
-    "__proto__",
-    "toLocaleString",
 ];
 
 static FUNCTION_PROTOTYPES: Reliance = Reliance {
@@ -142,6 +122,12 @@ fn calculator_cases(
     let [operator, left, right] = params.as_slice() else {
         return None;
     };
+    let distinct = [(operator, left), (operator, right), (left, right)]
+        .iter()
+        .all(|(a, b)| a != b && scoping.symbol_name(**a) != scoping.symbol_name(**b));
+    if !distinct {
+        return None;
+    }
     let body = function.body.as_ref()?;
     let [Statement::SwitchStatement(switch)] = body.statements.as_slice() else {
         return None;
@@ -171,7 +157,11 @@ fn calculator_cases(
         .collect()
 }
 
-fn calculator(statement: &Statement<'_>, refs: &Refs<'_>, scoping: &Scoping) -> Option<Helper> {
+fn calculator(
+    statement: &Statement<'_>,
+    (refs, scoping): (&Refs<'_>, &Scoping),
+    array: Option<(SymbolId, &[Const])>,
+) -> Option<Helper> {
     let (symbol, function) = declared_function(statement)?;
     let cases = calculator_cases(function, scoping)?;
     let calls = refs.calls_of(symbol);
@@ -182,8 +172,9 @@ fn calculator(statement: &Statement<'_>, refs: &Refs<'_>, scoping: &Scoping) -> 
         .iter()
         .filter(|call| !call.spread)
         .filter_map(|call| {
+            let args = call.resolved(array);
             let [Some(Const::Str(key)), Some(left @ Const::Num(_)), Some(right @ Const::Num(_))] =
-                call.args.as_slice()
+                args.as_slice()
             else {
                 return None;
             };
@@ -263,10 +254,41 @@ struct Plan {
     notes: Vec<String>,
 }
 
+fn literal_values(statement: &Statement<'_>) -> Option<Vec<Const>> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return None;
+    };
+    let [declarator] = declaration.declarations.as_slice() else {
+        return None;
+    };
+    let Some(Expression::ArrayExpression(array)) = &declarator.init else {
+        return None;
+    };
+    array
+        .elements
+        .iter()
+        .map(|element| element.as_expression().and_then(literal_value))
+        .collect()
+}
+
 fn helpers(program: &Program<'_>, refs: &Refs<'_>, scoping: &Scoping) -> Vec<Helper> {
     let mut found = Vec::new();
+    let arrays: Vec<(SymbolId, Vec<Const>)> = program
+        .body
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| {
+            let helper = literal_array(statement, refs, scoping)?;
+            let usable = program.body[..index].iter().all(runs_no_code) && repeats_a_read(&helper);
+            usable.then(|| Some((helper.symbol, literal_values(statement)?)))?
+        })
+        .collect();
+    let array = match arrays.as_slice() {
+        [(symbol, values)] => Some((*symbol, values.as_slice())),
+        _ => None,
+    };
     for (index, statement) in program.body.iter().enumerate() {
-        if let Some(helper) = calculator(statement, refs, scoping) {
+        if let Some(helper) = calculator(statement, (refs, scoping), array) {
             found.push(helper);
             continue;
         }
@@ -290,6 +312,8 @@ struct DeadBranches<'k> {
 }
 
 impl<'a> VisitJs<'a> for DeadBranches<'_> {
+    untwist_core::hooks!(visit_if_statement, visit_function);
+
     fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
         match it.test.without_parentheses() {
             test if self.falsy.contains(&test.span()) => self.dead.push(it.consequent.span()),
@@ -319,14 +343,22 @@ impl<'a> VisitJs<'a> for DeadBranches<'_> {
     }
 }
 
-fn dead_regions(program: &Program<'_>, refs: &Refs<'_>, found: &[Helper]) -> Vec<Span> {
+struct Dead {
+    regions: Vec<Span>,
+    functions: Vec<SymbolId>,
+}
+
+fn dead_regions(program: &Program<'_>, refs: &Refs<'_>, found: &[Helper]) -> Dead {
     let falsy: FxHashSet<Span> = found
         .iter()
         .filter(|h| h.predicate)
         .flat_map(|h| h.folds.iter().map(|(span, _)| *span))
         .collect();
     if falsy.is_empty() {
-        return Vec::new();
+        return Dead {
+            regions: Vec::new(),
+            functions: Vec::new(),
+        };
     }
     let mut branches = DeadBranches {
         falsy: &falsy,
@@ -336,6 +368,7 @@ fn dead_regions(program: &Program<'_>, refs: &Refs<'_>, found: &[Helper]) -> Vec
     branches.visit_program(program);
     let mut dead = branches.dead;
     let mut functions = branches.functions;
+    let mut unreached_functions = Vec::new();
     loop {
         let before = dead.len();
         functions.retain(|(symbol, span)| {
@@ -344,16 +377,24 @@ fn dead_regions(program: &Program<'_>, refs: &Refs<'_>, found: &[Helper]) -> Vec
                 !uses.is_empty() && uses.iter().all(|r| dead.iter().any(|d| inside(*d, r.span)));
             if unreached {
                 dead.push(*span);
+                unreached_functions.push(*symbol);
             }
             !unreached
         });
         if dead.len() == before {
-            return dead;
+            return Dead {
+                regions: dead,
+                functions: unreached_functions,
+            };
         }
     }
 }
 
-fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Plan {
+fn analyse(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    (unsafe_lane, nested_root): (bool, bool),
+) -> Plan {
     let mut plan = Plan {
         folds: Vec::new(),
         removals: Vec::new(),
@@ -367,17 +408,18 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Plan 
     if found.is_empty() {
         return plan;
     }
-    let dead = dead_regions(program, &refs, &found);
-    let skipped: Vec<Span> = found
-        .iter()
-        .map(|h| h.statement)
-        .chain(dead.iter().copied())
-        .collect();
+    let skipped: Vec<Span> = found.iter().map(|h| h.statement).collect();
+    let mut dead = dead_regions(program, &refs, &found);
+    let unread: Vec<Span> = skipped.iter().chain(dead.regions.iter()).copied().collect();
     let predicates = found.iter().any(|h| h.predicate);
     if predicates
         && !unsafe_lane
-        && !unpatched_outside(program, scoping, &FUNCTION_PROTOTYPES, &skipped)
+        && !unpatched_outside(program, scoping, &FUNCTION_PROTOTYPES, &unread)
     {
+        dead = Dead {
+            regions: Vec::new(),
+            functions: Vec::new(),
+        };
         plan.notes.push("js-confuser opaque predicates kept: the program may give Function.prototype or Object.prototype the tested key".to_string());
         found.retain(|h| !h.predicate);
         if found.is_empty() {
@@ -391,27 +433,24 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Plan 
         );
         return plan;
     }
-    let names: Vec<&str> = found
-        .iter()
-        .map(|h| scoping.symbol_name(h.symbol))
-        .collect();
-    if names.iter().any(|name| is_foreign_global(name)) {
+    let fns: Vec<SymbolId> = found.iter().map(|h| h.symbol).collect();
+    let named: Vec<SymbolId> = fns.iter().chain(dead.functions.iter()).copied().collect();
+    if shared_elsewhere(program, scoping, nested_root, &named) {
         plan.notes
             .push("js-confuser helpers kept: another input names them".to_string());
         return plan;
     }
-    let fns: Vec<SymbolId> = found.iter().map(|h| h.symbol).collect();
-    let statements: Vec<Span> = found.iter().map(|h| h.statement).collect();
+    let watched: Vec<&str> = named.iter().map(|s| scoping.symbol_name(*s)).collect();
     let watch = ReachWatch {
-        names: &names,
-        props: &names,
+        names: &watched,
+        props: &watched,
         fns: &fns,
         observe: true,
     };
-    let excluded: Vec<Span> = statements
+    let excluded: Vec<Span> = found
         .iter()
-        .copied()
-        .chain(dead.iter().copied())
+        .map(|h| h.statement)
+        .chain(dead.regions.iter().copied())
         .collect();
     let reach = global_reach(program, scoping, (None, &excluded), watch);
     if reach.reach.is_some() || reach.reach_by_code.is_some() {
@@ -437,13 +476,20 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Plan 
         }
         plan.folds.extend(helper.folds);
     }
+    let outer: Vec<Span> = plan.folds.iter().map(|(span, _)| *span).collect();
+    plan.folds
+        .retain(|(span, _)| !outer.iter().any(|o| o != span && inside(*o, *span)));
     plan
 }
 
 fn apply<'a>(plan: Plan, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
     let mut folds = ExprEdits::new();
     for (span, value) in &plan.folds {
-        let Some(replacement) = const_to_expression(value, *span, &*cx) else {
+        let replacement = match value {
+            Const::Undefined => Some(Expression::new_void_0(*span, &*cx)),
+            other => const_to_expression(other, *span, &*cx),
+        };
+        let Some(replacement) = replacement else {
             return;
         };
         if !folds.insert(*span, replacement) {
@@ -478,7 +524,11 @@ impl<'a> Pass<'a> for FoldHelpers {
             return;
         }
         self.settled = true;
-        let plan = analyse(program, cx.scoping(), cx.opts.unsafe_transforms);
+        let plan = analyse(
+            program,
+            cx.scoping(),
+            (cx.opts.unsafe_transforms, cx.opts.nested_root),
+        );
         for note in &plan.notes {
             cx.note(note.clone(), None);
         }

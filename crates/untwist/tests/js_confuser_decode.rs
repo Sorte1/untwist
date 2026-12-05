@@ -1,10 +1,20 @@
-use untwist::{Options, Pipeline};
+use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 9] = [
+const KEPT: [(&str, &str); 78] = [
+    ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
+    ("kept-moved-getter-passed.js", "TextDecoder"),
+    ("patched-cff-array.js", "_cff_sum"),
+    ("kept-custom-free-name.js", "_MAIN_STR("),
     ("kept-integrity-key-read.js", "fnObject"),
-    ("kept-altered-decoder.js", "_MAIN_STR("),
+    ("kept-integrity-key-prototype.js", "TAMPERED"),
+    ("kept-return-newline-integrity.js", "TAMPERED"),
+    ("kept-return-newline-strings.js", "_MAIN_STR("),
+    ("kept-return-newline-globals.js", "_getGlobalVarFn("),
+    ("kept-calculator-duplicate-params.js", "__p_c("),
+    ("patched-predicate-dead-branch.js", "__p_d"),
+    ("patched-integrity-target-global.js", "TAMPERED"),
     ("kept-bom.js", "_MAIN_STR("),
     ("kept-early-call.js", "_MAIN_STR("),
     ("kept-packed-reassigned.js", "_MAIN_STR("),
@@ -12,6 +22,65 @@ const KEPT: [(&str, &str); 9] = [
     ("kept-literal-array-read.js", "_dlrArray"),
     ("kept-global-shadowed.js", "_getGlobal("),
     ("patched-predicate.js", "_dummyFunction"),
+    ("kept-dispatcher-this.js", "_dispatcher_0("),
+    ("kept-dispatcher-payload-read.js", "_dispatcher_0("),
+    ("kept-dispatcher-local.js", "_dispatcher_0("),
+    ("kept-flat-escape.js", "_flat_peek("),
+    ("kept-flat-shadowed.js", "_flat_name("),
+    ("patched-flat-iterator.js", "_flat_twice("),
+    ("kept-line-separator-comment.js", "TAMPERED"),
+    ("kept-block-function-calculator.js", "__p_c("),
+    ("kept-block-function-getter.js", "_MAIN_STR("),
+    ("kept-block-function-flat.js", "_flat_bump("),
+    ("kept-block-function-dispatcher.js", "_dispatcher_0("),
+    ("kept-block-function-integrity-target.js", "TAMPERED"),
+    ("patched-integrity-guard-default.js", "TAMPERED"),
+    ("kept-integrity-guard-param-local.js", "TAMPERED"),
+    ("kept-integrity-target-in-block.js", "TAMPERED"),
+    ("kept-dispatcher-head-default.js", "_dispatcher_0("),
+    ("kept-flat-head-redeclared.js", "_flat_bump("),
+    ("kept-flat-head-duplicate.js", "_flat_bump("),
+    ("kept-flat-head-default-body-var.js", "_flat_bump("),
+    ("patched-flat-arguments-iterator.js", "_flat_bump("),
+    ("kept-dispatcher-cache-late.js", "_dispatcher_0("),
+    ("kept-dispatcher-length-redeclared.js", "_dispatcher_0("),
+    ("kept-custom-strict-scope.js", "_STR_1("),
+    ("kept-custom-class-scope.js", "_STR_1("),
+    ("kept-custom-builtin-write.js", "_MAIN_STR("),
+    ("patched-custom-partial-delete.js", "_MAIN_STR("),
+    ("kept-dispatcher-length-inherited.js", "_dispatcher_0("),
+    ("kept-dispatcher-proto-key.js", "_dispatcher_0("),
+    ("kept-dispatcher-stub-in-if.js", "_dispatcher_0("),
+    ("kept-moved-prelude-side-effect.js", "TextDecoder"),
+    ("kept-moved-prelude-order.js", "TextDecoder"),
+    ("kept-decoder-early-return.js", "TextDecoder"),
+    ("kept-byte-sink-number.js", "TextDecoder"),
+    ("kept-custom-helper-state.js", "_STR"),
+    ("patched-literal-array-global-write.js", "TextDecoder"),
+    ("patched-helper-global-write.js", "TextDecoder"),
+    ("patched-custom-kept-decoder-builtin.js", "_MAIN_STR("),
+    ("kept-own-text-decoder.js", "_MAIN_STR("),
+    ("kept-cff-arrow-arguments.js", "_cff_sum"),
+    ("kept-cff-new-target.js", "_cff_sum"),
+    ("kept-cff-return-this.js", "_cff_sum"),
+    ("kept-cff-nested-return.js", "_cff_sum"),
+    ("kept-cff-case-var.js", "_cff_sum"),
+    ("kept-cff-case-let.js", "_cff_sum"),
+    ("kept-cff-root-reset.js", "_cff_sum"),
+    ("kept-cff-scope-init-twice.js", "_cff_sum"),
+    ("kept-cff-scope-init-late.js", "_cff_sum"),
+    ("kept-cff-sequence-written.js", "_cff_sum"),
+    ("kept-cff-strings-written.js", "_cff_sum"),
+    ("kept-flat-head-default-later.js", "_flat_bump("),
+    ("kept-integrity-target-in-if.js", "TAMPERED"),
+    ("patched-cff-sequence-global-object.js", "_cff_sum"),
+    ("patched-cff-sequence-this.js", "_cff_sum"),
+    ("patched-cff-sequence-kept-main.js", "_cff_sum"),
+    ("kept-cff-early-sequence.js", "_cff_sum"),
+    ("kept-cff-early-strings.js", "_cff_sum"),
+    ("kept-byte-sink-fractional-length.js", "TextDecoder"),
+    ("kept-moved-byte-sink-fractional-length.js", "TextDecoder"),
+    ("kept-moved-byte-sink-string-length.js", "TextDecoder"),
 ];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -34,7 +103,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 13);
+    assert_eq!(fixtures.len(), 94);
     fixtures
 }
 
@@ -120,4 +189,116 @@ fn an_integrity_check_that_passes_on_the_input_goes_in_both_lanes() {
         assert!(!code.contains("fnObject"), "{code}");
         assert!(!code.contains("while (true)"), "{code}");
     }
+}
+
+#[test]
+fn a_dispatcher_becomes_functions_again_in_both_lanes() {
+    let source = named(&fixtures(), "dispatcher.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("_dispatcher_0"), "{code}");
+        assert!(!code.contains("_payload"), "{code}");
+    }
+    assert!(default_lane(&source).contains("function fn(...[value])"));
+}
+
+#[test]
+fn flattened_functions_go_back_into_their_wrappers_in_both_lanes() {
+    let source = named(&fixtures(), "flatten.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("_flat_"), "{code}");
+        assert!(code.contains("function bump(...[step])"), "{code}");
+    }
+}
+
+#[test]
+fn a_patched_iterator_keeps_flatten_in_the_default_lane_only() {
+    let source = named(&fixtures(), "patched-flat-iterator.js");
+    assert!(default_lane(&source).contains("_flat_twice("));
+    assert!(!unsafe_lane(&source).contains("_flat_twice("));
+}
+
+#[test]
+fn a_custom_string_encoding_decodes_by_evaluation_in_both_lanes() {
+    let source = named(&fixtures(), "custom-encoding.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("hello, "), "{code}");
+        assert!(!code.contains("_STR("), "{code}");
+        assert!(!code.contains("TextDecoder"), "{code}");
+    }
+}
+
+#[test]
+fn concealed_dispatcher_keys_decode_and_the_dispatcher_goes_in_both_lanes() {
+    let source = named(&fixtures(), "pair-dispatcher.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("\"hello, \""), "{code}");
+        assert!(!code.contains("_STR("), "{code}");
+        assert!(!code.contains("_dispatcher_0"), "{code}");
+    }
+}
+
+#[test]
+fn a_rewritten_prelude_with_moved_getters_decodes_in_both_lanes() {
+    let source = named(&fixtures(), "moved-prelude.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("hello there, "), "{code}");
+        assert!(!code.contains("TextDecoder"), "{code}");
+        assert!(!code.contains(".slice("), "{code}");
+    }
+}
+
+#[test]
+fn a_decoder_that_drifted_from_the_template_decodes_by_evaluation_in_both_lanes() {
+    let source = named(&fixtures(), "altered-decoder.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("hello, "), "{code}");
+        assert!(!code.contains("_MAIN_STR("), "{code}");
+    }
+}
+
+#[test]
+fn a_flattened_control_flow_machine_is_undone_in_both_lanes() {
+    let source = named(&fixtures(), "cff.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("_cff_sum"), "{code}");
+        assert!(!code.contains("_main("), "{code}");
+        assert!(code.contains("\"many \""), "{code}");
+    }
+}
+
+#[test]
+fn a_dispatched_call_used_as_a_callee_decodes_and_keeps_its_wrapper_as_this() {
+    let fixtures = fixtures();
+    for name in [
+        "dispatcher-callee-this.js",
+        "pair-dispatcher-callee-this.js",
+    ] {
+        let source = named(&fixtures, name);
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert!(!code.contains("_dispatcher_0"), "{name}:\n{code}");
+            assert!(
+                code.contains("}.") && code.contains(": fn_"),
+                "{name}:\n{code}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_kept_integrity_check_whose_function_text_the_output_changes_passes_the_input_through() {
+    let source = named(
+        &js_files_in("fixtures/js-confuser"),
+        "lock-integrity--mixed-1.js",
+    );
+    let out = Pipeline::new(Options::default()).run(&source);
+    assert!(out
+        .notes
+        .iter()
+        .any(|note| note.message == INTEGRITY_TEXT_CHANGED));
+    assert_eq!(out.code(), source);
+    let classes = named(
+        &js_files_in("fixtures/js-confuser"),
+        "lock-integrity--classes-1.js",
+    );
+    assert_ne!(default_lane(&classes), classes);
 }

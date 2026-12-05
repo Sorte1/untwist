@@ -1,12 +1,12 @@
 use oxc_allocator::{Box as ABox, CloneIn, GetAllocator, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_str::Ident;
 use oxc_syntax::identifier::is_identifier_name;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::VisitJs;
 
 use super::values::into_inner;
 
@@ -86,6 +86,8 @@ struct Capture<'g> {
 }
 
 impl<'a> VisitJs<'a> for Capture<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if it.name.as_str() != self.guard.name {
             return;

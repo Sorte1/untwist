@@ -1,3 +1,4 @@
+mod arguments;
 mod builtins;
 mod decide;
 mod dts;
@@ -7,6 +8,7 @@ mod facts;
 mod infer;
 mod instrument;
 mod realm;
+mod shapes;
 mod specifiers;
 mod stats;
 mod symbol_keys;
@@ -18,7 +20,7 @@ use oxc_semantic::SemanticBuilder;
 
 pub use builtins::RELIANCE;
 pub use erase::erases;
-pub use realm::{normalized, realm, realm_in, Realm, RunText};
+pub use realm::{normalized, realm, realm_in, realm_in_lane, Lane, Realm, RunText};
 pub use specifiers::{specifiers, Specifier};
 pub use stats::{Counts, TypeStats};
 
@@ -182,7 +184,7 @@ fn has_with(scoping: &oxc_semantic::Scoping) -> bool {
 
 fn solved<R>(
     prepared: &Prepared<'_>,
-    given: Option<Realm>,
+    (given, lane): (Option<Realm>, Lane),
     then: impl for<'f, 'b> FnOnce(&infer::Env<'f, 'b>) -> R,
 ) -> R {
     let program = prepared.program;
@@ -195,7 +197,7 @@ fn solved<R>(
                 known: &[],
                 commonjs: false,
             };
-            realm::of_program(program, scoping, prepared.module, alone)
+            realm::of_program(program, scoping, prepared.module, alone, lane)
         }
     };
     let shadowed = scoping
@@ -265,7 +267,7 @@ fn analyse(
     code: &str,
     mode: Mode,
     purpose: Purpose,
-    given: Option<Realm>,
+    given: (Option<Realm>, Lane),
 ) -> Result<Analysis, (Refusal, bool)> {
     let alloc = Allocator::default();
     let prepared = prepare(&alloc, code)?;
@@ -335,10 +337,14 @@ pub fn annotate(code: &str, mode: Mode) -> Annotated {
 }
 
 pub fn annotate_in(code: &str, mode: Mode, realm: Option<Realm>) -> Annotated {
+    annotate_lane(code, mode, realm, Lane::Proven)
+}
+
+pub fn annotate_lane(code: &str, mode: Mode, realm: Option<Realm>, lane: Lane) -> Annotated {
     if code.trim().is_empty() {
         return Annotated::unchanged(code, None, false);
     }
-    match analyse(code, mode, Purpose::Annotate, realm) {
+    match analyse(code, mode, Purpose::Annotate, (realm, lane)) {
         Ok(analysis) => Annotated {
             code: analysis.typed.unwrap_or_else(|| code.to_string()),
             stats: analysis.stats,
@@ -351,7 +357,12 @@ pub fn annotate_in(code: &str, mode: Mode, realm: Option<Realm>) -> Annotated {
 
 #[doc(hidden)]
 pub fn instrumented(code: &str) -> Option<String> {
-    analyse(code, Mode::Ts, Purpose::Instrument, None)
+    instrumented_lane(code, None, Lane::Proven)
+}
+
+#[doc(hidden)]
+pub fn instrumented_lane(code: &str, realm: Option<Realm>, lane: Lane) -> Option<String> {
+    analyse(code, Mode::Ts, Purpose::Instrument, (realm, lane))
         .ok()
         .and_then(|analysis| analysis.typed)
 }
@@ -361,12 +372,16 @@ pub fn declarations(code: &str) -> Option<String> {
 }
 
 pub fn declarations_in(code: &str, realm: Option<Realm>) -> Option<String> {
+    declarations_lane(code, realm, Lane::Proven)
+}
+
+pub fn declarations_lane(code: &str, realm: Option<Realm>, lane: Lane) -> Option<String> {
     let alloc = Allocator::default();
     let prepared = prepare(&alloc, code).ok()?;
     if has_with(&prepared.scoping) {
         return dts::render(prepared.program, &prepared.scoping, code, &|_| None);
     }
-    let types = solved(&prepared, realm, |env| {
+    let types = solved(&prepared, (realm, lane), |env| {
         env.vals
             .iter()
             .filter_map(|(symbol, val)| val.ty().map(|ty| (*symbol, ty.clone())))

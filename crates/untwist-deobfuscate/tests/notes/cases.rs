@@ -50,6 +50,19 @@ fn spinning_units() -> String {
         .collect()
 }
 
+fn a_points_to_budget_gadget() -> String {
+    let objects = vec!["{}"; 600].join(",");
+    format!(
+        "(function () {{\n\
+         function a() {{ var h = ['log', 'hello']; a = function () {{ return h; }}; return a(); }}\n\
+         function b(c, d) {{ var e = a(); b = function (f, g) {{ f = f - 0x0; return e[f].slice(0); }}; return b(c, d); }}\n\
+         var q = [{objects}];\n\
+         for (var i = 0; i < q.length; i++) for (var n = 0; n < q.length; n++) q[i][n] = q[n];\n\
+         console.log(b(0x0), b(0x1));\n\
+         }})();"
+    )
+}
+
 fn a_deep_control_flow_nest() -> String {
     format!(
         "var o = {{ abcde: function (a, b) {{ return a + b; }} }};\nx = {}1{};\n",
@@ -286,6 +299,7 @@ pub enum Source {
     Headed(&'static str),
     Built(fn() -> String),
     Fueled(fn() -> String),
+    PointsTo(fn() -> String),
     Superset(&'static str),
     DefaultLane(&'static str),
     WholeRerun(&'static str),
@@ -311,7 +325,7 @@ pub fn program(source: &Source) -> String {
         | Source::WholeRerun(text)
         | Source::SharedName(text, _) => (*text).to_string(),
         Source::Headed(body) => format!("{HEAD}{body}"),
-        Source::Built(build) | Source::Fueled(build) => build(),
+        Source::Built(build) | Source::Fueled(build) | Source::PointsTo(build) => build(),
     }
 }
 
@@ -324,6 +338,7 @@ pub fn stage_notes(case: &Case, source: &str) -> (String, Vec<Note>) {
             crate::common::run_all_stage_notes_default_lane(source)
         }
         Source::Fueled(_) => crate::common::run_all_stage_notes_fueled(source, SPINNING_UNIT_FUEL),
+        Source::PointsTo(_) => crate::common::run_all_stage_notes_points_to(source),
         Source::SharedName(_, name) => {
             let shared = SharedGlobals {
                 names: std::iter::once(name.to_string()).collect(),
@@ -576,6 +591,13 @@ pub const CASES: &[Case] = &[
     },
     Case {
         source: Source::Headed(
+            "function w(x, y, z) { return __DECODE_0__(x, y); }\nconsole[w(0x0, 0x0, notDeclaredAnywhere)]('t');",
+        ),
+        expects: notes::WRAPPER_SITE_UNDECLARED_ARGUMENT,
+        mode: Match::Contains,
+    },
+    Case {
+        source: Source::Headed(
             "var s = unknownGlobal;\nfunction w(x, y) { return __DECODE_0__(x + s, y); }\nfunction caller() { var s = 0x1; return w(0x0, 0x0); }\nconsole[caller()]('t');",
         ),
         expects: notes::WRAPPER_BODY_NOT_SELF_CONTAINED,
@@ -655,6 +677,11 @@ pub const CASES: &[Case] = &[
         source: Source::Fueled(spinning_units),
         expects: notes::DECODE_FUEL_SPENT,
         mode: Match::Contains,
+    },
+    Case {
+        source: Source::PointsTo(a_points_to_budget_gadget),
+        expects: notes::POINTS_TO_GAVE_UP,
+        mode: Match::Exact,
     },
     Case {
         source: Source::Built(a_deep_control_flow_nest),

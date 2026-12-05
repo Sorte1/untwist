@@ -1,49 +1,25 @@
 # fixture-glob	lane-glob (safe|unsafe)	check (runs|machinery|simplified|node)	xfail|allow	cause-key: reason
 # An xfail that passes fails the run: remove its line when the cause is fixed. cargo xtask obf-options --dir fixtures/js-confuser --baseline fixtures/js-confuser/BASELINE ranks the cause keys.
-cff-05--objects-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-05--control-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-05--strings-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-05--numbers-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--functions-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--objects-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff-1--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff-1--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--control-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--strings-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff-1--numbers-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff-1--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff-1--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff-1--arrow-arguments-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 global-concealing--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 global-concealing--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 string-concealing--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 string-concealing--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 string-concealing-05--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 string-concealing-05--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-string-custom-encoding--*	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+string-custom-encoding--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
+string-custom-encoding--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 duplicate-literals--objects-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
 duplicate-literals--classes-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
 duplicate-literals--control-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
 duplicate-literals--strings-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
-dispatcher--greeting-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher--functions-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher--objects-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher--control-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher--strings-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher--mixed-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher--numbers-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--greeting-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--functions-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--objects-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--control-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--strings-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--mixed-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-dispatcher-no-length--numbers-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-flatten--greeting-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
-flatten--functions-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
-flatten--objects-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
-flatten--control-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
-flatten--strings-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
+dispatcher-no-length--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 flatten--mixed-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
-flatten--numbers-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
 dead-code--classes-1.js	*	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
 dead-code--control-1.js	*	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
 dead-code--mixed-1.js	*	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
@@ -57,12 +33,22 @@ variable-masking--strings-1.js	*	machinery	xfail	jsc-variable-masking: variableM
 variable-masking--mixed-1.js	*	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 variable-masking--numbers-1.js	*	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 lock-self-defending--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
+lock-self-defending--classes-1.js	safe	runs	allow	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser lock reads, so the lock is kept, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending--classes-1.js	safe	simplified	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser lock reads, so the lock is kept, and the output would print the function it tests across lines, so the input is passed through unchanged
 lock-self-defending--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
+lock-self-defending--mixed-1.js	safe	runs	allow	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser lock reads, so the lock is kept, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending--mixed-1.js	safe	simplified	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser lock reads, so the lock is kept, and the output would print the function it tests across lines, so the input is passed through unchanged
 lock-anti-debug--*	*	machinery	xfail	jsc-anti-debug: lock.antiDebug's debugger statements are kept
 lock-tamper--*	*	machinery	xfail	jsc-tamper: lock.tamperProtection's native-function check and strict-mode probe are not recognised
 lock-integrity--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 lock-integrity--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-preset-low--*	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+lock-integrity--mixed-1.js	safe	runs	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
+lock-integrity--mixed-1.js	safe	simplified	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
+preset-low--greeting-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+preset-low--classes-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+preset-low--control-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+preset-low--strings-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+preset-low--mixed-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 preset-medium--*	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 preset-high--*	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 pair-strings+rename--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
@@ -71,62 +57,33 @@ pair-strings+minify--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe
 pair-strings+minify--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+scrambler--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+scrambler--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--greeting-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--functions-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--objects-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+dispatcher--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--control-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--strings-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--numbers-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+dispatcher--greeting-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-strings+dispatcher--functions-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-strings+dispatcher--objects-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-strings+dispatcher--control-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-strings+dispatcher--strings-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-strings+dispatcher--mixed-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-strings+dispatcher--numbers-1.js	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 pair-strings+globals--*	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+globals--*	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-pair-rename+dispatcher--greeting-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-rename+dispatcher--functions-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-rename+dispatcher--objects-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-rename+dispatcher--control-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-rename+dispatcher--strings-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-rename+dispatcher--mixed-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-rename+dispatcher--numbers-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
+pair-rename+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 pair-rename+globals--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-rename+globals--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-minify+dispatcher--greeting-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-minify+dispatcher--functions-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-minify+dispatcher--objects-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-minify+dispatcher--control-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-minify+dispatcher--strings-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-minify+dispatcher--mixed-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-minify+dispatcher--numbers-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
+pair-minify+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 pair-minify+globals--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-minify+globals--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-scrambler+dispatcher--greeting-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-scrambler+dispatcher--functions-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-scrambler+dispatcher--objects-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-scrambler+dispatcher--control-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-scrambler+dispatcher--strings-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-scrambler+dispatcher--mixed-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-scrambler+dispatcher--numbers-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
+pair-scrambler+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 pair-scrambler+globals--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-scrambler+globals--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--greeting-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--functions-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--objects-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-dispatcher+globals--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--control-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--strings-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-dispatcher+globals--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--numbers-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-dispatcher+globals--greeting-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-dispatcher+globals--functions-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-dispatcher+globals--objects-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-dispatcher+globals--control-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-dispatcher+globals--strings-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-dispatcher+globals--mixed-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
-pair-dispatcher+globals--numbers-1.js	unsafe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
+lock-self-defending+duplicate-literals--classes-1.js	*	machinery	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+duplicate-literals--functions-1.js	*	node	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+duplicate-literals--*	*	runs	allow	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+duplicate-literals--*	*	simplified	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+preset-high--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+lock-self-defending+preset-high--functions-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+lock-self-defending+preset-low--*	*	machinery	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+preset-low--*	*	runs	allow	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+preset-low--*	*	simplified	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+preset-medium--*	*	machinery	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+preset-medium--*	*	runs	allow	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+preset-medium--*	*	simplified	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+string-concealing--*	*	machinery	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+string-concealing--*	*	runs	allow	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
+lock-self-defending+string-concealing--*	*	simplified	xfail	jsc-lock-kept: js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged

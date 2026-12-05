@@ -18,8 +18,8 @@ use crate::obf_matrix::expect::{self, judge, Verdict};
 use crate::obf_matrix::{pool, runner};
 use lanes::{observe_untwist, LaneRun, UNTWIST_LANES};
 use machinery::{
-    all_machinery, measure, measure_in, CONFUSER, CONFUSER_DIR, ENCODER, ENCODER_DIR, MACHINERY,
-    OUTPUT_ONLY, SIMPLIFY,
+    all_machinery, measure, measure_in, CLOSURE, CLOSURE_DIR, CONFUSER, CONFUSER_DIR, ENCODER,
+    ENCODER_DIR, MACHINERY, OUTPUT_ONLY, SIMPLIFY,
 };
 use manifest::{Entry, DIR};
 
@@ -32,7 +32,7 @@ pub struct Request {
     #[arg(
         long,
         default_value = DIR,
-        help = "the generated fixture dir: fixtures/obfuscator-io, fixtures/obfuscator-versions or fixtures/js-confuser"
+        help = "the generated fixture dir: fixtures/obfuscator-io, fixtures/obfuscator-versions, fixtures/js-confuser, fixtures/encoders or fixtures/closure"
     )]
     pub dir: String,
     #[arg(long)]
@@ -101,7 +101,7 @@ fn verify(root: &Path, entries: &[Entry]) -> Result<Vec<String>> {
     let sources: BTreeSet<&str> = entries.iter().map(|e| e.source.as_str()).collect();
     let dir = entries.first().map_or(DIR, |e| e.dir.as_str());
     let simplify: &[&'static str] = match dir {
-        CONFUSER_DIR | ENCODER_DIR => &[],
+        CONFUSER_DIR | ENCODER_DIR | CLOSURE_DIR => &[],
         _ => &SIMPLIFY,
     };
     let classes: Vec<&str> = all_machinery()
@@ -257,6 +257,7 @@ fn harness_problems(root: &Path, request: &Request, entries: &mut [Entry]) -> Re
         DIR => Some(MACHINERY.iter().chain(SIMPLIFY.iter()).copied().collect()),
         CONFUSER_DIR => Some(CONFUSER.to_vec()),
         ENCODER_DIR => Some(ENCODER.to_vec()),
+        CLOSURE_DIR => Some(CLOSURE.to_vec()),
         _ => None,
     };
     if let Some(classes) = watched {

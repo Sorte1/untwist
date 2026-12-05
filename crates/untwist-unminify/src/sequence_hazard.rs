@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::{ReferenceId, Scoping};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::VisitJs;
 
 struct Guarded<'a> {
     names: Vec<&'a IdentifierReference<'a>>,
@@ -146,6 +146,12 @@ impl<'a> LeadingScan<'a> {
 }
 
 impl<'a> VisitJs<'a> for LeadingScan<'a> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_expression
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -163,7 +169,7 @@ impl<'a> VisitJs<'a> for LeadingScan<'a> {
             _ => {}
         }
         self.runs_code |= !is_inert(it);
-        oxc_ast_visit::walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 }
 
@@ -194,6 +200,12 @@ struct TargetNames<'a> {
 }
 
 impl<'a> VisitJs<'a> for TargetNames<'a> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_member_expression,
+        visit_simple_assignment_target
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.names.push(it.name.as_str());
     }

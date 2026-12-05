@@ -4,6 +4,7 @@ mod dom;
 mod fingerprints;
 mod markup;
 mod runtime;
+mod scope;
 mod script;
 
 use untwist_restore::{fingerprint, html, text};
@@ -115,6 +116,9 @@ pub fn restore(code: &str) -> Restore {
         .chain(collected.facts.props_objects.iter())
     {
         rw.forbid(*symbol);
+    }
+    for (symbol, name) in &collected.facts.renames {
+        rw.rename(*symbol, name.clone());
     }
     for (symbol, at) in &runtime.exports {
         let name = runtime::EXPORTS[usize::from(*at)].0;

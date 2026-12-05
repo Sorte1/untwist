@@ -1,11 +1,11 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::collect::reference_symbol;
 
@@ -75,6 +75,13 @@ fn function_symbol(function: &Function<'_>) -> Option<SymbolId> {
 }
 
 impl<'a> VisitJs<'a> for DeclaredMethods<'_> {
+    untwist_core::hooks!(
+        visit_export_declaration,
+        visit_export_default_declaration,
+        visit_function,
+        visit_assignment_expression
+    );
+
     fn visit_export_declaration(&mut self, it: &ExportDeclaration<'a>) {
         if let Declaration::FunctionDeclaration(function) = &it.declaration {
             self.exported.extend(function_symbol(function));

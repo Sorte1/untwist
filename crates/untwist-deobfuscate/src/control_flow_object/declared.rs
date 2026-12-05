@@ -24,11 +24,12 @@ use super::dead::{
     dead_branch_parts, dead_write_statements, mutations_only_in_dead_parts, predicate_branches,
     Branches,
 };
+use super::guarded::controller_outlives_decoding;
 use super::nested::{insert_nested, PlannedEdit, Recipe};
 use super::reach::refuse_dynamic_reach;
 use super::{
-    call_site_is_safe, cff_props, emit_logical_refusals, inline_site, nested_past_the_limit,
-    object_declaration, CffValue, Refusal, SiteSafety, PASS,
+    call_site_is_safe, emit_logical_refusals, forwarder_declaration, forwarder_props, inline_site,
+    nested_past_the_limit, CffValue, Refusal, SiteSafety, PASS,
 };
 
 pub struct DeclaredObject {
@@ -39,21 +40,42 @@ pub struct DeclaredObject {
 
 struct DeclaredSearch {
     extended: bool,
+    functions: usize,
     found: Vec<DeclaredObject>,
 }
 
 impl<'a> VisitJs<'a> for DeclaredSearch {
     fn visit_statement(&mut self, it: &Statement<'a>) {
-        if let Some(found) = declared_object(it, self.extended) {
+        if let Some(found) = declared_object(it, self.extended, self.functions > 0) {
             self.found.push(found);
         }
         walk_js::walk_statement(self, it);
     }
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        self.functions += 1;
+        walk_js::walk_function(self, it, flags);
+        self.functions -= 1;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.functions += 1;
+        walk_js::walk_arrow_function_expression(self, it);
+        self.functions -= 1;
+    }
 }
 
-fn declared_object(stmt: &Statement<'_>, extended: bool) -> Option<DeclaredObject> {
-    let declared = object_declaration(stmt, extended)?;
-    if declared.keys.is_empty() {
+fn declared_object(
+    stmt: &Statement<'_>,
+    extended: bool,
+    in_function: bool,
+) -> Option<DeclaredObject> {
+    let declared = forwarder_declaration(stmt, extended)?;
+    let lone = match declared.keys.as_slice() {
+        [key] => !in_function && !super::is_cff_key(key),
+        _ => false,
+    };
+    if declared.keys.is_empty() || lone {
         return None;
     }
     Some(DeclaredObject {
@@ -66,6 +88,7 @@ fn declared_object(stmt: &Statement<'_>, extended: bool) -> Option<DeclaredObjec
 fn collect_candidates(program: &Program<'_>, extended: bool) -> Vec<DeclaredObject> {
     let mut search = DeclaredSearch {
         extended,
+        functions: 0,
         found: Vec::new(),
     };
     search.visit_program(program);
@@ -219,7 +242,7 @@ fn plan_candidate<'a, 'p>(
     let props = located
         .objects
         .get(&candidate.object)
-        .and_then(|object| cff_props(object, cx.opts.extended));
+        .and_then(|object| forwarder_props(object, cx.opts.extended));
     let Some(props) = props else {
         cx.note(notes::CONTROL_FLOW_SHAPE_LOST, Some(candidate.object));
         return None;
@@ -295,7 +318,7 @@ fn substitutable_uses<'u>(
     let props = located
         .objects
         .get(&candidate.object)
-        .and_then(|object| cff_props(object, cx.opts.extended))?;
+        .and_then(|object| forwarder_props(object, cx.opts.extended))?;
     let branches = located.branches(cx.scoping());
     let dead = dead_branch_parts(branches, candidate.symbol, &props, &*cx);
     if dead.is_empty() {
@@ -338,7 +361,8 @@ fn speculated_mutations(
     {
         return false;
     }
-    if !passes_decoders_to_members(program) {
+    if !passes_decoders_to_members(program) && !controller_outlives_decoding(program, cx.scoping())
+    {
         return false;
     }
     let Some(mutations) = mutated_identifiers(program, uses) else {
@@ -359,14 +383,16 @@ struct WrittenObjects<'w> {
     found: Vec<Span>,
 }
 
-impl<'a> VisitJs<'a> for WrittenObjects<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for WrittenObjects<'_> {
+    untwist_core::hooks!(visit_member_expression);
+
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
         if self.writes.contains(&it.span()) {
             if let Expression::Identifier(object) = it.object().without_parentheses() {
                 self.found.push(object.span);
             }
         }
-        walk_js::walk_member_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_member_expression(self, it);
     }
 }
 
@@ -377,7 +403,7 @@ fn mutated_identifiers(program: &Program<'_>, uses: &ObjectUses) -> Option<Vec<S
         found: Vec::new(),
     };
     if !writes.is_empty() {
-        search.visit_program(program);
+        untwist_core::visit_js::VisitJs::visit_program(&mut search, program);
     }
     if search.found.len() != uses.write_spans.len() {
         return None;

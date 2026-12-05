@@ -1,8 +1,8 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 struct ParentCalls<'s> {
     scoping: &'s Scoping,
@@ -130,6 +130,8 @@ impl ParentCalls<'_> {
 }
 
 impl<'a> VisitJs<'a> for ParentCalls<'_> {
+    untwist_core::hooks!(visit_call_expression, visit_logical_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.found |= wrapped_parent_call(it);
         if self.found {

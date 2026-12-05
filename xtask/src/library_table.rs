@@ -12,9 +12,16 @@ use oxc_span::{GetSpan, Span};
 use serde_json::Value;
 use untwist_core::parse::{has_error, parse_program};
 use untwist_core::semantic::build_scoping;
+use untwist_rename::library::shape::statement_shapes;
 use untwist_rename::library::shape::UnitKind;
-use untwist_rename::library::table::{exact_key, loose_key, Role, RowData as Row, Table};
-use untwist_rename::library::{unit_records, UnitRecord};
+use untwist_rename::library::table::{
+    exact_key, loose_key, order_key, Role, RowData as Row, Table,
+};
+
+use crate::library_order::{first_lane_per_file, order_family, order_rows};
+use untwist_rename::library::{unit_records, version_key, UnitRecord};
+
+use crate::library_whole::{lane_stable, nested_module_rows, whole_files};
 
 #[derive(clap::Args, Debug)]
 pub struct Request {
@@ -41,25 +48,80 @@ pub struct Request {
     pub only: Option<String>,
 }
 
-const MIN_UNIT_TOKENS: u32 = 12;
+pub(crate) const MIN_UNIT_TOKENS: u32 = 12;
 const LANES: [(&str, &[&str]); 2] = [("default", &[]), ("unsafe", &["--unsafe"])];
 
-struct Build {
+pub(crate) struct Build {
     file: String,
-    version: String,
-    dir: String,
+    pub(crate) version: String,
+    pub(crate) dir: String,
     bundler: String,
-    obfuscated: bool,
+    minifier: String,
+    pub(crate) obfuscated: bool,
     minified: bool,
     names: BTreeMap<String, String>,
+    pub(crate) complete: BTreeMap<String, String>,
 }
 
-struct Manifest {
-    label: String,
+pub(crate) struct Manifest {
+    pub(crate) label: String,
     group: String,
     versions: Vec<String>,
     packages: BTreeMap<String, BTreeMap<String, String>>,
     builds: Vec<Build>,
+    pub(crate) npm: bool,
+    owners: BTreeMap<String, String>,
+}
+
+const NPM_KEY: &str = "npm:";
+const NODE_MODULES: &str = "node_modules/";
+const SCRIPT_EXTENSIONS: [&str; 3] = [".js", ".mjs", ".cjs"];
+
+pub(crate) struct Owner {
+    pub(crate) label: String,
+    pub(crate) version: String,
+    pub(crate) module: String,
+}
+
+pub(crate) fn parse_npm_key(key: &str) -> Option<Owner> {
+    let rest = key.strip_prefix(NPM_KEY)?;
+    let (pinned, file) = rest.split_once(':')?;
+    let (label, version) = pinned.rsplit_once('@')?;
+    let module = SCRIPT_EXTENSIONS
+        .iter()
+        .find_map(|extension| file.strip_suffix(extension))
+        .unwrap_or(file);
+    (!label.is_empty() && !version.is_empty() && !module.is_empty()).then(|| Owner {
+        label: label.to_string(),
+        version: version.to_string(),
+        module: module.to_string(),
+    })
+}
+
+pub(crate) fn npm_key(path: &str, owners: &BTreeMap<String, String>) -> Option<String> {
+    let path = path.replace('\\', "/");
+    let start = path.find(NODE_MODULES)?;
+    let path = &path[start..];
+    let last = path.rfind(NODE_MODULES)?;
+    let after = &path[last + NODE_MODULES.len()..];
+    let mut parts = after.splitn(3, '/');
+    let first = parts.next()?;
+    let (name_len, file) = match first.starts_with('@') {
+        true => {
+            let second = parts.next()?;
+            (first.len() + 1 + second.len(), parts.next()?)
+        }
+        false => {
+            let rest = after.get(first.len() + 1..)?;
+            (first.len(), rest)
+        }
+    };
+    let chain = &path[..last + NODE_MODULES.len() + name_len];
+    let pinned = owners.get(chain)?;
+    let scripted = SCRIPT_EXTENSIONS
+        .iter()
+        .any(|extension| file.ends_with(extension));
+    (scripted && !file.is_empty()).then(|| format!("{NPM_KEY}{pinned}:{file}"))
 }
 
 fn string_map(value: &Value) -> BTreeMap<String, String> {
@@ -73,7 +135,17 @@ fn string_map(value: &Value) -> BTreeMap<String, String> {
         .unwrap_or_default()
 }
 
-fn read_manifest(path: &Path) -> Result<Manifest> {
+impl Manifest {
+    pub(crate) fn builds_len(&self) -> usize {
+        self.builds.len()
+    }
+
+    pub(crate) fn build(&self, index: usize) -> &Build {
+        &self.builds[index]
+    }
+}
+
+pub(crate) fn read_manifest(path: &Path) -> Result<Manifest> {
     let value: Value = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let builds = value["builds"]
@@ -85,9 +157,11 @@ fn read_manifest(path: &Path) -> Result<Manifest> {
             version: text(&build["version"]),
             dir: text(&build["dir"]),
             bundler: text(&build["bundler"]),
+            minifier: text(&build["minifier"]),
             obfuscated: text(&build["obfuscator"]) != "none",
             minified: text(&build["minifier"]) != "none",
             names: string_map(&build["names"]),
+            complete: string_map(&build["complete_files"]),
         })
         .collect();
     let packages = value["packages"]
@@ -99,6 +173,8 @@ fn read_manifest(path: &Path) -> Result<Manifest> {
         })
         .unwrap_or_default();
     Ok(Manifest {
+        npm: value["layout"].as_str() == Some("node_modules"),
+        owners: string_map(&value["owners"]),
         label: text(&value["label"]),
         group: value["group"].as_str().unwrap_or("core").to_string(),
         versions: value["versions"]
@@ -204,12 +280,14 @@ struct Origin {
     span: Span,
     module: String,
     root: Option<Span>,
+    nested: bool,
 }
 
 struct Attributor<'m> {
     dir: &'m str,
     files: &'m BTreeMap<String, String>,
     names: &'m BTreeMap<String, String>,
+    owners: Option<&'m BTreeMap<String, String>>,
     contexts: Vec<Origin>,
 }
 
@@ -223,6 +301,9 @@ fn function_root(expr: &Expression<'_>) -> Option<Span> {
 
 impl Attributor<'_> {
     fn module_of_path(&self, path: &str) -> Option<String> {
+        if let Some(owners) = self.owners {
+            return npm_key(path, owners);
+        }
         let marker = format!("{}/", self.dir);
         let at = path.find(&marker)?;
         self.files.get(&path[at + marker.len()..]).cloned()
@@ -257,6 +338,7 @@ impl Attributor<'_> {
                     span: statement.span(),
                     module: module.clone(),
                     root,
+                    nested: false,
                 });
                 return;
             }
@@ -264,7 +346,49 @@ impl Attributor<'_> {
     }
 }
 
+impl Attributor<'_> {
+    fn nested(&mut self, name: &str, span: Span) {
+        if self.owners.is_none() {
+            return;
+        }
+        let Some(module) = self.names.get(name) else {
+            return;
+        };
+        let enclosing = self
+            .contexts
+            .iter()
+            .filter(|context| context.span.start <= span.start && span.end <= context.span.end)
+            .min_by_key(|context| context.span.size());
+        let package = |key: &str| parse_npm_key(key).map(|owner| owner.label);
+        if enclosing.is_some_and(|context| package(&context.module) != package(module)) {
+            return;
+        }
+        self.contexts.push(Origin {
+            span,
+            module: module.clone(),
+            root: None,
+            nested: true,
+        });
+    }
+}
+
 impl<'a> Visit<'a> for Attributor<'_> {
+    fn visit_function(&mut self, it: &Function<'a>, flags: oxc_syntax::scope::ScopeFlags) {
+        if let Some(id) = &it.id {
+            self.nested(&id.name, it.span);
+        }
+        walk::walk_function(self, it, flags);
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            if function_root(init).is_some() {
+                self.nested(&id.name, it.span);
+            }
+        }
+        walk::walk_variable_declarator(self, it);
+    }
+
     fn visit_program(&mut self, it: &Program<'a>) {
         for statement in &it.body {
             self.top_level(statement);
@@ -284,6 +408,7 @@ impl<'a> Visit<'a> for Attributor<'_> {
                 span: it.span,
                 module,
                 root: function_root(&it.value),
+                nested: false,
             });
         }
         walk::walk_object_property(self, it);
@@ -327,7 +452,9 @@ fn literal_modules(
             text.chars().count() >= KEY_MIN_LENGTH && !text.chars().all(|ch| ch.is_ascii_digit())
         })
         .filter(|(_, text)| {
-            !text.contains(dir) && !text.contains("node_modules") && !is_module_path(text)
+            (dir.is_empty() || !text.contains(dir))
+                && !text.contains("node_modules")
+                && !is_module_path(text)
         })
         .filter_map(|(span, text)| {
             let module = match file_module {
@@ -346,11 +473,11 @@ fn literal_modules(
         .collect()
 }
 
-type BuildFindings = (Vec<Observed>, Vec<(String, String)>);
+pub(crate) type BuildFindings = (Vec<Observed>, Vec<(String, String)>);
 
-struct Observed {
-    row: Row,
-    known: bool,
+pub(crate) struct Observed {
+    pub(crate) row: Row,
+    pub(crate) known: bool,
 }
 
 fn attribute(
@@ -378,6 +505,7 @@ fn attribute(
                 })
                 .min_by_key(|context| context.span.size())?;
             let role = match context.root {
+                _ if context.nested => Role::Function,
                 Some(root) if root == record.span => Role::Wrapper,
                 None if context.span == record.span => Role::Wrapper,
                 _ => Role::Function,
@@ -411,11 +539,61 @@ fn names(
         .collect()
 }
 
+fn owner_of(
+    manifest: &Manifest,
+    build: &Build,
+    module: String,
+) -> Option<(String, String, String)> {
+    match manifest.npm {
+        true => {
+            let owner = parse_npm_key(&module)?;
+            Some((owner.label, owner.version, owner.module))
+        }
+        false => Some((manifest.label.clone(), build.version.clone(), module)),
+    }
+}
+
+fn observe_order(
+    program: &Program<'_>,
+    scoping: &oxc_semantic::Scoping,
+    contexts: &[Origin],
+    (build, manifest): (&Build, &Manifest),
+) -> Vec<Observed> {
+    let Some(family) = order_family(&build.bundler, &build.minifier, build.obfuscated) else {
+        return Vec::new();
+    };
+    let shapes = statement_shapes(program, scoping);
+    let contexts: Vec<(Span, String)> = contexts
+        .iter()
+        .map(|context| (context.span, context.module.clone()))
+        .collect();
+    order_rows(&shapes, &contexts)
+        .into_iter()
+        .filter_map(|row| {
+            let (label, versions, module) = owner_of(manifest, build, row.module)?;
+            Some(Observed {
+                known: true,
+                row: Row {
+                    loose: loose_key(row.loose),
+                    exact: order_key(row.loose),
+                    label,
+                    versions,
+                    module,
+                    role: Role::Order,
+                    own: Some(family.to_string()),
+                    inner: Vec::new(),
+                    outer: Vec::new(),
+                    specific: row.position,
+                },
+            })
+        })
+        .collect()
+}
+
 fn observe_file(
     text: &str,
     file_module: Option<&str>,
-    build: &Build,
-    manifest: &Manifest,
+    (build, manifest): (&Build, &Manifest),
     words: &std::collections::HashSet<String>,
 ) -> (Vec<Observed>, Vec<(String, String)>) {
     let alloc = Allocator::default();
@@ -429,6 +607,7 @@ fn observe_file(
         dir: &build.dir,
         files: manifest.packages.get(&build.dir).unwrap_or(&empty),
         names: &build.names,
+        owners: manifest.npm.then_some(&manifest.owners),
         contexts: Vec::new(),
     };
     if file_module.is_none() {
@@ -441,22 +620,23 @@ fn observe_file(
         (&attributor.contexts, file_module),
         &build.dir,
     );
-    let observed = attribute(records, &attributor.contexts, file_module)
+    let mut observed: Vec<Observed> = attribute(records, &attributor.contexts, file_module)
         .into_iter()
         .filter(|(record, _, _)| record.loose.0 >= MIN_UNIT_TOKENS)
         .filter(|(record, _, _)| is_strong(record) || record.binding.is_some())
-        .map(|(record, module, role)| {
+        .filter_map(|(record, module, role)| {
+            let (label, versions, module) = owner_of(manifest, build, module)?;
             let known = !build.obfuscated;
             let own_known = known || role == Role::Wrapper;
             let real =
                 |name: Option<String>| name.filter(|name| !build.minified || !generated(name));
-            Observed {
+            Some(Observed {
                 known,
                 row: Row {
                     loose: loose_key(record.loose),
                     exact: exact_key(record.exact),
-                    label: manifest.label.clone(),
-                    versions: build.version.clone(),
+                    label,
+                    versions,
                     module,
                     role,
                     own: record
@@ -474,9 +654,17 @@ fn observe_file(
                         .collect(),
                     specific: record.specific,
                 },
-            }
+            })
         })
         .collect();
+    if file_module.is_none() {
+        observed.extend(observe_order(
+            &parsed.program,
+            &sem.scoping,
+            &attributor.contexts,
+            (build, manifest),
+        ));
+    }
     (observed, keys)
 }
 
@@ -484,29 +672,15 @@ fn bundle_modules(
     out: &Path,
     build: &Build,
     attributor_files: &BTreeMap<String, String>,
+    owners: Option<&BTreeMap<String, String>>,
 ) -> BTreeMap<PathBuf, String> {
-    let Ok(text) = std::fs::read_to_string(out.join("bundle.json")) else {
-        return BTreeMap::new();
-    };
-    let Ok(value) = serde_json::from_str::<Value>(&text) else {
-        return BTreeMap::new();
-    };
-    let marker = format!("{}/", build.dir);
-    value["modules"]
-        .as_array()
+    whole_files(out, build, attributor_files, owners)
         .into_iter()
-        .flatten()
-        .filter_map(|module| {
-            let id = module["id"].as_str()?;
-            let path = module["path"].as_str()?;
-            let at = id.find(&marker)?;
-            let library_module = attributor_files.get(&id[at + marker.len()..])?;
-            Some((out.join(path), library_module.clone()))
-        })
+        .map(|(path, file)| (path, file.key))
         .collect()
 }
 
-fn process_build(
+pub(crate) fn process_build(
     untwist: &Path,
     work: &Path,
     build: &Build,
@@ -517,10 +691,14 @@ fn process_build(
     let empty = BTreeMap::new();
     let files = manifest.packages.get(&build.dir).unwrap_or(&empty);
     let words = source_words(&std::fs::read_to_string(work.join(&build.file))?);
+    let mut order_lanes = Vec::new();
+    let mut whole_rows = Vec::new();
     for (lane, flags) in LANES {
+        let mut order = Vec::new();
         let out = work.join("out").join(format!("{}.{lane}", build.file));
         let status = Command::new(untwist)
             .args(flags)
+            .args(crate::library_collection::PINNED_LIBRARIES)
             .arg("-o")
             .arg(&out)
             .arg("-f")
@@ -533,7 +711,10 @@ fn process_build(
             eprintln!("untwist failed on {} ({lane})", build.file);
             continue;
         }
-        let modules = bundle_modules(&out, build, files);
+        let modules = bundle_modules(&out, build, files, manifest.npm.then_some(&manifest.owners));
+        let wholes = whole_files(&out, build, files, manifest.npm.then_some(&manifest.owners));
+        let nested = nested_module_rows(&out, build, manifest, &wholes)?;
+        whole_rows.extend(nested);
         for entry in std::fs::read_dir(&out)? {
             let path = entry?.path();
             if path.extension().is_none_or(|ext| ext != "js") {
@@ -541,12 +722,21 @@ fn process_build(
             }
             let text = std::fs::read_to_string(&path)?;
             let module = modules.get(&path).map(String::as_str);
-            let (rows, found) = observe_file(&text, module, build, manifest, &words);
-            observed.extend(rows);
+            let (rows, found) = observe_file(&text, module, (build, manifest), &words);
+            let (in_order, rest): (Vec<Observed>, Vec<Observed>) = rows
+                .into_iter()
+                .partition(|item| item.row.role == Role::Order);
+            observed.extend(rest);
+            order.extend(in_order);
             keys.extend(found);
         }
+        order_lanes.push(order);
         let _ = std::fs::remove_dir_all(&out);
     }
+    observed.extend(first_lane_per_file(order_lanes, |item: &Observed| {
+        (item.row.label.clone(), item.row.module.clone())
+    }));
+    observed.extend(lane_stable(whole_rows));
     Ok((observed, keys))
 }
 
@@ -592,10 +782,17 @@ fn settle(list: &[Option<Option<String>>]) -> Vec<Option<String>> {
     list.iter().map(|slot| slot.clone().flatten()).collect()
 }
 
+fn ascending(versions: &[String]) -> Vec<String> {
+    let mut sorted = versions.to_vec();
+    sorted.sort_by(|a, b| version_key(a).cmp(&version_key(b)).then_with(|| a.cmp(b)));
+    sorted.dedup();
+    sorted
+}
+
 fn version_ranges(present: &BTreeSet<String>, order: &[String]) -> String {
     let mut ranges: Vec<(String, String)> = Vec::new();
     let mut open: Option<(String, String)> = None;
-    for version in order {
+    for version in &ascending(order) {
         if present.contains(version) {
             open = Some(match open.take() {
                 Some((low, _)) => (low, version.clone()),
@@ -616,13 +813,30 @@ fn version_ranges(present: &BTreeSet<String>, order: &[String]) -> String {
         .join(",")
 }
 
-fn aggregate(observed: Vec<Observed>, manifest: &Manifest) -> Vec<Row> {
-    let mut groups: BTreeMap<(u64, String, Role), Aggregate> = BTreeMap::new();
+type OrderedKey = (u64, String, String, Role, Option<(u32, Option<String>)>);
+
+fn order_slot(row: &Row) -> Option<(u32, Option<String>)> {
+    (row.role == Role::Order).then(|| (row.specific, row.own.clone()))
+}
+
+pub(crate) fn aggregate(observed: Vec<Observed>, manifest: &Manifest) -> Vec<Row> {
+    let mut groups: BTreeMap<OrderedKey, Aggregate> = BTreeMap::new();
+    let mut orders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut sorted = observed;
     sorted.sort_by_key(|item| !item.known);
     for Observed { row, known } in sorted {
+        orders
+            .entry(row.label.clone())
+            .or_default()
+            .insert(row.versions.clone());
         let group = groups
-            .entry((row.exact, row.module.clone(), row.role))
+            .entry((
+                row.exact,
+                row.label.clone(),
+                row.module.clone(),
+                row.role,
+                order_slot(&row),
+            ))
             .or_default();
         group.loose = row.loose;
         group.specific = row.specific;
@@ -633,13 +847,27 @@ fn aggregate(observed: Vec<Observed>, manifest: &Manifest) -> Vec<Row> {
             merge_list(&mut group.outer, row.outer);
         }
     }
+    let complete: BTreeSet<(u64, String, String)> = groups
+        .keys()
+        .filter(|(_, _, _, role, _)| *role == Role::Complete)
+        .map(|(exact, label, module, _, _)| (*exact, label.clone(), module.clone()))
+        .collect();
+    groups.retain(|(exact, label, module, role, _), _| {
+        *role != Role::Module || !complete.contains(&(*exact, label.clone(), module.clone()))
+    });
     groups
         .into_iter()
-        .map(|((exact, module, role), group)| Row {
+        .map(|((exact, label, module, role, _), group)| Row {
             loose: group.loose,
             exact,
-            label: manifest.label.clone(),
-            versions: version_ranges(&group.versions, &manifest.versions),
+            versions: match manifest.npm {
+                true => version_ranges(
+                    &group.versions,
+                    &orders[&label].iter().cloned().collect::<Vec<_>>(),
+                ),
+                false => version_ranges(&group.versions, &manifest.versions),
+            },
+            label,
             module,
             role,
             own: group.own.flatten().filter(|name| !name.is_empty()),
@@ -729,4 +957,81 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
     write_keys(&out, &request.id, &manifest.label, keys)?;
     eprintln!("{} rows -> {}", rows.len(), out.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use untwist_rename::library::parse_ranges;
+
+    fn present(versions: &[&str]) -> BTreeSet<String> {
+        versions.iter().map(|version| version.to_string()).collect()
+    }
+
+    fn order(versions: &[&str]) -> Vec<String> {
+        versions.iter().map(|version| version.to_string()).collect()
+    }
+
+    #[test]
+    fn a_spec_listed_newest_first_still_gives_ascending_ranges() {
+        let listed = order(&["0.187.0", "0.170.0", "0.160.1", "0.150.1", "0.140.2"]);
+        let ranges = version_ranges(&present(&["0.187.0", "0.170.0", "0.150.1"]), &listed);
+        assert_eq!(ranges, "0.150.1,0.170.0~0.187.0");
+        assert_eq!(parse_ranges(&ranges).len(), 2);
+    }
+
+    #[test]
+    fn versions_sort_by_number_not_by_text() {
+        let listed = order(&["1.10.0", "1.9.2", "1.2.0"]);
+        assert_eq!(
+            version_ranges(&present(&["1.9.2", "1.10.0"]), &listed),
+            "1.9.2~1.10.0"
+        );
+    }
+
+    #[test]
+    fn a_bundled_path_is_credited_to_the_package_that_owns_it() {
+        let owners: BTreeMap<String, String> = [
+            ("node_modules/react-dom", "react-dom@19.3.1"),
+            (
+                "node_modules/react-dom/node_modules/scheduler",
+                "scheduler@0.23.2",
+            ),
+            ("node_modules/@vue/shared", "@vue/shared@3.5.46"),
+        ]
+        .into_iter()
+        .map(|(chain, pinned)| (chain.to_string(), pinned.to_string()))
+        .collect();
+        assert_eq!(
+            npm_key(
+                "./node_modules/react-dom/node_modules/scheduler/cjs/scheduler.production.js",
+                &owners
+            )
+            .as_deref(),
+            Some("npm:scheduler@0.23.2:cjs/scheduler.production.js")
+        );
+        assert_eq!(
+            npm_key(
+                "/abs/pkgs/x/node_modules/@vue/shared/dist/shared.esm-bundler.js",
+                &owners
+            )
+            .as_deref(),
+            Some("npm:@vue/shared@3.5.46:dist/shared.esm-bundler.js")
+        );
+        assert_eq!(
+            npm_key("./node_modules/react-dom/package.json", &owners),
+            None
+        );
+        assert_eq!(npm_key("./src/app.js", &owners), None);
+        let owner =
+            parse_npm_key("npm:@vue/shared@3.5.46:dist/shared.esm-bundler.js").expect("a key");
+        assert_eq!(
+            (
+                owner.label.as_str(),
+                owner.version.as_str(),
+                owner.module.as_str()
+            ),
+            ("@vue/shared", "3.5.46", "dist/shared.esm-bundler")
+        );
+    }
 }

@@ -16,7 +16,7 @@ pub use monitor::{
     register_machinery_self, set_state_tracing, state_tracing, take_violation, ObjClass,
     StateTracingGuard,
 };
-pub(crate) use monitor::{invocation_quiet, machinery_owner, violation_pending};
+pub(crate) use monitor::{invocation_quiet, machinery_owner, violation_pending, watched_accesses};
 pub(crate) use probe::{
     note_recipe_miss, predict_recipe_miss, skipped_count, skipped_here, RecipeInsert,
 };

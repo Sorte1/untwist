@@ -7,6 +7,7 @@ repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
 readme.workspace = true
+exclude = ["npm/"]
 rust-version.workspace = true
 keywords = ["javascript", "deobfuscator", "unminify", "webpack", "cli"]
 categories = ["command-line-utilities", "development-tools", "web-programming"]
@@ -17,17 +18,30 @@ name = "untwist"
 path = "src/main.rs"
 
 [features]
+default = ["libraries-corejs"]
 peak-probe = []
 test-hooks = ["untwist/test-hooks"]
+check-refresh = ["untwist/check-refresh"]
+libraries-corejs = ["untwist/libraries-all"]
 
 [dependencies]
-untwist = { path = "../untwist", version = "0.6.0", features = ["libraries-all"] }
+untwist = { path = "../untwist", version = "0.8.1" }
 clap.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
 ureq.workspace = true
+ring.workspace = true
+rmcp.workspace = true
+tokio.workspace = true
+flate2.workspace = true
+tar.workspace = true
+zip.workspace = true
+untwist-deobfuscate = { path = "../untwist-deobfuscate", version = "0.8.1" }
+untwist-jsx = { path = "../untwist-jsx", version = "0.8.1" }
+untwist-unminify = { path = "../untwist-unminify", version = "0.8.1" }
+untwist-unpack = { path = "../untwist-unpack", version = "0.8.1" }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
@@ -38,7 +52,8 @@ harness = false
 required-features = ["peak-probe"]
 
 [dev-dependencies]
-untwist = { path = "../untwist", features = ["test-hooks"] }
+untwist = { path = "../untwist", features = ["test-hooks", "libraries-all"] }
 untwist-testing = { path = "../untwist-testing" }
 untwist-rename = { path = "../untwist-rename" }
 tempfile.workspace = true
+jsonschema = { version = "0.63", default-features = false }

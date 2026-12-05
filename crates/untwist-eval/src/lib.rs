@@ -40,5 +40,5 @@ pub mod test_hooks;
 pub mod unmodelled;
 pub mod value;
 
-pub use interp::closed_script_value;
 pub use interp::sink::{function_text, run_sink, SinkCallee, SinkOutcome, SinkRun, SinkScript};
+pub use interp::{closed_script_value, closed_script_value_untouched};

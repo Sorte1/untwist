@@ -1,5 +1,3 @@
-#![cfg_attr(feature = "realm-premise", allow(dead_code))]
-
 use untwist_types::{annotate, Mode};
 
 const HELPERS: [&str; 3] = ["patch", "peek", "run"];
@@ -23,12 +21,13 @@ fn probes() -> Vec<(String, String)> {
     found
 }
 
+const CONTROLS: [&str; 3] = ["g/g8.mjs", "j/j7.js", "j/j9.js"];
+
 const BUILT_IN_CALLS: [&str; 4] = ["Math.random(", "parseInt(", "Math.floor(", ".trim("];
 const RESULT_TYPES: [&str; 4] = [": number", "{number}", ": string", "{string}"];
 
-#[cfg(not(feature = "realm-premise"))]
 #[test]
-fn no_built_in_result_row_is_written_in_either_mode() {
+fn no_built_in_result_row_is_written_in_a_probe_with_a_hazard() {
     let mut failures = Vec::new();
     for (name, source) in probes() {
         for mode in [Mode::Jsdoc, Mode::Ts] {
@@ -37,21 +36,26 @@ fn no_built_in_result_row_is_written_in_either_mode() {
                 BUILT_IN_CALLS.iter().any(|call| line.contains(call))
                     && RESULT_TYPES.iter().any(|ty| line.contains(ty))
             });
-            if typed {
-                failures.push(format!("{name} {mode:?}\n{out}"));
+            if typed != CONTROLS.contains(&name.as_str()) {
+                failures.push(format!("{name} {mode:?} typed {typed}\n{out}"));
             }
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
 }
 
-#[cfg(not(feature = "realm-premise"))]
 #[test]
-fn a_sloppy_function_never_takes_types_from_its_callers() {
+fn a_sloppy_function_takes_types_from_its_callers_in_a_self_contained_run() {
     let source =
         "(function () {\n  function f(a) {\n    return a;\n  }\n  console.log(f(1));\n})();\n";
+    let outside = "(function () {\n  function f(a) {\n    return a;\n  }\n  console.log(f(1), document.title);\n})();\n";
     for mode in [Mode::Jsdoc, Mode::Ts] {
         let out = annotate(source, mode).code;
+        assert!(
+            out.contains("a: 1") || out.contains("{1} a"),
+            "{mode:?}\n{out}"
+        );
+        let out = annotate(outside, mode).code;
         assert!(
             !out.contains("a: 1") && !out.contains("{1} a"),
             "{mode:?}\n{out}"

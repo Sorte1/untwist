@@ -313,7 +313,6 @@ fn table_one_shape(class: Class) -> Option<Shape> {
         Class::Function => shape("", "function f(){", "", "}", ""),
         Class::If => shape("", "if(a){", "", "}", ""),
         Class::Jsx => shape("x=", "<a>", "", "</a>", ";"),
-        Class::Label => shape("", "a:", "b;", "", ""),
         Class::Member => shape("x=a", ".b", "", "", ";"),
         Class::Optchain => shape("x=a", "?.b", "", "", ";"),
         Class::Nullish => shape("x=", "a??", "a", "", ";"),
@@ -389,8 +388,20 @@ pub fn generate(class: Class, n: usize) -> String {
         let chain = "a?b:".repeat(n);
         return format!("{chain}c;function f(){{return {chain}c}}");
     }
+    if class == Class::Label {
+        return distinct_labels(n);
+    }
     let shape = table_one_shape(class).unwrap_or_else(|| other_shape(class));
     build(&shape, n)
+}
+
+fn distinct_labels(n: usize) -> String {
+    let mut out = String::with_capacity(n * 8 + 2);
+    for index in 0..n {
+        out.push_str(&format!("a{index}:"));
+    }
+    out.push_str("b;");
+    out
 }
 
 pub fn repeatchain(k: usize) -> String {

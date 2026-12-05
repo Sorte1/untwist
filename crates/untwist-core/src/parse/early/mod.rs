@@ -12,6 +12,7 @@ mod hoisting;
 mod newer;
 mod regex;
 mod templates;
+mod unwrapped;
 
 pub use failure::{parse_failure, ParseFailure};
 
@@ -53,27 +54,51 @@ fn blanked(text: &str, spans: &[Span]) -> String {
     String::from_utf8(bytes).unwrap_or_default()
 }
 
-fn check(text: &str, source_type: SourceType) -> Early {
-    let alloc = Allocator::default();
-    let options = ParseOptions {
+fn options(source_type: SourceType) -> ParseOptions {
+    ParseOptions {
         preserve_parens: true,
         allow_return_outside_function: !source_type.is_module(),
         ..ParseOptions::default()
-    };
+    }
+}
+
+pub(crate) fn checked_parse<'a>(
+    alloc: &'a Allocator,
+    text: &'a str,
+    source_type: SourceType,
+) -> Option<(Program<'a>, bool, Early)> {
+    let checked = Parser::new(alloc, text, source_type)
+        .with_options(options(source_type))
+        .parse();
+    if !checked.diagnostics.is_empty() {
+        return None;
+    }
+    let mut program = checked.program;
+    let early = check_program(text, &program, source_type);
+    unwrapped::unwrap_parens(alloc, &mut program);
+    Some((program, checked.module_record.has_module_syntax, early))
+}
+
+fn check(text: &str, source_type: SourceType) -> Early {
+    let alloc = Allocator::default();
     let checked = Parser::new(&alloc, text, source_type)
-        .with_options(options)
+        .with_options(options(source_type))
         .parse();
     let parse_errors = errors(checked.diagnostics.into_vec());
     if !parse_errors.is_empty() {
         return Early::SyntaxError(parse_errors);
     }
+    check_program(text, &checked.program, source_type)
+}
+
+fn check_program(text: &str, program: &Program<'_>, source_type: SourceType) -> Early {
     let built = SemanticBuilder::new()
         .with_check_syntax_error(true)
-        .build(&checked.program);
+        .build(program);
     let scoping = built.semantic.scoping();
-    let (annex_b, mut hoisting) = annex_b::AnnexB::scan(&checked.program, scoping);
-    let octals = class_octal::ClassOctals::scan(&checked.program, scoping);
-    let mut found = newer::unread_by_node(&checked.program);
+    let (annex_b, mut hoisting) = annex_b::AnnexB::scan(program, scoping);
+    let octals = class_octal::ClassOctals::scan(program, scoping);
+    let mut found = newer::unread_by_node(program);
     let diagnostics = errors(built.diagnostics.into_vec());
     let hidden_by_clause = annex_b.clause_shares_name(scoping)
         || diagnostics

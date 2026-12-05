@@ -12,6 +12,7 @@ pub use super::refusal::ANNEX_B_UNMODELLED;
 pub use super::refusal::NESTED_TOO_DEEP;
 pub use super::refusal::OVER_MEMORY_REFUSED;
 pub use super::refusal::OVER_TIME_REFUSED;
+pub use super::refusal::OWN_FILE_READ;
 pub use super::refusal::PARENTHESES_TOO_DEEP;
 pub use super::refusal::PARSE_UNSUPPORTED;
 pub use super::refusal::PRINT_TOO_LARGE;
@@ -53,6 +54,10 @@ pub const GUARD_KEPT_ACROSS_LINES: &str = "a self-defending check that reads a f
 pub const SOURCE_READER_UNGUARDED: &str = "a self-defending check reads the source text of a \
      function the output prints across lines (or one it cannot find), so the reformatted output \
      would hang where the input runs; it is passed through unchanged";
+
+pub const INTEGRITY_TEXT_CHANGED: &str = "a js-confuser integrity check that hashes a function's \
+     source text was kept, and the output changes that text, so the output would fail the check \
+     where the input passes; it is passed through unchanged";
 
 pub const SOURCE_READER_UNGUARDED_MODULE: &str = "an unpacked module holds a self-defending check \
      that reads the source text of a function the module prints across lines (or one it cannot \
@@ -130,6 +135,7 @@ catalogue!(
     GUARD_KEPT_ACROSS_LINES,
     SOURCE_READER_UNGUARDED,
     SOURCE_READER_UNGUARDED_MODULE,
+    INTEGRITY_TEXT_CHANGED,
     NESTED_TOO_DEEP,
     PARENTHESES_TOO_DEEP,
     PRINT_TOO_LARGE,
@@ -138,6 +144,7 @@ catalogue!(
     SYNTAX_ERROR_REFUSED,
     PARSE_UNSUPPORTED,
     ANNEX_B_UNMODELLED,
+    OWN_FILE_READ,
     WORKER_DIED,
     OVER_MEMORY_REFUSED,
     OVER_TIME_REFUSED,

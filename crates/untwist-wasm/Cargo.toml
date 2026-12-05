@@ -18,7 +18,7 @@ solid = ["untwist/solid"]
 
 [dependencies]
 untwist = { path = "../untwist", default-features = false, features = ["refusal-spans", "modern", "boundaries"] }
-untwist-core = { path = "../untwist-core" }
+untwist-core = { path = "../untwist-core", features = ["shared-walker"] }
 untwist-eval = { path = "../untwist-eval" }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true

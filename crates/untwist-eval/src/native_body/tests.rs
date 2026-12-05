@@ -1,8 +1,8 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Function;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::scope::ScopeFlags;
 use untwist_core::parse::parse_program;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::base64::{FLAGGED, PLAIN, SELF_TEXT};
 use super::rc4::{INLINED_ATOB, SEQUENCES, STATEMENTS};
@@ -25,6 +25,8 @@ struct Shapes {
 }
 
 impl<'a> VisitJs<'a> for Shapes {
+    untwist_core::hooks!(visit_function);
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if let Some(shape) = function_shape(it) {
             self.found.push(shape.text);

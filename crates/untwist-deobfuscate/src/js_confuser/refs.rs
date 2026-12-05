@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::semantic::AnnexBWrites;
 use untwist_eval::fold::{const_from_literal, Const};
 
 #[derive(Clone, Copy)]
@@ -17,7 +18,38 @@ pub(super) struct Ref {
 pub(super) struct Call {
     pub(super) span: Span,
     pub(super) args: Vec<Option<Const>>,
+    pub(super) indexed: Vec<Option<(SymbolId, f64)>>,
     pub(super) spread: bool,
+}
+
+impl Call {
+    pub(super) fn resolved(&self, array: Option<(SymbolId, &[Const])>) -> Vec<Option<Const>> {
+        self.args
+            .iter()
+            .zip(&self.indexed)
+            .map(|(arg, indexed)| match (arg, indexed, array) {
+                (Some(value), _, _) => Some(value.clone()),
+                (None, Some((symbol, index)), Some((array, values)))
+                    if *symbol == array && index.fract() == 0.0 && *index >= 0.0 =>
+                {
+                    values.get(*index as usize).cloned()
+                }
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn indexed_read(expr: &Expression<'_>, scoping: &Scoping) -> Option<(SymbolId, f64)> {
+    match expr.without_parentheses() {
+        Expression::ComputedMemberExpression(member) => match &member.expression {
+            Expression::NumericLiteral(index) => {
+                Some((symbol_of(&member.object, scoping)?, index.value))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -28,6 +60,7 @@ pub(super) struct Refs<'p> {
     pub(super) in_tests: FxHashMap<SymbolId, Vec<(Span, String)>>,
     pub(super) index_reads: FxHashMap<SymbolId, Vec<(Span, f64)>>,
     pub(super) has_with: bool,
+    overwritten: FxHashSet<SymbolId>,
     excluded: FxHashSet<Span>,
 }
 
@@ -40,19 +73,28 @@ impl Refs<'_> {
         self.calls.get(&symbol).map_or(&[], Vec::as_slice)
     }
 
+    pub(super) fn declared_once(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
+        scoping.symbol_redeclarations(symbol).is_empty() && !self.overwritten.contains(&symbol)
+    }
+
     pub(super) fn stable(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
-        scoping.symbol_redeclarations(symbol).is_empty() && self.of(symbol).iter().all(|r| !r.write)
+        self.declared_once(symbol, scoping) && self.of(symbol).iter().all(|r| !r.write)
     }
 }
 
 pub(super) fn literal_value(expr: &Expression<'_>) -> Option<Const> {
     match expr.without_parentheses() {
-        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
-            match const_from_literal(&unary.argument)? {
+        Expression::UnaryExpression(unary) => match (unary.operator, &unary.argument) {
+            (UnaryOperator::UnaryNegation, argument) => match const_from_literal(argument)? {
                 Const::Num(n) => Some(Const::Num(-n)),
                 _ => None,
+            },
+            (UnaryOperator::LogicalNot, Expression::NumericLiteral(n)) => {
+                Some(Const::Bool(n.value == 0.0 || n.value.is_nan()))
             }
-        }
+            (UnaryOperator::Void, Expression::NumericLiteral(_)) => Some(Const::Undefined),
+            _ => None,
+        },
         other => const_from_literal(other),
     }
 }
@@ -76,6 +118,10 @@ pub(super) fn scan<'p>(program: &Program<'p>, scoping: &Scoping) -> Refs<'p> {
     };
     scan.visit_program(program);
     let mut refs = scan.refs;
+    refs.overwritten = AnnexBWrites::of(program, scoping)
+        .shared_bindings()
+        .map(|(_, target)| target)
+        .collect();
     let excluded = std::mem::take(&mut refs.excluded);
     for reads in refs.index_reads.values_mut() {
         reads.retain(|(span, _)| !excluded.contains(span));
@@ -112,9 +158,18 @@ impl<'p> VisitJs<'p> for RefScan<'_, 'p> {
                 .iter()
                 .map(|a| a.as_expression().and_then(literal_value))
                 .collect();
+            let indexed = it
+                .arguments
+                .iter()
+                .map(|a| {
+                    a.as_expression()
+                        .and_then(|e| indexed_read(e, self.scoping))
+                })
+                .collect();
             self.refs.calls.entry(symbol).or_default().push(Call {
                 span: it.span,
                 args,
+                indexed,
                 spread,
             });
         }
@@ -175,6 +230,45 @@ impl<'p> VisitJs<'p> for RefScan<'_, 'p> {
     }
 }
 
+pub(super) const FUNCTION_KEYS: [&str; 20] = [
+    "length",
+    "name",
+    "prototype",
+    "arguments",
+    "caller",
+    "constructor",
+    "apply",
+    "bind",
+    "call",
+    "toString",
+    "__defineGetter__",
+    "__defineSetter__",
+    "hasOwnProperty",
+    "__lookupGetter__",
+    "__lookupSetter__",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "valueOf",
+    "__proto__",
+    "toLocaleString",
+];
+
+pub(super) fn shared_elsewhere(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    nested_root: bool,
+    symbols: &[SymbolId],
+) -> bool {
+    use crate::stamp::original_name;
+    use untwist_core::semantic::{is_foreign_global, is_shared_global, other_inputs_given};
+    let named = |name: &str| is_shared_global(name) || is_foreign_global(name);
+    (nested_root && other_inputs_given() && !symbols.is_empty())
+        || symbols.iter().any(|symbol| {
+            named(scoping.symbol_name(*symbol))
+                || original_name(program.source_text, scoping, *symbol).is_some_and(named)
+        })
+}
+
 pub(super) fn inside(outer: Span, inner: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
@@ -200,6 +294,62 @@ pub(super) fn names_observed(reach: &crate::calls::agnostic::GlobalReach) -> boo
 pub(super) struct Judged {
     pub(super) intact: bool,
     pub(super) reach: crate::calls::agnostic::GlobalReach,
+}
+
+fn var_initialisers<'a>(
+    program: &Program<'a>,
+    scoping: &Scoping,
+    cx: &untwist_core::pass::Cx<'a, '_>,
+) -> untwist_core::ast_util::edit::StmtEdits<'a> {
+    use oxc_allocator::{CloneIn, GetAllocator};
+    use oxc_syntax::symbol::SymbolFlags;
+    let mut edits = untwist_core::ast_util::edit::StmtEdits::new();
+    let root = scoping.root_scope_id();
+    for statement in &program.body {
+        let Statement::ExpressionStatement(expression) = statement else {
+            continue;
+        };
+        let Expression::AssignmentExpression(assign) = &expression.expression else {
+            continue;
+        };
+        let AssignmentTarget::AssignmentTargetIdentifier(target) = &assign.left else {
+            continue;
+        };
+        let symbol = target
+            .reference_id
+            .get()
+            .and_then(|id| scoping.get_reference(id).symbol_id());
+        let var = symbol.is_some_and(|symbol| {
+            scoping.symbol_scope_id(symbol) == root
+                && scoping
+                    .symbol_flags(symbol)
+                    .contains(SymbolFlags::FunctionScopedVariable)
+        });
+        if assign.operator != oxc_syntax::operator::AssignmentOperator::Assign || !var {
+            continue;
+        }
+        let name = oxc_str::Ident::from_str_in(target.name.as_str(), cx.ast());
+        let pattern = BindingPattern::new_binding_identifier(target.span, name, cx.ast());
+        let value = assign.right.clone_in(cx.allocator());
+        let mut declarators = oxc_allocator::Vec::new_in(cx.ast());
+        declarators.push(VariableDeclarator::new(
+            target.span,
+            pattern,
+            None,
+            Some(value),
+            false,
+            cx.ast(),
+        ));
+        let declaration = Statement::new_variable_declaration(
+            statement.span(),
+            VariableDeclarationKind::Var,
+            declarators,
+            false,
+            cx.ast(),
+        );
+        edits.replace(statement.span(), vec![declaration]);
+    }
+    edits
 }
 
 pub(super) fn judge_replaced<'a>(
@@ -232,7 +382,16 @@ pub(super) fn judge_replaced<'a>(
         stripped.remove(*span);
     }
     stripped.apply(&mut clone, alloc, &mut scoping);
-    let scoping = SemanticBuilder::new().build(&clone).semantic.into_scoping();
+    let mut scoping = SemanticBuilder::new().build(&clone).semantic.into_scoping();
+    if let Some((inlined, restored)) = super::dispatcher::undone(&clone, &scoping, cx) {
+        clone = inlined;
+        scoping = restored;
+    }
+    let declared = var_initialisers(&clone, &scoping, cx);
+    if !declared.is_empty() {
+        declared.apply(&mut clone, alloc, &mut scoping);
+        scoping = SemanticBuilder::new().build(&clone).semantic.into_scoping();
+    }
     let names: Vec<&str> = symbols
         .iter()
         .map(|symbol| original.symbol_name(*symbol))
@@ -309,7 +468,7 @@ pub(super) fn no_op_helpers(
             };
             if !simple_params(&function.params)
                 || !body.directives.is_empty()
-                || !scoping.symbol_redeclarations(*symbol).is_empty()
+                || !refs.declared_once(*symbol, scoping)
             {
                 return false;
             }

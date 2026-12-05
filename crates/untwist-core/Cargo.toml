@@ -31,6 +31,9 @@ ryu-js.workspace = true
 
 [features]
 test-hooks = []
+check-refresh = []
+shared-walker = []
 
 [dev-dependencies]
 untwist-core = { path = ".", features = ["test-hooks"] }
+syn = { version = "=2.0.119", features = ["full", "visit"] }

@@ -1,11 +1,11 @@
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use untwist_core::semantic::build_scoping;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::host_request::{beside_uses, BesideUses};
 use crate::model::{Bundle, Module};
@@ -68,6 +68,19 @@ impl Loose<'_> {
 }
 
 impl<'a> VisitJs<'a> for Loose<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_class_element,
+        visit_variable_declaration,
+        visit_this_expression,
+        visit_identifier_reference,
+        visit_call_expression,
+        visit_with_statement
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.why.is_some() {
             return;
@@ -411,6 +424,13 @@ struct TopReturn {
 }
 
 impl<'a> VisitJs<'a> for TopReturn {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_return_statement
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}

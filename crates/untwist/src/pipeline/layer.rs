@@ -360,7 +360,7 @@ impl Pipeline {
         let program: &Program<'_> = site.program;
         let index = layering.peeled().saturating_add(1);
         let cx = layering.cx(self.options.unsafe_transforms);
-        let nested = site.pass_opts.nested_root;
+        let nested = site.shell;
         let (decoded, scoped, started) = match layers::probe(program) {
             Some(probe) => {
                 let scoped = site.pass_opts.nested_root && calls_eval_directly(probe.expression);

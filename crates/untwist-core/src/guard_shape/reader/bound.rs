@@ -18,7 +18,7 @@ pub(super) fn handed_out_guarded(value: &Expression<'_>, printed: Printed<'_>) -
         seen: false,
         broken: false,
     };
-    handed.visit_expression(value);
+    crate::visit_js::VisitJs::visit_expression(&mut handed, value);
     handed.seen && !handed.broken
 }
 
@@ -28,7 +28,9 @@ struct HandedOut<'t> {
     broken: bool,
 }
 
-impl<'a> VisitJs<'a> for HandedOut<'_> {
+impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'_> {
+    crate::hooks!(visit_function);
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.params.items.len() == READER_PARAMS {
             let targets = handed_out_targets(it);
@@ -40,7 +42,7 @@ impl<'a> VisitJs<'a> for HandedOut<'_> {
                 return;
             }
         }
-        walk_js::walk_function(self, it, flags);
+        crate::visit_js::walk_js::walk_function(self, it, flags);
     }
 }
 

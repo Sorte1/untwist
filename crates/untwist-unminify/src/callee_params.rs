@@ -19,6 +19,7 @@ pub fn callee_of(callee: &Expression<'_>, scoping: &Scoping) -> Callee {
     let (id, shift): (&IdentifierReference<'_>, isize) = match callee.without_parentheses() {
         Expression::Identifier(id) => (id, 0),
         Expression::CallExpression(bound) => match bound_callee(bound) {
+            Some(_) if first_spread(&bound.arguments) != usize::MAX => return Callee::Constructs,
             Some(id) => (id, 1 - bound.arguments.len().max(1) as isize),
             None => return Callee::Unknown,
         },
@@ -54,6 +55,13 @@ fn bound_callee<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k IdentifierRe
 
 pub fn parameter_at(position: usize, shift: isize) -> Option<usize> {
     usize::try_from(position as isize - shift).ok()
+}
+
+pub fn first_spread(arguments: &[Argument<'_>]) -> usize {
+    arguments
+        .iter()
+        .position(|argument| matches!(argument, Argument::SpreadElement(_)))
+        .unwrap_or(usize::MAX)
 }
 
 struct Params {
@@ -99,7 +107,7 @@ impl CalleeParams {
         let Some(params) = self.functions.get(&callee) else {
             return false;
         };
-        if params.reads_arguments || hands > MAX_HANDS {
+        if params.reads_arguments || hands > MAX_HANDS || scoping.symbol_is_mutated(callee) {
             return true;
         }
         match params.items.get(position) {
@@ -143,6 +151,10 @@ impl CalleeParams {
             return;
         }
         for (position, argument) in arguments.iter().enumerate() {
+            if matches!(argument, Argument::SpreadElement(_)) && matches!(callee, Callee::Local(..))
+            {
+                return;
+            }
             let Argument::Identifier(id) = argument else {
                 continue;
             };
@@ -173,12 +185,13 @@ impl CalleeParams {
                 _ => None,
             })
             .collect();
+        let declared_again = self.functions.contains_key(&symbol);
         self.functions.insert(
             symbol,
             Params {
                 items,
                 rest: params.rest.is_some(),
-                reads_arguments: false,
+                reads_arguments: declared_again,
             },
         );
         Some(symbol)

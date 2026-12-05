@@ -1,11 +1,13 @@
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_ast::ast::{Program, Statement};
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::GetSpan;
 
 #[derive(Default)]
 struct Spans(Vec<(u32, u32)>);
 
 impl<'a> VisitJs<'a> for Spans {
+    crate::hooks!(visit_statement);
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         let span = it.span();
         self.0.push((span.start, span.end));

@@ -303,7 +303,9 @@ struct Mentions<'n> {
     hit: bool,
 }
 
-impl<'a> VisitJs<'a> for Mentions<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.hit |= it.name.as_str() == self.name;
     }
@@ -311,13 +313,13 @@ impl<'a> VisitJs<'a> for Mentions<'_> {
 
 fn mentions_name(generator: &Function<'_>, name: &str) -> bool {
     let mut scan = Mentions { name, hit: false };
-    scan.visit_formal_parameters(&generator.params);
+    untwist_core::visit_js::VisitJs::visit_formal_parameters(&mut scan, &generator.params);
     for statement in generator
         .body
         .iter()
         .flat_map(|body| body.statements.iter())
     {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
     }
     scan.hit
 }

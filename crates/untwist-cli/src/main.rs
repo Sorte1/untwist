@@ -2,6 +2,10 @@ pub(crate) mod args;
 pub(crate) mod budget;
 pub(crate) mod channel;
 pub(crate) mod hooks;
+pub(crate) mod libraries;
+mod library_cache;
+mod library_command;
+mod mcp;
 mod output;
 mod preflight;
 pub(crate) mod reruns;
@@ -9,6 +13,8 @@ mod rescue;
 mod stdout;
 #[cfg(unix)]
 mod supervisor;
+mod update;
+mod view_split;
 mod wasm_supply;
 pub(crate) mod worker;
 
@@ -18,7 +24,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use args::{Args, ReportFormat};
+use args::{Args, ReportFormat, SourceTypeArg};
 use clap::Parser;
 use hooks::Role;
 use untwist::{
@@ -132,7 +138,7 @@ fn is_unsafe_lane_hint(note: &untwist::Note) -> bool {
 
 const STDERR: &str = "write to stderr";
 const MODULE_EXTENSION: &str = "mjs";
-const SCRIPT_EXTENSION: &str = "cjs";
+const COMMONJS_EXTENSION: &str = "cjs";
 
 fn report_wasm(err: &mut dyn Write, result: &Output) -> io::Result<()> {
     for note in result.notes.iter().filter(|note| note.pass == "wasm") {
@@ -168,7 +174,7 @@ enum ResolvedOutput {
     },
 }
 
-fn is_protected_dir(dir: &Path) -> Result<bool> {
+pub(crate) fn is_protected_dir(dir: &Path) -> Result<bool> {
     let Ok(canonical) = dir.canonicalize() else {
         return Ok(false);
     };
@@ -184,7 +190,7 @@ fn is_protected_dir(dir: &Path) -> Result<bool> {
     Ok(is_home)
 }
 
-fn homes(read: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
+pub(crate) fn homes(read: impl Fn(&str) -> Option<std::ffi::OsString>) -> Vec<PathBuf> {
     let drive_and_path = read("HOMEDRIVE")
         .zip(read("HOMEPATH"))
         .map(|(drive, path)| {
@@ -281,6 +287,7 @@ fn resolve_output(err: &mut dyn Write, args: &Args, result: &Output) -> Result<R
             path: Some(report.first.unwrap_or_else(|| dir.join(DEOBFUSCATED))),
             files: report.files,
             unwritten_modules: report.unwritten_modules,
+            view_split: None,
         },
         failed,
     })
@@ -368,11 +375,21 @@ fn check_source_map_target(args: &Args) -> Result<()> {
     if !args.restore.is_empty() && args.output.is_none() {
         anyhow::bail!("--restore needs --output DIR, where the restored components are written beside the code");
     }
+    if args.library_imports && args.output.is_none() {
+        anyhow::bail!("--library-imports needs --output DIR, where the module files and package.json are written");
+    }
+    if args.library_imports && args.single_file {
+        anyhow::bail!(
+            "--library-imports replaces module files, which --single-file does not write"
+        );
+    }
     Ok(())
 }
 
 fn run(args: &Args, session: &mut Session<'_>) -> Result<u8> {
     check_source_map_target(args)?;
+    libraries::configure(&args.libraries, session.err)?;
+    libraries::require_core_js(args.modern.is_some())?;
     if session.preflight {
         preflight_warning(args, session.err)?;
     }
@@ -387,13 +404,22 @@ fn only_extension(args: &Args, wanted: &str) -> bool {
         .is_some_and(|extension| extension == wanted))
 }
 
+fn extension_goal(args: &Args) -> Option<SourceTypeArg> {
+    if only_extension(args, MODULE_EXTENSION) {
+        return Some(SourceTypeArg::Module);
+    }
+    only_extension(args, COMMONJS_EXTENSION).then_some(SourceTypeArg::Commonjs)
+}
+
 fn run_on(args: &Args, session: &mut Session<'_>, sources: &[String]) -> Result<u8> {
     let borrowed: Vec<&str> = sources.iter().map(String::as_str).collect();
     let mut options = std::mem::take(&mut session.options);
     options.input_source_maps = input_source_maps(args, sources)?;
     options.input_names = untwist::input_names(&args.files);
-    options.module_goal = only_extension(args, MODULE_EXTENSION);
-    options.script_goal = only_extension(args, SCRIPT_EXTENSION);
+    let goal = args.source_type.or_else(|| extension_goal(args));
+    options.module_goal = goal == Some(SourceTypeArg::Module);
+    options.script_goal = goal == Some(SourceTypeArg::Script);
+    options.commonjs_goal = goal == Some(SourceTypeArg::Commonjs);
     let mut result = Pipeline::new(options).run_many(&borrowed);
     result.source_map_link = args.source_map;
     if args.source_map.is_some() && args.output.is_none() {
@@ -404,26 +430,32 @@ fn run_on(args: &Args, session: &mut Session<'_>, sources: &[String]) -> Result<
     wasm_supply::settle(args, &mut result, err)?;
     report_diagnostics(err, &result).context(STDERR)?;
     report_wasm(err, &result).context(STDERR)?;
+    libraries::warn_failures(err, args.modern.is_some()).context(STDERR)?;
 
     let report = args
         .report
         .or_else(|| args.verbose.then_some(ReportFormat::Text));
 
-    let (written, write_failed) = match resolve_output(err, args, &result)? {
+    let (mut written, write_failed) = match resolve_output(err, args, &result)? {
         ResolvedOutput::Conflict => return Ok(2),
         ResolvedOutput::Refused => return Ok(1),
         ResolvedOutput::Written { written, failed } => (written, failed),
         ResolvedOutput::None => (output::Written::default(), false),
     };
+    let view_failed = view_split::emit(err, args, &result, &mut written)?;
 
     print_stdout(session.out, (report, args.limits()), &result, &written)?;
     let err = &mut *session.err;
     if matches!(report, Some(ReportFormat::Text)) {
         err.write_all(output::text_report(&result, args.limits()).as_bytes())
             .context(STDERR)?;
+        if let Some(split) = &written.view_split {
+            err.write_all(view_split::summary(split).as_bytes())
+                .context(STDERR)?;
+        }
     }
     Ok(match exit_code(&result) {
-        0 if write_failed => 1,
+        0 if write_failed || view_failed => 1,
         code => code,
     })
 }
@@ -491,6 +523,15 @@ fn supervised(args: &Args, _: hooks::SupervisorHook) -> u8 {
     in_process(args, None, true, Isolation::default())
 }
 
+pub(crate) fn shadowed_command_note(command: &str) {
+    if std::path::Path::new(command).exists() {
+        eprintln!(
+            "note: `untwist {command}` runs the {command} command; to read the file named \
+             {command} instead, pass ./{command}"
+        );
+    }
+}
+
 #[global_allocator]
 static ALLOCATOR: budget::Counting = budget::counting();
 
@@ -499,7 +540,16 @@ fn main() -> ExitCode {
 }
 
 pub(crate) fn main_with(parsed: &dyn Fn(), finished: &dyn Fn()) -> ExitCode {
+    if let Some(code) = library_command::dispatch()
+        .or_else(mcp::dispatch)
+        .or_else(update::dispatch)
+    {
+        return code;
+    }
     let role = hooks::role(worker::is_worker(), hooks::supervisor_hook());
+    if role == Role::Worker && worker::is_foreign(std::env::var_os(worker::VERSION)) {
+        return ExitCode::from(worker::FOREIGN);
+    }
     if !matches!(role, Role::Supervisor(_)) {
         raise_glibc_dynamic_mmap_and_trim_thresholds_by_freeing_one_untouched_block();
     }

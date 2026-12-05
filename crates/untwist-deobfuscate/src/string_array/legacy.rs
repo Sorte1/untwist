@@ -347,14 +347,16 @@ struct ReadScan<'s> {
     reads: Reads,
 }
 
-impl<'a> VisitJs<'a> for ReadScan<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ReadScan<'_> {
+    untwist_core::hooks!(visit_expression, visit_unary_expression);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::ComputedMemberExpression(member) = it {
             if let Some(span) = self.reads.names(self.scoping, &member.object) {
                 self.reads.spans.push(span);
             }
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
@@ -364,7 +366,7 @@ impl<'a> VisitJs<'a> for ReadScan<'_> {
                 self.reads.deleted |= self.reads.names(self.scoping, &member.object).is_some();
             }
         }
-        walk_js::walk_unary_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 }
 
@@ -412,7 +414,7 @@ fn decoder_reads(stmt: &Statement<'_>, scoping: &Scoping, symbol: SymbolId) -> O
             ..Reads::default()
         },
     };
-    scan.visit_statement(stmt);
+    untwist_core::visit_js::VisitJs::visit_statement(&mut scan, stmt);
     (!scan.reads.deleted && !scan.reads.spans.is_empty()).then_some(scan.reads.spans)
 }
 

@@ -1,5 +1,5 @@
+use crate::visit_js::{walk_js, VisitJs};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 
@@ -209,6 +209,12 @@ struct Forwarding<'n> {
 }
 
 impl<'a> VisitJs<'a> for Forwarding<'_> {
+    crate::hooks!(
+        visit_function,
+        visit_call_expression,
+        visit_assignment_expression
+    );
+
     fn visit_function(&mut self, _: &Function<'a>, _: ScopeFlags) {}
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {

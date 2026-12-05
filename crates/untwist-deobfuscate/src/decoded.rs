@@ -4,7 +4,6 @@ use std::sync::OnceLock;
 
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::{Expression, IdentifierReference, Program, ThisExpression};
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
@@ -12,6 +11,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::ExprEdits;
 use untwist_core::pass::{CodeTextSeen, Cx, Interest, Pass};
+use untwist_core::visit_js::VisitJs;
 use untwist_eval::bail::{Bail, EvalResult};
 use untwist_eval::decode::{is_decoded_string, Decoded as DecodedValue, InterpEvaluator};
 use untwist_eval::object::PROTOTYPE_LINKS;
@@ -36,6 +36,7 @@ use crate::stamp::{
 
 mod budget;
 mod conflict;
+mod latent_keys;
 mod layered;
 mod reach;
 mod root_keys;
@@ -115,6 +116,8 @@ struct RootTouchPredictor<'s> {
 }
 
 impl<'a> VisitJs<'a> for RootTouchPredictor<'_> {
+    untwist_core::hooks!(visit_this_expression, visit_identifier_reference);
+
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
         self.found = true;
     }
@@ -304,7 +307,7 @@ fn judge_unit(
     resolved_roots: &FxHashSet<&'static str>,
     resolved_span: Option<Span>,
     (value_map, heap, late): Judged<'_, '_>,
-    waiver: &mut dyn FnMut(layered::Waive<'_>) -> bool,
+    waiver: &mut dyn FnMut(layered::Waive<'_>, Option<Span>) -> bool,
 ) -> bool {
     let UnitRun {
         request,
@@ -331,16 +334,14 @@ fn judge_unit(
     }
     let relies_on_prototypes = !evaluator.proto_reads.is_empty()
         && resolved_roots.contains(PROTOTYPE_LINKS)
-        && !waiver(layered::Waive::Root(PROTOTYPE_LINKS));
+        && !waiver(layered::Waive::Root(PROTOTYPE_LINKS), resolved_span);
     let replaced = if builtins_assumed_pristine() {
         None
     } else if relies_on_prototypes {
         Some("an object's prototype link".to_string())
-    } else if let Some(name) = evaluator
-        .builtin_roots
-        .iter()
-        .find(|name| resolved_roots.contains(*name) && !waiver(layered::Waive::Root(name)))
-    {
+    } else if let Some(name) = evaluator.builtin_roots.iter().find(|name| {
+        resolved_roots.contains(*name) && !waiver(layered::Waive::Root(name), resolved_span)
+    }) {
         Some((*name).to_string())
     } else {
         prototype_conflict(
@@ -349,8 +350,12 @@ fn judge_unit(
             value_map,
         )
         .or_else(|| {
-            prototype_conflict(&evaluator.proto_reads, late, value_map)
-                .filter(|_| !waiver(layered::Waive::Late(&evaluator.proto_reads)))
+            prototype_conflict(&evaluator.proto_reads, late, value_map).filter(|write| {
+                !waiver(
+                    layered::Waive::Late(&evaluator.proto_reads),
+                    Some(write.span),
+                )
+            })
         })
         .map(|write| {
             #[cfg(feature = "refusal-spans")]
@@ -602,6 +607,9 @@ fn decode_program(
     } else {
         alias_refusals((program, scoping), &runs, limits.points_to)
     };
+    if crate::proof::points_to_gave_up() {
+        decoded.notes.push((notes::POINTS_TO_GAVE_UP.into(), None));
+    }
     let aliased_refusal = !alias_refused.is_empty();
     if aliased_refusal && !limits.defer_disabled && limits.defer_budget.get() > 0 {
         limits.defer_budget.set(limits.defer_budget.get() - 1);
@@ -685,11 +693,7 @@ fn unsafe_reach<'p>(
     reach::watched(program, scoping, runs)?.syntactically_reached((program, scoping), plan, runs)
 }
 
-fn aliased_writes(
-    (program, scoping): (&Program<'_>, &Scoping),
-    runs: &[UnitRun<'_, '_>],
-    points_to: bool,
-) -> Option<Vec<AliasSite>> {
+fn decoded_texts(runs: &[UnitRun<'_, '_>]) -> Option<FxHashMap<Span, Rc<str>>> {
     let mut decoded: FxHashMap<Span, Rc<str>> = FxHashMap::default();
     let mut shared: FxHashMap<(usize, usize), Rc<str>> = FxHashMap::default();
     for run in runs.iter().filter(|run| run.request.reliance.is_none()) {
@@ -707,18 +711,22 @@ fn aliased_writes(
             }
         }
     }
+    Some(decoded)
+}
+
+fn aliased_writes(
+    (program, scoping): (&Program<'_>, &Scoping),
+    decoded: &FxHashMap<Span, Rc<str>>,
+    points_to: bool,
+) -> Vec<AliasSite> {
     if points_to {
-        let decoded = decoded
-            .into_iter()
-            .map(|(span, text)| (span, text.to_string()))
-            .collect();
-        return Some(points_to_sites(program, scoping, &decoded, &[]));
+        return points_to_sites(program, scoping, decoded, &[]);
     }
-    Some(alias_sites(
+    alias_sites(
         program,
-        &builtin_aliases(program, scoping, decoded),
+        &builtin_aliases(program, scoping, decoded.clone()),
         &[],
-    ))
+    )
 }
 
 fn shared_text(
@@ -749,6 +757,7 @@ thread_local! {
 
 pub(crate) fn forget_alias_refusals() {
     ALIAS_REFUSED.with(|refused| refused.borrow_mut().clear());
+    crate::proof::forget_points_to_gave_up();
 }
 
 fn alias_key(run: &UnitRun<'_, '_>) -> AliasKey {
@@ -767,21 +776,7 @@ fn alias_refusals(
         let mut cached = cell.borrow_mut();
         let known = runs.iter().all(|run| cached.contains_key(&alias_key(run)));
         if !known {
-            let sites = aliased_writes((program, scoping), runs, points_to);
-            for run in runs {
-                if cached.contains_key(&alias_key(run)) {
-                    continue;
-                }
-                let Some(sites) = &sites else {
-                    cached.insert(alias_key(run), (budget_refusal(), Span::default()));
-                    continue;
-                };
-                if let Some(refusal) =
-                    alias_refusal(sites, &run.request.guard.used, program.source_text)
-                {
-                    cached.insert(alias_key(run), (refusal.message(), refusal.span));
-                }
-            }
+            judge_aliases((program, scoping), runs, points_to, &mut cached);
         }
         runs.iter()
             .filter_map(|run| {
@@ -790,6 +785,43 @@ fn alias_refusals(
             })
             .collect()
     })
+}
+
+fn judge_aliases(
+    (program, scoping): (&Program<'_>, &Scoping),
+    runs: &[UnitRun<'_, '_>],
+    points_to: bool,
+    cached: &mut FxHashMap<AliasKey, (String, Span)>,
+) {
+    let mut open: Vec<&UnitRun<'_, '_>> = runs
+        .iter()
+        .filter(|run| !cached.contains_key(&alias_key(run)))
+        .collect();
+    let Some(decoded) = decoded_texts(runs) else {
+        for run in open {
+            cached.insert(alias_key(run), (budget_refusal(), Span::default()));
+        }
+        return;
+    };
+    let kinds: &[bool] = match (points_to, crate::mutants::alias_scan_dropped()) {
+        (true, true) => &[true],
+        (true, false) => &[false, true],
+        (false, _) => &[false],
+    };
+    for kind in kinds {
+        if open.is_empty() {
+            return;
+        }
+        let sites = aliased_writes((program, scoping), &decoded, *kind);
+        open.retain(|run| {
+            let refusal = alias_refusal(&sites, &run.request.guard.used, program.source_text);
+            let Some(refusal) = refusal else {
+                return true;
+            };
+            cached.insert(alias_key(run), (refusal.message(), refusal.span));
+            false
+        });
+    }
 }
 
 fn judge_runs<'p>(
@@ -845,7 +877,13 @@ fn judge_runs<'p>(
         let refusal = refused_before_judging(&run, reached, &decoding);
         let speculated = refusal
             .filter(|(note, _)| watched && *note == notes::STRING_ARRAY_GLOBAL_REACH)
-            .and_then(|_| layered::speculate((program, scoping), run.request));
+            .and_then(|(_, span)| {
+                layered::speculate_reached(
+                    (program, scoping),
+                    run.request,
+                    Some((span, latent_keys::Hidden::Unresolved)),
+                )
+            });
         if let Some((note, span)) = refusal.filter(|_| speculated.is_none()) {
             #[cfg(feature = "refusal-spans")]
             if note == notes::STRING_ARRAY_GLOBAL_REACH {
@@ -878,9 +916,14 @@ fn judge_runs<'p>(
         let judged = (&value_map, &mut *heap, late.unwrap_or_default());
         let request = run.request;
         let mut speculated = speculated;
-        let mut waiver = |waive: layered::Waive<'_>| {
+        let mut waiver = |waive: layered::Waive<'_>, at: Option<Span>| {
             watched
-                && layered::speculate_waived((program, scoping), request, &mut speculated, waive)
+                && layered::speculate_waived(
+                    (program, scoping),
+                    request,
+                    (&mut speculated, at),
+                    waive,
+                )
         };
         let substituted = decoded.substitutions.len();
         let decoded_unit = judge_unit(

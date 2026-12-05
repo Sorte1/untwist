@@ -1,12 +1,13 @@
 use oxc_allocator::{Allocator, ReplaceWith};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_str::Ident;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::prop::{identifier_name, number_key};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::matcher::{argument_expression, call_parts, const_member};
 use crate::model::{Bundle, Module};
@@ -54,6 +55,8 @@ struct RequireIds<'r> {
 }
 
 impl<'a> VisitJs<'a> for RequireIds<'_> {
+    untwist_core::hooks!(visit_variable_declarator);
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             if let Some(module_id) = require_call_id(self.scoping, init) {

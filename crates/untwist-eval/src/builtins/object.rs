@@ -524,7 +524,10 @@ fn native_object_to_string<'a>(
         Value::Bool(_) => "Boolean",
         Value::Number(_) => "Number",
         Value::Str(_) => "String",
-        Value::Object(obj) => object_tag(obj)?,
+        Value::Object(obj) => match host.object_tag(obj) {
+            Some(tag) => tag,
+            None => object_tag(obj)?,
+        },
     };
     Ok(Value::Str(JsString::from_str(&format!("[object {tag}]"))))
 }

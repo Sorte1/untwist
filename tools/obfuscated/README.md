@@ -30,7 +30,12 @@ the source prints (the obfuscator broke it, most often through `renameProperties
 self-defending check that a later layer reformatted), when the input to a layer is over
 `--max-layer-input` bytes (100 KB) or when a layer's output is over `--max-bytes` (600 KB). A
 file that `disableConsoleOutput` silences counts when, run again with the console methods made
-read-only so the silencing cannot take hold, it prints what the source prints. Every node run preloads a `document`
+read-only so the silencing cannot take hold, it prints what the source prints. A file that a
+`disableConsoleOutput` layer should silence but that prints what the source prints is run once more
+with the console methods watched, and is skipped as `console-disable-broken` when it assigns none of
+them: a later layer broke the protection (most often `renameProperties` renaming the keys of the
+object the callback reads its method names from), so it does nothing and there is no working
+protection to remove. Every node run preloads a `document`
 on `example.com`, so the domain lock passes and stays testable. A file with debug protection on an
 interval never exits, so for those node runs stop after `--hang-timeout` seconds instead of
 `--timeout`, and the output must print the same and keep running. Then it runs Untwist in both lanes
@@ -40,7 +45,9 @@ protection or console code, and the output must hold none of the protection fing
 array function, rotator, base64 and rc4 decoders, the `(((.+)+)+)+$` check, `debu`/`gger`,
 console method lists, the domain list, call controllers, the global-object getter).
 
-- `--unsafe` passes when the output prints what the source prints and nothing is left.
+- `--unsafe` passes when the output prints what the source prints and nothing is left. An output
+  that does not print what the source prints, but does with the console methods made read-only,
+  fails as `console-disable-left`: the console-disable protection it kept still silences it.
 - The default lane passes when the output prints what the source or the obfuscated file prints and
   nothing is left, or when something is left and a note from a machinery pass names the premise it
   was kept for (code that may hold the global object, code from text, a replaced built-in, the
@@ -61,7 +68,14 @@ layer count, and `cases/<id>/` keeps the obfuscated file, both outputs and `case
 that failed (`--keep` keeps all of them). `--plan` prints the case count and stops, `--filter RE`
 runs the cases whose id matches, `--limit N` the first N, `--random N` sets the number of random
 combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) and
-`--layer-stride N` runs the layered chains for one source in N. Node runs get a 96 MB heap and
+`--layer-stride N` runs the layered chains for one source in N, `--expect FILE` fails the run when
+a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
+case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
+harness error, and when a listed case did not run; `--write-expect FILE` writes the allowed
+failures and skips from the run. `--obfuscator NAME` runs the sweep on another pinned package
+(`javascript-obfuscator-5.11` for 5.11.0; the default and the EXPECT list are
+`javascript-obfuscator-5`, 5.9.1). `tools/obfuscated/EXPECT` is the list the
+nightly workflow checks against. Node runs get a 96 MB heap and
 Untwist `--max-memory 768MiB`, and at most two Untwist runs on inputs over 150 KB go at once
 (`--big-jobs`), which keeps the run under the slot's 6 GB. Each case is obfuscated in a fresh node
 process, because javascript-obfuscator keeps state between calls in one process, so a case gives the

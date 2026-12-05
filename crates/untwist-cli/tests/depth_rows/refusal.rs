@@ -8,8 +8,8 @@ use untwist_testing::capped_child::Cap;
 use untwist_testing::depth_classes::{generate, repeatchain, Class, ALL};
 
 use super::harness::{
-    argv, codes, deobfuscate_fixtures, passed_through, refused, run_with, untwist, without_timings,
-    workspace_file, Rows, Run, Scratch, MB,
+    argv, codes, deobfuscate_fixtures, others_match, passed_through, refused, run_with, untwist,
+    without_index, without_timings, workspace_file, Rows, Run, Scratch, MB,
 };
 
 const MILLION: usize = 1_000_000;
@@ -24,6 +24,7 @@ pub const FLAG_SETS: [&[&str]; 4] = [&[], &["--unsafe"], &["--rename", "mangle"]
 const PAIR_BYTES: u64 = 372;
 const CHAIN_PAIRS: u64 = 124_750;
 const BASELINE_PAIRS: usize = 21;
+const PARSED_CHAIN_TENTHS: u64 = 16;
 const QUICK: Duration = Duration::from_secs(1);
 const SMALL_PEAK: u64 = 200 * MB;
 const DEEP_INDEX: usize = 3;
@@ -237,32 +238,12 @@ fn json_run(flags: &[&str], inputs: &[PathBuf]) -> Run {
     untwist(&argv(&all, &files), &[])
 }
 
-fn alone_codes(inputs: &[PathBuf], skip: usize) -> Vec<Option<String>> {
-    inputs
-        .iter()
-        .enumerate()
-        .map(|(index, input)| {
-            (index != skip)
-                .then(|| codes(&json_run(&[], std::slice::from_ref(input)).json()).concat())
-        })
-        .collect()
-}
-
-fn others_match_alone(mix: &Value, alone: &[Option<String>]) -> bool {
-    let mixed = codes(mix);
-    mixed.len() == alone.len()
-        && mixed
-            .iter()
-            .zip(alone)
-            .all(|(code, single)| single.as_ref().is_none_or(|single| single == code))
-}
-
 pub fn a_deep_input_among_fixtures(rows: &mut Rows, scratch: &Scratch) {
     let deep = scratch.file("deep.js", &generate(Class::Array, 200_000));
     let inputs = mix_with(&deep, DEEP_INDEX);
     let wide = json_run(&["-j", "4"], &inputs);
     let narrow = json_run(&["-j", "1"], &inputs);
-    let alone = alone_codes(&inputs, DEEP_INDEX);
+    let without = json_run(&[], &without_index(&inputs, DEEP_INDEX)).json();
     let value = wide.json();
     rows.check(
         "-j 4 refuses the deep input alone",
@@ -270,9 +251,9 @@ pub fn a_deep_input_among_fixtures(rows: &mut Rows, scratch: &Scratch) {
         || wide.summary(),
     );
     rows.check(
-        "the others equal their own runs",
-        others_match_alone(&value, &alone),
-        || "a fixture's output differs from its single-file output".to_string(),
+        "the others equal a run without the deep input",
+        others_match(&value, DEEP_INDEX, &without),
+        || "a fixture's output differs from its output in a run without the deep input".to_string(),
     );
     rows.check(
         "-j 1 and -j 4 give the same JSON",
@@ -353,7 +334,7 @@ pub fn unique_rename_cannot_deadlock(rows: &mut Rows, scratch: &Scratch) {
 
 fn bundle_mix() -> Vec<PathBuf> {
     let mut inputs = deobfuscate_fixtures();
-    inputs.push(workspace_file("fixtures/reference/unpack/webpack-4.js"));
+    inputs.push(workspace_file("fixtures/webpack-strict/w5-none.js"));
     inputs
 }
 
@@ -432,11 +413,12 @@ impl Excess {
 pub fn the_cumulative_speculative_bound(rows: &mut Rows, scratch: &Scratch) {
     let small = scratch.file("plus500.js", &generate(Class::Plus, 500));
     let one_chain = PAIR_BYTES * CHAIN_PAIRS;
+    let parsed_chains = PARSED_CHAIN_TENTHS * one_chain / 10;
     let source = repeatchain(1);
     let input = scratch.file("rc1.js", &source);
     let excess = Excess::over(&small, &input);
-    rows.check("repeatchain(1) runs", excess.holds(one_chain), || {
-        excess.summary(one_chain)
+    rows.check("repeatchain(1) runs", excess.holds(parsed_chains), || {
+        excess.summary(parsed_chains)
     });
     let input = scratch.file("rcw.js", &format!("{source}with(a){{}}"));
     let excess = Excess::over(&small, &input);

@@ -11,8 +11,10 @@ use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 
 mod bound;
+mod pattern;
 
 use bound::{handed_out_guarded, settle_bound};
+use pattern::pattern_tests;
 
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 const ESCAPE_BREAK: char = '\n';
@@ -30,7 +32,7 @@ pub enum SourceReaders {
 pub fn reads_source(program: &Program<'_>) -> bool {
     let mut readers = Readers::new(None);
     readers.visit_program(program);
-    readers.any()
+    readers.any() || pattern_tests(program, None, Printed { text: None }).0
 }
 
 pub fn source_readers(code: &str) -> SourceReaders {
@@ -40,18 +42,30 @@ pub fn source_readers(code: &str) -> SourceReaders {
         return SourceReaders::Unguarded;
     }
     let program = &parsed.program;
+    let printed = Printed { text: Some(code) };
     let mut readers = Readers::new(Some(code));
     readers.visit_program(program);
-    if !readers.any() {
+    let (tested, _) = pattern_tests(program, None, printed);
+    if !readers.any() && !tested {
         return SourceReaders::None;
     }
     if readers.broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() {
+    if readers.bound.is_empty() && !tested {
         return SourceReaders::Guarded;
     }
     let semantic = SemanticBuilder::new().build(program).semantic;
+    let (tested, tested_broken) = pattern_tests(program, Some(semantic.scoping()), printed);
+    if tested_broken {
+        return SourceReaders::Unguarded;
+    }
+    if readers.bound.is_empty() {
+        return match readers.any() || tested {
+            true => SourceReaders::Guarded,
+            false => SourceReaders::None,
+        };
+    }
     let mut readers = Readers::new(Some(code));
     readers.visit_program(program);
     if settle_bound(program, semantic.scoping(), &readers.bound, code) {

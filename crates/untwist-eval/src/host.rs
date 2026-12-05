@@ -8,6 +8,9 @@ pub trait Host<'a> {
         let _ = bytes;
         Ok(None)
     }
+    fn heap_room(&self) -> u64 {
+        crate::budget::HEAP_BUDGET_FLOOR
+    }
     fn charges_heap(&self) -> bool {
         false
     }
@@ -21,6 +24,9 @@ pub trait Host<'a> {
     fn note(&mut self, message: &str);
     fn new_object(&mut self, kind: ObjKind<'a>, proto: Option<ObjRef<'a>>) -> Value<'a>;
     fn object_prototype(&self) -> Option<ObjRef<'a>> {
+        None
+    }
+    fn object_tag(&self, _obj: &ObjRef<'a>) -> Option<&'static str> {
         None
     }
     fn new_array(&mut self, items: Vec<Value<'a>>) -> Value<'a>;

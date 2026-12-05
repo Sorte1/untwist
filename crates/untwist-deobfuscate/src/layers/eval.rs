@@ -2,13 +2,16 @@ use oxc_ast::ast::{
     CallExpression, Expression, ForStatementInit, ForStatementLeft, Program, Statement,
     VariableDeclaration, VariableDeclarationKind,
 };
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use untwist_core::semantic::{declared_lexically_by_another_input, program_is_strict};
 
 use super::decode::{argument_refusal, fold_text, outer_call, refuse, sloppy_script};
+use super::loader::{names_a_bound_global, Syntax};
 use super::model::{DecodeCx, Decoded, Layer, LayerForm, Refusal, Refused};
 use super::observe::observes_globals;
 use super::probe::Probe;
+use super::scope::MODULE_NAMES;
 
 pub fn decode(
     program: &Program<'_>,
@@ -85,15 +88,73 @@ pub fn verdict(
         return Err(Refusal::Shape);
     }
     if unsafe_transforms {
-        if shared && (program_is_strict(program) || found.lexical && found.functions) {
+        let strict_global = program_is_strict(program)
+            && found
+                .var_names
+                .iter()
+                .map(String::as_str)
+                .any(names_a_bound_global);
+        if strict_global || found.var && deletes_a_name(program, &found.var_names) {
             return Err(Refusal::Shape);
         }
-        return Ok(shared && found.lexical);
+        let scoped = shared || declares_a_module_name(program);
+        if scoped && (program_is_strict(program) || found.lexical && found.functions) {
+            return Err(Refusal::Shape);
+        }
+        return Ok(scoped && found.lexical);
     }
     if found.lexical || program_is_strict(program) || observes_globals(program) {
         return Err(Refusal::NeedsUnsafe);
     }
     Ok(false)
+}
+
+fn deletes_a_name(program: &Program<'_>, declared: &[String]) -> bool {
+    let mut syntax = Syntax::default();
+    syntax.visit_program(program);
+    syntax
+        .deleted
+        .iter()
+        .any(|name| name.is_empty() || declared.contains(name))
+}
+
+pub(super) fn var_names(program: &Program<'_>) -> Vec<String> {
+    var_names_in(&program.body)
+}
+
+pub(super) fn var_names_in(body: &[Statement<'_>]) -> Vec<String> {
+    TopLevel::of(body).var_names
+}
+
+pub(super) fn declared_names(program: &Program<'_>) -> Vec<String> {
+    let mut names = var_names(program);
+    for statement in &program.body {
+        names.extend(lexical_names(statement));
+    }
+    names
+}
+
+pub(super) fn declares_a_module_name(program: &Program<'_>) -> bool {
+    program
+        .body
+        .iter()
+        .flat_map(lexical_names)
+        .any(|name| MODULE_NAMES.contains(&name.as_str()))
+}
+
+pub(super) fn lexical_names(statement: &Statement<'_>) -> Vec<String> {
+    match statement {
+        Statement::VariableDeclaration(decl) if !is_var(decl) => decl
+            .declarations
+            .iter()
+            .flat_map(|declarator| declarator.id.get_binding_identifiers())
+            .map(|id| id.name.to_string())
+            .collect(),
+        Statement::ClassDeclaration(class) => {
+            class.id.iter().map(|id| id.name.to_string()).collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 #[derive(Default)]

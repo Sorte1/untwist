@@ -1,7 +1,7 @@
 use oxc_allocator::{Allocator, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::model::{Bundle, BundleKind, Module, Runtime};
 use crate::runtime::{js_string, module_of, runtime_path, synthetic_statements};
@@ -83,6 +83,26 @@ impl Members<'_> {
 }
 
 impl<'a> VisitJs<'a> for Members<'_> {
+    untwist_core::hooks!(
+        visit_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_block_statement,
+        visit_for_statement,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_switch_statement,
+        visit_catch_clause,
+        visit_static_member_expression,
+        visit_computed_member_expression,
+        visit_identifier_reference,
+        visit_call_expression,
+        visit_unary_expression,
+        visit_update_expression,
+        visit_assignment_expression,
+        visit_assignment_target
+    );
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if !self.skip.is_empty() && self.skip.contains(&oxc_span::GetSpan::span(it)) {
             return;
@@ -262,6 +282,8 @@ struct OwnArguments {
 }
 
 impl<'a> VisitJs<'a> for OwnArguments {
+    untwist_core::hooks!(visit_identifier_reference, visit_function);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= self.depth == 0 && it.name == "arguments";
     }

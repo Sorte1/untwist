@@ -1,10 +1,11 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
 use untwist_core::ast_util::search::statements_at;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::mutants::legacy_rotation_patches_trusted;
 use crate::notes;
@@ -20,6 +21,12 @@ struct PatchScan<'a> {
 }
 
 impl<'a> VisitJs<'a> for PatchScan<'a> {
+    untwist_core::hooks!(
+        visit_simple_assignment_target,
+        visit_unary_expression,
+        visit_call_expression
+    );
+
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         match it {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
@@ -84,21 +91,15 @@ pub(super) fn rotator_builtins_patched(
     {
         return Some((notes::BUILTIN_PATCHED.to_string(), write.span));
     }
-    let sites = if points_to {
-        points_to_sites(program, scoping, &keys, &[rotator])
-    } else {
-        alias_sites(
-            program,
-            &builtin_aliases(
-                program,
-                scoping,
-                keys.into_iter()
-                    .map(|(span, text)| (span, text.into()))
-                    .collect(),
-            ),
-            &[rotator],
-        )
-    };
-    alias_refusal(&sites, &used, program.source_text)
-        .map(|refusal| (refusal.message(), refusal.span))
+    let keys: FxHashMap<Span, Rc<str>> = keys
+        .into_iter()
+        .map(|(span, text)| (span, text.into()))
+        .collect();
+    let aliases = builtin_aliases(program, scoping, keys.clone());
+    let sites = alias_sites(program, &aliases, &[rotator]);
+    let refusal = alias_refusal(&sites, &used, program.source_text).or_else(|| {
+        let sites = points_to.then(|| points_to_sites(program, scoping, &keys, &[rotator]))?;
+        alias_refusal(&sites, &used, program.source_text)
+    });
+    refusal.map(|refusal| (refusal.message(), refusal.span))
 }

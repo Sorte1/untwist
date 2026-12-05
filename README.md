@@ -33,8 +33,20 @@ between visits; untwist.dev runs the latest release.
   expressions.
 - **Unminify.** Undoes minifier idioms: `!0` becomes `true`, comma sequences become statements,
   ternaries become `if`/`else`, Yoda conditions are flipped, `void 0` becomes `undefined`, and so on.
+  A late tidy, run last, undoes uglify-js habits: a function-local variable or
+  parameter reused for unrelated values gets one binding per value, an assignment evaluated first in
+  a statement (`(c = c || {}).n++`) becomes its own statement, `typeof x == "s"` becomes `===`, and a
+  read-only binding a `for` test reads moves out of the loop head. It runs after the library stage, and
+  is skipped for bundles that are unpacked and for a program in which a library was recognised.
 - **Untranspile.** Turns TypeScript, Babel, SWC and esbuild helpers for spread, destructuring,
-  classes, generators and `async` back into native syntax.
+  classes, generators and `async` back into native syntax. `Math.pow(a, b)` becomes `a ** b`
+  when one operand is a plain number, string or boolean (so a BigInt operand throws in both forms),
+  and with `--unsafe` Babel's array index loops and loose-mode `_createForOfIteratorHelperLoose`
+  loops become `for...of` when the iterated value is a fresh array, a string or a new `Map`/`Set`
+  whose iterator has no `return` for an early exit to call. Google Closure Compiler's `$jscomp`
+  runtime (`SIMPLE` and `ADVANCED` output) is recognised by fingerprint: `$jscomp.global` becomes
+  `globalThis` and polyfill registrations that install nothing on node go; with `--unsafe` its
+  iterator loops become `for...of` and the runtime nothing reads any more is removed.
 - **Unpack.** Detects webpack 4/5 (including JSONP chunks), browserify, esbuild and Bun, rolldown
   (also Vite 8), SystemJS, AMD, UMD, Parcel, Metro, Turbopack and Closure bundles, extracts their modules and rewrites
   `require`/`import` specifiers to relative paths. Rollup and Vite scope-hoisted bundles can be
@@ -65,7 +77,9 @@ between visits; untwist.dev runs the latest release.
   of their functions, minified, mangled or obfuscated, and puts `// core-js 3.38–3.51: internals/global-this.js`
   above each matched module. With any `--rename` mode the matched bindings get the library's own names
   (`requireGetBuiltIn`, `getBuiltIn`, `isCallable`, ...); the report lists each library with its version range.
-  `--disable library-names,library-rename` turns this off.
+  `--disable library-names,library-rename` turns this off. The CLI binary carries the helper and core-js tables
+  (cargo feature `libraries-corejs`, on by default); a binary built with `--no-default-features` gets core-js from a
+  library collection instead (`untwist libraries update` or `--libraries DIR`).
 - **JSX.** Rebuilds JSX from `React.createElement` and the automatic `jsx`/`jsxs` runtime.
 
 ## Install
@@ -109,6 +123,17 @@ console.log(result.stdout);
 The package is the single-threaded WebAssembly build the playground uses; see its
 [README](crates/untwist-wasm/npm/README.md) for the full API and the flag format.
 
+### MCP server for AI agents
+
+```sh
+claude mcp add untwist -- untwist mcp        # or: -- npx -y untwist-mcp@latest
+```
+
+`untwist mcp` gives an agent tools to fetch a page's scripts, unpack, deobfuscate, restore and
+page through the results, confined to one workspace directory. It checks for new releases and
+updates itself unless told not to. [docs/mcp.md](docs/mcp.md) has the setup for Claude Code,
+Claude Desktop and Cursor, the tool list, the auto-update behaviour and every network use.
+
 ## Usage
 
 ```
@@ -126,6 +151,8 @@ Common flags:
 | `-f, --force` | Overwrite the files in `DIR` that this run writes and remove the ones a previous run left there. Input files are never overwritten. |
 | `--unsafe` | Use the unsafe lane (see below). |
 | `--modern BASELINE` | Opt-in: remove core-js polyfills of features that are native in `BASELINE` (see [Modern mode](#modern-mode)). |
+| `--libraries SRC` | Library fingerprints to match (repeatable): `cache` (the default: the built-in tables plus the collection `untwist libraries update` cached, when there is one), `builtin` (the built-in tables only), `none`, a collection directory with `collection.json`, one `.table.gz`, or an `http(s)` URL of a collection. A collection loads only the shards whose bloom filter the program hits; with a URL only those shards are downloaded (and kept in the cache). The built-in tables are core-js and the Babel, swc, tslib and regenerator-runtime helpers; a binary built with `--no-default-features` leaves core-js to the collection. |
+| `--library-imports` | Opt-in, needs `-o`: an unpacked CommonJS module that is a whole, unpatched file of a library package (an exact whole-module match against a collection's complete-module rows) is handed to npm, and `package.json` pins the versions; run `npm install` in the output directory before running it. A module at `node_modules/PKG/FILE` is not written (npm installs the file there); one elsewhere becomes `module.exports = require("PKG/FILE")`, which fails loudly until the install. A module is replaced only when all its requires go to replaced modules of its own package, it reads no bundler state and no wrapper `arguments`, and one version fits every replaced module of its package; nothing is replaced unless every module under `node_modules/` is, since npm install removes or overwrites the rest. Complete rows come only from shards that mark them checked (the package file names nothing a bundler substitutes, such as `process.env.NODE_ENV`, and node resolves the specifier to it), so older collections replace nothing. The JSON report lists `library_imports {replaced, kept, pins}`. See [what Untwist guarantees](docs/guarantees.md#options-outside-the-promise). |
 | `--types[=jsdoc\|ts]` | Experimental, opt-in: annotate only types that hold for every value on every run, as JSDoc (the default) or TypeScript (see [Proven types](#proven-types)). |
 | `--restore svelte` | Opt-in, needs `-o`: also write each compiled Svelte 5 component back as a `.svelte` file (see [Svelte restore](#svelte-restore)). |
 | `--restore solid` | Opt-in, needs `-o`: also write each compiled SolidJS component back as a `.jsx` file (see [Solid restore](#solid-restore)). Both frameworks: `--restore svelte,solid`. |
@@ -134,6 +161,8 @@ Common flags:
 | `--split-hoisted` | Also split Rollup/Vite scope-hoisted bundles, when the split provably keeps behaviour. |
 | `--split-assume-modules` | With `--split-hoisted`: assume the split tree is ES modules for reading and for running in node, so `document.currentScript`, classic-script load timing and sloppy-mode top-level semantics are not preserved. Lifts the `currentScript` refusal, splits a bundle that sits inside an outer wrapper function, and makes every Rollup commonjs wrapper its own module while everything else stays in the entry. See [known divergences](docs/known-divergences/unpack.md). |
 | `--single-file` | Write every unpacked module into one file, with a banner per module. |
+| `--view-split DIR` | Opt-in, for an output that stays one file (a bundle untwist does not unpack, such as a webpack module table kept whole in the default lane): also write a read-only view of it into `DIR`. `index.json` and `index.md` list the units with their line and byte ranges in the real output: the bundler runtime, each module of a module table, Rollup commonjs wrappers, and groups of top-level statements, each labelled with the library the collection matched where one package covers it. Every `units/NNN-<kind>-<id>.js` file is those lines cut out as they are under a one-line banner; the unit files do not run on their own. The output is the same with or without the flag, and `--report json` carries the index as `view_split`. |
+| `--source-type KIND` | Take every input as a classic `script`, an ES `module` or a `commonjs` module instead of going by the extension (`.mjs` is a module, `.cjs` is CommonJS, other files may be a script or CommonJS). |
 | `--source-map [file\|inline]` | Emit a source map from the output back to the input. `file` (default, needs `-o`) writes `<file>.map` next to every written file with a `sourceMappingURL` comment; `inline` embeds the map as a data URL. Unpacked modules get one map each. The code itself is the same with or without the flag. |
 | `--input-source-map PATH\|inline` | With `--source-map`: the input already has a source map (a file, or its inline data URL); map through it to the original sources. A source that is absolute, has a scheme or climbs out with `..` is written as `input-map:///<name>`; the input map's `sourceRoot` is joined into each source first and not copied. |
 | `--wasm-check off\|on\|auto` | Look for wasm modules embedded in the output. `off` (default) only prints a note when the output may hold one; `auto` finds a byte array or base64 text that holds a whole module with imports or exports, writes it to `wasm/` and names its glue (feature-detect probes are left alone); `on` reparses every output to look, which can be slow on large files. |
@@ -141,7 +170,7 @@ Common flags:
 | `--fetch-wasm`, `--wasm-base URL` | Download the wasm modules nobody supplied. Nothing is fetched without this flag. The URLs come from the input, so each one is printed before it is requested, and one run fetches at most 16 modules, 64 MiB and for 120 seconds. Redirects are followed three times at most. A host that resolves to a loopback, link-local or private address is refused, and no proxy from the environment is used. |
 | `--fetch-wasm-local` | With `--fetch-wasm`, also fetch from loopback, link-local and private addresses, for input that loads its wasm from your own machine or network. |
 | `--disable PASS` | Turn off individual passes; `--list-passes` prints them all. |
-| `--report text\|json` | Print what every stage and pass did. `-v` is short for `--report text`. |
+| `--report text\|json` | Print what every stage and pass did. `-v` is short for `--report text`. The JSON form carries `schema_version`; [docs/report.md](docs/report.md) has its schema and compatibility rules. |
 | `-j, --jobs N` | Process up to `N` inputs in parallel. The output does not depend on `N`. |
 | `--max-memory SIZE` | Memory the inputs being processed may use (the texts the run holds are not counted), such as `512MiB`, `8G` or `unlimited` (default `4GiB`). At three quarters of it an input stops its passes and keeps the output so far, with the note `budget-memory`; at the full size that input is stopped and passed through unchanged, whatever its passes are doing. `--report` shows the budget and the peak. |
 | `--timeout SECS` | Wall-clock seconds processing the inputs may take (default: no limit); writing the output and `--fetch-wasm` are not limited by it. At the limit every input stops its passes and keeps the output so far, with the note `budget-time`; an input still running a while later is passed through unchanged. |
@@ -150,6 +179,16 @@ Common flags:
 When an input stops its passes at a budget and keeps the output so far, that output still runs like the input: every rewrite in it was proven on its own.
 
 `untwist --help` lists every flag.
+
+The library collection lives in a cache (`$XDG_CACHE_HOME/untwist/libraries`, or `~/.cache/untwist/libraries`; `UNTWIST_LIBRARY_CACHE` overrides it). Only these commands and a `--libraries` URL use the network:
+
+| Command | What it does |
+| --- | --- |
+| `untwist libraries update [--url URL]` | Fetch `collection.json` (default `https://untwist.dev/libraries/`) and every shard and filter file it names that the cache lacks, check each against its size and SHA-256, and remove the cached files it no longer names. A collection for another shape epoch is refused. |
+| `untwist libraries status` | Print the cached collection's version, shape epoch, source URL, and how many of its files are present. |
+| `untwist libraries clear` | Remove the cached collection. |
+
+Each release builds the collection from the pinned package list in `tools/library-collection/selection.json` (npm resolved as of the day after the list was taken, pinned bundlers, the release's own untwist), serves it under `https://untwist.dev/libraries/` and attaches it to the GitHub release as `untwist-libraries-<version>.tar.gz` with its SHA-256; unpack it and pass the folder to `--libraries` for offline use.
 
 ### WebAssembly
 
@@ -271,12 +310,16 @@ or runs code text through any runner, `(0, eval)`,
 `Function`, a timer string, or a runner that code text hands back such as
 `Function("return eval")()(s)`). A string-array rotator is assumed to reach its checksum, so a
 unit no call uses is removed even when its rotator would loop forever, and the output then finishes
-where the input hangs. No function declared in a block or directly in an `if` clause
+where the input hangs. An argument of a decoder wrapper call runs no code and throws nothing when it is coerced (an object with its own `valueOf`, a Symbol under `+`), so a wrapper that does not use that parameter drops it; a name no declaration binds, a `let`, `const` or `class` binding that may be read in its dead zone and a parameter read inside its own parameter list still keep the call. No function declared in a block or directly in an `if` clause
 overwrites a decoder alias, a decoder wrapper or a constant used as a decoder argument through
 Annex B hoisting, and no direct `eval` redeclares one in its own scope (`var d = dec;
 { function d() {} } d(1)`, `var d = dec; if (1) function d() {} d(1)` and
 `var d = dec; eval("function d() {}"); d(1)` are each decoded as a call of `dec`). No code reads the RegExp legacy statics (`RegExp.$1`, `lastMatch`, `input`, ...) after a removed self-defending callback's regexp searches would have changed them; the default lane keeps the block when the program may read them. A few passes that rest on
 heuristics are allowed to run. These are `template-literals` and JSX reconstruction (`jsx`, `jsx-new`).
+No code reads the `name` of an anonymous function or class, so the unsafe lane drops the
+`(0, function () {})` forms the safe lane writes, and such a function may take the name of the
+binding or property it is assigned to (a js-confuser control-flow scope member lifted to a `let`
+gains that member's name).
 `dead-code`, which deletes branches behind constant comparisons, runs in both lanes.
 `fold-pure-calls` also folds calls to a pure helper that is passed around as a value or that the
 program could rebind through a key it cannot resolve.
@@ -297,11 +340,31 @@ input is not imported back by name; the safe lane keeps any bundle with a relati
 string) reaches `import()`, node's module objects or loader, and that the program does not read its
 own file name or the main module's path (`import.meta.url`, `__filename`, `require.main`,
 `process.argv`); the safe lane refuses those. Both lanes assume no code reads file names out of a stack trace (`new Error().stack`).
+An input that may read its own file is passed through unchanged in both lanes, since any rewrite
+changes the bytes it reads (a self-hash such as BLA's `selfSeal` would then throw): one that reads
+its own path (`__filename`, `import.meta`, `require.main`, `module.filename`, `process.argv[1]` and
+the like, also through variables and properties that hold it and forms of the same path such as
+`new URL(...)`, `path.resolve(...)` or `.replace(...)`) with a call that reads a file
+(`readFileSync`, `openSync`, `createReadStream`, `stat`, `fetch` and the like, or a function that
+passes its parameter to one) and lets what it read reach anything but a statement of its own or an
+unread variable, or that names its own path to a copy or a command (`copyFile`, `exec`, `spawn` and
+the like). Running its own text again (`vm.runInThisContext(fs.readFileSync(__filename))`) or node
+on its own path does not count, except that the first does for an input taken as CommonJS. A
+path spelled out that ends in a script extension (`.js`, `.cjs`, `.ts` and the like, also
+`__dirname + "/main.js"`) and `process` taken as a value (`var p = process`, `f(process)`) count as
+its own path when the input reads a file. Both lanes assume no code reaches its own file another
+way (a path spelled out without a script extension, or held in a variable where nothing else names
+its own path, the CommonJS wrapper's `arguments`, a code text Untwist cannot read).
 An input is taken as an ES module, as node 22 takes it, when it is named `.mjs`, when its own text
 (before any pass runs) does not parse as a script but parses as a module (`import`/`export`,
 `import.meta` or a top-level `await x`, also in code a later pass removes), or when it declares
 `require`, `exports`, `module`, `__filename` or `__dirname` with a top-level `let`, `const` or `class`,
-which node's CommonJS wrapper does not allow. A `.cjs` input is always a script, as in node. Any
+which node's CommonJS wrapper does not allow. A `.cjs` input is always CommonJS, as in node: its
+top-level names live in node's module wrapper, so they are neither properties of the global object
+nor shared with other inputs, and a top-level function or literal data declaration nothing reads
+is removed (`unread-decoys`); an input whose own level reads `arguments`, `new.target` or `eval`
+is treated as a script or CommonJS. `--source-type script|module|commonjs` picks the goal for
+every input instead of the extension. Any
 other `.js` input is a script or CommonJS, also one that parses only by calling a global named
 `await` (`await (x)`). Untwist decides between script and module from the file extension and the
 text only: it does not read the `"type"` field of the nearest `package.json`, so a `.js` file under
@@ -327,6 +390,10 @@ input does not tamper with the runtime, and the wrong one for code written to fo
 Every deliberate difference from webcrack is listed, with the reason, in
 [`docs/known-divergences.md`](docs/known-divergences.md), where webcrack is called the reference
 deobfuscator.
+
+[`docs/guarantees.md`](docs/guarantees.md) sums up what each lane promises and the premises it
+rests on, lists the gates that check the promise against node, and says what every note and
+refusal in `--report` means and what you can do about it.
 
 ## Modern mode
 
@@ -388,7 +455,9 @@ grouped by reason, instead of in Diagnostics.
 
 Modern mode is part of the CLI, the Rust library (cargo feature `modern`, on by default), the
 WebAssembly build and the playground (Settings, Modern baseline), where the core-js table is
-fetched only when the input holds core-js code.
+fetched only when the input holds core-js code. The CLI binary carries the core-js fingerprints it needs;
+a binary built with `--no-default-features` needs a collection with the `core-js` package
+(`untwist libraries update` or `--libraries DIR`), and without one `--modern` stops with an error that says so.
 
 Today this covers Rollup bundles built with `@rollup/plugin-commonjs` and `strictRequires`
 (the lazy `requireX()` wrappers and the inline wrappers Rollup makes for modules required
@@ -405,17 +474,28 @@ that every value the position can hold, on every run, has that type; everything 
 was. `number` includes `NaN` and `-0`, a literal type is never `NaN` or `-0`, and no annotation is
 ever `any` or `unknown`.
 
-What it proves today is only what needs no premise about the rest of the realm: literals and the
-closed set of values a local binding is written with, the results of operators, function returns
-(an `async` function's as `Promise<…>`), and the parameters of a strict function (module code,
-class code or code under `"use strict"`) whose every call is visible. `.caller`, `.arguments` and
-the stack-trace API never hand out a strict function, so no code outside the run can call one with
-other values. A function is never treated that way when it is exported, reads `arguments`, is
-called with a spread, or is reached any other way, and no function at all when any input or module
-of the run can read a function's frame (`.caller`, `.arguments`, stack-trace functions, a `with`
-statement, or code text that could). A sloppy function's parameters stay untyped, and so do the
-results of built-ins such as `Math.floor`, `parseInt` or `"".slice`: both would rest on proving
-that no code in the realm patches a built-in or reaches a frame, which this version does not try.
+What it proves: literals and the closed set of values a local binding is written with, the results
+of operators, function returns (an `async` function's as `Promise<…>`), the parameters of a
+function whose every call is visible, and the results of built-ins such as `Math.floor`,
+`parseInt`, `"".slice`, `[].join`, `/x/.test`, `new Date().getTime()`, `new Map().size` or
+`Object.keys(o).length`. A built-in result is typed only when the built-ins scan proves that no code
+in the run patches the built-ins it relies on (a whole prototype for arrays, typed arrays, maps,
+sets, dates and regular expressions), the run loads no code it does not hold and names no global
+outside a short allow-list, and, for a method of an array, map, set, date or regular expression,
+the object is made right there or held by a binding that is never written and only ever used
+through methods that hand it to no other code (`.length` of an array needs only that the binding
+holds an array). A strict function (module code, class code or code under `"use strict"`) takes
+its parameter types from its visible calls: `.caller`, `.arguments` and the stack-trace API never
+hand one out. A sloppy function does too when, beyond that, the run loads no outside code, has no
+`this` that can be the global object, and reads no frame through any value; a write through its
+mapped `arguments` (`arguments[0] = v`, `arguments[1]++`) joins that value into the parameter,
+and any other use of `arguments` than `.length` or a read at a literal index leaves its parameters
+untyped. A function is never treated that way when it is exported, is called with a spread, or is
+reached any other way, and no function at all when any input or module of the run can read a
+function's frame (`.caller`, `.arguments`, stack-trace functions, a `with` statement, or code text
+that could). Under `--unsafe` the types take that lane's premises: built-ins are not patched and
+no code outside the run reads a frame, so built-in results and sloppy parameters are typed also
+when the run names host globals or loads other code.
 A direct `eval` (also through a local binding named `eval`) leaves untyped every binding it can
 reach, and in sloppy code it also turns off the types that rest on global names it could shadow
 (`undefined`, `NaN`, `Infinity`); a constant-string `eval` that only reads leaves out only the
@@ -423,7 +503,8 @@ names it reads. A `with` statement leaves the file untyped, and so does an objec
 computed key is `Symbol.<name>` (tsc 7.0.2 reports the type errors around such an object only in
 part, and differently from run to run, until a type is written); an operator result is typed only
 when every operand is a proven primitive. Script-level `var`s, exported
-bindings, objects, arrays, classes and the DOM get no types.
+bindings, objects, arrays, classes and the DOM get no types; an array, map or date is used
+only to type the results read from it.
 
 Every proven type is written, also when TypeScript would infer it anyway, unless writing it would
 give the TypeScript checker a new error (for example a literal type compared with a value outside
@@ -542,7 +623,7 @@ and rename. The output is byte for byte what the CLI gives for the same flags. T
 | Runs the input's code | Never; decoders run in a sandboxed, budgeted interpreter | Runs decoders in `isolated-vm` |
 | Decoding under tampering | Refuses what it cannot prove, by default | Assumes built-ins are unpatched |
 | Bundlers | webpack, browserify, esbuild/Bun, rolldown/Vite 8, SystemJS, AMD, UMD, Parcel, Metro, Turbopack, Closure, Rollup/Vite (opt-in) | webpack, browserify |
-| Untranspile helpers | TypeScript, Babel, SWC, esbuild | No |
+| Untranspile helpers | TypeScript, Babel, SWC, esbuild, Closure Compiler (`$jscomp` runtime) | No |
 | Rename modes | `mangle`, `simple`, `unique` | `mangle` |
 
 Untwist's output is checked against webcrack's with differential harnesses (`cargo xtask
@@ -555,8 +636,8 @@ output to keep no obfuscator machinery and to print what the original program pr
 `--suggest-expect <file>` writes a whole replacement for its `EXPECT`. Each failure is named by its
 cause, and each cause keeps the reason it already has in `EXPECT`.
 `cargo xtask obf-options --dir fixtures/obfuscator-versions` runs the same checks on the version
-matrix that `tools/obfuscated/versions.mjs` generates: twenty javascript-obfuscator releases from
-0.10.2 to 5.9.1, each with its own string array options (encoding, rotate, shuffle, index shift,
+matrix that `tools/obfuscated/versions.mjs` generates: twenty-one javascript-obfuscator releases from
+0.10.2 to 5.11.0 (5.11.0 is covered on its own, so adding it left the older cells as they were), each with its own string array options (encoding, rotate, shuffle, index shift,
 wrappers, calls transform, threshold) and one extra transform, placed at the top level, in an IIFE,
 in a webpack 4 module or around a whole webpack 4 bundle, then left as is or minified with
 uglify-js or terser. The cells cover every version × encoding × container × minifier and every

@@ -11,6 +11,7 @@ use super::address::{self, Filter};
 use super::{printable, url};
 
 const MEBIBYTE: u64 = 1024 * 1024;
+const KEEP_ALIVE: &str = "keep-alive";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -20,6 +21,8 @@ pub struct Limits {
     pub redirects: usize,
     pub phase: Duration,
     pub request: Duration,
+    pub flag: &'static str,
+    pub items: &'static str,
 }
 
 pub const LIMITS: Limits = Limits {
@@ -29,6 +32,8 @@ pub const LIMITS: Limits = Limits {
     redirects: 3,
     phase: Duration::from_secs(120),
     request: Duration::from_secs(30),
+    flag: "--fetch-wasm",
+    items: "wasm modules",
 };
 
 #[derive(Debug)]
@@ -99,6 +104,25 @@ fn reason(error: ureq::Error) -> String {
     error.to_string()
 }
 
+fn agent(config: Config, filter: Filter) -> ureq::Agent {
+    let resolver = CheckedResolver {
+        inner: DefaultResolver::default(),
+        filter,
+    };
+    ureq::Agent::with_parts(config, DefaultConnector::default(), resolver)
+}
+
+fn closes_after(response: &ureq::http::Response<ureq::Body>) -> bool {
+    let kept = response
+        .headers()
+        .get_all(ureq::http::header::CONNECTION)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|token| token.trim().eq_ignore_ascii_case(KEEP_ALIVE));
+    response.version() == ureq::http::Version::HTTP_10 && !kept
+}
+
 enum Reply {
     Body(Vec<u8>),
     Redirect(String),
@@ -106,6 +130,8 @@ enum Reply {
 
 pub struct Fetcher {
     agent: ureq::Agent,
+    config: Config,
+    filter: Filter,
     limits: Limits,
     started: Instant,
     attempts: usize,
@@ -122,12 +148,10 @@ impl Fetcher {
     }
 
     fn with(config: Config, filter: Filter, limits: Limits) -> Self {
-        let resolver = CheckedResolver {
-            inner: DefaultResolver::default(),
-            filter,
-        };
         Self {
-            agent: ureq::Agent::with_parts(config, DefaultConnector::default(), resolver),
+            agent: agent(config.clone(), filter),
+            config,
+            filter,
             limits,
             started: Instant::now(),
             attempts: 0,
@@ -142,6 +166,10 @@ impl Fetcher {
             .filter(|left| !left.is_zero())
     }
 
+    pub fn deadline(&self) -> Instant {
+        self.started + self.limits.phase
+    }
+
     fn budget(&self) -> u64 {
         self.limits.total_bytes.saturating_sub(self.fetched_bytes)
     }
@@ -149,18 +177,22 @@ impl Fetcher {
     pub fn exhausted(&self) -> Option<String> {
         if self.attempts >= self.limits.references {
             return Some(format!(
-                "--fetch-wasm fetches at most {} wasm modules in one run",
-                self.limits.references
+                "{} fetches at most {} {} in one run",
+                self.limits.flag, self.limits.references, self.limits.items
             ));
         }
         if self.budget() == 0 {
             return Some(format!(
-                "--fetch-wasm fetches at most {} in one run",
+                "{} fetches at most {} in one run",
+                self.limits.flag,
                 size(self.limits.total_bytes)
             ));
         }
         if self.remaining().is_none() {
-            return Some(format!("--fetch-wasm stops after {:?}", self.limits.phase));
+            return Some(format!(
+                "{} stops after {:?}",
+                self.limits.flag, self.limits.phase
+            ));
         }
         None
     }
@@ -174,7 +206,7 @@ impl Fetcher {
                 Reply::Body(bytes) => return Ok(bytes),
                 Reply::Redirect(location) => {
                     next = url::joined(&next, &location).ok_or_else(|| {
-                        format!("it redirects to {location}, which is not an http(s) URL")
+                        "it redirects to a location that is not an http(s) URL".to_string()
                     })?;
                 }
             }
@@ -185,7 +217,7 @@ impl Fetcher {
     fn request(&mut self, target: &str) -> Result<Reply, String> {
         let left = self
             .remaining()
-            .ok_or_else(|| format!("--fetch-wasm stops after {:?}", self.limits.phase))?;
+            .ok_or_else(|| format!("{} stops after {:?}", self.limits.flag, self.limits.phase))?;
         let response = self
             .agent
             .get(target)
@@ -194,6 +226,9 @@ impl Fetcher {
             .build()
             .call()
             .map_err(reason)?;
+        if closes_after(&response) {
+            self.agent = agent(self.config.clone(), self.filter);
+        }
         let status = response.status();
         if status.is_redirection() {
             let location = response.headers().get("location");
@@ -231,8 +266,9 @@ impl Fetcher {
     fn too_large(&self, allowed: u64) -> String {
         match allowed < self.limits.response_bytes {
             true => format!(
-                "it would pass the {} that --fetch-wasm fetches in one run",
-                size(self.limits.total_bytes)
+                "it would pass the {} that {} fetches in one run",
+                size(self.limits.total_bytes),
+                self.limits.flag
             ),
             false => format!("it is larger than {}", size(self.limits.response_bytes)),
         }
@@ -494,5 +530,40 @@ mod tests {
             reason_of(fetcher.fetch(&format!("{}/a.wasm", server.origin), &mut Vec::new()));
 
         assert!(reason.contains("404"), "{reason}");
+    }
+
+    fn serve_http10(body: &'static [u8], length: bool) -> Server {
+        serve(move |stream| {
+            let declared = match length {
+                true => format!("Content-Length: {}\r\n", body.len()),
+                false => String::new(),
+            };
+            let head = format!("HTTP/1.0 200 OK\r\nServer: SimpleHTTP/0.6\r\n{declared}\r\n");
+            let _ = stream.write_all(head.as_bytes());
+            for piece in body.chunks(3) {
+                let _ = stream.write_all(piece);
+                let _ = stream.flush();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    }
+
+    #[test]
+    fn an_http_1_0_server_that_closes_after_each_response_serves_every_fetch() {
+        for length in [true, false] {
+            let server = serve_http10(b"0123456789abcdef", length);
+            let mut fetcher = local(limits());
+
+            let bodies: Vec<_> = (0..4)
+                .map(|index| {
+                    fetcher.fetch(&format!("{}/{index}.bin", server.origin), &mut Vec::new())
+                })
+                .collect();
+
+            for body in bodies {
+                assert_eq!(body.unwrap(), b"0123456789abcdef", "length {length}");
+            }
+            assert_eq!(server.hits.load(Ordering::SeqCst), 4);
+        }
     }
 }

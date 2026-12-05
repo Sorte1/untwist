@@ -11,7 +11,9 @@ use crate::budget::TIME_LEFT;
 use crate::channel::{Event, Record, Relay, RelayEnd, Stream};
 use crate::hooks::SupervisorHook;
 use crate::reruns::{next, Action, Death, Phase, Reruns};
-use crate::worker::{OVER_MEMORY, OVER_TIME, REFUSE, SERIAL, UNPACK_LOST, WORKER};
+use crate::worker::{
+    FOREIGN, OVER_MEMORY, OVER_TIME, REFUSE, SERIAL, UNPACK_LOST, VERSION, WORKER,
+};
 
 const HELPER_STACK: usize = 64 * 1024;
 const DRAIN_BUFFER: usize = 8 * 1024;
@@ -200,6 +202,7 @@ fn spawn(
     command
         .args(argv)
         .env(WORKER, "1")
+        .env(VERSION, env!("CARGO_PKG_VERSION"))
         .env_remove(REFUSE)
         .env_remove(SERIAL)
         .env_remove(UNPACK_LOST)
@@ -403,6 +406,15 @@ pub fn run(args: &Args, hook: SupervisorHook) -> u8 {
                 return 1;
             }
             Ended::NoWorker(error) => return fallback(args, stdin, &reruns, &error),
+            Ended::Exited {
+                death: Death::Exit(FOREIGN),
+                phase,
+                ..
+            } if phase == Phase::default() => {
+                let error =
+                    io::Error::other(format!("{} is now another untwist version", exe.display()));
+                return fallback(args, stdin, &reruns, &error);
+            }
             Ended::Exited { death, phase, held } => match conclude(death, &phase, &held, &reruns) {
                 Ok(code) => return code,
                 Err(rerun) => reruns = rerun,

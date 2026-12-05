@@ -374,12 +374,15 @@ fn scan(
     scoping: &Scoping,
     names: &'static [&'static str],
     code_text: bool,
+    trusts_literals: bool,
 ) -> bool {
     let mut setters = PrototypeSetters::default();
-    setters.visit_program(program);
+    if trusts_literals {
+        setters.visit_program(program);
+    }
     let mut reads = FrameReads {
         names,
-        prototype_set: setters.found,
+        prototype_set: setters.found || !trusts_literals,
         code_text,
         scoping,
         found: false,
@@ -389,9 +392,13 @@ fn scan(
 }
 
 pub fn reads_function_frame(program: &Program<'_>, scoping: &Scoping) -> bool {
-    scan(program, scoping, &FRAME_PROPERTIES, true)
+    scan(program, scoping, &FRAME_PROPERTIES, true, true)
+}
+
+pub fn reads_function_frame_through_any_value(program: &Program<'_>, scoping: &Scoping) -> bool {
+    scan(program, scoping, &FRAME_PROPERTIES, true, false)
 }
 
 pub fn reads_arguments_property(program: &Program<'_>, scoping: &Scoping) -> bool {
-    scan(program, scoping, &ARGUMENTS_PROPERTY, false)
+    scan(program, scoping, &ARGUMENTS_PROPERTY, false, true)
 }

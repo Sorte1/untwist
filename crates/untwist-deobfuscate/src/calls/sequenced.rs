@@ -1,6 +1,5 @@
 use oxc_allocator::{Allocator, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
@@ -8,6 +7,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::ast_util::matcher::is_literal_argument;
 use untwist_core::ast_util::scope::binding_symbol;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::mutants::external_write_order_trusted;
 
@@ -292,6 +292,8 @@ struct ArgumentsRead {
 }
 
 impl<'a> VisitJs<'a> for ArgumentsRead {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == "arguments";
     }
@@ -327,6 +329,21 @@ impl OrderScan<'_> {
 }
 
 impl<'a> VisitJs<'a> for OrderScan<'_> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_variable_declarator,
+        visit_binding_identifier,
+        visit_for_in_statement,
+        visit_for_of_statement,
+        visit_statements,
+        visit_sequence_expression,
+        visit_call_expression,
+        visit_new_expression,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if block_function_rebinds(self.scoping, it, self.symbol)
             && !crate::mutants::declarator_writes_ignored()

@@ -25,6 +25,21 @@
     "unsafe": false
   },
   {
+    "name": "inline-js-confuser-dispatcher",
+    "stage": "prepare",
+    "unsafe": false
+  },
+  {
+    "name": "inline-js-confuser-flatten",
+    "stage": "prepare",
+    "unsafe": false
+  },
+  {
+    "name": "undo-js-confuser-cff",
+    "stage": "prepare",
+    "unsafe": false
+  },
+  {
     "name": "block-statements",
     "stage": "prepare",
     "unsafe": false
@@ -86,6 +101,11 @@
   },
   {
     "name": "default-parameters",
+    "stage": "transpile",
+    "unsafe": false
+  },
+  {
+    "name": "exponentiation",
     "stage": "transpile",
     "unsafe": false
   },
@@ -215,6 +235,11 @@
     "unsafe": false
   },
   {
+    "name": "untranspile-closure",
+    "stage": "untranspile",
+    "unsafe": false
+  },
+  {
     "name": "untranspile-helpers",
     "stage": "untranspile",
     "unsafe": false
@@ -280,8 +305,33 @@
     "unsafe": false
   },
   {
+    "name": "unread-decoys",
+    "stage": "cleanup",
+    "unsafe": false
+  },
+  {
     "name": "fold-literal-chains",
     "stage": "cleanup",
+    "unsafe": false
+  },
+  {
+    "name": "lead-assignment",
+    "stage": "lexical",
+    "unsafe": false
+  },
+  {
+    "name": "typeof-strict",
+    "stage": "lexical",
+    "unsafe": false
+  },
+  {
+    "name": "split-for-loop-reads",
+    "stage": "lexical",
+    "unsafe": false
+  },
+  {
+    "name": "split-merged-vars",
+    "stage": "lexical",
     "unsafe": false
   },
   {

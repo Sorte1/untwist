@@ -35,16 +35,24 @@ impl SloppyFunctions<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for SloppyFunctions<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for SloppyFunctions<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.found.is_none() {
-            walk_js::walk_statement(self, it);
+            untwist_core::visit_js::walk_js::walk_statement(self, it);
         }
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.found.is_none() {
-            walk_js::walk_expression(self, it);
+            untwist_core::visit_js::walk_js::walk_expression(self, it);
         }
     }
 
@@ -58,7 +66,9 @@ impl<'a> VisitJs<'a> for SloppyFunctions<'_> {
             self.found = Some(self.describe(name, it.span));
             return;
         }
-        self.inside(true, |this| walk_js::walk_function(this, it, flags));
+        self.inside(true, |this| {
+            untwist_core::visit_js::walk_js::walk_function(this, it, flags)
+        });
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
@@ -71,13 +81,15 @@ impl<'a> VisitJs<'a> for SloppyFunctions<'_> {
             return;
         }
         self.inside(true, |this| {
-            walk_js::walk_arrow_function_expression(this, it)
+            untwist_core::visit_js::walk_js::walk_arrow_function_expression(this, it)
         });
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
         if self.found.is_none() {
-            self.inside(true, |this| walk_js::walk_class(this, it));
+            self.inside(true, |this| {
+                untwist_core::visit_js::walk_js::walk_class(this, it)
+            });
         }
     }
 }
@@ -88,7 +100,7 @@ pub fn first_sloppy_function(program: &Program<'_>) -> Option<String> {
         strict: program.source_type.is_module() || program.has_use_strict_directive(),
         found: None,
     };
-    sloppy.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut sloppy, program);
     sloppy.found
 }
 

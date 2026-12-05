@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 
 const NPM_PACKAGE: &str = "crates/untwist-wasm/npm/package.json";
+const MCP_PACKAGE: &str = "crates/untwist-cli/npm/package.json";
 const WEB_PACKAGE: &str = "web/package.json";
 const WEB_LOCK: &str = "web/package-lock.json";
 const CHANGELOG: &str = "CHANGELOG.md";
@@ -315,7 +316,7 @@ fn mismatches(root: &Path, version: &Version) -> Result<Vec<String>> {
             expect(relative(root, &manifest), &pin);
         }
     }
-    for path in [NPM_PACKAGE, WEB_PACKAGE, WEB_LOCK] {
+    for path in [NPM_PACKAGE, MCP_PACKAGE, WEB_PACKAGE, WEB_LOCK] {
         let versions = package_versions(&read(root, path)?)?;
         if versions.is_empty() {
             expect(path.into(), "no version");
@@ -375,7 +376,7 @@ pub fn bump(root: &Path, new: &str, date: &str) -> Result<Version> {
             Ok(set_internal_pins(text, &version))
         })?);
     }
-    for path in [NPM_PACKAGE, WEB_PACKAGE] {
+    for path in [NPM_PACKAGE, MCP_PACKAGE, WEB_PACKAGE] {
         writes.push(staged(root, root.join(path), |text| {
             set_package_version(text, &version)
         })?);

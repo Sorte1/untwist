@@ -1,7 +1,8 @@
 use oxc_span::Span;
+use rustc_hash::FxHashMap;
 
 use super::generate::{Gen, SiteKey};
-use super::object::Obj;
+use super::object::{Obj, ObjectId, SiteKind};
 use super::solve::{Field, Graph, Node, PatchKey};
 use crate::mutants::builtin_aliases_trusted;
 use crate::proof::aliased::{AliasKey, AliasSite};
@@ -36,7 +37,7 @@ fn node_names(graph: &Graph, node: Node) -> AliasKey {
     }
     let names: Option<Vec<String>> = objects
         .iter()
-        .map(|object| graph.objects.as_str(*object).map(str::to_string))
+        .map(|object| graph.objects.key_text(*object).map(str::to_string))
         .collect();
     names.map_or(AliasKey::Unknown, sorted_names)
 }
@@ -51,7 +52,7 @@ fn field_names(graph: &Graph, sources: &[Node]) -> AliasKey {
             for field in graph.named_fields(*object) {
                 match field {
                     Field::ACCESSORS | Field::ENTRIES => {}
-                    Field::UNKNOWN => return AliasKey::Unknown,
+                    Field::UNKNOWN | Field::INDEX => return AliasKey::Unknown,
                     named => names.extend(graph.field_name(named).map(str::to_string)),
                 }
             }
@@ -81,17 +82,24 @@ impl Gen<'_> {
                 false,
             )];
         }
-        if self.g.exhausted() {
+        if self.g.out_of_time() {
             return vec![AliasSite::new(
                 Span::default(),
-                AliasKey::Fallback("its budget ran out"),
+                AliasKey::Fallback("the run reached its time budget"),
                 false,
             )];
         }
+        if self.g.exhausted() {
+            return Vec::new();
+        }
         let graph = &self.g;
+        let mut targets: FxHashMap<Node, Option<bool>> = FxHashMap::default();
         let mut sites: Vec<(Span, AliasSite)> = Vec::new();
         for member in &self.members {
-            let Some(functions_only) = targets_builtins(graph, member.base) else {
+            let found = *targets
+                .entry(member.base)
+                .or_insert_with(|| targets_builtins(graph, member.base));
+            let Some(functions_only) = found else {
                 continue;
             };
             let key = match &member.key {
@@ -105,7 +113,10 @@ impl Gen<'_> {
             ));
         }
         for patch in &graph.patches {
-            let Some(functions_only) = targets_builtins(graph, patch.target) else {
+            let found = *targets
+                .entry(patch.target)
+                .or_insert_with(|| targets_builtins(graph, patch.target));
+            let Some(functions_only) = found else {
                 continue;
             };
             let key = patch_key(graph, &patch.key);
@@ -116,10 +127,24 @@ impl Gen<'_> {
     }
 
     pub(super) fn describe(&self, node: Node) -> Vec<String> {
-        let mut found: Vec<String> = self
-            .g
-            .points_to(node)
+        let objects = self.g.points_to(node);
+        let world = objects.first() == Some(&ObjectId::WORLD);
+        let functions = objects
             .iter()
+            .take(2)
+            .any(|object| *object == ObjectId::FUNCTIONS);
+        let mut found: Vec<String> = objects
+            .iter()
+            .filter(|object| {
+                let covered = match self.g.objects.get(**object) {
+                    Obj::Site(_, SiteKind::Function) if functions => true,
+                    Obj::Site(..) => world && self.g.is_escaped(**object),
+                    Obj::Str(_) => world,
+                    Obj::Builtin(builtin) => world && builtin.is_primitive(),
+                    Obj::World | Obj::Functions => false,
+                };
+                !covered
+            })
             .map(|object| self.g.objects.describe(*object))
             .collect();
         found.sort();

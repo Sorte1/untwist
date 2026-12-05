@@ -332,15 +332,25 @@ pub fn match_from<'a>(
     let Some(byte_start) = subject.map.byte_at_unit(start) else {
         return Ok(None);
     };
-    let search =
-        backends::find_with_step_budget(&data.regex, &subject.text, byte_start, REGEXP_STEP_CAP);
+    let room = usize::try_from(host.heap_room()).unwrap_or(usize::MAX);
+    let search = backends::find_with_step_budget(
+        &data.regex,
+        &subject.text,
+        byte_start,
+        REGEXP_STEP_CAP,
+        room,
+    );
     let charge = search.steps / REGEXP_STEPS_PER_FUEL;
     if charge > 0 {
         host.spend(charge as u64)?;
     }
+    if search.over_memory {
+        return Err(Bail::Budget.into());
+    }
     if search.exhausted {
         return Err(Bail::Fuel.into());
     }
+    host.reserve_live(search.peak_bytes as u64)?;
     let Some(found) = search.found else {
         return Ok(None);
     };

@@ -22,7 +22,13 @@ diff-mangle`; the items below are deliberate, not bugs. `--rename simple` and
   `crates/untwist-cli/tests/rename-idempotency-allowlist.txt`. By
   default the rename stage runs last, after protections, JSX, cleanup, the settle loop, the
   final machinery sweep and the lexical stage, so no later stage deletes a binding whose name
-  rename had spent or changes a binding's scope or declaration shape after it was named.
+  rename had spent or changes a binding's scope or declaration shape after it was named. The
+  one stage after it, the tidy (lead-assignment, typeof-strict, split-for-loop-reads,
+  split-merged-vars), stays after library naming; when it changes the program the rename runs
+  once more (unique mode restarts its numbering for it), so the `<name>_<n>__` versions
+  split-merged-vars declares are named before the output is printed. The whole-pipeline rerun
+  over the fixture corpora in both lanes is `fixed_point`
+  (`crates/untwist-cli/tests/fixed-point-allowlist.txt` lists what still moves).
   The conservative comparison mode keeps the reference deobfuscator's order (rename after unminify, before protections, JSX and
   cleanup, and again after a final machinery sweep that changed something) and is not
   idempotent there, as the reference deobfuscator is not. Because JSX now converts before rename, a binding used

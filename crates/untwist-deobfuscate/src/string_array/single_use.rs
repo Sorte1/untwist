@@ -30,7 +30,14 @@ struct Free<'s> {
     other: bool,
 }
 
-impl<'a> VisitJs<'a> for Free<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Free<'_> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_this_expression,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let symbol = it
             .reference_id
@@ -58,7 +65,7 @@ fn only_reads(expr: &Expression<'_>, scoping: &Scoping, allowed: &[SymbolId]) ->
         allowed,
         other: false,
     };
-    free.visit_expression(expr);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut free, expr);
     !free.other
 }
 
@@ -202,14 +209,20 @@ struct VarDeclared {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for VarDeclared {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for VarDeclared {
+    untwist_core::hooks!(
+        visit_variable_declaration,
+        visit_function,
+        visit_arrow_function_expression
+    );
+
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
         self.found |= it.kind == VariableDeclarationKind::Var
             && it.declarations.iter().any(|declarator| {
                 matches!(&declarator.id, BindingPattern::BindingIdentifier(id)
                     if id.symbol_id.get() == Some(self.symbol))
             });
-        walk_js::walk_variable_declaration(self, it);
+        untwist_core::visit_js::walk_js::walk_variable_declaration(self, it);
     }
 
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
@@ -223,7 +236,7 @@ fn declared_by_var(statements: &[Statement<'_>], index: SymbolId) -> bool {
         found: false,
     };
     for stmt in statements {
-        declared.visit_statement(stmt);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut declared, stmt);
     }
     declared.found
 }

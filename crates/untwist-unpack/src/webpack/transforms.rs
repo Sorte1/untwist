@@ -97,7 +97,9 @@ struct NameUse<'n> {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for NameUse<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for NameUse<'_> {
+    untwist_core::hooks!(visit_identifier_reference, visit_binding_identifier);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == self.name;
     }
@@ -109,7 +111,7 @@ impl<'a> VisitJs<'a> for NameUse<'_> {
 
 fn name_in_use(program: &Program<'_>, name: &str) -> bool {
     let mut uses = NameUse { name, found: false };
-    uses.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut uses, program);
     uses.found
 }
 

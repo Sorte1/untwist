@@ -121,7 +121,9 @@ struct WriteProbe {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for WriteProbe {
+impl<'a> crate::visit_js::VisitJs<'a> for WriteProbe {
+    crate::hooks!(visit_assignment_expression, visit_update_expression);
+
     fn visit_assignment_expression(&mut self, _: &AssignmentExpression<'a>) {
         self.found = true;
     }
@@ -133,7 +135,7 @@ impl<'a> VisitJs<'a> for WriteProbe {
 
 pub fn writes_anything(expr: &Expression<'_>) -> bool {
     let mut probe = WriteProbe::default();
-    probe.visit_expression(expr);
+    crate::visit_js::VisitJs::visit_expression(&mut probe, expr);
     probe.found
 }
 

@@ -10,6 +10,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::conflict::prototype_conflict;
+use super::latent_keys::{hides_decoded_keys, Hidden};
 use super::values::reaches_intrinsics;
 use crate::bridge::DecodeRequest;
 use crate::calls::agnostic::{global_observation, global_reach, guard_writes, ReachWatch};
@@ -165,7 +166,21 @@ pub(super) fn speculate(
     (program, scoping): (&Program<'_>, &Scoping),
     request: &DecodeRequest<'_>,
 ) -> Option<String> {
-    if !legacy_reach::defers() || !holds_latent_layer(program, request) {
+    speculate_reached((program, scoping), request, None)
+}
+
+pub(super) fn speculate_reached(
+    (program, scoping): (&Program<'_>, &Scoping),
+    request: &DecodeRequest<'_>,
+    reach: Option<(Span, Hidden)>,
+) -> Option<String> {
+    if !legacy_reach::defers() {
+        return None;
+    }
+    let postponed = !holds_latent_layer(program, request);
+    let latent = !postponed
+        || reach.is_some_and(|reach| hides_decoded_keys((program, scoping), request, reach));
+    if !latent {
         return None;
     }
     let names = root_names(program, scoping, request);
@@ -173,11 +188,8 @@ pub(super) fn speculate(
     let token = format!("{TOKEN_PREFIX}{first}");
     let layered = Layered {
         names,
-        used: None,
-        points_to: false,
-        both_sites: false,
-        late_reads: None,
-        roots: Vec::new(),
+        postponed,
+        ..Layered::default()
     };
     legacy_reach::defer_layered(token.clone(), layered);
     Some(token)
@@ -208,11 +220,15 @@ pub(super) enum Waive<'w> {
 pub(super) fn speculate_waived(
     (program, scoping): (&Program<'_>, &Scoping),
     request: &DecodeRequest<'_>,
-    speculated: &mut Option<String>,
+    (speculated, at): (&mut Option<String>, Option<Span>),
     waive: Waive<'_>,
 ) -> bool {
     if speculated.is_none() {
-        *speculated = speculate((program, scoping), request);
+        *speculated = speculate_reached(
+            (program, scoping),
+            request,
+            at.map(|span| (span, Hidden::AnyDecoding)),
+        );
     }
     let Some(token) = speculated else {
         return false;
@@ -295,55 +311,70 @@ fn machinery_spans(program: &Program<'_>) -> Vec<Span> {
         .collect()
 }
 
+fn layered_holds(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    machinery: &[Span],
+    layered: &Layered,
+) -> bool {
+    let names: Vec<&str> = layered.names.iter().map(String::as_str).collect();
+    let watch = ReachWatch {
+        names: &names,
+        props: &names,
+        fns: &[],
+        observe: false,
+    };
+    if global_reach(program, scoping, (None, machinery), watch)
+        .reach
+        .is_some()
+    {
+        return false;
+    }
+    if !roots_hold(program, scoping, &layered.roots, machinery) {
+        return false;
+    }
+    if let Some(reads) = &layered.late_reads {
+        if !late_writes_hold(program, scoping, reads, machinery) {
+            return false;
+        }
+    }
+    let Some(used) = &layered.used else {
+        return true;
+    };
+    let used = UsedNames {
+        names: used.iter().map(String::as_str).collect(),
+    };
+    let kinds = match layered.points_to || layered.both_sites {
+        true => vec![false, true],
+        false => vec![false],
+    };
+    kinds.into_iter().all(|points_to| {
+        let sites = match points_to {
+            true => points_to_sites(program, scoping, &FxHashMap::default(), &[]),
+            false => alias_sites(
+                program,
+                &builtin_aliases(program, scoping, FxHashMap::default()),
+                &[],
+            ),
+        };
+        alias_refusal(&sites, &used, program.source_text).is_none()
+    })
+}
+
 pub(crate) fn settle(program: &Program<'_>, scoping: &Scoping) {
     let mut machinery: Option<Vec<Span>> = None;
     legacy_reach::settle_layered(|layered| {
         let machinery = machinery.get_or_insert_with(|| machinery_spans(program));
-        let names: Vec<&str> = layered.names.iter().map(String::as_str).collect();
-        let watch = ReachWatch {
-            names: &names,
-            props: &names,
-            fns: &[],
-            observe: false,
-        };
-        let found = global_reach(program, scoping, (None, machinery), watch);
-        if found.reach.is_some() {
-            return false;
-        }
-        if !roots_hold(program, scoping, &layered.roots, machinery) {
-            return false;
-        }
-        if let Some(reads) = &layered.late_reads {
-            if !late_writes_hold(program, scoping, reads, machinery) {
-                return false;
-            }
-        }
-        let Some(used) = &layered.used else {
-            return true;
-        };
-        let used = UsedNames {
-            names: used.iter().map(String::as_str).collect(),
-        };
-        let kinds = match layered.both_sites {
-            true => vec![true, false],
-            false => vec![layered.points_to],
-        };
-        kinds.into_iter().all(|points_to| {
-            let sites = match points_to {
-                true => points_to_sites(program, scoping, &FxHashMap::default(), &[]),
-                false => alias_sites(
-                    program,
-                    &builtin_aliases(program, scoping, FxHashMap::default()),
-                    &[],
-                ),
-            };
-            alias_refusal(&sites, &used, program.source_text).is_none()
-        })
+        layered_holds(program, scoping, machinery, layered)
     });
 }
 
 pub fn settle_observations(program: &Program<'_>, scoping: &Scoping) {
     let mut machinery: Option<Vec<Span>> = None;
+    legacy_reach::settle_postponed(|layered| {
+        let machinery = machinery.get_or_insert_with(|| machinery_spans(program));
+        layered_holds(program, scoping, machinery, layered)
+    });
     legacy_reach::settle_observations(|names| {
         let machinery = machinery.get_or_insert_with(|| machinery_spans(program));
         let watch = ReachWatch {

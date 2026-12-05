@@ -37,9 +37,9 @@ fn direct_eval_refuses_the_file() {
 }
 
 #[test]
-fn a_function_reading_arguments_keeps_its_parameters_bare() {
+fn a_parameter_written_through_mapped_arguments_takes_the_written_value() {
     let out = ts("(function () {\n  function f(n) {\n    arguments[0] = \"s\";\n    return n;\n  }\n  f(1);\n})();\n");
-    assert!(!out.contains("n: "), "{out}");
+    assert!(out.contains("function f(n: \"s\" | 1)"), "{out}");
 }
 
 #[test]

@@ -1,8 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::walk_js;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use untwist_core::ast_util::prop::number_key;
+use untwist_core::semantic::is_closed_eval_at;
+use untwist_core::visit_js::walk_js;
 
 use super::generate::{Gen, MemberSite, SiteKey};
 use super::object::{Builtin, SiteKind};
@@ -42,7 +43,7 @@ impl Gen<'_> {
     fn value(&mut self, expr: &Expression<'_>) -> Option<Node> {
         match expr {
             Expression::BooleanLiteral(_) => Some(self.prim(Builtin::PrimBoolean)),
-            Expression::NullLiteral(_) => None,
+            Expression::NullLiteral(_) => Some(self.prim(Builtin::PrimNull)),
             Expression::NumericLiteral(_) | Expression::BigIntLiteral(_) => {
                 Some(self.prim(Builtin::PrimNumber))
             }
@@ -142,7 +143,7 @@ impl Gen<'_> {
             return Some(self.binding(symbol));
         }
         match id.name.as_str() {
-            "undefined" => None,
+            "undefined" => Some(self.prim(Builtin::PrimUndefined)),
             "arguments" => match self.arguments_node() {
                 Some(node) => Some(node),
                 None => Some(self.global_read("arguments")),
@@ -175,7 +176,7 @@ impl Gen<'_> {
         let object = self
             .g
             .new_site(array.span, SiteKind::Array, &[Builtin::ArrayProto]);
-        let fields = self.g.field_node(object, Field::UNKNOWN);
+        let fields = self.g.field_node(object, Field::INDEX);
         for element in &array.elements {
             match element {
                 ArrayExpressionElement::SpreadElement(spread) => {
@@ -266,7 +267,10 @@ impl Gen<'_> {
             Expression::CallExpression(call) => {
                 if let Some(name) = self.decoded.get(&call.span).cloned() {
                     self.call_args(&call.arguments);
-                    return (Key::Static(self.g.name(&name)), SiteKey::Name(name));
+                    return (
+                        Key::Static(self.g.name(&name)),
+                        SiteKey::Name(name.to_string()),
+                    );
                 }
             }
             _ => {}
@@ -483,7 +487,7 @@ impl Gen<'_> {
         let object = self
             .g
             .new_site(span, SiteKind::Rest, &[Builtin::ArrayProto]);
-        let fields = self.g.field_node(object, Field::UNKNOWN);
+        let fields = self.g.field_node(object, Field::INDEX);
         self.flow(items, fields);
         self.g.singleton(object)
     }
@@ -630,7 +634,7 @@ impl Gen<'_> {
             }
             UnaryOperator::Void => {
                 self.expr(&unary.argument);
-                None
+                Some(self.prim(Builtin::PrimUndefined))
             }
             UnaryOperator::LogicalNot => {
                 self.expr(&unary.argument);
@@ -732,6 +736,18 @@ impl Gen<'_> {
         (self.expr(callee), None)
     }
 
+    fn closed_eval(&mut self, call: &CallExpression<'_>) -> Node {
+        let (args, _) = self.call_args(&call.arguments);
+        for text in args {
+            self.g.watch_code_text(text, false);
+        }
+        let result = self.g.node();
+        let world = self.world();
+        self.g.copy(world, result);
+        self.g.add_builtin(result, Builtin::Global);
+        result
+    }
+
     fn call(&mut self, call: &CallExpression<'_>) -> Option<Node> {
         if let Some(text) = self.decoded.get(&call.span).cloned() {
             self.call_args(&call.arguments);
@@ -739,6 +755,9 @@ impl Gen<'_> {
         }
         if let Expression::Identifier(id) = call.callee.without_parentheses() {
             if id.name == "eval" {
+                if self.symbol_of(id).is_none() && is_closed_eval_at(self.scoping, call) {
+                    return Some(self.closed_eval(call));
+                }
                 self.fallback.get_or_insert("a direct eval");
             }
         }

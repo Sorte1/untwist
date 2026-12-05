@@ -31,12 +31,20 @@ struct ThisScan {
 impl<'a> ThisScan {
     fn scan_key(&mut self, key: &PropertyKey<'a>) {
         if let Some(expr) = key.as_expression() {
-            self.visit_expression(expr);
+            untwist_core::visit_js::VisitJs::visit_expression(self, expr);
         }
     }
 }
 
-impl<'a> VisitJs<'a> for ThisScan {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ThisScan {
+    untwist_core::hooks!(
+        visit_function,
+        visit_class,
+        visit_this_expression,
+        visit_super,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
     fn visit_class(&mut self, it: &Class<'a>) {
         if let Some(heritage) = &it.heritage {
@@ -72,7 +80,9 @@ struct ArgumentsScan {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for ArgumentsScan {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for ArgumentsScan {
+    untwist_core::hooks!(visit_function, visit_identifier_reference);
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.name == "arguments";
@@ -81,13 +91,13 @@ impl<'a> VisitJs<'a> for ArgumentsScan {
 
 pub(super) fn reads_arguments(function: &Function<'_>) -> bool {
     let mut scan = ArgumentsScan::default();
-    scan.visit_formal_parameters(&function.params);
+    untwist_core::visit_js::VisitJs::visit_formal_parameters(&mut scan, &function.params);
     if let Some(body) = &function.body {
         for statement in &body.statements {
             if scan.found {
                 break;
             }
-            scan.visit_statement(statement);
+            untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
         }
     }
     scan.found
@@ -117,10 +127,10 @@ pub(super) fn imports_another_file(source: &Expression<'_>) -> bool {
 
 pub(super) fn function_uses_this(function: &Function<'_>) -> bool {
     let mut scan = ThisScan::default();
-    scan.visit_formal_parameters(&function.params);
+    untwist_core::visit_js::VisitJs::visit_formal_parameters(&mut scan, &function.params);
     if let Some(body) = &function.body {
         for statement in &body.statements {
-            scan.visit_statement(statement);
+            untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
         }
     }
     scan.found
@@ -182,7 +192,7 @@ fn inlinable_func<'a>(defs: &Defs<'_, 'a>) -> Option<&'a Function<'a>> {
     let body = func.body.as_ref()?;
     let mut scan = ThisScan::default();
     for statement in &body.statements {
-        scan.visit_statement(statement);
+        untwist_core::visit_js::VisitJs::visit_statement(&mut scan, statement);
     }
     if scan.found {
         return None;
@@ -337,7 +347,7 @@ impl<'s, 'a> Bindings<'s, 'a> {
             name_keys: FxHashSet::default(),
             filters: std::rc::Rc::default(),
             stable: BoundOnce::with_judged_eval(scoping).table(),
-            script: !untwist_core::semantic::has_module_syntax(program),
+            script: !untwist_core::semantic::top_level_is_local(program),
             plain_element_writes: FxHashSet::default(),
             element_values: FxHashMap::default(),
             other_fields_written: FxHashSet::default(),
@@ -444,6 +454,10 @@ impl<'s, 'a> Bindings<'s, 'a> {
 
     pub(super) fn is_table(&self, symbol: SymbolId) -> bool {
         self.tables.contains(&symbol)
+    }
+
+    pub(super) fn has_tables(&self) -> bool {
+        !self.tables.is_empty()
     }
 
     fn is_iife_owner(&self, owner: SymbolId) -> bool {

@@ -417,7 +417,9 @@ struct Mentions<'s> {
     found: FxHashSet<SymbolId>,
 }
 
-impl<'a> VisitJs<'a> for Mentions<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found.extend(symbol_of(it, self.scoping));
     }
@@ -535,12 +537,12 @@ impl<'p> Branches<'p> {
             found: FxHashSet::default(),
         };
         if let Some(object) = self.objects.get(&symbol) {
-            scan.visit_object_expression(object);
+            untwist_core::visit_js::VisitJs::visit_object_expression(&mut scan, object);
         }
         if let Some(assembled) = self.assembled.get(&symbol) {
-            scan.visit_object_expression(assembled.object());
+            untwist_core::visit_js::VisitJs::visit_object_expression(&mut scan, assembled.object());
             for value in assembled.added_values() {
-                scan.visit_expression(value);
+                untwist_core::visit_js::VisitJs::visit_expression(&mut scan, value);
             }
         }
         scan.found
@@ -937,10 +939,17 @@ impl DeadUses<'_> {
     }
 }
 
-impl<'a> VisitJs<'a> for DeadUses<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for DeadUses<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_simple_assignment_target,
+        visit_identifier_reference
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         let dead = self.entering(std::ptr::from_ref(it) as usize);
-        walk_js::walk_statement(self, it);
+        untwist_core::visit_js::walk_js::walk_statement(self, it);
         if dead {
             self.depth -= 1;
         }
@@ -951,7 +960,7 @@ impl<'a> VisitJs<'a> for DeadUses<'_> {
         if receiver_symbol(it, self.scoping) == Some(self.symbol) {
             self.record(it.span());
         }
-        walk_js::walk_expression(self, it);
+        untwist_core::visit_js::walk_js::walk_expression(self, it);
         if dead {
             self.depth -= 1;
         }
@@ -965,7 +974,7 @@ impl<'a> VisitJs<'a> for DeadUses<'_> {
                 }
             }
         }
-        walk_js::walk_simple_assignment_target(self, it);
+        untwist_core::visit_js::walk_js::walk_simple_assignment_target(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -990,7 +999,7 @@ pub(super) fn mutations_only_in_dead_parts(
         inside: FxHashSet::default(),
         outside: FxHashSet::default(),
     };
-    uses.visit_program(program);
+    untwist_core::visit_js::VisitJs::visit_program(&mut uses, program);
     mutations
         .iter()
         .all(|span| uses.inside.contains(span) && !uses.outside.contains(span))

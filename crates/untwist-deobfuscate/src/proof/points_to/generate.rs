@@ -1,10 +1,11 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::rc::Rc;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::object::{Builtin, ObjectId, SiteKind};
 use super::solve::{Call, Field, FnInfo, Graph, Key, Node};
@@ -38,7 +39,7 @@ pub(super) struct Frame {
 pub(super) struct Gen<'s> {
     pub(super) g: Graph,
     pub(super) scoping: &'s Scoping,
-    pub(super) decoded: &'s FxHashMap<Span, String>,
+    pub(super) decoded: &'s FxHashMap<Span, Rc<str>>,
     skip: &'s [Span],
     bindings: FxHashMap<SymbolId, Node>,
     global_reads: FxHashMap<String, Node>,
@@ -46,6 +47,8 @@ pub(super) struct Gen<'s> {
     pub(super) global: Node,
     global_object: ObjectId,
     script: bool,
+    settled: FxHashSet<SymbolId>,
+    body_functions: FxHashSet<SymbolId>,
     pub(super) members: Vec<MemberSite>,
     pub(super) fallback: Option<&'static str>,
     pub(super) dump: Option<Vec<(Span, Node)>>,
@@ -57,12 +60,31 @@ fn has_use_strict(directives: &[Directive<'_>]) -> bool {
         .any(|directive| directive.directive.as_str() == "use strict")
 }
 
+fn body_functions(program: &Program<'_>) -> FxHashSet<SymbolId> {
+    program
+        .body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Statement::FunctionDeclaration(function) => function.id.as_ref()?.symbol_id.get(),
+            _ => None,
+        })
+        .collect()
+}
+
 #[derive(Default)]
 struct Declared {
     found: Vec<SymbolId>,
 }
 
 impl<'a> VisitJs<'a> for Declared {
+    untwist_core::hooks!(
+        visit_binding_identifier,
+        visit_expression,
+        visit_function_body,
+        visit_formal_parameters,
+        visit_class_body
+    );
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.found.extend(it.symbol_id.get());
     }
@@ -80,12 +102,18 @@ impl<'s> Gen<'s> {
     pub(super) fn new(
         program: &Program<'_>,
         scoping: &'s Scoping,
-        decoded: &'s FxHashMap<Span, String>,
+        decoded: &'s FxHashMap<Span, Rc<str>>,
         skip: &'s [Span],
     ) -> Self {
         let mut g = Graph::with_caps(program.source_text.len());
         let global_object = g.builtin(Builtin::Global);
         let global = g.singleton(global_object);
+        let script = !untwist_core::semantic::has_module_syntax(program);
+        let settled = if script {
+            super::roots::settled_roots(program, scoping)
+        } else {
+            FxHashSet::default()
+        };
         Gen {
             g,
             scoping,
@@ -96,7 +124,9 @@ impl<'s> Gen<'s> {
             frames: Vec::new(),
             global,
             global_object,
-            script: !untwist_core::semantic::has_module_syntax(program),
+            script,
+            settled,
+            body_functions: body_functions(program),
             members: Vec::new(),
             fallback: None,
             dump: None,
@@ -187,6 +217,12 @@ impl<'s> Gen<'s> {
         let node = self.g.node();
         self.bindings.insert(symbol, node);
         let root = self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
+        if self.script && root {
+            self.g.text_visible.push(node);
+            if untwist_core::semantic::is_shared_global(self.scoping.symbol_name(symbol)) {
+                self.g.add(node, ObjectId::WORLD);
+            }
+        }
         let flags = self.scoping.symbol_flags(symbol);
         let var_like =
             flags.intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function);
@@ -197,6 +233,10 @@ impl<'s> Gen<'s> {
             let slot = self.g.field_node(self.global_object, field);
             self.g.copy(node, slot);
             self.g.copy(slot, node);
+            if !self.body_functions.contains(&symbol) && !self.settled.contains(&symbol) {
+                self.g.add(slot, ObjectId::WORLD);
+            }
+            self.g.escape(node);
         }
         node
     }
@@ -222,7 +262,7 @@ impl<'s> Gen<'s> {
         let object = self
             .g
             .new_site(span, SiteKind::Arguments, &[Builtin::ObjectProto]);
-        let fields = self.g.field_node(object, Field::UNKNOWN);
+        let fields = self.g.field_node(object, Field::INDEX);
         let node = self.g.singleton(object);
         let callee = self.g.singleton(function);
         self.g.store_named(node, "callee", callee);
@@ -274,6 +314,7 @@ impl<'s> Gen<'s> {
             Statement::FunctionDeclaration(it) => {
                 let node = self.function(it, false);
                 self.bind_id(it.id.as_ref(), node);
+                self.hoist_block_function(it.id.as_ref(), node);
             }
             Statement::ClassDeclaration(it) => {
                 self.class(it);
@@ -407,6 +448,9 @@ impl<'s> Gen<'s> {
                 || !matches!(declarator.id, BindingPattern::BindingIdentifier(_))
             {
                 self.bind_pattern(&declarator.id, value);
+            } else {
+                let undefined = self.prim(Builtin::PrimUndefined);
+                self.bind_pattern(&declarator.id, Some(undefined));
             }
         }
     }
@@ -468,6 +512,38 @@ impl<'s> Gen<'s> {
             other => other.as_expression().and_then(|expr| self.expr(expr)),
         };
         self.escape(value);
+    }
+
+    fn hoist_block_function(&mut self, id: Option<&BindingIdentifier<'_>>, value: Node) {
+        let Some(id) = id else {
+            return;
+        };
+        let Some(symbol) = id.symbol_id.get() else {
+            return;
+        };
+        if self.frame().strict {
+            return;
+        }
+        let mut scope = self.scoping.symbol_scope_id(symbol);
+        if self.scoping.scope_flags(scope).is_var() {
+            return;
+        }
+        while let Some(parent) = self.scoping.scope_parent_id(scope) {
+            scope = parent;
+            if self.scoping.scope_flags(scope).is_var() {
+                break;
+            }
+        }
+        match self.scoping.find_binding(scope, id.name) {
+            Some(outer) if outer != symbol => {
+                let node = self.binding(outer);
+                self.g.copy(value, node);
+            }
+            _ => {
+                let global = self.global;
+                self.g.store_named(global, &id.name, value);
+            }
+        }
     }
 
     pub(super) fn bind_id(&mut self, id: Option<&BindingIdentifier<'_>>, value: Node) {
@@ -534,6 +610,9 @@ impl<'s> Gen<'s> {
         if let Some(body) = &it.body {
             self.stmts(&body.statements);
         }
+        if !strict {
+            self.arguments_node();
+        }
         let frame = self.frames.pop().expect("pushed above");
         self.finish_function(object, (params, rest), frame);
         if it.r#type == FunctionType::FunctionExpression {
@@ -552,12 +631,17 @@ impl<'s> Gen<'s> {
             if !frame.strict {
                 let node = self.g.singleton(arguments);
                 for param in &params {
-                    self.g.load(node, Key::Static(Field::UNKNOWN), *param);
+                    self.g.load(node, Key::Static(Field::ELEMENTS), *param);
                     self.g.copy(*param, fields);
                 }
+                self.g.add(fields, ObjectId::WORLD);
+                self.g.escape(fields);
             }
             fields
         });
+        for node in params.iter().chain([&frame.ret]) {
+            self.g.add_builtin(*node, Builtin::PrimUndefined);
+        }
         let info = FnInfo {
             params,
             rest,
@@ -629,7 +713,7 @@ impl<'s> Gen<'s> {
             let object = self
                 .g
                 .new_site(rest.span, SiteKind::Rest, &[Builtin::ArrayProto]);
-            let fields = self.g.field_node(object, Field::UNKNOWN);
+            let fields = self.g.field_node(object, Field::INDEX);
             let node = self.g.singleton(object);
             self.bind_pattern(&rest.rest.argument, Some(node));
             fields
@@ -662,6 +746,7 @@ impl<'s> Gen<'s> {
             self.g.load_named(heritage, "prototype", parent);
             self.g.copy(parent, instance_proto);
         }
+        let heritage = heritage.map(|_| class_proto);
         let this = self.g.node();
         let ret = self.g.node();
         let supers = heritage.map(|_| self.g.node());
@@ -838,6 +923,13 @@ impl<'s> Gen<'s> {
 }
 
 impl<'a> VisitJs<'a> for Gen<'_> {
+    untwist_core::hooks!(
+        visit_statement,
+        visit_expression,
+        visit_function,
+        visit_class
+    );
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         self.stmt(it);
     }

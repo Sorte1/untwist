@@ -8,45 +8,437 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
-- js-confuser 2.x support (`fixtures/js-confuser`, `cargo xtask obf-options --dir fixtures/js-confuser`).
-  String concealing decodes: each `STR(start, length)` getter call whose decoder, getter and the
-  `getGlobal`/`bufferToString` prelude match js-confuser's templates (up to names, layout and its
-  own minify pass) is replaced by the string, read as UTF-8 the way `TextDecoder` reads it; a
-  string that is not well-formed UTF-8 or starts with a byte order mark is left as a call.
-  Global concealing calls of standard globals (`console`, `Math`, ...) become the global, the
-  calculator's `calc("key", 3, 4)` folds, the duplicate-literal array's constant reads become the
-  literals, `"key" in dummyFunction` opaque predicates fold to `false`, and `lock.selfDefending`'s
-  newline checks go when no checked function's source holds a newline. `lock.integrity` checks go when the checked function's source text, hashed with js-confuser's cyrb53 the way the check hashes it, gives the expected value; before, a reformatted output could hang on them. In the default lane each
-  needs the built-ins it reads unpatched, and the machinery is removed only when no code may
-  observe the global object's names.
-- `dead-code` folds int32 opaque predicates by tracking which bits of a `const` are known through
-  `& | ^ ~ + - << >> >>>` and `Math.imul`, for example `(Math.imul(s | 1, (s | 1) + 1) & 1) === 0`
-  when only some bits of `s` are known; a test that the low unknown bits decide is tried for every
-  value of them. Every read of the `const` must come after its declaration, and `Math.imul` must be
-  unpatched (in the default lane also never reached through an alias of the global object).
-  BLA (bla-agents) samples are in `fixtures/bla/`.
-- A known-bits seed may take its low bit from a checksum: `typeof f === "function" && f(0) === K`
-  is evaluated when `f` is a top-level function called nowhere else whose only outside names are
-  top-level literal data (read nowhere else) and intact `Array.isArray`, `Math`, `String`,
-  `Number` and `Object` members. On BLA this decides the remaining split-string predicates, so
-  `merge-strings` turns each split string back into one literal.
-- The builtins scan follows a `const` alias of the global object (`globalThis`, `window`, `self`,
-  `global`, or `typeof globalThis !== "undefined" ? globalThis : {}`): the alias is judged like the
-  global object itself, so member reads and writes of names that are no built-in pass, and passing
-  it on still counts as an escape. `Object.defineProperty(globalThis, "key", ...)` as a statement
-  passes when the key names no built-in, global object, code runner or top-level binding.
-- The scan's numeric-key fixpoint drops a binding as soon as its evidence fails, so long chains of
-  bindings no longer exhaust the pass limit and turn every computed key into an unknown one.
-- `new Array(n)` (an integer literal) and `new Array()` count as code that cannot call user code at
-  the top of a file, when `Array` is the unbound global and no other input names it, so a
-  known-bits seed declared after one is not refused for that reason.
-- Loader layers: a script whose last statement hands a computed text to `Function` or `eval`
-  (JSFuck, JScrewIt, jjencode, aaencode, or a loader that builds the text through a callback)
-  is peeled when the evaluator can run the statements before it and the text-building part
-  without observable effects; `Function` calls on the way run exactly. The default lane keeps
-  the encoder's setup statements; `--unsafe` drops them when the decoded code does not name
-  them. Generated fixtures for each encoder are in `fixtures/encoders/`
-  (`tools/encoders/matrix.mjs`), with an EXPECT ratchet for `cargo xtask obf-options`.
+- Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
+  runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
+  fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill
+  registrations for names node 22 has when they provably install nothing; `--unsafe` also turns
+  `makeIterator` loops back into `for … of`, `[].concat(arrayFromIterable(x))` into `[...x]`, and
+  removes the runtime nothing reads any more. A modified or shadowed runtime stays as written.
+  Closure Compiler 20261201.0.0 is pinned in `tools/closure`, which compiles the untranspile
+  feature sources at `SIMPLE` and `ADVANCED` into `fixtures/closure` (with `EXPECT` and
+  `BASELINE`; `cargo xtask obf-options --dir fixtures/closure`).
+- javascript-obfuscator 5.11.0 is pinned in `tools/obfuscated` and covered by the version matrix
+  (`fixtures/obfuscator-versions`, 78 new fixtures; the older cells are unchanged). `sweep.mjs
+  --obfuscator javascript-obfuscator-5.11` runs the option sweep on it.
+- A `check-refresh` cargo feature (`untwist-core`, forwarded by `untwist` and `untwist-cli`)
+  compares every patched semantic refresh with a full rebuild: tests panic on a difference, the
+  CLI aborts. CI's fuzz run uses a CLI built with it, and `cargo test --workspace --features
+  untwist-core/check-refresh` runs the whole suite with it on.
+
+### Changed
+
+- The default lane turns `"a".concat(x, "b")` back into a template literal, the form
+  javascript-obfuscator 5.10 and later give every template literal. It does so only while the
+  built-in scan finds `String.prototype.concat` unpatched and no argument would be converted to a
+  string later than in the call (`"".concat(o, f())` stays); `--unsafe` is unchanged.
+- Faster: the early-error check now runs on the layer's own parse instead of parsing the input a
+  second time, library tables parse their rows without a vector per row, and the string-array
+  rotation memo is keyed with SipHash-1-3 instead of SHA-256. Krunker 10.0.7 runs about 1 G
+  instructions (2.6%) fewer natively and 2.4 G (2.7%) fewer in the playground's wasm build;
+  output is unchanged.
+- The playground's wasm build is 5,606 bytes smaller: the early-error check strips parentheses
+  with the JavaScript-only visitor instead of one that also walks TypeScript nodes, which plain
+  JavaScript input never has. Output is unchanged.
+- The default lane now decodes javascript-obfuscator output whose global-object check tripped on
+  keys and `require` specifiers that were still decoder or wrapper calls. When the check fails on
+  a site that holds such a call whose value it could not use yet, the unit is decoded
+  speculatively and the check runs again on the decoded program after the protections stage; if
+  it still fails, the input is run again without the speculation and kept as before. Next to a
+  proven webpack bootstrap, webpack 5's module cache
+  (`var c = cache[id]; if (c !== undefined) return c.exports;`) is judged like the direct read
+  `cache[id].exports`, and a webpack require call whose module id is a decoded string counts as a
+  literal id. webpack-obfuscator bundles now lose their machinery in the default lane in 24 of
+  the 45 cases of the wrapper matrix (was 0), and `require` behind function wrappers decodes.
+  `obf-options` gains 16 default-lane passes (10 in `fixtures/obfuscator-io`, 6 in
+  `fixtures/obfuscator-versions`), whose `EXPECT` lines are removed.
+- Faster semantic refresh after each fixpoint round: the patch walk remembers, per function
+  context, whether a reference still resolves to its binding, and filters scope bindings by a
+  256-bit name set instead of 64 bits. The refresh costs 8% fewer instructions on Krunker 10.0.7
+  (4.09 G to 3.77 G; 3.6% fewer under `--unsafe`), about 0.9% of the whole run (0.5% under
+  `--unsafe`); output is unchanged.
+- JScrewIt output for text with `?` or `%` is peeled in both lanes. While it computes a loader's
+  text, the layer evaluator now prints a regular expression made by `RegExp()` (`/(?:)/`) and
+  prints `Intl` as `[object Intl]` (JScrewIt's `j`, which it needs for the `atob` text behind
+  `?` and `%`); any other use of `Intl` stops the evaluator. When the evaluator stops on an
+  unmodelled form after it has run a `Function` text on the way, the layer is kept with the
+  `LAYER_BAILED` note instead of no note at all.
+- A layer text whose computed key is literal arithmetic (`w[1 - 1]`) is no longer taken to reach
+  the global object, so such an eval text with a top-level `var` is peeled in both lanes.
+- `--unsafe` drops the aaencode and jjencode setup statements more often: a `for`-`in` or
+  `for`-`of` in the decoded text and a string equal to one of the setup's names (`f("o")`) no
+  longer keep them. The decoded text must instead pass the default lane's global-object scan
+  for the setup's names.
+
+## [0.8.1] - 2026-12-05
+
+### Fixed
+
+- The playground is no longer slow on files with very long lines. Tracing spans back through a
+  reprint (the `links`, refusal and decoded-string views) found each column by walking its line
+  from the start; it now jumps through the UTF-16 index kept every 4 KiB. Krunker 3.2.1 and
+  3.2.4 under `--unsafe` with the playground's views took about 400 s in wasm and now take
+  about the same as without them.
+
+## [0.8.0] - 2026-12-04
+
+Untwist's output is now close to a fixed point: run again on its own output, it changes nothing
+on all but 9 fixture outputs, which a new release test names one by one (see Known gaps for the
+rest). The points-to analysis is on in the default lane, so a built-in patched through a host
+value that may hold the global object is seen. Under `--unsafe`, all but two of the 2,188
+javascript-obfuscator sweep cases (option combinations and re-obfuscated multi-layer stacks) now
+decode fully. The own-file guard follows many more ways of reaching the input's own file, a
+whole-program `eval` that declares CommonJS names is spliced inside a block, and the regex
+engine's backtracking memory counts against the heap budget. The BLA sweep now records each
+case's exact outcome; all 276 cases still give no wrong output in either lane.
+
+### Added
+
+- A release-only rerun test (`cargo test --release -p untwist-cli --test fixed_point`) runs every
+  behaviour, reference and unminify fixture twice in both lanes, without `--rename` and with
+  `mangle` and `smart`, and fails on any output that moves (or whose second run fails) and is not
+  named in `crates/untwist-cli/tests/fixed-point-allowlist.txt`, or on an entry that has become a
+  fixed point.
+
+### Changed
+
+- The points-to analysis is on in the default lane. When the built-in alias scan refuses nothing,
+  it also refuses a decode when a host value may hold the global object and a write through it
+  may replace a built-in the decoders use: `document.defaultView`, a parameter of a callback host
+  code calls, a default parameter, a generator's return value, a function bound with no receiver,
+  the value of `super()` (the class's current prototype, so `Object.setPrototypeOf` on a derived
+  class counts) and the value of an indirect `eval`, which may be anything its text computes.
+  A classic script's top-level `var` may hold a host value unless the script assigns it before
+  any read (`var NS = NS || {}`, `var document;`), and so may one read through the global object
+  (`var NS = window.NS || {}`), a name declared only by a function in a block, and a top-level
+  binding another given input names. The analysis takes host code not to rewrite a script's
+  top-level bindings, counts code text only where `Function`, `eval` or a timer may run it
+  (`eval` text is parsed as a script, `Function` text also as an async or generator body), reads
+  number keys off built-ins as no member, and works within a step budget of 8 steps per input byte
+  (at least 200,000). Where the budget runs out, the alias scan alone decides, as before, and a
+  note says so (`POINTS_TO_GAVE_UP`). `docs/known-divergences/deobfuscate.md` lists the names
+  behind which a host value counts as the global object. One real shape is newly kept in the
+  default lane (`fixtures/real-shapes/loader-9.0-10.0.js`).
+- `--rename unique` with several inputs: an input holds its renaming turn until the rename that
+  follows the tidy stage is done, so the closing stages of different inputs run one after
+  another (earlier stages stay parallel) and `-j N` gives the same output as `-j 1`.
+- `tools/bla-sweep/EXPECT` records each lane's exact outcome (verdict, predicates left and
+  bla-agents names left), so a case that falls back from a perfect decode, or keeps more
+  machinery than before, fails the sweep; improvements are listed.
+- The obfuscator.io sweep skips an input as `console-disable-broken` when a layer sets
+  `disableConsoleOutput`, the file prints what the source prints, and a run with the console
+  methods watched shows it assigns none of them (a later `renameProperties` layer renamed the keys
+  its callback reads, as in pw035-m3 empty-log). Under `--unsafe`, an output that prints the source
+  only once the console methods are read-only fails as `console-disable-left` instead of
+  `output-differs`.
+
+### Fixed
+
+- A second run changes much less of the first run's output. With `--rename mangle`, 196 fixture
+  outputs (default lane) and 101 (`--unsafe`) moved on a second run; now 1 and 2 do.
+  - When the tidy stage splits a reassigned binding and a rename mode is on, the rename runs once
+    more on the tidied program (unique mode restarts its numbering for it), so a second run no
+    longer renames the split versions or the binding they came from.
+  - A library banner for a helper at the very start of the file sits above its declaration, not
+    inside its body, so the second run no longer adds it again.
+  - The unminify and cleanup rounds that settle the program also run dead-code, so a test that
+    becomes constant late (`if (true)`, `true || !k`) is folded in the same run.
+  - An `else` block that holds only an `if` once var-to-let hoists its `var` out becomes
+    `else if`.
+  - A `var` named `let` (or another name var-to-let refuses) is declared `const` or `let` once
+    `--rename` has renamed it.
+  - `--rename unique` output stays a fixed point when an input is run a second time to verify a
+    decode: every rerun starts from the names the input began with, instead of numbering after
+    the first attempt's (`arr9` where a rerun of the output gives `arr5`).
+- Own-file guard: more ways of reaching the input's own file are followed, so such an input that
+  reads a file is passed through unchanged in both lanes instead of rewritten.
+  - A spelled-out path that ends in a script extension (`"/srv/app/main.js"`,
+    `path.join(__dirname, "main.js")`, `` `${__dirname}/main.cjs` ``), judged as one text after
+    its constant pieces are joined (`__dirname + "/" + "main.js"`, templates, `"".concat`,
+    `__dirname.concat(...)`, array `join`, `join(path.sep)`, `path.format`, `Buffer.from`). A
+    directory (`__dirname`, `process.cwd()`, `module.path`, `import.meta.dirname`) joined with a
+    name that is not spelled may be the own file. A file name computed with only its suffix
+    spelled (webpack's async-node chunk loader, `"/" + id + ".chunk.js"`) still names another
+    file.
+  - `process` taken as a value (`var p = process`, `const { argv } = process`, `f(process)`,
+    `globalThis.process`, `({ process: q } = globalThis)`) or reached through its module
+    (`require("process")`, `import { argv } from "node:process"`, `await import("node:process")`,
+    `import("process").then(...)`), `process["argv"]`, `process?.argv` and
+    `module.constructor._load("fs")`.
+  - A read through a reader under another name (`var r = fs.readFileSync`,
+    `import { readFileSync as r }`, `.bind`, `util.promisify`, an assignment, a chain, an object
+    field, a command alias), a read with a callback, and a spelled-path read whose bytes are kept
+    (`var d = fs.readFileSync("./main.js")`).
+  - A call counts as a file read when it is reached from `fs`, `fs/promises` or `child_process`,
+    or, once the input names its own file or takes `process` as a value, on any receiver not
+    proven to be something else (`__importDefault(require("fs"))`, `createRequire`, `fs-extra`, a
+    parameter or an object field). Only a regular expression, a string or number literal and an
+    undeclared global object are exempt (a local named `self`, `window`, `global` or `document` is
+    no global object), so `/re/.exec(...)` and `window.open(...)` no longer count and UMD wrappers
+    that test for `process` and `require` are processed again.
+  - When `process` taken as a value is the only reason, the input is rewritten and the guard
+    judges the output again, keeping what the input spelled, and passes the input through if the
+    output may still read its own file. An obfuscated node script whose `process[decoder(...)]`
+    decodes to `process.env` is deobfuscated again.
+- A whole-program `eval("let module = 1; ...")` in a CommonJS input is spliced inside a block under
+  `--unsafe` (kept when the text is strict or also declares a function), so the output no longer
+  clashes with the CommonJS wrapper's `module` and prints what node prints.
+- The regex engine's backtracking states are charged to the heap budget: a search stops with the
+  budget bail when they pass what the budget has left (`/(x+)/.test(s)` on 1 Mi units held about
+  100 MB outside it), and a search that fits charges its peak while it runs.
+- More re-obfuscated javascript-obfuscator inputs decode fully under `--unsafe`:
+  - a wrapper runner strip whose watched uses a later layer round removes is judged after that
+    round (pw023-m3);
+  - a dispatch switch whose sequence or iterator is read in a dead-code branch inside its cases is
+    unflattened, with those reads verified like other speculated escapes (rnd001-m3);
+  - a one-key forwarder object inside a function, the shape a later layer's `renameProperties`
+    leaves, is inlined like any control-flow object (pw039-m3 twice);
+  - a control-flow object whose only escape is a dead-code copy that reads it as a key (`K[B]`)
+    inside a branch that becomes dead only after other objects are folded is folded also when the
+    program has no string array or decoder left but declares a call controller; as before, the
+    input is run again without that fold unless the escape is gone from the final output. This
+    removes the working console-disable callback that silenced pw038-n2 classes and pw038-n3
+    mixed.
+- A stateful decoder unit decodes past a call that throws, in both lanes, when the call throws
+  without any watched read or write of decoder state (memo, init flag, its containers), both after
+  the calls before it and from a fresh decoder. The call that throws stays as written. A
+  captured-closure memo, or a thrown call that touches decoder state, still keeps the unit.
+- The JSON report's `memory_peak` no longer depends on which input ran before on a worker, so
+  `-j 4` and `-j 1` reports agree again.
+- Code text handed to many `Function`/`setTimeout`/`eval` sites is parsed once per distinct text
+  instead of once per site (a 205 KB input with 500 `Function(s)` sites: 9.0 s to 0.3 s; 518 KB
+  with 20,000 `setTimeout(s, 0)` sites: over 200 s to 2.7 s).
+- A cached decoded string inlined at many sites no longer makes the points-to alias check copy
+  the text once per site (1,000 sites of one 4 MB value peaked at 4 GB and ran past the memory
+  budget; now 120 MB, as before the analysis was turned on).
+- The collection generator's `browser` rule also reads a `browser` condition in a package's
+  `exports` or `imports` map, so no complete rows are written for such a package.
+
+### Known gaps
+
+- A second run still changes some outputs:
+  - 9 fixture outputs, listed with their causes in
+    `crates/untwist-cli/tests/fixed-point-allowlist.txt`: a decoder whose reassigned parameter the
+    tidy stage splits only at the end, so the second run decodes its calls (3 rename modes); an
+    `eval` whose text becomes a literal only after deobfuscation under `--unsafe`, peeled only on
+    the second run since peeling it late would drop the source map (3); a rename past a direct
+    `eval` (2); smart names built on the first run's names (1).
+  - The Krunker samples: 2 or 3 of the 5 move on a second run in the default lane (depending on
+    the rename mode) and 4 of 5 under `--unsafe`. Causes: a bundle skips the tidy stage's
+    reassigned-parameter split on the first run but not on its unpacked output, control-flow
+    objects that need the lexical stage's `const` proof, a few late folds, `var` order, and a
+    comment indent.
+  - A second `--unsafe` run moves 47 obfuscator.io sweep outputs (a reassigned name split after
+    the first run).
+- `--unsafe` assumes protections never fire. Where one fires on the input (obfuscator.io's console
+  disable under relayer stacks, the self-defending trap of obfuscator.io 0.x on a reformatted
+  file), the output prints what the source prints, not what the input prints. The default lane
+  keeps those protections. A console-disable callback that the unminify and lexical stages
+  reshape before the control-flow passes see it (an output made with those passes disabled, or a
+  file another tool reformatted) is kept under `--unsafe`: its dispatcher is not unflattened and
+  the template does not match.
+- Two sweep cases still fail under `--unsafe` (`rnd022-m3--control`, `rnd031-n3--empty-log`): a
+  stateful decoder unit with a call that throws after it reads the memo or the init flag is kept,
+  since another call of the unit can fill that memo slot first.
+- Points-to analysis:
+  - It runs out of its budget, and gives up quickly, on obfuscator.io self-defending and
+    console-disable code, and does not settle even at 4M steps on two adversarial rows (a definer
+    called with a spread argument, and through `Reflect.apply`). The alias scan alone decides
+    there.
+  - A host value that is the global object itself is taken for it only when read through one of
+    the names the known-divergences entry lists, so a host value under another name, a parameter
+    of a host callback, the `this` host code supplies to a strict function, a caught value or a
+    settled promise value is still decoded.
+  - The `super()` rule holds for one class level: a parent whose constructor returns the global
+    object, reached through a middle class with a default constructor
+    (`class C extends A {} class D extends C {}`), is still decoded.
+  - `Array.prototype.flat` is modelled as one level, so `[[[document.defaultView]]].flat(2)` loses
+    the element.
+- The own-file guard assumes no code reaches its own file in a way it does not follow: a path
+  without a script extension or held in a variable in an input that names no own-path marker, an
+  extension split across pieces (`"./main." + "js"`), a `join` or `resolve` reached through an
+  alias, a directory or suffix held in a variable, `String.prototype.concat.call(...)`, a reader
+  stored by a member assignment, a global object held in a variable
+  (`var g = globalThis; g.process.argv`), a marker not spelled exactly (`module["filename"]`,
+  `module?.filename`), `Object.keys(require.cache)`, a directory listing
+  (`fs.readdirSync(__dirname)`), a command text that names the file in the middle
+  (`execSync("cat main.cjs | wc -c")`), and a read hidden in a string array (the obfuscator.io
+  shape of a script that reads itself).
+- A passed-through input written to stdout gets a trailing newline, so an input that prints its
+  own length prints one more there; `-o` writes it byte for byte.
+- js-confuser lock source checks of other shapes (`Reflect.apply(r.test, r, [f])`,
+  `r[k].bind(r)(f)`, a regexp passed in or built elsewhere, a function reached through
+  `arguments.callee` or returned from an IIFE, and similar) are not recognised; none of 205
+  js-confuser outputs has one.
+- The other known divergences are listed in `docs/known-divergences/`.
+
+## [0.7.0] - 2026-12-02
+
+This is the last planned release. It adds js-confuser decoding, an external library collection,
+an MCP server for AI agents, prebuilt binaries and Svelte and Solid component restore. The review
+rounds of this cycle mostly made both lanes refuse more: where a rewrite could change what a
+program does, the code is kept (with a note) or the input is passed through unchanged.
+[`docs/guarantees.md`](docs/guarantees.md) says what each lane promises.
+
+### Added
+
+- js-confuser 2.x decoding: string concealing (also with custom string encodings, run in the
+  sandboxed evaluator, and with the presets' minify, moved declarations and scrambling), global
+  concealing, the calculator, the duplicate-literal array, opaque predicates, `dispatcher`,
+  `flatten`, `controlFlowFlattening`, and `lock.selfDefending` and `lock.integrity` checks that
+  pass on the input. Each is matched against js-confuser's templates and refused when other code
+  names its machinery or, in the default lane, when the built-ins it relies on may be patched.
+  The option matrix is in `fixtures/js-confuser`
+  (`cargo xtask obf-options --dir fixtures/js-confuser`).
+- Encoded loaders: a script whose last statement hands a computed text to `Function` or `eval`
+  (JSFuck, JScrewIt, jjencode, aaencode, hand-written loaders) is peeled when the evaluator can
+  run what comes before it without observable effects. Fixtures in `fixtures/encoders/`.
+- bla-agents: int32 opaque predicates are folded from known bits (`& | ^ ~ + - << >> >>>`,
+  `Math.imul`), OR/XOR identities and never-written counters fold, the 3.6.1 seed and its
+  per-function frames are computed, and split strings become one literal again. The sweep in
+  `tools/bla-sweep` (276 cases, run nightly) gives no wrong output in either lane.
+- CommonJS input: a `.cjs` file, or any input with `--source-type commonjs`, runs inside node's
+  module wrapper, so its top-level names are local to it. `--source-type script|module|commonjs`
+  overrides the extension. In CommonJS input, unread top-level functions and literal data are
+  removed (`unread-decoys`), and `--rename smart` names a binding after the key it is exported as.
+- Library collection: `--libraries <cache|builtin|none|DIR|FILE.table.gz|URL>` (repeatable) reads
+  an external collection of library shapes; only the shards whose bloom filters the program hits
+  are loaded, each checked against its size and SHA-256. `untwist libraries update [--url URL]`,
+  `status` and `clear` keep it in a local cache, which `--libraries cache` (the default) uses
+  when present. Nothing else uses the network. Releases build the collection
+  (207 packages, 605 versions), serve it under `untwist.dev/libraries/` and attach it to the
+  GitHub release. `cargo xtask library-collection select|build|pack|hints` builds one yourself.
+  `--report json` gains `collection`, and the wasm API gains `load_library_collection`,
+  `library_wanted` and `load_library_shard`.
+- `--library-imports` (opt-in, needs `-o`): an unpacked CommonJS module that is an exact, whole
+  file of a library package becomes `module.exports = require("pkg/file")`, and `package.json`
+  pins the versions. It fails closed: a module is kept (with the reason in the report's
+  `library_imports`) when anything about it or its package does not line up, nothing is replaced
+  unless every module under `node_modules/` is, and only collection shards marked
+  `complete-checked` are trusted. Not in the wasm build.
+- `untwist mcp` serves Untwist to AI agents over the Model Context Protocol on stdio, with the
+  tools `deobfuscate`, `unpack`, `restore`, `read_output`, `explain`, `fetch` and `libraries`.
+  Paths are confined to a workspace directory and the engine runs in a child process with a time
+  limit. It updates itself from GitHub releases after checking the archive's SHA-256 and the
+  Ed25519 signature by the release key built into the binary (`--no-auto-update` or
+  `UNTWIST_MCP_AUTO_UPDATE=0` turn it off). The `untwist-mcp` npm package
+  (`npx -y untwist-mcp@latest`) downloads the matching release binary, checks it against the
+  SHA-256 recorded at publish time and runs `untwist mcp`. See `docs/mcp.md`.
+- `untwist update` and `untwist update --check` update the binary by hand, with the same checks.
+  `update`, `mcp` and `libraries` are commands now; read a file of that name as `untwist ./update`.
+- `--restore svelte` and `--restore solid` (also `--restore svelte,solid`) write each Svelte 5 or
+  SolidJS component found in the output as a `.svelte` or `.jsx` file beside the file that holds
+  it, from compiler output, Rollup or Vite bundles, and minified (Terser, esbuild) bundles, where
+  the runtime functions are found by their code shape. A component that cannot be mapped is left
+  as JavaScript with a note. The JavaScript output is the same with or without the flag.
+- `--view-split DIR` writes a read-only module view of an output that stays one file:
+  `index.json`, `index.md` and one slice of the output per unit (bundler runtime, modules of a
+  module table, Rollup commonjs wrappers, groups of top-level statements), labelled with the
+  library that covers them. The output is unchanged; `--report json` carries the index as
+  `view_split`. Not in the wasm build.
+- `--report json` carries `schema_version` (`1`). `docs/report.schema.json` is its JSON Schema and
+  `docs/report.md` gives the compatibility rules.
+- `docs/guarantees.md`: what the default lane and `--unsafe` promise, their premises, what
+  neither promises, the gates that check it against node, and one line per note code (a test
+  keeps it in step with the note catalogue).
+- Prebuilt CLI binaries for x86_64 and aarch64 Linux (glibc), x86_64 and aarch64
+  macOS and x86_64 Windows are attached to each GitHub release with signed SHA-256 files. A
+  nightly workflow runs the obfuscator option matrices, the javascript-obfuscator and BLA sweeps,
+  the Svelte and Solid restore harnesses, the release-only tests and the binary builds.
+- `--types` phase 2: result types of built-ins (arrays, typed arrays, maps, sets, dates, regexps
+  and `Object`/`Date` statics) and parameter types of sloppy functions from their visible calls,
+  each only where the default lane's built-ins scan or the `--unsafe` premise allows.
+- Bundle shapes: uglify-js merged variables are split again, leading assignments become their own
+  statements and `typeof x == "s"` becomes `===`; `Math.pow(a, b)` becomes `a ** b` when the
+  operands rule out a BigInt mismatch; under `--unsafe`, Babel's array index loops and loose
+  `for...of` helpers become `for...of` over fresh arrays; Parcel 2.9 hoisted output and minified
+  Parcel 2.9 and 2.12 hoisted output are split under `--unsafe`.
+
+### Changed
+
+- The wasm build is 2.18 MB smaller (gzip 5.73 to 5.37 MB): the cold visitors share one walker.
+  The native build and the output are unchanged.
+- The core-js fingerprint table is the CLI feature `libraries-corejs` (on by default). A binary
+  built with `--no-default-features` names core-js only with a collection that holds it.
+- Smart rename: `getX` only for functions without side effects, `createX` for ones that build
+  and return a value, wrappers named after their target, `Ctor`, `instance` and `result` for
+  constructed parameters and call results.
+- After the tidy stage changes code, the lexical passes run again, so variables it splits out
+  become `let` or `const` in one run.
+
+### Fixed
+
+- Own-file guard: an input that may read its own file (`__filename`, `import.meta`,
+  `process.argv[1]` and their forms, through `readFileSync`, `fetch`, `exec` and the like) is
+  passed through unchanged in both lanes, since a rewrite changes the bytes it reads (BLA's
+  `selfSeal` threw `integrity check failed`). The guard fails closed on reads it cannot follow
+  and no longer fires on a path resolved against the own file (Vite's
+  `new URL('/x.wasm', import.meta.url)` in three.js).
+- Loader and eval layers: a text that would see or declare different bindings once spliced in
+  place (CommonJS wrapper names, a prefix `var`, `let`/`const`/`class` another input declares,
+  a direct `eval` inside) is kept; a multi-input `--unsafe` run no longer turns an eval layer's
+  `let`, `const` and `class` into shared script bindings.
+- Decoder aliases: a lazy-decoder copy read back through `this.t` or `globalThis` is no longer
+  redirected; another input's value passed to a built-in that only coerces it (`String`,
+  `Math.max`) no longer stops decoding in the default lane.
+- `--unsafe` keeps a decoder wrapper call whose argument reads an undeclared name or a binding in
+  its dead zone, and keeps a callback as a function when a local callee may construct it or the
+  call has a spread before it.
+- js-confuser: a kept self-defending lock or integrity check no longer hangs the output when the
+  checked function is reprinted (the input is passed through with a note), and dispatcher,
+  flatten and control-flow flattening refuse more shapes (review rounds r17, r18a, r19a, r20a).
+- `split-merged-vars` no longer splits a `var` read before its first version, which threw a
+  `ReferenceError` or read the wrong binding (r20d).
+- Library collection: shard and filter paths are confined to `shards/`, fetched files are cached
+  only under their SHA-256 name, loads stop at 4096 files, a FIFO or `/dev/zero` no longer hangs
+  the loader, shards load only when the program can match them (2 KB input: 5 of 476 shards
+  instead of 81), and the generator's rows are stricter (r18b, r19d).
+- MCP server and updater: `fetch` finds script tags in linear time and stops at its deadline,
+  work directories that are links or hidden are refused, names and invisible characters in
+  results are escaped, the updater removes only files it made and only after its checks, and the
+  launcher re-checks the extracted binary (r19d, r20c).
+- `--unsafe` no longer reruns a decode that failed with the same inputs; on the slowest fuzz
+  inputs it takes about half as long. A rotator that never settles took 16 s in the default lane
+  on a 2.7 KB input, now 3.3 s. The self-defending reader is linear in the number of regexp
+  bindings (4.4 MB input: 7.3 s to 1.0 s native, 10.3 s to 1.0 s in wasm).
+- `--rename` treats a catch parameter as bound where its pattern defaults run.
+- Linking a Parcel entry with many hoisted helpers is linear again (64k modules: 17.2 s to 3.8 s
+  in a debug build).
+- Svelte and Solid restore trust runtime names only where the fingerprinted runtime is, so a user
+  function named like a runtime export stays the user's (r17, r18b, r20b).
+- The JavaScript output is the same with and without `--restore`.
+- Fuzz campaign: new `options` and `libraries` targets, and fixes for the internal errors and
+  differential findings they turned up.
+
+### Known gaps
+
+- A second run changes the output of some inputs. `--rename` output is not idempotent: a second
+  run renames the declarations the tidy stage split out. A second run can also split reassigned
+  parameters that the first run left alone. game.js still changes in both lanes on a second run
+  (declaration order, `var` to `const`, `else { if }` to `else if`, and a late constant fold under
+  `--unsafe`); its rerun tests need `fixtures/real-world/game.js`, which is not in the repository,
+  so the nightly skips them.
+- The points-to analysis ships switched off. Without it the default lane does not take a few
+  host values for the global object (`document.defaultView`, a parameter of a callback host code
+  calls, a generator's return value and others listed in `docs/known-divergences/deobfuscate.md`),
+  so a built-in patched through one of them is not seen and a decode can be wrong.
+- `--unsafe` assumes protections never fire. Where one fires on the input (obfuscator.io's console
+  disable under relayer stacks, the self-defending trap of obfuscator.io 0.x on a reformatted
+  file), the output prints what the source prints, not what the input prints. The default lane
+  keeps those protections.
+- An input that reaches its own file in a way the guard does not follow (a spelled-out path,
+  `__dirname` joined with its name, `process` taken as a value) is rewritten in both lanes.
+- js-confuser lock source checks of other shapes (`Reflect.apply(r.test, r, [f])`,
+  `r[k].bind(r)(f)`, a regexp passed in or built elsewhere, a function reached through
+  `arguments.callee` or returned from an IIFE, and similar) are not recognised; none of 205
+  js-confuser outputs has one.
+- A whole-program `eval("let module = 1; ...")` in a `.cjs` input is spliced bare under
+  `--unsafe`, so the output is a SyntaxError.
+- The collection generator's `browser` rule reads only the `browser` field, not an `imports` map
+  with a `browser` condition.
+- `tools/bla-sweep/EXPECT` records `kept` for every case, so a case that falls back from a perfect
+  decode to `kept` does not fail the sweep.
+- The regex engine's backtracking memory is not charged to the heap budget.
+- The other known divergences are listed in `docs/known-divergences/`.
 
 ## [0.6.0] - 2026-11-24
 

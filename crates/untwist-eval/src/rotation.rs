@@ -2,14 +2,39 @@ use oxc_ast::ast::Function;
 use oxc_span::{GetSpan, Span};
 use rustc_hash::FxHashMap;
 use sha2::{Digest, Sha256};
+use siphasher::sip128::{Hasher128, SipHasher13};
+use std::hash::Hasher;
 
 use crate::decode::{DecoderProgram, KeptUnits};
 use crate::source::{compact_expression, compact_function};
 use crate::value::Value;
 
-pub type RotationKey = [u8; 32];
+pub type RotationKey = [u8; 16];
 
 const UNIT_CHUNK: usize = 512;
+
+pub(crate) trait Feed {
+    fn write(&mut self, bytes: &[u8]);
+}
+
+impl Feed for Sha256 {
+    fn write(&mut self, bytes: &[u8]) {
+        self.update(bytes);
+    }
+}
+
+impl Feed for SipHasher13 {
+    fn write(&mut self, bytes: &[u8]) {
+        Hasher::write(self, bytes);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct MemoCounters {
+    pub(crate) stored: usize,
+    pub(crate) searches: usize,
+    pub(crate) hits: usize,
+}
 
 #[derive(Default)]
 pub struct RotationMemo {
@@ -32,6 +57,10 @@ impl RotationMemo {
         self.units.hits()
     }
 
+    pub fn failed_unit_hits(&self) -> usize {
+        self.units.failure_hits()
+    }
+
     pub fn stored(&self) -> usize {
         self.entries.len()
     }
@@ -48,12 +77,25 @@ impl RotationMemo {
         self.searches += 1;
     }
 
+    pub(crate) fn counters(&self) -> MemoCounters {
+        MemoCounters {
+            stored: self.entries.len(),
+            searches: self.searches,
+            hits: self.hits,
+        }
+    }
+
+    pub(crate) fn add_counted(&mut self, searches: usize, hits: usize) {
+        self.searches += searches;
+        self.hits += hits;
+    }
+
     pub(crate) fn store(&mut self, key: RotationKey, rotation: usize) {
         self.entries.entry(key).or_insert(rotation);
     }
 }
 
-fn hash_units(hasher: &mut Sha256, units: &[u16]) {
+fn hash_units<H: Feed>(hasher: &mut H, units: &[u16]) {
     let mut buffer = [0u8; UNIT_CHUNK];
     let mut filled = 0usize;
     for unit in units {
@@ -64,37 +106,37 @@ fn hash_units(hasher: &mut Sha256, units: &[u16]) {
             }
         }
         if filled == buffer.len() {
-            hasher.update(buffer);
+            hasher.write(&buffer);
             filled = 0;
         }
     }
     if let Some(tail) = buffer.get(..filled) {
-        hasher.update(tail);
+        hasher.write(tail);
     }
 }
 
-pub(crate) fn hash_text(hasher: &mut Sha256, text: &str) {
-    hasher.update((text.len() as u64).to_le_bytes());
-    hasher.update(text.as_bytes());
+pub(crate) fn hash_text<H: Feed>(hasher: &mut H, text: &str) {
+    hasher.write(&(text.len() as u64).to_le_bytes());
+    hasher.write(text.as_bytes());
 }
 
-pub(crate) fn hash_span(hasher: &mut Sha256, span: Span) {
-    hasher.update(span.start.to_le_bytes());
-    hasher.update(span.end.to_le_bytes());
+pub(crate) fn hash_span<H: Feed>(hasher: &mut H, span: Span) {
+    hasher.write(&span.start.to_le_bytes());
+    hasher.write(&span.end.to_le_bytes());
 }
 
-fn hash_element(hasher: &mut Sha256, value: &Value<'_>) -> bool {
+fn hash_element<H: Feed>(hasher: &mut H, value: &Value<'_>) -> bool {
     match value {
-        Value::Undefined => hasher.update([0u8]),
-        Value::Null => hasher.update([1u8]),
-        Value::Bool(flag) => hasher.update([2u8, u8::from(*flag)]),
+        Value::Undefined => hasher.write(&[0u8]),
+        Value::Null => hasher.write(&[1u8]),
+        Value::Bool(flag) => hasher.write(&[2u8, u8::from(*flag)]),
         Value::Number(number) => {
-            hasher.update([3u8]);
-            hasher.update(number.to_bits().to_le_bytes());
+            hasher.write(&[3u8]);
+            hasher.write(&number.to_bits().to_le_bytes());
         }
         Value::Str(text) => {
-            hasher.update([4u8]);
-            hasher.update((text.len() as u64).to_le_bytes());
+            hasher.write(&[4u8]);
+            hasher.write(&(text.len() as u64).to_le_bytes());
             hash_units(hasher, text.units());
         }
         Value::Object(_) => return false,
@@ -102,17 +144,17 @@ fn hash_element(hasher: &mut Sha256, value: &Value<'_>) -> bool {
     true
 }
 
-fn hash_source_span(hasher: &mut Sha256, source_text: &str, span: Span) {
+fn hash_source_span<H: Feed>(hasher: &mut H, source_text: &str, span: Span) {
     let Some(text) = source_text.get(span.start as usize..span.end as usize) else {
-        hasher.update([0u8]);
+        hasher.write(&[0u8]);
         return;
     };
-    hasher.update([1u8]);
+    hasher.write(&[1u8]);
     hash_text(hasher, text);
 }
 
-pub(crate) fn hash_function(
-    hasher: &mut Sha256,
+pub(crate) fn hash_function<H: Feed>(
+    hasher: &mut H,
     source_text: &str,
     name: &str,
     function: &Function<'_>,
@@ -123,19 +165,19 @@ pub(crate) fn hash_function(
     hash_text(hasher, &compact_function(function));
 }
 
-pub(crate) fn hash_decoders(hasher: &mut Sha256, program: &DecoderProgram<'_>) {
-    hasher.update((program.decoders.len() as u64).to_le_bytes());
+pub(crate) fn hash_decoders<H: Feed>(hasher: &mut H, program: &DecoderProgram<'_>) {
+    hasher.write(&(program.decoders.len() as u64).to_le_bytes());
     for decoder in &program.decoders {
         hash_function(hasher, program.source_text, decoder.name, decoder.function);
     }
 }
 
-pub(crate) fn hash_rotator(hasher: &mut Sha256, program: &DecoderProgram<'_>) {
+pub(crate) fn hash_rotator<H: Feed>(hasher: &mut H, program: &DecoderProgram<'_>) {
     let Some(rotator) = program.rotator else {
-        hasher.update([0u8]);
+        hasher.write(&[0u8]);
         return;
     };
-    hasher.update([1u8]);
+    hasher.write(&[1u8]);
     hash_span(hasher, rotator.span());
     hash_source_span(hasher, program.source_text, rotator.span());
     hash_text(hasher, &compact_expression(rotator));
@@ -145,15 +187,18 @@ pub(crate) fn machinery_key(
     program: &DecoderProgram<'_>,
     elements: &[Value<'_>],
 ) -> Option<RotationKey> {
-    let mut hasher = Sha256::new();
-    hasher.update((program.source_text.len() as u64).to_le_bytes());
+    let mut hasher = SipHasher13::new();
+    Feed::write(
+        &mut hasher,
+        &(program.source_text.len() as u64).to_le_bytes(),
+    );
     hash_function(
         &mut hasher,
         program.source_text,
         program.string_array.name,
         program.string_array.function,
     );
-    hasher.update((elements.len() as u64).to_le_bytes());
+    Feed::write(&mut hasher, &(elements.len() as u64).to_le_bytes());
     for element in elements {
         if !hash_element(&mut hasher, element) {
             return None;
@@ -161,16 +206,36 @@ pub(crate) fn machinery_key(
     }
     hash_decoders(&mut hasher, program);
     hash_rotator(&mut hasher, program);
-    Some(hasher.finalize().into())
+    Some(hasher.finish128().as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RotationKey, RotationMemo};
+    use super::{hash_element, RotationKey, RotationMemo};
+    use crate::value::Value;
+    use siphasher::sip128::{Hasher128, SipHasher13};
     use std::time::{Duration, Instant};
 
+    fn elements_key(texts: &[&str]) -> [u8; 16] {
+        let mut hasher = SipHasher13::new();
+        for text in texts {
+            assert!(hash_element(&mut hasher, &Value::string(text)));
+        }
+        hasher.finish128().as_bytes()
+    }
+
+    #[test]
+    fn element_keys_follow_the_element_boundaries_and_long_strings() {
+        let long = "x".repeat(700);
+        let longer = format!("{long}y");
+        assert_eq!(elements_key(&["ab", "c"]), elements_key(&["ab", "c"]));
+        assert_ne!(elements_key(&["ab", "c"]), elements_key(&["a", "bc"]));
+        assert_ne!(elements_key(&[&long]), elements_key(&[&longer]));
+        assert_eq!(elements_key(&[&longer]), elements_key(&[&longer]));
+    }
+
     fn key(index: usize) -> RotationKey {
-        let mut key = [0u8; 32];
+        let mut key = [0u8; 16];
         key[..8].copy_from_slice(&index.to_le_bytes());
         key
     }

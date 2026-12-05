@@ -1,6 +1,5 @@
 use oxc_allocator::{Box as ABox, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
@@ -10,8 +9,9 @@ use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, Interest, Pass, StatementKind, StatementVariants,
 };
 use untwist_core::semantic::{is_constant_binding, scope_hazard};
+use untwist_core::visit_js::VisitJs;
 
-use crate::callee_params::{callee_of, parameter_at, Callee, CalleeParams};
+use crate::callee_params::{callee_of, first_spread, parameter_at, Callee, CalleeParams};
 use crate::var_to_let::{is_text_read, Frozen};
 
 pub const PASS: &str = "function-to-arrow";
@@ -49,6 +49,15 @@ struct FrameScan {
 }
 
 impl<'a> VisitJs<'a> for FrameScan {
+    untwist_core::hooks!(
+        visit_function,
+        visit_this_expression,
+        visit_super,
+        visit_new_target,
+        visit_identifier_reference,
+        visit_binding_identifier
+    );
+
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
@@ -78,6 +87,13 @@ struct ParameterNames<'a> {
 }
 
 impl<'a> VisitJs<'a> for ParameterNames<'a> {
+    untwist_core::hooks!(
+        visit_binding_identifier,
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class
+    );
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.names.push(it.name.as_str());
     }
@@ -377,17 +393,20 @@ impl<'a> FunctionToArrow<'a> {
         let skipped = receiver_arguments(&call.callee);
         let callee = match callee_of(&call.callee, cx.scoping()) {
             Callee::Local(symbol, shift) => Some((symbol, shift)),
-            Callee::Unknown | Callee::Constructs => None,
+            Callee::Unknown => None,
+            Callee::Constructs => return,
         };
+        let spread = first_spread(&call.arguments);
         for (position, argument) in call.arguments.iter_mut().enumerate().skip(skipped) {
             if !is_convertible_callback(argument, cx.scoping()) {
                 continue;
             }
             let may_construct = callee.is_some_and(|(symbol, shift)| {
-                parameter_at(position, shift).is_none_or(|parameter| {
-                    self.callee_params
-                        .may_construct(cx.scoping(), symbol, parameter)
-                })
+                position > spread
+                    || parameter_at(position, shift).is_none_or(|parameter| {
+                        self.callee_params
+                            .may_construct(cx.scoping(), symbol, parameter)
+                    })
             });
             if may_construct {
                 continue;

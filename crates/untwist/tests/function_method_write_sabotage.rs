@@ -1,4 +1,4 @@
-use untwist::{Options, Pipeline};
+use untwist::{Options, Pipeline, TestHooks};
 use untwist_deobfuscate::mutants::ignore_function_method_writes_for_tests;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
@@ -10,7 +10,11 @@ fn transformed(source: &str) -> String {
         unpack: false,
         jsx: false,
         ..Options::default()
-    };
+    }
+    .with_test_hooks(TestHooks {
+        bits_only: true,
+        ..TestHooks::default()
+    });
     Pipeline::new(options).run(source).code().to_string()
 }
 

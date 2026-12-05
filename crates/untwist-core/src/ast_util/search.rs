@@ -132,7 +132,9 @@ struct ExpressionSearch<'p> {
     found: Option<&'p Expression<'p>>,
 }
 
-impl<'p> VisitJs<'p> for ExpressionSearch<'p> {
+impl<'p> crate::visit_js::VisitJs<'p> for ExpressionSearch<'p> {
+    crate::hooks!(visit_expression);
+
     fn visit_expression(&mut self, it: &Expression<'p>) {
         if self.found.is_some() {
             return;
@@ -141,7 +143,7 @@ impl<'p> VisitJs<'p> for ExpressionSearch<'p> {
             self.found = Some(self.alloc(it));
             return;
         }
-        walk_js::walk_expression(self, it);
+        crate::visit_js::walk_js::walk_expression(self, it);
     }
 }
 
@@ -165,7 +167,7 @@ impl<'p> VisitJs<'p> for StatementSearch<'p> {
 
 pub fn expression_at<'p>(program: &'p Program<'p>, span: Span) -> Option<&'p Expression<'p>> {
     let mut search = ExpressionSearch { span, found: None };
-    search.visit_program(program);
+    crate::visit_js::VisitJs::visit_program(&mut search, program);
     search.found
 }
 

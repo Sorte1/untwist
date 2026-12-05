@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
@@ -7,6 +6,7 @@ use oxc_traverse::Ancestor;
 use untwist_core::ast_util::global::is_global_name_at;
 use untwist_core::ast_util::scope::binding_symbol;
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::{is_arguments, is_arguments_length, literal_index};
 
@@ -185,6 +185,8 @@ struct Mentions<'s> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= it.reference_id.get().is_none_or(|reference| {
             self.scoping.get_reference(reference).symbol_id() == Some(self.symbol)
@@ -252,6 +254,14 @@ fn is_arguments_member(expr: &Expression<'_>) -> bool {
 }
 
 impl<'a> VisitJs<'a> for ArgumentsUses {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_expression,
+        visit_call_expression,
+        visit_tagged_template_expression,
+        visit_function
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.aliased |= it.name.as_str() == "arguments";
     }
@@ -305,6 +315,12 @@ struct DefaultReads<'s, 'a> {
 }
 
 impl<'a> VisitJs<'a> for DefaultReads<'_, 'a> {
+    untwist_core::hooks!(
+        visit_identifier_reference,
+        visit_await_expression,
+        visit_yield_expression
+    );
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(reference) = it.reference_id.get() else {
             self.is_sound = false;
@@ -372,6 +388,8 @@ struct BlockFunctions<'n> {
 }
 
 impl<'a> VisitJs<'a> for BlockFunctions<'_> {
+    untwist_core::hooks!(visit_function, visit_arrow_function_expression);
+
     fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
         self.found |= it.is_declaration()
             && it

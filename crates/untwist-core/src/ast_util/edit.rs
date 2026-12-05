@@ -1,8 +1,9 @@
 use std::cell::Cell;
 
+use crate::visit_js::VisitJs;
 use oxc_allocator::{Allocator, CloneIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::node::NodeId;
@@ -92,6 +93,8 @@ struct DeclaredNames {
 }
 
 impl<'a> VisitJs<'a> for DeclaredNames {
+    crate::hooks!(visit_binding_identifier);
+
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         self.names.insert(it.name.to_string());
     }
@@ -213,6 +216,8 @@ struct RenamedNames<'p, 'q> {
 }
 
 impl<'a> VisitJs<'a> for RenamedNames<'_, '_> {
+    crate::hooks!(visit_identifier_reference, visit_binding_identifier);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         self.found |= renamed_since_refresh(self.program, it.name.as_str());
     }

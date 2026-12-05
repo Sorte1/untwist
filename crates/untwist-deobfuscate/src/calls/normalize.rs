@@ -125,7 +125,7 @@ fn pending_after(
 
 fn collect_symbols(expr: &Expression<'_>, scoping: &Scoping, out: &mut Vec<SymbolId>) {
     let mut probe = SymbolProbe { scoping, out };
-    probe.visit_expression(expr);
+    untwist_core::visit_js::VisitJs::visit_expression(&mut probe, expr);
 }
 
 struct SymbolProbe<'s> {
@@ -133,7 +133,9 @@ struct SymbolProbe<'s> {
     out: &'s mut Vec<SymbolId>,
 }
 
-impl<'a> VisitJs<'a> for SymbolProbe<'_> {
+impl<'a> untwist_core::visit_js::VisitJs<'a> for SymbolProbe<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if let Some(symbol) = it
             .reference_id
@@ -142,7 +144,7 @@ impl<'a> VisitJs<'a> for SymbolProbe<'_> {
         {
             self.out.push(symbol);
         }
-        walk_js::walk_identifier_reference(self, it);
+        untwist_core::visit_js::walk_js::walk_identifier_reference(self, it);
     }
 }
 

@@ -272,7 +272,17 @@
   forwards to. A site whose arguments still contain an unresolved wrapper call is deferred, so
   nested wrappers keep flattening across iterations. The reference deobfuscator substitutes
   regardless, so `w(i++, 0)` leaves `i` at 2 where the program leaves it at 1. `--unsafe` keeps
-  the earlier rule. Effect: Untwist decodes fewer sites on hand-written inputs; obfuscator.io
+  the earlier rule, except that a site whose substituted argument reads a name no declaration
+  binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`), or reads a `let`,
+  `const` or `class` binding (`typeof` included) unless the read follows the end of the declaration
+  in the function body or program that declares it, or reads a parameter from inside the
+  parameter list that declares it (`function g(x = w(1, 7, y), y)`), is kept with the note `an argument reads a name no declaration binds or a binding it
+  may reach in its dead zone, …`: the read throws a `ReferenceError` that an unused parameter
+  would drop, and no `--unsafe` premise says the name exists or is initialised. The `--unsafe`
+  premise for the rest is that an argument of a decoder wrapper call runs no code and throws
+  nothing when it is coerced: `w(1, 7, o + 1)` with an `o` whose `valueOf` prints, and `+s` with
+  `s` a Symbol, lose the print and the `TypeError` when the parameter is unused. Rows:
+  `crates/untwist/tests/data/fuzz_differential_rows.txt`, `crates/untwist/tests/data/wrapper_dead_zone_rows.txt`. Effect: Untwist decodes fewer sites on hand-written inputs; obfuscator.io
   passes literals and `const` string literals, which the rule accepts. Pinned by
   `crates/untwist/tests/decoder_call_soundness_rows.rs`.
 - **Nothing is inlined into a position that can run before its declaration**.
@@ -874,6 +884,12 @@
   gets no branch removal. A write inside a statement that is not itself wholly
   dead is left in place and noted, and a write or escape outside every dead branch refuses
   the candidate with a note of its own. The conservative comparison mode never takes this route.
+  Under `--unsafe`, when the program passes a string-array decoder to a member call, or declares
+  a call controller (the obfuscator's run-once wrapper for its protections) and holds no string
+  array or decoder any more, a candidate whose
+  writes and escapes all sit inside branches is folded anyway, and the input is run again without
+  that fold unless all of those uses are gone from the final output; this reaches branches that
+  only become dead once other objects are folded.
 - **A declared control-flow object that code can reach by name is kept, in every mode.** A direct
   eval anywhere in the object's scope, a `with` statement inside that scope, or, for a script's
   top-level `var`, code that may hold the global object or run code from text (the global reach
@@ -1354,19 +1370,54 @@
   global object. A function the `Function` constructor builds from text that may reach the global
   object, the constructor reached by name or through `.constructor` (`({}).constructor.constructor("return this")`),
   may return anything when called, directly, by `.call`, `.apply`, `.bind`, `new` or as a tag
-  (`crates/untwist/tests/foreign_reach_rows.rs`, node-checked). **Still decoded:** the default lane
-  does not take these values for the global object, so a write through them to a built-in the
-  decoders use is not seen and the decode can be wrong:
-  - a property read off an undeclared host name (`document.defaultView`,
-    `document.createElement(…).ownerDocument`);
-  - a parameter of a callback that host code calls (`host.listen(function (e) { e.view… })`);
-  - a default parameter or destructuring default (`function f(a = window)`);
-  - a generator's return value (`g().next().value`);
-  - a function bound with no receiver and then called (`(function () { return this; }).bind()()`);
-  - the value of `super()` or of a default constructor when the parent constructor returns the
-    global object.
-  These shapes are pinned in `ROWS_THE_DEFAULT_LANE_STILL_DECODES` in
-  `crates/untwist/tests/host_alias_rows.rs`; the points-to proof (v0.6.0) is meant to close them.
+  (`crates/untwist/tests/foreign_reach_rows.rs`, node-checked). When that write scan refuses
+  nothing, a points-to analysis of the whole program also runs and refuses the unit when a write
+  may reach a built-in the decoders use through a host value: a property read off an undeclared
+  host name (`document.defaultView`, `document.createElement(…).ownerDocument`), a parameter of a
+  callback that host code calls (`host.listen(function (e) { e.view… })`), a default parameter or
+  destructuring default (`function f(a = window)`), a generator's return value
+  (`g().next().value`), a function bound with no receiver and then called
+  (`(function () { return this; }).bind()()`), the value of `super()` or of a default
+  constructor when the parent constructor returns the global object (the parent is the class's
+  prototype, so `Object.setPrototypeOf(C, A)` after the declaration counts), or the value of an
+  indirect `eval` (`window.eval("({a: this})").a`), which may be anything its text computes
+  (`crates/untwist/tests/host_alias_rows.rs`, node-checked). A host value is taken for the global
+  object only where it is read through one of these names: `window`, `self`, `globalThis`,
+  `frames`, `parent`, `top`, `opener`, `defaultView`, `contentWindow`, `view`, `source`, `target`,
+  `currentTarget`, `srcElement`, `relatedTarget`, `originalTarget`, `explicitOriginalTarget`,
+  `ownerGlobal`, or through an index or a key the analysis does not know. The analysis takes host
+  code to call a script's top-level functions (with the global object as `this`) but not to
+  rewrite its top-level bindings (premise 1). A top-level `var` of a classic script may still hold
+  a host value (`var NS = NS || {}`, `var document;`): it holds one unless a top-level
+  `var x = …`, `for (var x = …;;)` or `x = …` statement assigns it before any read of it, a read
+  inside a top-level function declaration counting as before (a read inside a function expression
+  that is itself the assigned value counts as after). A function declaration counts as that
+  assignment only when it sits directly in the script body; one declared in a block (`if (c) {
+  function NS() {} }`) may leave the host value. A read of a top-level binding's name through
+  the global object (`window.NS`, `this.document`, `self["N" + "S"]`) may give a host value
+  wherever it sits, since it may come before the initialiser or the file may run as CommonJS,
+  where the binding is not a property of the global object. A top-level binding another given input
+  names may hold any host value. Code text may rewrite them: text handed to `Function` or `eval`
+  by any route the analysis follows (a direct `eval` only when its text reads no name bound
+  around it; any other direct `eval` or a `with` statement refuses), or to a timer read by name (`setTimeout`, `setInterval`,
+  `setImmediate`, `execScript`), counts unless it is a literal that names nothing and calls,
+  assigns or declares nothing (`"debugger"`, `"while (true) {}"`), text that does not parse
+  (as a script, and for `Function` also as the body of a plain, async, generator or async
+  generator function, so `"#!x\n…"` handed to `eval` counts),
+  obfuscator.io's global getter (`return (function() {}.constructor("return this")( ));`), a
+  function, or a built-in whose text is its native source; a host function of another name that
+  evaluates the text it is given is not taken for a runner. **Still decoded:**
+  - a host value that is the global object itself but is not read through one of the names
+    above: a property read off an undeclared host name under another name
+    (`host.win[k][j] = E` with `host.win = globalThis`, a top-level `w0` the host set to the
+    global object), a parameter of a host callback (`host.pass(function (w) { w[k][j] = E; })`,
+    `host.list().forEach(function (w) { … })`), the `this` host code supplies to a strict
+    function, a caught value the host threw, or a value a host promise settles with;
+  - inputs where the analysis runs out of its step budget of 8 steps per input byte (at least
+    200,000) before it settles: the write scan alone decides there, so none of the host values
+    above is taken for the global object. A note says so (`the points-to analysis ran out of its
+    step budget …`), and a small input can force it (a 2 KB loop that links 600 objects to each
+    other).
   Pinned by `crates/untwist/tests/decode_behaviour.rs` (node-checked, both modes, as a module and
   as a script), `crates/untwist/tests/alias_resolver.rs`, `crates/untwist/tests/realm_shapes.rs`,
   `crates/untwist-deobfuscate/tests/instanceof_object.rs` and the files of `fixtures/behaviour/` in
@@ -1541,3 +1592,110 @@
   (`document.querySelector('script')`, `document.scripts[0]`) and writes program text into it is
   not seen, and its strings may be decoded. Pinned by `crates/untwist/tests/dom_sink_rows.rs`
   (`dec-existing-script-text` is that assumption).
+- **An input that may read its own file is passed through unchanged.** The reference deobfuscator
+  rewrites it, and a program that hashes or prints its own bytes then sees other bytes: BLA's
+  `selfSeal` reads `__filename`, hashes it and throws `integrity check failed`. Untwist passes an
+  input through in both lanes, with the note `this input may read its own file ...`, when it reads
+  its own file and the bytes it reads may reach anything. The own path is `__filename`,
+  `import.meta.url`, `import.meta.filename`, `require.main.filename`, `module.filename`,
+  `process.mainModule.filename`, the script entry of `process.argv` (`process.argv[1]`, a non-literal
+  index, `process.argv.at(1)`, `process.argv.slice(1)[0]`, an array pattern over it, also through a `process`
+  imported from `node:process` or required; any use of `process.argv` other than its `length`, a
+  literal index, `.at` with a literal index, `indexOf`, `lastIndexOf`, `includes`, `.slice(n)` with
+  `n >= 2`, an alias, or an array pattern whose rest element starts after the script entry counts
+  as a read), a form of the same path (`String`,
+  `fileURLToPath`, `pathToFileURL`, `new URL(path)` with the global or an imported `URL`, `normalize`,
+  `realpathSync`, `path.resolve`, `join`, `basename` or `relative` whose last segment other than `.`
+  is the own path, a string method such as `replace`, `slice` or `trim` called on it), and every
+  variable or property whose value holds one of those, matched by symbol. A read is a call named
+  `readFileSync`, `readFile`, `openSync`, `open`, `createReadStream`, `stat`, `statSync`, `lstat`,
+  `lstatSync`, `watch`, `watchFile` or `fetch` (also through a destructured alias, `.call`, an
+  indirect callee such as `(0, fs.readFileSync)` or `util.promisify`) whose first argument is the
+  own path, or a function that passes one of its parameters to such a call, found again until
+  nothing changes (an alias chain that has not settled after 16 rounds counts as a read). A read
+  whose value is dropped still counts when an argument after the path may receive the bytes:
+  anything but a literal, an object of literals, or an inline function that does not mention
+  `arguments` or `eval` (a named callback, `done.bind(...)`, `h.done`). What it gives (and every binding that holds it, a callback
+  parameter included) counts as seen wherever it goes except a statement of its own, a `typeof` or
+  `void`, and a variable that is never read: a call argument, a method call on it (`.pipe`, `.on`,
+  `.forEach`, `.split`), a member read, a loop over it, a destructuring assignment, a class field, a
+  parameter default, a return, a comparison, a test, a property write and an export all count. A copy
+  (`copyFile`, `copyFileSync`, `cpSync`) and a command (`exec`, `execSync`, `execFile`,
+  `execFileSync`, `spawn`, `spawnSync`, `fork`) whose arguments name the own path count at once,
+  since the command's output may be inherited (also when the argument list is a variable that
+  holds the own path); running node on the own path again with nothing else in the argument list
+  (`spawn(process.execPath, [__filename])`, `fork(__filename)`) does not.
+  `vm.runInThisContext(fs.readFileSync(__filename, ...))`, which runs its own text again as a
+  script, does not count for an input read as a script or CommonJS; it does for an input taken as
+  CommonJS (named `.cjs`), whose top-level bindings the rewrite makes local while the second run
+  reads them as globals. A path spelled out that ends in a script extension (`.js`, `.cjs`, `.mjs`,
+  `.jsx`, `.ts`, `.cts`, `.mts`, `.tsx`, in any case, also before a `?` or `#`) may name the input's
+  own file, since the name it is run under is not known. A path is judged as one text after its
+  constant pieces are joined: a concatenation, a template, `"".concat(...)`, `__dirname.concat(...)`,
+  `[...].join(sep)` (also `join(path.sep)`), `path.format({ dir, base })` and `path.sep` (as `/`), so `__dirname + "/main.js"`,
+  `__dirname + "/" + "main.js"`, `"./" + "main.js"`, `` `${__dirname}/${"main.js"}` `` and
+  `[__dirname, "main.js"].join("/")` count, and so do a `path.join` or `resolve` whose last segment
+  is one and `Buffer.from` of one. The file name must be spelled: a name whose text starts
+  mid-name (`"/" + id + ".chunk.js"`, `` `${dir}/${name}.js` ``, webpack's async-node chunk
+  loader) names another file. A name that is not spelled at all, after a separator that follows a
+  directory (`__dirname`, `process.cwd()`, `module.path`, `import.meta.dirname`), may be the own
+  file (`__dirname + "/" + name`). Such a path is followed
+  through variables only when the input also names one of the own-path markers above
+  (`__filename`, `__dirname`, `import.meta`, `require.main`, `module.filename`, `process.argv`,
+  `mainModule`); otherwise a read that spells it in its own arguments counts, a read whose bytes
+  are kept (a variable, an assignment, a stream, a callback) makes the check follow variables as
+  with a marker (so `var d = fs.readFileSync("./main.js")` and `fs.readFile("./main.js", cb)` are
+  seen), and a call that spells one, or names one in a command, through a name or object field
+  bound to a read of `fs` or `child_process` (destructured, imported, taken off the module,
+  assigned, chained, `.bind(...)` or `util.promisify(...)` of one, `{ read: fs.readFileSync }`)
+  counts at once, which keeps the check off large browser bundles. `process` reached through its module (`require("process")`,
+  `process.getBuiltinModule("process")`, `await import("node:process")`, a default, namespace or
+  named `argv`/`mainModule` import of `process` or `node:process`) is `process`, a promise of it
+  (`import("process").then(...)`) is `process` taken as a value, and
+  `process["argv"]`, `process?.argv` and `process . argv` are `process.argv`. `process` taken as a
+  value (`var p = process`, `f(process)`, `process[k]`, `const { argv } = process`, also
+  `globalThis.process`, `global.process`, `const { process: q } = globalThis` and
+  `({ process: q } = globalThis)`) counts when the
+  input reaches node's modules (a free
+  `require`, an `import` or literal `import()` of `fs`, `child_process`, `module`, `process`, `vm`
+  or a `node:` specifier, or a member named `require`, `getBuiltinModule`, `_load` or `mainModule`) and calls a file read
+  other than `fetch` (which cannot read a path in node), a copy or a command on any receiver
+  that is not proven to be something else, or a function of `fs`, `fs/promises` or
+  `child_process` under another name (`var r = fs.readFileSync; r(p)`); so `fs` held through
+  an interop wrapper (`__importDefault(require("fs")).default`), `createRequire`, a package such
+  as `fs-extra`, a parameter or an object field counts. A call on a regular expression, a string
+  or number literal, or a global object the input does not declare (`/re/.exec(...)`,
+  `window.open(...)`; a local named `self`, `window` or `global` is no global object) is not a
+  file read, there or anywhere else. A member
+  read with a constant key (`process.env`), `typeof process` and a destructuring of keys other
+  than `argv` and `mainModule` (`const { env } = process`) do not count. When `process` taken as
+  a value is the only finding, the input is rewritten and the check runs again on the output
+  (the decoded `process[decoder(1)]` of an obfuscated script is `process.env`), taking the
+  markers, script names and read names the input spelled as spelled by the output too (a comment
+  or a string the rewrite removes still counts); the input is passed through when the output may
+  still read its own file or does not parse.
+  Both lanes assume no code reaches its own file another way: a path spelled out without a script
+  extension or held in a variable in an input that names no own-path marker, an extension split
+  across pieces in such an input (`"./main." + "js"`), a `join` or `resolve` reached through an
+  alias (`var j = path.join`), a directory or suffix held in a variable (`var d = __dirname + "/";
+  d + "main.js"`, `"./main.js" + e`), `String.prototype.concat.call(...)`, a reader stored by a
+  member assignment (`u.read = fs.readFileSync`), a global object held in a variable (`var g = globalThis;
+  g.process.argv`), the CommonJS wrapper's `arguments`, or a code text Untwist does not read. Rows: `crates/untwist/tests/own_file_read.rs`,
+  `crates/untwist/tests/own_file_rows.rs`, `tools/bla-sweep` (`self-seal`).
+- **`--unsafe` output behaves like the source where a protection fires on the input.** The
+  unsafe lane assumes protections never fire, so it removes them even where they do fire on the
+  input, and the output then prints what the unprotected source prints. Three shapes do this on
+  the committed fixtures, and the v0.7.0 fuzz differential (inputs from the fuzz corpus run under
+  node, compared with both lanes' outputs) found each of them again on mutated copies:
+  obfuscator.io's console disable, which the relayer stacks keep active from the first line
+  (`fixtures/obfuscator-relayer/guarded-no-eval-n4--classes-1.js` prints nothing) or turn on
+  part way (`web-no-eval-n1--objects-1.js` prints two lines); the self-defending trap of
+  obfuscator.io 0.x on a file reformatted after obfuscation, which recurses until the stack
+  overflows (`fixtures/obfuscator-versions/0.16.0--b64-rot-t75-self--wp4-module--terser--greeting-1.js`,
+  `0.10.2--b64-norot-t1-self--wp4-module--uglify--strings-1.js`,
+  `0.23.2--rc4-rot-shuf-t75-self--wp4-bundle--uglify--objects-1.js`); and, from the same
+  differential, the class and `__spreadArray` premises of
+  [untranspile.md](untranspile.md) (`fixtures/behaviour/class-called-with-instance.js`,
+  `fixtures/untranspile/ts/generators.es5.js`) and the stack-trace premise of the README
+  (a program that prints `e.stack` sees the output's file name and line numbers, in both
+  lanes). On those inputs the default lane kept the protections and printed what the input prints.

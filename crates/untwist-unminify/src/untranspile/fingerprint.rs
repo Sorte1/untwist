@@ -7,6 +7,8 @@ use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use sha2::{Digest, Sha256};
 
+use super::closure::walk::{self, Walk};
+
 pub const RECORDING_CAP: u32 = 12_000;
 const CLOSE: u8 = 0xff;
 const GLOBAL: u8 = 0xf0;
@@ -75,7 +77,7 @@ pub struct Print {
     pub own_writes: u32,
 }
 
-struct Printer<'s> {
+pub(crate) struct Printer<'s, 'w, 'r> {
     scoping: &'s Scoping,
     cap: u32,
     outer: ScopeId,
@@ -87,6 +89,7 @@ struct Printer<'s> {
     overflow: bool,
     own_reads: u32,
     own_writes: u32,
+    pub(crate) walk: Option<&'w mut Walk<'r, 's>>,
 }
 
 pub fn of_function(
@@ -113,7 +116,25 @@ pub fn of_expression(
     printer.finish()
 }
 
-impl<'s> Printer<'s> {
+pub fn of_statement(
+    statement: &Statement<'_>,
+    outer: ScopeId,
+    scoping: &Scoping,
+    cap: u32,
+) -> Option<Print> {
+    let mut printer = Printer::new(scoping, outer, None, cap);
+    printer.visit_statement(statement);
+    printer.finish()
+}
+
+impl<'s, 'w, 'r> Printer<'s, 'w, 'r> {
+    pub(crate) fn walker(walk: &'w mut Walk<'r, 's>) -> Self {
+        let scoping = walk.scoping;
+        let mut printer = Self::new(scoping, scoping.root_scope_id(), None, u32::MAX);
+        printer.walk = Some(walk);
+        printer
+    }
+
     fn new(scoping: &'s Scoping, outer: ScopeId, own: Option<SymbolId>, cap: u32) -> Self {
         Self {
             scoping,
@@ -127,6 +148,7 @@ impl<'s> Printer<'s> {
             overflow: false,
             own_reads: 0,
             own_writes: 0,
+            walk: None,
         }
     }
 
@@ -308,7 +330,7 @@ impl<'s> Printer<'s> {
     }
 }
 
-fn digest(stream: &[u8]) -> u128 {
+pub(crate) fn digest(stream: &[u8]) -> u128 {
     let full = Sha256::digest(stream);
     let mut head = [0u8; 16];
     head.copy_from_slice(&full[..16]);
@@ -327,7 +349,7 @@ fn canonical_unary(it: &UnaryExpression<'_>) -> Option<Option<bool>> {
     }
 }
 
-impl<'a> VisitJs<'a> for Printer<'_> {
+impl<'a> VisitJs<'a> for Printer<'_, '_, '_> {
     fn enter_node(&mut self, kind: AstKind<'a>) {
         if matches!(kind, AstKind::ParenthesizedExpression(_)) {
             return;
@@ -343,7 +365,12 @@ impl<'a> VisitJs<'a> for Printer<'_> {
         }
     }
 
+    #[inline(never)]
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        if self.walk.is_some() {
+            walk::unary(self, it);
+            return walk_js::walk_unary_expression(self, it);
+        }
         match canonical_unary(it) {
             Some(Some(value)) => self.canonical(AstType::BooleanLiteral, |printer| {
                 printer.flag(value);
@@ -356,17 +383,80 @@ impl<'a> VisitJs<'a> for Printer<'_> {
         }
     }
 
+    #[inline(never)]
     fn visit_expression(&mut self, it: &Expression<'a>) {
+        if self.walk.is_some() {
+            if !walk::expression(self, it) {
+                walk_js::walk_expression(self, it);
+            }
+            return;
+        }
         if self.tokens > self.cap {
             return;
         }
         walk_js::walk_expression(self, it);
     }
 
+    #[inline(never)]
     fn visit_statement(&mut self, it: &Statement<'a>) {
-        if self.tokens > self.cap {
+        if self.walk.is_none() && self.tokens > self.cap {
             return;
         }
         walk_js::walk_statement(self, it);
+    }
+
+    #[inline(never)]
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if self.walk.is_some() && walk::assignment(self, it) {
+            return;
+        }
+        walk_js::walk_assignment_expression(self, it);
+    }
+
+    #[inline(never)]
+    fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
+        if self.walk.is_some() {
+            walk::update(self, it);
+        }
+        walk_js::walk_update_expression(self, it);
+    }
+
+    #[inline(never)]
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if self.walk.is_some() {
+            walk::identifier(self, it);
+            return;
+        }
+        walk_js::walk_identifier_reference(self, it);
+    }
+
+    #[inline(never)]
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        walk::nest(self, 1);
+        walk_js::walk_function(self, it, flags);
+        walk::nest(self, -1);
+    }
+
+    #[inline(never)]
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        walk::nest(self, 1);
+        walk_js::walk_arrow_function_expression(self, it);
+        walk::nest(self, -1);
+    }
+
+    #[inline(never)]
+    fn visit_statements(&mut self, it: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        if self.walk.is_some() {
+            walk::statements(self, it);
+        }
+        walk_js::walk_statements(self, it);
+    }
+
+    #[inline(never)]
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if self.walk.is_some() {
+            walk::call(self, it);
+        }
+        walk_js::walk_call_expression(self, it);
     }
 }

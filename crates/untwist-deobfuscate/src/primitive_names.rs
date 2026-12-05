@@ -334,7 +334,7 @@ fn sees_a_direct_eval(scoping: &Scoping, scope: ScopeId) -> bool {
     })
 }
 
-fn runs_in_the_declaring_function(
+pub(crate) fn runs_in_the_declaring_function(
     scoping: &Scoping,
     declared: ScopeId,
     reference: ScopeId,
