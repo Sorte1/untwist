@@ -17,7 +17,13 @@ Each entry also holds those inputs, and an entry whose inputs do not hash to its
 
 The untwist binary is not part of the key: `SHAPE_EPOCH` stands for untwist's output on library code. When a change alters that output, bump `SHAPE_EPOCH` (the canary test in `fixtures/library-collection/canary` catches it), and the next build starts a new cache.
 
-To grow the collection, add packages with `select.mjs --wanted <file> --previous selection.json`. With `--previous`, versions already in the old selection keep their cutoff date, so their entries stay valid when the snapshot is taken again.
+## Selection
+
+`select.mjs` ranks the candidates by last-month npm downloads and writes `selection.json`. The candidates are `candidates.txt` (hand-picked, kept unless `@types` or deprecated), `candidates-npm.txt` (found among the most downloaded and most depended-on npm packages) and `--wanted <file>`. A found package needs a browser signal (a `browser` field, a `module` field, or a `browser` or `module` export condition) and must not be build tooling, a CLI, a type-only package or node only (native addons, `os`/`cpu` fields, node-only dependencies such as `ws` without a `browser` map); `policy.mjs` holds these rules. `overrides.json` skips packages and always adds the known bundle libraries (three, jquery, moment, pixi.js, phaser, ...).
+
+Versions follow the per-version downloads of the last week: the versions that cover 80% of them, the latest version, and the latest patch of every minor (top 100, `--minor-versions`, default 8) or every major (the rest, `--max-versions`, default 4) with at least 2% of the downloads.
+
+To grow the collection, run `select.mjs --out <dir> --top <n> --previous selection.json`. With `--previous`, versions already in the old selection keep their cutoff date, so their entries stay valid when the snapshot is taken again.
 
 ## Build locally
 
