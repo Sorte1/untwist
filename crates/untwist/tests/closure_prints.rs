@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use untwist::{Options, Pipeline};
 use untwist_unminify::untranspile::closure::prints::{
-    record_for_tests, take_for_tests, FACTORIES, INERT, NAMED, RENAMED,
+    named_key, record_for_tests, take_for_tests, FACTORIES, INERT, NAMED, RENAMED,
 };
 
 fn root() -> PathBuf {
@@ -87,11 +87,16 @@ fn every_known_closure_print_is_seen_in_the_fixtures() {
             seen.insert(format!("{kind} {name} {hash}"));
             seen.insert(format!("{kind} {hash}"));
             seen.insert(format!("{kind} {name}"));
+            if kind == "named" {
+                if let Ok(value) = u128::from_str_radix(hash.trim_start_matches("0x"), 16) {
+                    seen.insert(format!("key {:#034x}", named_key(&name, value)));
+                }
+            }
         }
     }
     let mut missing = Vec::new();
     for known in NAMED {
-        let line = format!("named {} {:#034x}", known.path, known.hash);
+        let line = format!("key {known:#034x}");
         if !seen.contains(&line) {
             missing.push(line);
         }

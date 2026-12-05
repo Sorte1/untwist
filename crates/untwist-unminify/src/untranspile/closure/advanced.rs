@@ -138,26 +138,23 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
     if !found.iter().any(|(definition, _)| definition.known) {
         return None;
     }
-    let hashes: Vec<(Key, u128)> = found
-        .iter()
-        .map(|(definition, _)| (definition.key.clone(), definition.hash))
-        .collect();
-    let mut definitions = Vec::with_capacity(found.len());
-    for (mut definition, expected) in found {
-        let matches = definition
-            .deps
-            .iter()
-            .zip(expected)
-            .all(|(dep, hash)| hashes.iter().any(|(key, seen)| key == dep && seen == hash));
-        definition.known &= matches;
-        definitions.push(definition);
-    }
+    let (definitions, expected): (Vec<Definition>, Vec<&'static [u128]>) =
+        found.into_iter().unzip();
     let mut runtime = Runtime {
         namespace: None,
         definitions,
         opaque_at: 0,
         user: rustc_hash::FxHashSet::default(),
     };
+    let fits: Vec<bool> = runtime
+        .definitions
+        .iter()
+        .zip(&expected)
+        .map(|(definition, expected)| runtime.hashes_match(&definition.deps, expected))
+        .collect();
+    for (definition, fit) in runtime.definitions.iter_mut().zip(fits) {
+        definition.known &= fit;
+    }
     runtime.settle();
     Some(runtime)
 }

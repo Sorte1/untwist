@@ -3,7 +3,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
-use untwist_core::pass::{Cx, Interest, Pass, PassCtor};
+use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass, PassCtor};
 use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
 use untwist_core::semantic::has_module_syntax;
 
@@ -17,6 +17,7 @@ mod polyfill;
 pub mod prints;
 mod runtime;
 mod sweep;
+pub(crate) mod walk;
 
 use crate::notes::UNTRANSPILE_CLOSURE_KEPT;
 use polyfill::{Call, Factory};
@@ -35,6 +36,7 @@ const RELIED_ON: Reliance = Reliance {
 #[derive(Default)]
 pub struct ClosureRuntime {
     done: bool,
+    pending: Option<iterate::Pending>,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -301,13 +303,24 @@ impl ClosureRuntime {
         }
         changes += remove_calls(program, &spans, cx);
         if unsafe_transforms && verdict.allows_unsafe() {
-            changes += iterate::rewrite(program, &runtime, cx);
-            changes += sweep::sweep(program, &runtime, cx);
+            self.pending = iterate::prepare(program, &runtime, cx);
+            let none = FxHashSet::default();
+            let removed = self
+                .pending
+                .as_ref()
+                .map_or(&none, |pending| &pending.removed);
+            changes += sweep::sweep(program, &runtime, removed, cx);
         }
         if changes > 0 {
             cx.changed_by(changes);
         }
     }
+}
+
+fn edited() -> Interest {
+    Interest::ENTER_STATEMENTS
+        .union(Interest::ENTER_EXPRESSION)
+        .union(Interest::EXIT_PROGRAM)
 }
 
 impl<'a> Pass<'a> for ClosureRuntime {
@@ -317,13 +330,20 @@ impl<'a> Pass<'a> for ClosureRuntime {
 
     fn interest(&self) -> Interest {
         Interest::ENTER_PROGRAM
+            .union(Interest::ENTER_STATEMENTS)
+            .union(Interest::ENTER_EXPRESSION)
+            .union(Interest::EXIT_PROGRAM)
+            .on_expressions(ExpressionVariants::of(&[
+                ExpressionKind::StaticMemberExpression,
+                ExpressionKind::CallExpression,
+            ]))
     }
 
     fn retired(&self) -> Interest {
-        if self.done {
-            Interest::ENTER_PROGRAM
-        } else {
-            Interest::NONE
+        match (self.done, self.pending.is_some()) {
+            (false, _) => Interest::NONE,
+            (true, true) => Interest::ENTER_PROGRAM,
+            (true, false) => Interest::ENTER_PROGRAM.union(edited()),
         }
     }
 
@@ -332,5 +352,27 @@ impl<'a> Pass<'a> for ClosureRuntime {
             return;
         }
         self.run(program, cx);
+    }
+
+    fn enter_statements(&mut self, node: &mut AVec<'a, Statement<'a>>, cx: &mut Cx<'a, '_>) {
+        if let Some(pending) = &self.pending {
+            let changed = iterate::enter_statements(pending, node, cx);
+            if changed > 0 {
+                cx.changed_by(changed);
+            }
+        }
+    }
+
+    fn enter_expression(&mut self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
+        if let Some(pending) = &self.pending {
+            let changed = iterate::enter_expression(pending, node, cx);
+            if changed > 0 {
+                cx.changed_by(changed);
+            }
+        }
+    }
+
+    fn exit_program(&mut self, _node: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {
+        self.pending = None;
     }
 }

@@ -1,6 +1,5 @@
 use oxc_allocator::{GetAllocator, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_str::Ident;
@@ -10,6 +9,7 @@ use untwist_core::pass::Cx;
 use super::global::{is_site, is_user};
 use super::loops::{plan_at, Plan};
 use super::runtime::{Key, Role, Runtime};
+use super::walk::Walk;
 
 pub struct Roles<'r> {
     pub runtime: &'r Runtime,
@@ -18,7 +18,7 @@ pub struct Roles<'r> {
     pub from: Option<&'r Key>,
 }
 
-fn unsequenced<'k, 'a>(expression: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+pub(super) fn unsequenced<'k, 'a>(expression: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
     match expression.without_parentheses() {
         Expression::SequenceExpression(sequence) => match sequence.expressions.as_slice() {
             [Expression::NumericLiteral(_), last] => Some(last),
@@ -45,7 +45,24 @@ fn is_from_call(expression: &Expression<'_>, roles: &Roles<'_>, scoping: &Scopin
     one && !call.optional && roles.calls(&call.callee, roles.from, scoping)
 }
 
-fn spread_site(call: &CallExpression<'_>, roles: &Roles<'_>, scoping: &Scoping) -> bool {
+pub fn helper_callees(call: &CallExpression<'_>) -> Vec<Span> {
+    call.arguments
+        .iter()
+        .filter_map(|argument| {
+            match argument
+                .as_expression()
+                .map(Expression::without_parentheses)
+            {
+                Some(Expression::CallExpression(helper)) => {
+                    unsequenced(&helper.callee).map(GetSpan::span)
+                }
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+pub fn spread_site(call: &CallExpression<'_>, roles: &Roles<'_>, scoping: &Scoping) -> bool {
     let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
         return false;
     };
@@ -73,37 +90,6 @@ fn spread_site(call: &CallExpression<'_>, roles: &Roles<'_>, scoping: &Scoping) 
     all && helpers > 0 && !call.span.is_unspanned()
 }
 
-struct Collect<'r, 's> {
-    roles: &'r Roles<'r>,
-    scoping: &'s Scoping,
-    plans: Vec<Plan>,
-    spreads: FxHashSet<Span>,
-}
-
-impl Collect<'_, '_> {
-    fn list(&mut self, statements: &[Statement<'_>]) {
-        for at in 0..statements.len() {
-            if let Some(plan) = plan_at(statements, at, self.roles, self.scoping) {
-                self.plans.push(plan);
-            }
-        }
-    }
-}
-
-impl<'a> Visit<'a> for Collect<'_, '_> {
-    fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
-        self.list(it);
-        walk::walk_statements(self, it);
-    }
-
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if spread_site(it, self.roles, self.scoping) {
-            self.spreads.insert(it.span);
-        }
-        walk::walk_call_expression(self, it);
-    }
-}
-
 fn unwrap_parens(expression: Expression<'_>) -> Expression<'_> {
     match expression {
         Expression::ParenthesizedExpression(inner) => unwrap_parens(inner.unbox().expression),
@@ -128,7 +114,7 @@ fn elements_of<'a>(
     Some(())
 }
 
-fn spread<'a>(node: &mut Expression<'a>, cx: &Cx<'a, '_>) -> Option<()> {
+pub fn spread<'a>(node: &mut Expression<'a>, cx: &Cx<'a, '_>) -> Option<()> {
     let span = node.span();
     let Expression::CallExpression(call) =
         std::mem::replace(node, Expression::new_null_literal(SPAN, cx))
@@ -197,139 +183,85 @@ fn take_source<'a>(statement: &mut Statement<'a>, cx: &Cx<'a, '_>) -> Option<Exp
     Expression::try_from(argument).ok().map(unwrap_parens)
 }
 
-struct Apply<'p, 'c, 'a, 'x> {
-    plans: &'p [Plan],
-    names: &'p [Option<Ident<'a>>],
-    values: FxHashMap<Span, Ident<'a>>,
-    spreads: &'p FxHashSet<Span>,
-    cx: &'c Cx<'a, 'x>,
-    count: usize,
-}
-
-impl<'a> Apply<'_, '_, 'a, '_> {
-    fn apply_at(
-        &mut self,
-        statements: &mut AVec<'a, Statement<'a>>,
-        at: usize,
-        index: usize,
-    ) -> Option<()> {
-        let plan = self.plans.get(index)?;
-        let attempt_at = at + plan.declarations.len();
-        let source = take_source(statements.get_mut(at)?, self.cx)?;
-        let placeholder = Statement::new_empty_statement(SPAN, self.cx);
-        let Statement::TryStatement(attempt) =
-            std::mem::replace(statements.get_mut(attempt_at)?, placeholder)
-        else {
-            return None;
-        };
-        let mut slot = attempt.unbox().block.unbox().body.pop()?;
-        let looped = match &mut slot {
-            Statement::LabeledStatement(labeled) => &mut labeled.body,
-            other => other,
-        };
-        let Statement::ForStatement(for_loop) = looped else {
-            return None;
-        };
-        let span = for_loop.span;
-        let scope = for_loop.scope_id.get()?;
-        let mut body = std::mem::replace(
-            &mut for_loop.body,
-            Statement::new_empty_statement(SPAN, self.cx),
-        );
-        let left = match self.names.get(index).copied().flatten() {
-            Some(name) => named_left(name, self.cx),
-            None => first_left(&mut body, self.cx)?,
-        };
-        *looped = Statement::new_for_of_statement_with_scope_id(
-            span, false, left, source, body, scope, self.cx,
-        );
-        *statements.get_mut(attempt_at)? = slot;
-        for _ in 0..plan.declarations.len() {
-            statements.remove(at);
-        }
-        Some(())
-    }
-}
-
-impl<'a> VisitMut<'a> for Apply<'_, '_, 'a, '_> {
-    fn visit_statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
-        walk_mut::walk_statements(self, it);
-        let mut at = 0;
-        while at < it.len() {
-            let span = it[at].span();
-            let found = self
-                .plans
-                .iter()
-                .position(|plan| plan.declarations.first() == Some(&span));
-            if let Some(index) = found {
-                if self.apply_at(it, at, index).is_some() {
-                    self.count += 1;
-                }
-            }
-            at += 1;
-        }
-    }
-
-    fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        if let Some(name) = self.values.get(&it.span()).copied() {
-            if matches!(it, Expression::StaticMemberExpression(_)) {
-                *it = Expression::new_identifier(it.span(), name, self.cx);
-                return;
-            }
-        }
-        walk_mut::walk_expression(self, it);
-        if matches!(it, Expression::CallExpression(call) if self.spreads.contains(&call.span))
-            && spread(it, self.cx).is_some()
-        {
-            self.count += 1;
-        }
-    }
-}
-
-fn collect(
-    program: &Program<'_>,
-    roles: &Roles<'_>,
-    scoping: &Scoping,
-) -> (Vec<Plan>, FxHashSet<Span>) {
-    let mut found = Collect {
-        roles,
-        scoping,
-        plans: Vec::new(),
-        spreads: FxHashSet::default(),
+pub fn apply_plan<'a>(
+    statements: &mut AVec<'a, Statement<'a>>,
+    at: usize,
+    (plan, name): (&Plan, Option<Ident<'a>>),
+    cx: &Cx<'a, '_>,
+) -> Option<()> {
+    let attempt_at = at + plan.declarations.len();
+    let source = take_source(statements.get_mut(at)?, cx)?;
+    let placeholder = Statement::new_empty_statement(SPAN, cx);
+    let Statement::TryStatement(attempt) =
+        std::mem::replace(statements.get_mut(attempt_at)?, placeholder)
+    else {
+        return None;
     };
-    let user: Vec<usize> = program
-        .body
-        .iter()
-        .enumerate()
-        .filter(|(_, statement)| is_user(statement, roles.runtime))
-        .map(|(at, _)| at)
-        .collect();
-    for at in &user {
-        if let Some(plan) = plan_at(&program.body, *at, roles, scoping) {
-            found.plans.push(plan);
-        }
-        if let Some(statement) = program.body.get(*at) {
-            found.visit_statement(statement);
-        }
+    let mut slot = attempt.unbox().block.unbox().body.pop()?;
+    let looped = match &mut slot {
+        Statement::LabeledStatement(labeled) => &mut labeled.body,
+        other => other,
+    };
+    let Statement::ForStatement(for_loop) = looped else {
+        return None;
+    };
+    let span = for_loop.span;
+    let scope = for_loop.scope_id.get()?;
+    let mut body = std::mem::replace(&mut for_loop.body, Statement::new_empty_statement(SPAN, cx));
+    let left = match name {
+        Some(name) => named_left(name, cx),
+        None => first_left(&mut body, cx)?,
+    };
+    *looped =
+        Statement::new_for_of_statement_with_scope_id(span, false, left, source, body, scope, cx);
+    *statements.get_mut(attempt_at)? = slot;
+    for _ in 0..plan.declarations.len() {
+        statements.remove(at);
     }
-    (found.plans, found.spreads)
+    Some(())
 }
 
-fn invent<'a>(plans: &[Plan], cx: &mut Cx<'a, '_>) -> Option<Vec<Option<Ident<'a>>>> {
+pub struct Pending {
+    pub plans: Vec<Plan>,
+    pub names: Vec<Option<String>>,
+    pub values: FxHashMap<Span, usize>,
+    pub spreads: FxHashSet<Span>,
+    pub removed: FxHashSet<Span>,
+}
+
+fn invent(plans: &[Plan], cx: &mut Cx<'_, '_>) -> Option<Vec<Option<String>>> {
     plans
         .iter()
         .map(|plan| {
             if plan.declared {
                 return Some(None);
             }
-            let name = cx.invent_name("value")?;
-            let text: &'a str = GetAllocator::allocator(&*cx).alloc_str(&name);
-            Some(Some(Ident::from(text)))
+            cx.invent_name("value").map(Some)
         })
         .collect()
 }
 
-pub fn rewrite<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a, '_>) -> usize {
+fn gather(
+    program: &Program<'_>,
+    roles: &Roles<'_>,
+    scoping: &Scoping,
+) -> (Vec<Plan>, FxHashSet<Span>, Vec<Span>) {
+    let mut found = Walk::collect(roles, scoping);
+    let mut plans = Vec::new();
+    for (at, statement) in program.body.iter().enumerate() {
+        if !is_user(statement, roles.runtime) {
+            continue;
+        }
+        if let Some(plan) = plan_at(&program.body, at, roles, scoping) {
+            plans.push(plan);
+        }
+        found.visit_statement(statement);
+        plans.append(&mut found.plans);
+    }
+    (plans, found.spreads, found.removed)
+}
+
+pub fn prepare(program: &Program<'_>, runtime: &Runtime, cx: &mut Cx<'_, '_>) -> Option<Pending> {
     let roles = Roles {
         runtime,
         make: runtime.usable(Role::MakeIterator),
@@ -337,53 +269,77 @@ pub fn rewrite<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a,
         from: runtime.usable(Role::ArrayFromIterable),
     };
     if roles.from.is_none() && (roles.make.is_none() || roles.close.is_none()) {
-        return 0;
+        return None;
     }
-    let (plans, spreads) = collect(program, &roles, cx.scoping());
+    let (plans, spreads, spread_callees) = gather(program, &roles, cx.scoping());
     if plans.is_empty() && spreads.is_empty() {
-        return 0;
+        return None;
     }
-    let Some(names) = invent(&plans, cx) else {
-        return 0;
-    };
+    let names = invent(&plans, cx)?;
     let values = plans
         .iter()
-        .zip(&names)
-        .filter_map(|(plan, name)| Some((plan, (*name)?)))
-        .flat_map(|(plan, name)| plan.values.iter().map(move |span| (*span, name)))
+        .enumerate()
+        .filter(|(index, _)| names[*index].is_some())
+        .flat_map(|(index, plan)| plan.values.iter().map(move |span| (*span, index)))
         .collect();
-    let mut apply = Apply {
-        plans: &plans,
-        names: &names,
-        values,
-        spreads: &spreads,
-        cx,
-        count: 0,
-    };
-    let user: Vec<bool> = program
-        .body
+    let removed = plans
         .iter()
-        .map(|statement| is_user(statement, runtime))
+        .flat_map(|plan| plan.removed.iter().copied())
+        .chain(spread_callees)
         .collect();
-    let mut body = std::mem::replace(&mut program.body, AVec::new_in(apply.cx));
-    for (statement, user) in body.iter_mut().zip(&user) {
-        if *user {
-            apply.visit_statement(statement);
-        }
-    }
+    Some(Pending {
+        plans,
+        names,
+        values,
+        spreads,
+        removed,
+    })
+}
+
+fn ident<'a>(name: &str, cx: &Cx<'a, '_>) -> Ident<'a> {
+    let text: &'a str = GetAllocator::allocator(cx).alloc_str(name);
+    Ident::from(text)
+}
+
+pub fn enter_statements<'a>(
+    pending: &Pending,
+    statements: &mut AVec<'a, Statement<'a>>,
+    cx: &Cx<'a, '_>,
+) -> usize {
+    let mut count = 0;
     let mut at = 0;
-    while at < body.len() {
-        let span = body[at].span();
-        if let Some(index) = plans
+    while at < statements.len() {
+        let span = statements[at].span();
+        let found = pending
+            .plans
             .iter()
-            .position(|plan| plan.declarations.first() == Some(&span))
-        {
-            if apply.apply_at(&mut body, at, index).is_some() {
-                apply.count += 1;
+            .position(|plan| plan.declarations.first() == Some(&span));
+        if let Some(index) = found {
+            let name = pending.names[index].as_deref().map(|name| ident(name, cx));
+            if apply_plan(statements, at, (&pending.plans[index], name), cx).is_some() {
+                count += 1;
             }
         }
         at += 1;
     }
-    program.body = body;
-    apply.count
+    count
+}
+
+pub fn enter_expression<'a>(
+    pending: &Pending,
+    node: &mut Expression<'a>,
+    cx: &Cx<'a, '_>,
+) -> usize {
+    let span = node.span();
+    if let Some(index) = pending.values.get(&span) {
+        if let (Expression::StaticMemberExpression(_), Some(name)) =
+            (&*node, &pending.names[*index])
+        {
+            *node = Expression::new_identifier(span, ident(name, cx), cx);
+            return 0;
+        }
+    }
+    let spread_here =
+        matches!(node, Expression::CallExpression(call) if pending.spreads.contains(&call.span));
+    usize::from(spread_here && spread(node, cx).is_some())
 }

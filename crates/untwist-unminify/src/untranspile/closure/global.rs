@@ -1,14 +1,16 @@
+use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, SPAN};
 use oxc_str::Ident;
+use untwist_core::ast_util::edit::ExprEdits;
 use untwist_core::pass::Cx;
 
 use super::chain::{path_of, resolves_to};
 use super::runtime::{Key, Role, Runtime};
+use super::walk::Walk;
 
-const GLOBAL: &str = "globalThis";
+pub const GLOBAL: &str = "globalThis";
 
 pub fn is_site(
     expression: &Expression<'_>,
@@ -37,48 +39,33 @@ pub fn is_user(statement: &Statement<'_>, runtime: &Runtime) -> bool {
     runtime.user.contains(&statement.span())
 }
 
-struct Sites<'r, 'c, 'a, 'x> {
-    key: &'r Key,
-    runtime: &'r Runtime,
-    scoping: &'c Scoping,
-    cx: &'c Cx<'a, 'x>,
-    count: usize,
-}
-
-impl<'a> VisitMut<'a> for Sites<'_, '_, 'a, '_> {
-    fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        if is_site(it, self.key, self.runtime, self.scoping) {
-            *it = Expression::new_identifier(it.span(), Ident::from(GLOBAL), self.cx);
-            self.count += 1;
-            return;
-        }
-        walk_mut::walk_expression(self, it);
-    }
-}
-
 fn shadowed(scoping: &Scoping) -> bool {
     scoping.symbol_names().any(|name| name == GLOBAL)
 }
 
-pub fn rewrite<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &Cx<'a, '_>) -> usize {
-    let scoping = cx.scoping();
+pub fn rewrite<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a, '_>) -> usize {
     let Some(key) = runtime.usable(Role::Global) else {
         return 0;
     };
-    if shadowed(scoping) {
+    if shadowed(cx.scoping()) {
         return 0;
     }
-    let mut sites = Sites {
-        key,
-        runtime,
-        scoping,
-        cx,
-        count: 0,
-    };
-    for statement in program.body.iter_mut() {
-        if is_user(statement, runtime) {
-            sites.visit_statement(statement);
-        }
+    let mut sites = Walk::sites(key, runtime, cx.scoping());
+    for statement in program
+        .body
+        .iter()
+        .filter(|statement| is_user(statement, runtime))
+    {
+        sites.visit_statement(statement);
     }
-    sites.count
+    let spans = std::mem::take(&mut sites.values);
+    let mut edits = ExprEdits::new();
+    for span in spans {
+        edits.insert(
+            span,
+            Expression::new_identifier(SPAN, Ident::from(GLOBAL), &*cx),
+        );
+    }
+    let alloc = GetAllocator::allocator(&*cx);
+    edits.apply(program, alloc, cx.scoping_mut())
 }

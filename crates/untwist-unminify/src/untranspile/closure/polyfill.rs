@@ -1,115 +1,43 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::SymbolId;
 
 use super::super::fingerprint;
-use super::chain::{callee_path, resolves_to, Uses};
+use super::chain::{callee_path, resolves_to};
 use super::prints::{self, CAP};
 use super::runtime::{Key, Role, Runtime};
+use super::walk::Walk;
 
-pub const NATIVE: [&str; 98] = [
-    "Array.from",
-    "Array.of",
-    "Array.prototype.at",
-    "Array.prototype.copyWithin",
-    "Array.prototype.entries",
-    "Array.prototype.fill",
-    "Array.prototype.find",
-    "Array.prototype.findIndex",
-    "Array.prototype.findLast",
-    "Array.prototype.findLastIndex",
-    "Array.prototype.flat",
-    "Array.prototype.flatMap",
-    "Array.prototype.includes",
-    "Array.prototype.keys",
-    "Array.prototype.toReversed",
-    "Array.prototype.toSorted",
-    "Array.prototype.toSpliced",
-    "Array.prototype.values",
-    "Array.prototype.with",
-    "Iterator",
-    "Iterator.prototype.drop",
-    "Iterator.prototype.every",
-    "Iterator.prototype.filter",
-    "Iterator.prototype.find",
-    "Iterator.prototype.flatMap",
-    "Iterator.prototype.forEach",
-    "Iterator.prototype.map",
-    "Iterator.prototype.reduce",
-    "Iterator.prototype.some",
-    "Iterator.prototype.take",
-    "Iterator.prototype.toArray",
-    "Map",
-    "Math.acosh",
-    "Math.asinh",
-    "Math.atanh",
-    "Math.cbrt",
-    "Math.clz32",
-    "Math.cosh",
-    "Math.expm1",
-    "Math.fround",
-    "Math.hypot",
-    "Math.imul",
-    "Math.log10",
-    "Math.log1p",
-    "Math.log2",
-    "Math.sign",
-    "Math.sinh",
-    "Math.tanh",
-    "Math.trunc",
-    "Number.EPSILON",
-    "Number.MAX_SAFE_INTEGER",
-    "Number.MIN_SAFE_INTEGER",
-    "Number.isFinite",
-    "Number.isInteger",
-    "Number.isNaN",
-    "Number.isSafeInteger",
-    "Number.parseFloat",
-    "Number.parseInt",
-    "Object.assign",
-    "Object.entries",
-    "Object.fromEntries",
-    "Object.getOwnPropertyDescriptors",
-    "Object.getOwnPropertySymbols",
-    "Object.hasOwn",
-    "Object.is",
-    "Object.setPrototypeOf",
-    "Object.values",
-    "Promise",
-    "Promise.allSettled",
-    "Promise.any",
-    "Promise.prototype.finally",
-    "Reflect",
-    "Reflect.apply",
-    "Reflect.construct",
-    "Reflect.defineProperty",
-    "Reflect.deleteProperty",
-    "Reflect.get",
-    "Reflect.getOwnPropertyDescriptor",
-    "Reflect.getPrototypeOf",
-    "Reflect.has",
-    "Reflect.isExtensible",
-    "Reflect.ownKeys",
-    "Reflect.preventExtensions",
-    "Reflect.set",
-    "Reflect.setPrototypeOf",
-    "Set",
-    "String.fromCodePoint",
-    "String.prototype.codePointAt",
-    "String.prototype.endsWith",
-    "String.prototype.includes",
-    "String.prototype.repeat",
-    "String.prototype.startsWith",
-    "String.raw",
-    "Symbol",
-    "Symbol.asyncIterator",
-    "Symbol.iterator",
-    "Symbol.toStringTag",
-    "WeakMap",
-];
+const NATIVE: &str = concat!(
+    "Array.from Array.of Array.prototype.at Array.prototype.copyWithin ",
+    "Array.prototype.entries Array.prototype.fill Array.prototype.find ",
+    "Array.prototype.findIndex Array.prototype.findLast ",
+    "Array.prototype.findLastIndex Array.prototype.flat Array.prototype.flatMap ",
+    "Array.prototype.includes Array.prototype.keys Array.prototype.toReversed ",
+    "Array.prototype.toSorted Array.prototype.toSpliced Array.prototype.values ",
+    "Array.prototype.with Iterator Iterator.prototype.drop Iterator.prototype.every ",
+    "Iterator.prototype.filter Iterator.prototype.find Iterator.prototype.flatMap ",
+    "Iterator.prototype.forEach Iterator.prototype.map Iterator.prototype.reduce ",
+    "Iterator.prototype.some Iterator.prototype.take Iterator.prototype.toArray Map ",
+    "Math.acosh Math.asinh Math.atanh Math.cbrt Math.clz32 Math.cosh Math.expm1 ",
+    "Math.fround Math.hypot Math.imul Math.log10 Math.log1p Math.log2 Math.sign ",
+    "Math.sinh Math.tanh Math.trunc Number.EPSILON Number.MAX_SAFE_INTEGER ",
+    "Number.MIN_SAFE_INTEGER Number.isFinite Number.isInteger Number.isNaN ",
+    "Number.isSafeInteger Number.parseFloat Number.parseInt Object.assign ",
+    "Object.entries Object.fromEntries Object.getOwnPropertyDescriptors ",
+    "Object.getOwnPropertySymbols Object.hasOwn Object.is Object.setPrototypeOf ",
+    "Object.values Promise Promise.allSettled Promise.any Promise.prototype.finally ",
+    "Reflect Reflect.apply Reflect.construct Reflect.defineProperty ",
+    "Reflect.deleteProperty Reflect.get Reflect.getOwnPropertyDescriptor ",
+    "Reflect.getPrototypeOf Reflect.has Reflect.isExtensible Reflect.ownKeys ",
+    "Reflect.preventExtensions Reflect.set Reflect.setPrototypeOf Set ",
+    "String.fromCodePoint String.prototype.codePointAt String.prototype.endsWith ",
+    "String.prototype.includes String.prototype.repeat String.prototype.startsWith ",
+    "String.raw Symbol Symbol.asyncIterator Symbol.iterator Symbol.toStringTag ",
+    "WeakMap ",
+);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Factory {
@@ -128,7 +56,7 @@ pub struct Call {
 
 impl Call {
     pub fn native(&self) -> bool {
-        NATIVE.contains(&self.target.as_str())
+        NATIVE.split(' ').any(|name| name == self.target)
     }
 
     pub fn inert(&self) -> bool {
@@ -254,35 +182,28 @@ fn known_factory(
     runtime: &Runtime,
     scoping: &Scoping,
 ) -> Factory {
-    let root_scope = scoping.root_scope_id();
-    let (print, deps) = match runtime.namespace {
+    let Some(print) =
+        fingerprint::of_function(factory, None, scoping.root_scope_id(), scoping, CAP)
+    else {
+        return Factory::Opaque;
+    };
+    let deps: Vec<Key> = match runtime.namespace {
         Some(root) => {
-            let Some(print) = fingerprint::of_function(factory, None, root_scope, scoping, CAP)
-                .filter(|print| print.external.iter().all(|(symbol, _)| symbol == root))
-            else {
+            if !print.external.iter().all(|(symbol, _)| symbol == root) {
                 return Factory::Opaque;
-            };
-            let mut uses = Uses::new(root, scoping);
+            }
+            let mut uses = Walk::uses(root, scoping);
             uses.visit_function(factory, oxc_syntax::scope::ScopeFlags::Function);
-            let deps = uses
-                .reads
+            uses.reads
                 .iter()
                 .map(|read| runtime.resolve_path(read))
-                .collect::<Vec<_>>();
-            (print, deps)
+                .collect()
         }
-        None => {
-            let Some(print) = fingerprint::of_function(factory, None, root_scope, scoping, CAP)
-            else {
-                return Factory::Opaque;
-            };
-            let deps = print
-                .external
-                .iter()
-                .map(|(symbol, _)| Key::Symbol(symbol))
-                .collect::<Vec<_>>();
-            (print, deps)
-        }
+        None => print
+            .external
+            .iter()
+            .map(|(symbol, _)| Key::Symbol(symbol))
+            .collect(),
     };
     prints::record(|| {
         let external: Vec<String> = print

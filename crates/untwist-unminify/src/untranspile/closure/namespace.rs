@@ -1,13 +1,13 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::{AssignmentOperator, LogicalOperator};
 use oxc_syntax::symbol::SymbolId;
 
 use super::super::fingerprint;
-use super::chain::{member_path, resolves_to, Uses};
+use super::chain::{member_path, resolves_to};
 use super::prints::{self, CAP};
 use super::runtime::{extends, Definition, Key, Runtime, Trust};
+use super::walk::Walk;
 
 const NAMESPACE: &str = "$jscomp";
 
@@ -122,7 +122,7 @@ fn gather(program: &Program<'_>, root: SymbolId, scoping: &Scoping) -> Gathered 
         if namespace_symbol(statement, scoping) == Some(root) {
             continue;
         }
-        let mut uses = Uses::new(root, scoping);
+        let mut uses = Walk::uses(root, scoping);
         match definition_parts(statement, root, scoping) {
             Some((path, value)) => {
                 uses.visit_expression(value);
@@ -148,7 +148,7 @@ fn definition(
     (path, value): (String, &Expression<'_>),
     root: SymbolId,
     scoping: &Scoping,
-    uses: &Uses<'_>,
+    uses: &Walk<'_, '_>,
 ) -> Definition {
     let print = print_of(value, root, scoping);
     let known = print
@@ -185,60 +185,50 @@ fn definition(
 }
 
 fn resolve_prefixes(runtime: &mut Runtime) {
-    let resolved: Vec<Vec<Key>> = runtime
-        .definitions
-        .iter()
-        .map(|definition| {
-            definition
-                .deps
-                .iter()
-                .map(|dep| match dep {
-                    Key::Path(read) => runtime.resolve_path(read),
-                    other => other.clone(),
-                })
-                .collect()
-        })
-        .collect();
-    for (definition, deps) in runtime.definitions.iter_mut().zip(resolved) {
-        definition.deps = deps;
+    for index in 0..runtime.definitions.len() {
+        let deps: Vec<Key> = runtime.definitions[index]
+            .deps
+            .iter()
+            .map(|dep| match dep {
+                Key::Path(read) => runtime.resolve_path(read),
+                other => other.clone(),
+            })
+            .collect();
+        runtime.definitions[index].deps = deps;
     }
 }
 
-fn defined_paths(runtime: &Runtime) -> Vec<String> {
+fn paths(runtime: &Runtime) -> impl Iterator<Item = (&String, bool)> + '_ {
     runtime
         .definitions
         .iter()
         .filter_map(|definition| match &definition.key {
-            Key::Path(path) => Some(path.clone()),
+            Key::Path(path) => Some((path, definition.known)),
             Key::Symbol(_) => None,
         })
-        .collect()
+}
+
+fn refused(runtime: &Runtime, definition: &Definition, writes: &[String]) -> bool {
+    let Key::Path(path) = &definition.key else {
+        return false;
+    };
+    let twice = paths(runtime).filter(|(other, _)| *other == path).count() > 1
+        && paths(runtime).any(|(other, known)| !known && other == path);
+    let nested = writes.iter().any(|write| write == path);
+    let extended = definition.eager
+        && (writes.iter().any(|write| extends(write, path))
+            || paths(runtime).any(|(other, known)| !known && extends(other, path)));
+    twice || nested || extended
 }
 
 fn refuse_rewritten(runtime: &mut Runtime, writes: &[String]) {
-    let defined = defined_paths(runtime);
-    let unknown: Vec<String> = runtime
+    let flags: Vec<bool> = runtime
         .definitions
         .iter()
-        .filter(|definition| !definition.known)
-        .filter_map(|definition| match &definition.key {
-            Key::Path(path) => Some(path.clone()),
-            Key::Symbol(_) => None,
-        })
+        .map(|definition| refused(runtime, definition, writes))
         .collect();
-    for definition in &mut runtime.definitions {
-        let Key::Path(path) = &definition.key else {
-            continue;
-        };
-        let twice = defined.iter().filter(|other| *other == path).count() > 1
-            && unknown.iter().any(|other| other == path);
-        let nested = writes.iter().any(|write| write == path);
-        let extended = definition.eager
-            && writes
-                .iter()
-                .chain(unknown.iter())
-                .any(|write| extends(write, path));
-        if twice || nested || extended {
+    for (definition, refuse) in runtime.definitions.iter_mut().zip(flags) {
+        if refuse {
             definition.known = false;
         }
     }
