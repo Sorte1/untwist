@@ -3,6 +3,7 @@ pub mod group;
 pub mod interest;
 pub mod repeated;
 mod settled;
+pub mod skip;
 pub mod trace;
 #[cfg(feature = "test-hooks")]
 mod work;
@@ -41,9 +42,10 @@ pub use interest::{
     EXPRESSION_KINDS, HOOK_COUNT, HOOK_NAMES, STATEMENT_KINDS,
 };
 pub use repeated::{RepeatedSites, SPANNED_NOTE_CAP};
-pub use settled::{edits, replay_allowed};
+pub use settled::{edited, edits, replay_allowed};
 #[cfg(feature = "test-hooks")]
 pub use settled::{full_rounds_for_tests, stale_settled_for_tests, walk_every_list_for_tests};
+pub use skip::{Carried, Facts, KindSet, Watch};
 #[cfg(feature = "test-hooks")]
 pub use work::{take_work_for_tests, Traversal};
 
@@ -64,7 +66,7 @@ pub enum Locality {
     Neutral,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum RoundCapUndo {
     #[default]
     Snapshot,
@@ -252,11 +254,13 @@ impl<'a> Cx<'a, '_> {
     pub fn changed(&mut self) {
         *self.changes += 1;
         self.scratch.marks.changed();
+        self.scratch.kinds.changed();
     }
 
     pub fn changed_by(&mut self, count: usize) {
         *self.changes += count as u32;
         self.scratch.marks.changed();
+        self.scratch.kinds.changed();
     }
 
     pub fn defer(&mut self) {
@@ -444,6 +448,16 @@ pub trait Pass<'a> {
     fn locality(&self) -> Locality {
         Locality::Program
     }
+    fn watch(&self) -> Watch {
+        Watch::Never
+    }
+    fn carried(&self) -> Carried {
+        Carried::default()
+    }
+    fn replayed(&self, (before, after): (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        (before == now).then(|| after.clone())
+    }
+    fn carry(&mut self, _carried: &Carried) {}
     fn enter_program(&mut self, _node: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {}
     fn exit_program(&mut self, _node: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {}
     fn enter_statements(&mut self, _node: &mut AVec<'a, Statement<'a>>, _cx: &mut Cx<'a, '_>) {}

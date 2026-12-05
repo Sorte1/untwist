@@ -7,9 +7,9 @@ use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;
 use untwist_core::ast_util::respan::synthetic_spans_exhausted;
 use untwist_core::pass::{
-    edits, replay_allowed, replayed_report, run_once, run_to_fixpoint, run_to_fixpoint_noting_last,
-    IterationTiming, Note, NoteKind, PassCtor, PassGroup, PassOptions, RoundCapUndo, RunReport,
-    StopReason,
+    edited, edits, replay_allowed, replayed_report, run_once, run_to_fixpoint,
+    run_to_fixpoint_noting_last, skip, IterationTiming, Note, NoteKind, PassCtor, PassGroup,
+    PassOptions, RoundCapUndo, RunReport, StopReason,
 };
 use untwist_core::semantic::{assumed_hazard, rebuild_scoping, scope_hazard, Semantics};
 use untwist_eval::rotation::RotationMemo;
@@ -737,6 +737,7 @@ fn kept_when_stamps_survive<'a>(
         return sem;
     }
     *program = before.clone_in(alloc);
+    edited();
     aggregate.push_note(Note {
         pass: "deobfuscate",
         kind: NoteKind::Refusal,
@@ -796,6 +797,7 @@ fn undone_at_cap<'a>(
         return sem;
     }
     *program = before.clone_in(alloc);
+    edited();
     aggregate.undone = true;
     rebuild_scoping(program, sem.stats)
 }
@@ -971,6 +973,7 @@ fn deobfuscate_with<'a>(
     let _deferral = crate::legacy_reach::open_stage(!opts.unsafe_transforms && !opts.nested_root);
     let _escapes =
         crate::legacy_reach::open_escape_stage(opts.unsafe_transforms && !opts.nested_root);
+    let _skips = skip::open(program);
     let mut aggregate = Aggregate::new();
     let sem = prepare(alloc, program, prepared, opts, &mut aggregate);
     if input_spells_the_stamp(program, &sem, opts) {

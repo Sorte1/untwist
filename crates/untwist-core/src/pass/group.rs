@@ -25,12 +25,15 @@ mod nested;
 #[cfg(feature = "test-hooks")]
 mod probe;
 mod scope;
+mod skipping;
 #[cfg(feature = "test-hooks")]
 mod span_check;
+mod tracked;
 mod walk;
 
 use scope::Scope;
 pub(super) use scope::Scratch;
+pub(crate) use skipping::{Before, Effects, PassStamp};
 
 #[cfg(feature = "test-hooks")]
 pub use scope::mutants::{skip_innermost_list_for_tests, treat_as_neutral_for_tests};
@@ -111,6 +114,12 @@ fn hook_lists(interests: &[u16]) -> HookLists {
 
 fn retired_bits(pass: &dyn Pass<'_>) -> u16 {
     pass.retired().hook_bits() & RETIRABLE
+}
+
+fn tracks_kinds(passes: &[Box<dyn Pass<'_> + '_>]) -> bool {
+    passes
+        .iter()
+        .any(|pass| matches!(pass.watch(), super::Watch::Kinds { .. }))
 }
 
 fn is_exhaustive(pass: &dyn Pass<'_>) -> bool {
@@ -212,6 +221,8 @@ impl<'a> PassGroup<'a> {
         let mode = mode_for(&passes, declared);
         let tables = tables(&passes, &hooks, mode);
         let cascades = passes.iter().any(|pass| pass.cascades());
+        let mut scratch = Scratch::default();
+        scratch.kinds.tracking = !cascades && tracks_kinds(&passes);
         Self {
             passes,
             names,
@@ -224,7 +235,7 @@ impl<'a> PassGroup<'a> {
             tables,
             opts,
             notes: Vec::new(),
-            scratch: Scratch::default(),
+            scratch,
             declared,
             retiring: false,
             scope: Scope::default(),
@@ -321,6 +332,7 @@ impl<'a> PassGroup<'a> {
         self.opts.round_requested.set(false);
         self.opts.walk_whole.set(false);
         self.opts.binding_moved.set(false);
+        self.scratch.kinds.unattributed = false;
     }
 
     pub fn forget_marks(&mut self) {

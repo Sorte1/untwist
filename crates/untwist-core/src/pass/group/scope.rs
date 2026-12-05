@@ -117,6 +117,7 @@ pub struct Scratch {
     pub(crate) invented: FxHashSet<String>,
     pub(crate) renamed: FxHashMap<SymbolId, String>,
     pub(crate) marks: Marks,
+    pub(crate) kinds: super::tracked::KindTrack,
 }
 
 #[derive(Default)]

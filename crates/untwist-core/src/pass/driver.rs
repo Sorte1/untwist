@@ -15,6 +15,7 @@ use crate::print::{print, PrintStyle};
 use crate::semantic::{refresh_scoping, Round, Semantics, Shape};
 
 use super::settled;
+use super::skip::{self, Plan};
 use super::trace::{record_traversal, tracing, Traversed};
 use super::{Note, NoteKind, PassGroup};
 
@@ -317,13 +318,32 @@ fn timed_traverse<'a>(
     group.begin_iteration();
     let edits_before = settled::edits();
     let clock = Instant::now();
+    let pending = match skip::plan(group, program, &scoping) {
+        Plan::Skip(effects) => {
+            group.skip_traversal(&effects, &scoping);
+            let timing = IterationTiming::traversed(clock.elapsed());
+            trace(group, "skip", edits_before, timing.traverse());
+            return (scoping, timing);
+        }
+        Plan::Run(pending) => pending,
+    };
     let traversed = group.traverse(alloc, program, scoping);
     let timing = IterationTiming::traversed(clock.elapsed());
     trace(group, "traverse", edits_before, timing.traverse());
-    if group.total_changes() > 0 {
+    count_edits(group);
+    skip::settle(group, program, pending);
+    (traversed, timing)
+}
+
+fn count_edits(group: &PassGroup<'_>) {
+    if group.total_changes() == 0 {
+        return;
+    }
+    if group.tracks_every_edit() {
+        settled::edited_tracked();
+    } else {
         settled::edited();
     }
-    (traversed, timing)
 }
 
 fn confirm_settled<'a>(
