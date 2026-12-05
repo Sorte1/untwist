@@ -1,7 +1,6 @@
 use oxc_ast::ast::Function;
 use oxc_span::{GetSpan, Span};
 use rustc_hash::FxHashMap;
-use sha2::{Digest, Sha256};
 use siphasher::sip128::{Hasher128, SipHasher13};
 use std::hash::Hasher;
 
@@ -15,12 +14,6 @@ const UNIT_CHUNK: usize = 512;
 
 pub(crate) trait Feed {
     fn write(&mut self, bytes: &[u8]);
-}
-
-impl Feed for Sha256 {
-    fn write(&mut self, bytes: &[u8]) {
-        self.update(bytes);
-    }
 }
 
 impl Feed for SipHasher13 {
