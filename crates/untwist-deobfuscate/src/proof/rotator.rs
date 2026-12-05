@@ -139,9 +139,40 @@ impl<'s, 'p: 's> VisitJs<'p> for BodySearch<'s, 'p> {
     }
 }
 
+pub type PrefixContext<'u, 'r, 'a> = (
+    Option<(&'u ForeignUnits<'r, 'a>, usize)>,
+    &'u FxHashSet<Span>,
+    bool,
+);
+
 pub struct LiteralBindings {
     symbols: FxHashSet<SymbolId>,
     scope: Option<ScopeId>,
+    builtins_intact: bool,
+}
+
+const INTACT_BUILTINS: [&str; 8] = [
+    "Object", "Array", "Math", "JSON", "Symbol", "Number", "String", "Boolean",
+];
+const FUNCTION_ACCESSORS: [&str; 2] = ["caller", "arguments"];
+
+fn free_builtin(scoping: &Scoping, expr: &Expression<'_>) -> bool {
+    let Expression::Identifier(id) = expr.without_parentheses() else {
+        return false;
+    };
+    INTACT_BUILTINS.contains(&id.name.as_str())
+        && id
+            .reference_id
+            .get()
+            .is_some_and(|reference| scoping.get_reference(reference).symbol_id().is_none())
+}
+
+fn builtin_member_read(scoping: &Scoping, expr: &Expression<'_>) -> bool {
+    let Expression::StaticMemberExpression(member) = expr.without_parentheses() else {
+        return false;
+    };
+    !FUNCTION_ACCESSORS.contains(&member.property.name.as_str())
+        && (free_builtin(scoping, &member.object) || builtin_member_read(scoping, &member.object))
 }
 
 fn is_primitive_literal(expr: &Expression<'_>) -> bool {
@@ -184,7 +215,18 @@ impl LiteralBindings {
             .flatten()
             .filter_map(|declarator| literal_binding(declarator, scoping))
             .collect();
-        Self { symbols, scope }
+        Self {
+            symbols,
+            scope,
+            builtins_intact: false,
+        }
+    }
+
+    pub fn trusting_builtins(self, builtins_intact: bool) -> Self {
+        Self {
+            builtins_intact,
+            ..self
+        }
     }
 
     fn primitive_identifier(&self, scoping: &Scoping, id: &IdentifierReference<'_>) -> bool {
@@ -267,6 +309,8 @@ impl LiteralBindings {
                                 self.runs_no_code(scoping, init)
                                     || hoisted_function(scoping, init, self.scope)
                                     || creates_a_function(init)
+                                    || (self.builtins_intact
+                                        && builtin_member_read(scoping, init))
                             })
                     })
             }
@@ -279,7 +323,7 @@ fn creates_a_function(init: &Expression<'_>) -> bool {
     declared_machinery_trusted()
         || matches!(
             init.without_parentheses(),
-            Expression::FunctionExpression(_)
+            Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
         )
 }
 
@@ -325,7 +369,7 @@ fn first_active<'s, 'a>(
     program: &Program<'a>,
     scoping: &Scoping,
     (prefix, scope): (&'s [Statement<'a>], Option<ScopeId>),
-    (foreign, protections): (Option<(&ForeignUnits<'_, 'a>, usize)>, &FxHashSet<Span>),
+    (foreign, protections, builtins_intact): PrefixContext<'_, '_, 'a>,
 ) -> Option<&'s Statement<'a>> {
     if prefix.iter().all(trivially_inert) {
         return None;
@@ -347,7 +391,8 @@ fn first_active<'s, 'a>(
     let literals = match scope {
         None => LiteralBindings::new(program, scoping),
         Some(_) => LiteralBindings::of(prefix, scoping, scope),
-    };
+    }
+    .trusting_builtins(builtins_intact);
     prefix.iter().find(|statement| {
         !aliases.contains(&statement.span())
             && !literals.inert_statement(scoping, statement)
@@ -411,7 +456,7 @@ pub fn rotator_refusal_at<'a>(
     scoping: &Scoping,
     sites: &[RotatorSite],
     allowed: &FxHashSet<SymbolId>,
-    foreign: (Option<(&ForeignUnits<'_, 'a>, usize)>, &FxHashSet<Span>),
+    context: PrefixContext<'_, '_, 'a>,
 ) -> Option<Refusal> {
     let mut first: Option<SiteList<'_, 'a>> = None;
     for site in sites {
@@ -428,7 +473,7 @@ pub fn rotator_refusal_at<'a>(
     }
     let list = first?;
     let prefix = list.statements.get(..list.index)?;
-    if let Some(statement) = first_active(program, scoping, (prefix, list.scope), foreign) {
+    if let Some(statement) = first_active(program, scoping, (prefix, list.scope), context) {
         return Some(Refusal::at(notes::CODE_BEFORE_ROTATOR, statement.span()));
     }
     let later = program.body.get(index_in_program(program, &list)..)?;
