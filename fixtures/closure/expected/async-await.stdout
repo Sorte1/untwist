@@ -1,0 +1,4 @@
+3 r 306
+1 2
+8 2,5
+start 1; after call; caught TypeError; finally; start 2
