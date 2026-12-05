@@ -12,6 +12,8 @@ pub mod diff;
 pub mod diff_eval;
 pub mod freeze_records;
 pub mod layers;
+pub mod library_build;
+pub mod library_cache;
 pub mod library_collection;
 pub mod library_false_positives;
 pub mod library_gz;

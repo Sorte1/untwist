@@ -199,6 +199,9 @@ jobs:
     timeout-minutes: 330
     permissions:
       contents: read
+    outputs:
+      cache-tag: ${{ steps.cache.outputs.tag }}
+      new-entries: ${{ steps.build.outputs.new-entries }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -218,17 +221,42 @@ jobs:
         working-directory: tools/library-collection
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Pull the shared per-version table cache
+        id: cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="library-cache-e$(target/release/xtask library-collection epoch)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          tools/library-collection/cache.sh pull "$RUNNER_TEMP/library-cache" "$tag"
+
       - name: Build the library collection from the pinned selection
+        id: build
         run: |
           set -euo pipefail
           work="$RUNNER_TEMP/library-work"
           mkdir -p "$work"
           cp tools/library-collection/selection.json "$work/"
-          target/release/xtask library-collection build --work "$work" --untwist target/release/untwist --jobs 4 2>&1 | tee "$RUNNER_TEMP/library-build.log"
+          target/release/xtask library-collection build --work "$work" --cache "$RUNNER_TEMP/library-cache" --untwist target/release/untwist --jobs 4 2>&1 | tee "$RUNNER_TEMP/library-build.log"
           target/release/xtask library-collection pack --work "$work" --out "$RUNNER_TEMP/libraries"
           target/release/untwist --libraries "$RUNNER_TEMP/libraries" --report json fixtures/library-collection/inputs/eventemitter3.rollup-cjs.terser.js > "$RUNNER_TEMP/smoke.json"
           jq -e '.collection.packages > 0' "$RUNNER_TEMP/smoke.json" >/dev/null
           tools/library-collection/package.sh "$RUNNER_TEMP/libraries" "$RUNNER_TEMP/library-release"
+          tools/library-collection/cache.sh batch "$RUNNER_TEMP/library-cache" "$RUNNER_TEMP/library-cache-new"
+          if compgen -G "$RUNNER_TEMP/library-cache-new/batch-*.tar" > /dev/null; then
+            echo "new-entries=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Keep the new cache entries for the upload job
+        if: steps.build.outputs.new-entries == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: library-cache-new
+          path: ${{ runner.temp }}/library-cache-new/
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Keep the collection for the deploy and the release
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -238,6 +266,30 @@ jobs:
             ${{ runner.temp }}/library-release/
           if-no-files-found: error
           retention-days: 7
+
+  library-cache:
+    needs: libraries
+    if: needs.libraries.outputs.new-entries == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: library-cache-new
+          path: ${{ runner.temp }}/library-cache-new
+
+      - name: Upload the new entries to the shared cache
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.libraries.outputs.cache-tag }}
+        run: tools/library-collection/cache.sh upload "$RUNNER_TEMP/library-cache-new" "$TAG"
 
   binaries:
     needs: verify

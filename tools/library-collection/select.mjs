@@ -15,7 +15,8 @@ const MAJOR_SHARE = 0.02;
 
 const options = parseArgs(process.argv.slice(2), { top: "200", "max-versions": "5" });
 if (!options.out) {
-  console.error("usage: node select.mjs --out <dir> [--top 200] [--max-versions 5] [--wanted <file>] [--snapshot <file>]");
+  console.error("usage: node select.mjs --out <dir> [--top 200] [--max-versions 5] [--wanted <file>] [--snapshot <file>] [--previous <selection.json>]");
+  console.error("--previous: versions already in that selection keep the npm cutoff date they were first resolved at, so their cached tables stay valid");
   console.error("--wanted: every name in the file is sent to api.npmjs.org and registry.npmjs.org; give only public package names, never a list taken from a private bundle");
   process.exit(2);
 }
@@ -144,10 +145,19 @@ const eligible = Object.entries(data.packages)
   .sort((a, b) => b[1].downloads - a[1].downloads || a[0].localeCompare(b[0]));
 const always = (overrides.always ?? []).filter((name) => data.packages[name]?.latest);
 const chosen = [...new Set([...eligible.slice(0, top).map(([name]) => name), ...always])];
-const selection = chosen.map((name, rank) => ({
-  name,
-  downloads: data.packages[name].downloads,
-  versions: pickVersions(name, data.packages[name], rank, limit),
-}));
+const previous = options.previous ? JSON.parse(readFileSync(options.previous, "utf8")) : null;
+const previousCutoffs = new Map(
+  (previous?.packages ?? []).flatMap((item) => item.versions.map((version) => [`${item.name}@${version}`, item.cutoffs?.[version] ?? previous.taken])),
+);
+function cutoffs(name, versions) {
+  const kept = versions
+    .map((version) => [version, previousCutoffs.get(`${name}@${version}`)])
+    .filter(([, cutoff]) => cutoff && cutoff !== data.taken);
+  return kept.length ? { cutoffs: Object.fromEntries(kept) } : {};
+}
+const selection = chosen.map((name, rank) => {
+  const versions = pickVersions(name, data.packages[name], rank, limit);
+  return { name, downloads: data.packages[name].downloads, versions, ...cutoffs(name, versions) };
+});
 writeFileSync(join(options.out, "selection.json"), JSON.stringify({ taken: data.taken, packages: selection }, null, 1) + "\n");
 console.error(`${selection.length} packages, ${selection.reduce((sum, item) => sum + item.versions.length, 0)} versions`);

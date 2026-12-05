@@ -1,0 +1,10 @@
+{
+ "bundlers": ["rollup-cjs", "esbuild", "webpack5", "webpack5-prod", "vite8"],
+ "minified": {
+  "rollup-cjs": ["none", "terser", "esbuild"],
+  "esbuild": ["none", "terser", "esbuild"],
+  "webpack5": ["none", "terser", "esbuild"],
+  "webpack5-prod": ["terser"],
+  "vite8": ["oxc"]
+ }
+}
