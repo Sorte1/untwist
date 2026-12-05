@@ -23,6 +23,18 @@ All notable changes to this project are documented in this file. The format is b
   rotation memo is keyed with SipHash-1-3 instead of SHA-256. Krunker 10.0.7 runs about 1 G
   instructions (2.6%) fewer natively and 2.4 G (2.7%) fewer in the playground's wasm build;
   output is unchanged.
+- The default lane now decodes javascript-obfuscator output whose global-object check tripped on
+  keys and `require` specifiers that were still decoder or wrapper calls. When the check fails on
+  a site that holds such a call whose value it could not use yet, the unit is decoded
+  speculatively and the check runs again on the decoded program after the protections stage; if
+  it still fails, the input is run again without the speculation and kept as before. Next to a
+  proven webpack bootstrap, webpack 5's module cache
+  (`var c = cache[id]; if (c !== undefined) return c.exports;`) is judged like the direct read
+  `cache[id].exports`, and a webpack require call whose module id is a decoded string counts as a
+  literal id. webpack-obfuscator bundles now lose their machinery in the default lane in 24 of
+  the 45 cases of the wrapper matrix (was 0), and `require` behind function wrappers decodes.
+  `obf-options` gains 16 default-lane passes (10 in `fixtures/obfuscator-io`, 6 in
+  `fixtures/obfuscator-versions`), whose `EXPECT` lines are removed.
 
 ## [0.8.1] - 2026-12-05
 
