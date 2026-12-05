@@ -8,7 +8,7 @@ use untwist_core::print::{print, PrintStyle};
 use untwist_eval::decode::{DecoderProgram, FnRef};
 
 use crate::array_rotator::find_rotator;
-use crate::stamp::{find_stamped, StampedFn};
+use crate::stamp::{find_stamped, Stamped, StampedFn};
 
 #[derive(Default)]
 struct Order {
@@ -79,6 +79,12 @@ pub struct Reprinted {
     text: String,
 }
 
+pub struct ParsedReprint<'b> {
+    program: &'b Program<'b>,
+    stamped: Stamped<'b>,
+    text: &'b str,
+}
+
 impl Reprinted {
     pub fn of(main: &Program<'_>) -> Self {
         Self {
@@ -87,13 +93,22 @@ impl Reprinted {
         }
     }
 
-    pub fn program<'b>(&'b self, original: &DecoderProgram<'_>) -> Option<DecoderProgram<'b>> {
+    pub fn parsed(&self) -> Option<ParsedReprint<'_>> {
         let parsed = parse_program(&self.alloc, &self.text);
         if !parsed.diagnostics.is_empty() {
             return None;
         }
-        let program: &'b Program<'b> = self.alloc.alloc(parsed.program);
-        let stamped = find_stamped(program);
+        let program: &Program<'_> = self.alloc.alloc(parsed.program);
+        Some(ParsedReprint {
+            program,
+            stamped: find_stamped(program),
+            text: &self.text,
+        })
+    }
+}
+
+impl<'b> ParsedReprint<'b> {
+    pub fn program(&self, original: &DecoderProgram<'_>) -> Option<DecoderProgram<'b>> {
         let found = |machinery: &FnRef<'_>, among: &[StampedFn<'b>]| {
             among
                 .iter()
@@ -104,18 +119,18 @@ impl Reprinted {
                     strict: machinery.strict,
                 })
         };
-        let string_array = found(&original.string_array, &stamped.arrays)?;
+        let string_array = found(&original.string_array, &self.stamped.arrays)?;
         let decoders = original
             .decoders
             .iter()
-            .map(|decoder| found(decoder, &stamped.decoders))
+            .map(|decoder| found(decoder, &self.stamped.decoders))
             .collect::<Option<Vec<_>>>()?;
         let rotator = match original.rotator {
-            Some(_) => Some(find_rotator(program, string_array.name)?.1),
+            Some(_) => Some(find_rotator(self.program, string_array.name)?.1),
             None => None,
         };
         Some(DecoderProgram {
-            source_text: &self.text,
+            source_text: self.text,
             string_array,
             decoders,
             rotator,

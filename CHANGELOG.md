@@ -39,6 +39,14 @@ All notable changes to this project are documented in this file. The format is b
 - The playground's wasm build is 5,606 bytes smaller: the early-error check strips parentheses
   with the JavaScript-only visitor instead of one that also walks TypeScript nodes, which plain
   JavaScript input never has. Output is unchanged.
+- Faster and lighter: a decode unit's outcome is reused across traversals and rounds when it
+  ran many decoder calls, not only when it ran many interpreter steps, and every reuse now spends
+  the same fuel, decode steps and heap peak as decoding it again; the reuse key is SipHash-1-3
+  instead of SHA-256. The `--unsafe` retry on a reprinted program parses that program once per
+  decode instead of once per unit. Krunker 3.2.1 `--unsafe` runs 3.3 G instructions (4.1%) fewer
+  and 3.2.4 `--unsafe` 1.5 G (2.0%) fewer, 10.0.7 and 2.6.9 about 0.3 G (0.9%) fewer in the default
+  lane, and the peak memory of 3.2.1 and 3.2.4 `--unsafe` drops from about 840 MB to 579 MB; output
+  is unchanged.
 - The default lane now decodes javascript-obfuscator output whose global-object check tripped on
   keys and `require` specifiers that were still decoder or wrapper calls. When the check fails on
   a site that holds such a call whose value it could not use yet, the unit is decoded

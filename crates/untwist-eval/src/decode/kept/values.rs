@@ -1,3 +1,4 @@
+use std::collections::hash_map::Entry;
 use std::rc::Rc;
 
 use rustc_hash::FxHashMap;
@@ -6,9 +7,9 @@ use super::super::Decoded;
 use crate::heap::{reserve_lenient, HeapLedger};
 use crate::value::JsString;
 
-enum Slot {
+enum Kept {
     Plain(Decoded),
-    Text(usize),
+    Text(Text),
 }
 
 struct Text {
@@ -16,56 +17,95 @@ struct Text {
     bytes: u64,
 }
 
-pub(super) struct KeptValues {
-    slots: Vec<Slot>,
-    texts: Vec<Text>,
+#[derive(PartialEq, Eq, Hash)]
+enum Seen {
+    Text(usize),
+    Plain(u8, u64),
 }
 
-fn is_held(text: &JsString, ledger: Option<&Rc<HeapLedger>>) -> bool {
+fn seen(value: &Decoded) -> Seen {
+    match value {
+        Decoded::Str(text) => Seen::Text(text.identity()),
+        Decoded::Undefined => Seen::Plain(0, 0),
+        Decoded::Null => Seen::Plain(1, 0),
+        Decoded::Bool(flag) => Seen::Plain(2, u64::from(*flag)),
+        Decoded::Num(number) => Seen::Plain(3, number.to_bits()),
+        Decoded::Object => Seen::Plain(4, 0),
+    }
+}
+
+fn kept(value: &Decoded) -> Kept {
+    match value {
+        Decoded::Str(text) => Kept::Text(Text {
+            units: text.units().into(),
+            bytes: text.charged_bytes(),
+        }),
+        other => Kept::Plain(other.clone()),
+    }
+}
+
+pub(super) struct KeptValues {
+    slots: Vec<u32>,
+    kept: Vec<Kept>,
+}
+
+fn is_held(value: &Decoded, ledger: Option<&Rc<HeapLedger>>) -> bool {
+    let Decoded::Str(text) = value else {
+        return true;
+    };
     text.charged_bytes() == 0 || ledger.is_some_and(|ledger| text.is_charged_on(ledger))
 }
 
 impl KeptValues {
     pub(super) fn of(values: &[Option<Decoded>], ledger: Option<&Rc<HeapLedger>>) -> Option<Self> {
-        let mut seen: FxHashMap<usize, usize> = FxHashMap::default();
-        let mut texts = Vec::new();
+        let mut indices: FxHashMap<Seen, u32> = FxHashMap::default();
+        let mut kept_values = Vec::new();
         let mut slots = Vec::with_capacity(values.len());
         for value in values {
-            let slot = match value.as_ref()? {
-                Decoded::Str(text) if !is_held(text, ledger) => return None,
-                Decoded::Str(text) => {
-                    Slot::Text(*seen.entry(text.identity()).or_insert_with(|| {
-                        texts.push(Text {
-                            units: text.units().into(),
-                            bytes: text.charged_bytes(),
-                        });
-                        texts.len() - 1
-                    }))
+            let value = value.as_ref().filter(|value| is_held(value, ledger))?;
+            let index = match indices.entry(seen(value)) {
+                Entry::Occupied(known) => *known.get(),
+                Entry::Vacant(fresh) => {
+                    let index = u32::try_from(kept_values.len()).ok()?;
+                    kept_values.push(kept(value));
+                    *fresh.insert(index)
                 }
-                other => Slot::Plain(other.clone()),
             };
-            slots.push(slot);
+            slots.push(index);
         }
-        Some(Self { slots, texts })
+        Some(Self {
+            slots,
+            kept: kept_values,
+        })
     }
 
-    pub(super) fn charged(&self, ledger: Option<&Rc<HeapLedger>>) -> Vec<Option<Decoded>> {
-        let texts: Vec<JsString> = self
-            .texts
+    pub(super) fn charged_bytes(&self) -> u64 {
+        self.kept
             .iter()
-            .map(|text| {
-                let charge = ledger
-                    .filter(|_| text.bytes > 0)
-                    .map(|ledger| reserve_lenient(ledger, text.bytes));
-                JsString::charged(text.units.to_vec(), charge)
+            .map(|kept| match kept {
+                Kept::Text(text) => text.bytes,
+                Kept::Plain(_) => 0,
+            })
+            .sum()
+    }
+
+    pub(super) fn charged(self, ledger: Option<&Rc<HeapLedger>>) -> Vec<Option<Decoded>> {
+        let values: Vec<Decoded> = self
+            .kept
+            .into_iter()
+            .map(|kept| match kept {
+                Kept::Plain(value) => value,
+                Kept::Text(text) => {
+                    let charge = ledger
+                        .filter(|_| text.bytes > 0)
+                        .map(|ledger| reserve_lenient(ledger, text.bytes));
+                    Decoded::Str(JsString::charged(text.units.into_vec(), charge))
+                }
             })
             .collect();
         self.slots
             .iter()
-            .map(|slot| match slot {
-                Slot::Plain(value) => Some(value.clone()),
-                Slot::Text(index) => texts.get(*index).cloned().map(Decoded::Str),
-            })
+            .map(|index| values.get(*index as usize).cloned())
             .collect()
     }
 }

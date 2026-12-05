@@ -1,4 +1,5 @@
 mod key;
+mod spend;
 mod values;
 
 use std::collections::VecDeque;
@@ -9,21 +10,23 @@ use rustc_hash::FxHashSet;
 
 use super::{Call, Decoded, DecoderProgram, InterpEvaluator};
 use crate::bail::{Bail, EvalResult};
-use crate::budget::Budget;
-use crate::heap::spent_run_budget;
 use crate::object::ProtoRead;
 use crate::rotation::MemoCounters;
 
 use key::{machinery_digest, unit_key};
+pub(crate) use spend::Start;
+use spend::{heap_state, Marks, Spend};
 use values::KeptValues;
 
 const KEPT_UNITS: usize = 64;
 
 const KEEP_FROM_STEPS: u64 = 1 << 22;
 
-pub(crate) type UnitKey = [u8; 32];
+const CALL_STEPS: u64 = 1 << 8;
 
-type MachineryDigest = [u8; 32];
+pub(crate) type UnitKey = [u8; 16];
+
+type MachineryDigest = [u8; 16];
 
 type UnitResult = EvalResult<Vec<Option<Decoded>>>;
 
@@ -72,63 +75,80 @@ fn arguments_keyed() -> bool {
     return true;
 }
 
-struct KeptUnit {
-    key: UnitKey,
-    outcome: Outcome,
+fn work(spent_steps: u64, calls: usize) -> u64 {
+    spent_steps.saturating_add((calls as u64).saturating_mul(CALL_STEPS))
+}
+
+struct Effects {
     notes: Vec<String>,
     proto_reads: Vec<ProtoRead>,
     builtin_roots: Vec<&'static str>,
 }
 
+impl Effects {
+    fn of(evaluator: &InterpEvaluator, marks: &Marks) -> Self {
+        Self {
+            notes: tail(&evaluator.notes, marks.notes),
+            proto_reads: tail(&evaluator.proto_reads, marks.proto_reads),
+            builtin_roots: tail(&evaluator.builtin_roots, marks.builtin_roots),
+        }
+    }
+
+    fn copied_to(&self, evaluator: &mut InterpEvaluator) {
+        evaluator.notes.extend(self.notes.iter().cloned());
+        evaluator
+            .proto_reads
+            .extend(self.proto_reads.iter().cloned());
+        evaluator
+            .builtin_roots
+            .extend(self.builtin_roots.iter().copied());
+    }
+
+    fn moved_to(self, evaluator: &mut InterpEvaluator) {
+        evaluator.notes.extend(self.notes);
+        evaluator.proto_reads.extend(self.proto_reads);
+        evaluator.builtin_roots.extend(self.builtin_roots);
+    }
+}
+
+struct KeptUnit<T> {
+    key: UnitKey,
+    outcome: T,
+    spend: Spend,
+    effects: Effects,
+}
+
+type Shelf<T> = VecDeque<KeptUnit<T>>;
+
+fn shelve<T>(shelf: &mut Shelf<T>, kept: KeptUnit<T>) {
+    if shelf.len() >= KEPT_UNITS {
+        shelf.pop_front();
+    }
+    shelf.push_back(kept);
+}
+
 enum Outcome {
     Values(KeptValues),
-    Failed(Box<Failure>),
+    Failed(Bail),
 }
 
-struct Failure {
-    bail: Bail,
-    from: Budget,
-    to: Budget,
-    stored: usize,
-    searches: usize,
-    hits: usize,
-    heap_peak: Option<u64>,
-}
-
-impl Failure {
-    fn of(
-        start: &Start,
-        evaluator: &InterpEvaluator,
-        result: &UnitResult,
-        now: MemoCounters,
-    ) -> Option<Self> {
-        let bail = result.as_ref().err()?;
-        let ledger = evaluator.heap.as_ref();
-        let settled = !matches!(bail, Bail::RunBudget(_))
-            && evaluator.thrown_calls.is_empty()
-            && now.stored == start.memo.stored
-            && start.heap == heap_state(ledger);
-        settled.then(|| Self {
-            bail: bail.clone(),
-            from: start.budget,
-            to: evaluator.budget,
-            stored: now.stored,
-            searches: now.searches.saturating_sub(start.memo.searches),
-            hits: now.hits.saturating_sub(start.memo.hits),
-            heap_peak: ledger.map(|ledger| ledger.peak()),
-        })
-    }
-
-    fn replays_from(&self, start: &Start, now: MemoCounters) -> bool {
-        self.from == start.budget && self.stored == now.stored && spent_run_budget().is_ok()
-    }
-
-    fn replay(&self, evaluator: &mut InterpEvaluator) -> UnitResult {
-        evaluator.budget = self.to;
-        if let (Some(ledger), Some(peak)) = (evaluator.heap.as_ref(), self.heap_peak) {
-            ledger.raise_peak(peak);
+impl Outcome {
+    fn of(start: &Start, evaluator: &InterpEvaluator, result: &UnitResult) -> Option<Self> {
+        if !evaluator.thrown_calls.is_empty() {
+            return None;
         }
-        Err(self.bail.clone())
+        let ledger = evaluator.heap.as_ref();
+        match result {
+            Ok(_) if ledger.is_some_and(|ledger| ledger.is_over()) => None,
+            Ok(values) => {
+                let values = KeptValues::of(values, ledger)?;
+                let held = start.live().saturating_add(values.charged_bytes());
+                (ledger.map(|ledger| ledger.live()) == ledger.map(|_| held))
+                    .then_some(Self::Values(values))
+            }
+            Err(Bail::RunBudget(_)) => None,
+            Err(bail) => (start.heap == heap_state(ledger)).then(|| Self::Failed(bail.clone())),
+        }
     }
 }
 
@@ -140,8 +160,10 @@ pub(crate) struct Replayed {
 
 #[derive(Default)]
 pub(crate) struct KeptUnits {
-    entries: VecDeque<KeptUnit>,
-    failures: VecDeque<KeptUnit>,
+    entries: Shelf<KeptValues>,
+    failures: Shelf<Bail>,
+    sighted: FxHashSet<Sighting>,
+    replayed: FxHashSet<UnitKey>,
     hits: usize,
     failure_hits: usize,
 }
@@ -161,34 +183,29 @@ impl KeptUnits {
         (start, now): (&Start, MemoCounters),
         evaluator: &mut InterpEvaluator,
     ) -> Option<Replayed> {
-        let kept = self
+        let replays =
+            |kept_key: &UnitKey, spend: &Spend| kept_key == key && spend.replays_from(start, now);
+        if let Some(failed) = self
+            .failures
+            .iter()
+            .find(|kept| replays(&kept.key, &kept.spend))
+        {
+            self.failure_hits += 1;
+            failed.spend.replay(evaluator);
+            failed.effects.copied_to(evaluator);
+            return Some(failed.spend.replayed(Err(failed.outcome.clone())));
+        }
+        let position = self
             .entries
             .iter()
-            .chain(self.failures.iter())
-            .find(|kept| &kept.key == key)?;
-        let (result, searches, hits) = match &kept.outcome {
-            Outcome::Values(values) => {
-                self.hits += 1;
-                (Ok(values.charged(evaluator.heap.as_ref())), 0, 0)
-            }
-            Outcome::Failed(failure) if failure.replays_from(start, now) => {
-                self.failure_hits += 1;
-                (failure.replay(evaluator), failure.searches, failure.hits)
-            }
-            Outcome::Failed(_) => return None,
-        };
-        evaluator.notes.extend(kept.notes.iter().cloned());
-        evaluator
-            .proto_reads
-            .extend(kept.proto_reads.iter().cloned());
-        evaluator
-            .builtin_roots
-            .extend(kept.builtin_roots.iter().copied());
-        Some(Replayed {
-            result,
-            searches,
-            hits,
-        })
+            .position(|kept| replays(&kept.key, &kept.spend))?;
+        let kept = self.entries.remove(position)?;
+        self.replayed.insert(kept.key);
+        self.hits += 1;
+        let result = Ok(kept.outcome.charged(evaluator.heap.as_ref()));
+        kept.spend.replay(evaluator);
+        kept.effects.moved_to(evaluator);
+        Some(kept.spend.replayed(result))
     }
 
     pub(crate) fn early_key(
@@ -214,40 +231,71 @@ impl KeptUnits {
         evaluator: &InterpEvaluator,
         result: &UnitResult,
     ) {
-        let spent = evaluator
-            .budget
-            .steps_used()
-            .saturating_sub(start.steps_used);
-        if spent < keep_from_steps() || !keeping() {
+        let (program, calls, escaped_decoders) = unit;
+        let spent = start.spent_by(evaluator);
+        if work(spent, calls.len()) < keep_from_steps() || !keeping() {
             return;
         }
-        let outcome = match settled(evaluator, result) {
-            Some(values) => Outcome::Values(values),
-            None => match Failure::of(&start, evaluator, result, now) {
-                Some(failure) => Outcome::Failed(Box::new(failure)),
-                None => return,
-            },
+        let again = !self.sighted.insert(Sighting::of(program, calls));
+        let values = result.is_ok();
+        if values && !again {
+            return;
+        }
+        let Some(spend) = Spend::of(&start, evaluator, now) else {
+            return;
         };
-        let (program, calls, escaped_decoders) = unit;
+        let Some(outcome) = Outcome::of(&start, evaluator, result) else {
+            return;
+        };
         let key = early.unwrap_or_else(|| {
             unit_key(&start, &machinery_digest(program), calls, escaped_decoders)
         });
-        self.failures.retain(|kept| kept.key != key);
-        let shelf = match outcome {
-            Outcome::Values(_) => &mut self.entries,
-            Outcome::Failed(_) => &mut self.failures,
-        };
-        if shelf.len() >= KEPT_UNITS {
-            shelf.pop_front();
+        if values && self.replayed.contains(&key) {
+            return;
         }
-        let marks = &start.marks;
-        shelf.push_back(KeptUnit {
-            key,
-            outcome,
-            notes: tail(&evaluator.notes, marks.notes),
-            proto_reads: tail(&evaluator.proto_reads, marks.proto_reads),
-            builtin_roots: tail(&evaluator.builtin_roots, marks.builtin_roots),
-        });
+        self.entries.retain(|kept| kept.key != key);
+        self.failures.retain(|kept| kept.key != key);
+        let effects = Effects::of(evaluator, &start.marks);
+        match outcome {
+            Outcome::Values(outcome) => shelve(
+                &mut self.entries,
+                KeptUnit {
+                    key,
+                    outcome,
+                    spend,
+                    effects,
+                },
+            ),
+            Outcome::Failed(outcome) => shelve(
+                &mut self.failures,
+                KeptUnit {
+                    key,
+                    outcome,
+                    spend,
+                    effects,
+                },
+            ),
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+struct Sighting {
+    source_len: usize,
+    array: (u32, u32),
+    decoders: usize,
+    calls: usize,
+}
+
+impl Sighting {
+    fn of(program: &DecoderProgram<'_>, calls: &[Call<'_>]) -> Self {
+        let array = program.string_array.function.span;
+        Self {
+            source_len: program.source_text.len(),
+            array: (array.start, array.end),
+            decoders: program.decoders.len(),
+            calls: calls.len(),
+        }
     }
 }
 
@@ -255,50 +303,4 @@ pub(crate) type Unit<'u, 'a> = (&'u DecoderProgram<'a>, &'u [Call<'a>], &'u FxHa
 
 fn tail<T: Clone>(all: &[T], from: usize) -> Vec<T> {
     all.get(from..).unwrap_or_default().to_vec()
-}
-
-fn settled(evaluator: &InterpEvaluator, result: &UnitResult) -> Option<KeptValues> {
-    let ledger = evaluator.heap.as_ref();
-    if !evaluator.thrown_calls.is_empty() || ledger.is_some_and(|ledger| ledger.is_over()) {
-        return None;
-    }
-    KeptValues::of(result.as_ref().ok()?, ledger)
-}
-
-struct Marks {
-    notes: usize,
-    proto_reads: usize,
-    builtin_roots: usize,
-}
-
-type HeapState = Option<(bool, u64, u64)>;
-
-fn heap_state(ledger: Option<&std::rc::Rc<crate::heap::HeapLedger>>) -> HeapState {
-    ledger.map(|ledger| (ledger.is_over(), ledger.limit(), ledger.live()))
-}
-
-pub(crate) struct Start {
-    steps_used: u64,
-    steps_left: u64,
-    heap: HeapState,
-    marks: Marks,
-    budget: Budget,
-    memo: MemoCounters,
-}
-
-impl Start {
-    pub(crate) fn of(evaluator: &InterpEvaluator, memo: MemoCounters) -> Self {
-        Self {
-            steps_used: evaluator.budget.steps_used(),
-            steps_left: evaluator.budget.steps_left(),
-            heap: heap_state(evaluator.heap.as_ref()),
-            marks: Marks {
-                notes: evaluator.notes.len(),
-                proto_reads: evaluator.proto_reads.len(),
-                builtin_roots: evaluator.builtin_roots.len(),
-            },
-            budget: evaluator.budget,
-            memo,
-        }
-    }
 }
