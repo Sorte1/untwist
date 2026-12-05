@@ -1,6 +1,6 @@
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 
-use super::{name_bit, Frame, Region, Walk};
+use super::{name_bit, Frame, Names, Region, Walk};
 
 const FIXABLE: ScopeFlags = ScopeFlags::StrictMode.union(ScopeFlags::DirectEval);
 
@@ -26,12 +26,16 @@ impl Walk<'_, '_> {
             parent.is_some_and(|frame| frame.region == Region::Catch && !frame.in_params);
         let claimed = self.claim_scope(cell, parent_scope);
         let scope = claimed.map(|(scope, _)| scope);
-        let names = scope.map_or(0, |scope| self.names_of(scope));
+        let names = scope.map_or(Names::default(), |scope| self.names_of(scope));
         let index = self.frames.len();
         if let Some(slot) = scope.and_then(|scope| self.frame_of.get_mut(scope.index())) {
             *slot = u32::try_from(index + 1).unwrap_or(0);
         }
         let outer = self.innermost;
+        let saved_context = self.context_id;
+        if flags.is_function() || flags.is_catch_clause() {
+            self.renew_context();
+        }
         if flags.is_function() {
             self.innermost = Some(index);
         }
@@ -44,6 +48,7 @@ impl Walk<'_, '_> {
             names,
             early: self.early.len(),
             outer,
+            saved_context,
             moved: parent_moved || claimed.is_some_and(|(_, fixed)| fixed),
         });
         match scope {
@@ -53,11 +58,11 @@ impl Walk<'_, '_> {
         }
     }
 
-    fn names_of(&self, scope: ScopeId) -> u64 {
+    fn names_of(&self, scope: ScopeId) -> Names {
         self.scoping
             .get_bindings(scope)
             .keys()
-            .fold(0, |names, name| names | name_bit(*name))
+            .fold(Names::default(), |names, name| names.with(name_bit(*name)))
     }
 
     fn claim_scope(
@@ -85,6 +90,11 @@ impl Walk<'_, '_> {
         let Some(frame) = self.frames.pop() else {
             return self.fail();
         };
+        if frame.region == Region::Function {
+            self.context_id = frame.saved_context;
+        } else if frame.region != Region::Plain || frame.early != self.early.len() {
+            self.renew_context();
+        }
         self.early.truncate(frame.early);
         if self.innermost == Some(self.frames.len()) {
             self.innermost = frame.outer;

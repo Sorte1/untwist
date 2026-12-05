@@ -32,7 +32,9 @@ impl Walk<'_, '_> {
             complete: true,
         };
         names.visit_formal_parameters(params);
-        if !names.complete {
+        let complete = names.complete;
+        self.renew_context();
+        if !complete {
             self.fail();
         }
     }
@@ -47,7 +49,9 @@ impl Walk<'_, '_> {
             complete: true,
         };
         names.visit_binding_pattern(&param.pattern);
-        if !names.complete {
+        let complete = names.complete;
+        self.renew_context();
+        if !complete {
             self.fail();
         }
     }
@@ -59,6 +63,7 @@ impl Walk<'_, '_> {
         match self.frames.last_mut() {
             Some(frame) if frame.region == region && !frame.in_params => {
                 frame.in_params = true;
+                self.renew_context();
                 self.params_open += 1;
                 true
             }
@@ -72,6 +77,7 @@ impl Walk<'_, '_> {
     pub(super) fn leave_params(&mut self) {
         if let Some(frame) = self.frames.last_mut().filter(|frame| frame.in_params) {
             frame.in_params = false;
+            self.renew_context();
             self.params_open = self.params_open.saturating_sub(1);
         }
     }

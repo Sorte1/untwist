@@ -35,7 +35,7 @@ jobs:
       - run: cargo test -p untwist-eval --test stack_main_thread
       - run: cargo test --doc --workspace
       - run: npm ci --prefix tools/obfuscated --ignore-scripts --no-audit --no-fund
-      - run: cargo build -p untwist-cli
+      - run: cargo build -p untwist-cli --features check-refresh
       - run: cargo run -q -p xtask -- obf-fuzz --seed 3 --count 100 --jobs 4 --untwist target/debug/untwist --minimise none
 
   release-differential:

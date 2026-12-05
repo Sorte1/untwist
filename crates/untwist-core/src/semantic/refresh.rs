@@ -17,12 +17,14 @@ mod bindings;
 mod claims;
 mod dead;
 mod hooks;
+mod memo;
 mod mutants;
 mod params;
 mod references;
 mod scopes;
 
 use claims::Claims;
+use memo::{Key, Memo};
 
 const SEEN: u32 = 1 << 31;
 const REPLACED: u32 = 1 << 30;
@@ -51,10 +53,11 @@ struct Frame {
     direct_eval: bool,
     region: Region,
     in_params: bool,
-    names: u64,
+    names: Names,
     early: usize,
     outer: Option<usize>,
     moved: bool,
+    saved_context: u32,
 }
 
 struct Packed(u64);
@@ -75,10 +78,34 @@ impl Hasher for Packed {
     }
 }
 
-fn name_bit(name: Ident<'_>) -> u64 {
+#[derive(Clone, Copy)]
+struct NameBit {
+    word: usize,
+    mask: u64,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Names([u64; 4]);
+
+impl Names {
+    fn with(mut self, bit: NameBit) -> Self {
+        self.0[bit.word] |= bit.mask;
+        self
+    }
+
+    fn has(&self, bit: NameBit) -> bool {
+        self.0[bit.word] & bit.mask != 0
+    }
+}
+
+fn name_bit(name: Ident<'_>) -> NameBit {
     let mut packed = Packed(0);
     name.hash(&mut packed);
-    1 << ((packed.0 >> 32) & 63)
+    let hash = (packed.0 >> 32) as usize;
+    NameBit {
+        word: (hash >> 6) & 3,
+        mask: 1 << (hash & 63),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -128,6 +155,9 @@ struct Walk<'s, 'a> {
     references: u32,
     failed: bool,
     params_open: u32,
+    memo: Memo,
+    context_id: u32,
+    contexts: u32,
 }
 
 struct Walked<'a> {
@@ -271,6 +301,9 @@ fn walker<'s, 'a>(scoping: &'s Scoping) -> Walk<'s, 'a> {
         references: 0,
         failed: false,
         params_open: 0,
+        memo: Memo::default(),
+        context_id: 0,
+        contexts: 0,
     }
 }
 
@@ -345,6 +378,15 @@ impl<'a> Walk<'_, 'a> {
         })
     }
 
+    fn renew_context(&mut self) {
+        self.contexts = self.contexts.wrapping_add(1);
+        self.context_id = self.contexts;
+    }
+
+    fn memo_key(&self, symbol: SymbolId, home: usize) -> Option<Key> {
+        Key::new(symbol, home, self.context_id)
+    }
+
     fn redeclarations_complete(&self) -> bool {
         self.redeclared
             .iter()
@@ -352,13 +394,25 @@ impl<'a> Walk<'_, 'a> {
     }
 }
 
+#[cfg(any(feature = "test-hooks", feature = "check-refresh"))]
+pub const STALE_PATCH: &str = "a patched scoping differs from a fresh build";
+
 #[cfg(not(feature = "test-hooks"))]
 mod tally {
     use oxc_ast::ast::Program;
 
     use super::Semantics;
 
+    #[cfg(not(feature = "check-refresh"))]
     pub(super) fn patched(_program: &Program<'_>, _patched: &Semantics) {}
+
+    #[cfg(feature = "check-refresh")]
+    pub(super) fn patched(program: &Program<'_>, patched: &Semantics) {
+        if let Some(difference) = crate::semantic::compare::patch_difference(program, patched) {
+            eprintln!("{}: {difference}", super::STALE_PATCH);
+            std::process::abort();
+        }
+    }
 
     pub(super) fn rebuilt() {}
 
@@ -376,9 +430,7 @@ mod tally {
 
     use oxc_ast::ast::Program;
 
-    use super::Semantics;
-
-    pub const STALE_PATCH: &str = "a patched scoping differs from a fresh build";
+    use super::{Semantics, STALE_PATCH};
 
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
     pub struct RefreshCounts {
@@ -429,7 +481,7 @@ mod tally {
 
     pub(super) fn patched(program: &Program<'_>, patched: &Semantics) {
         PATCHED.fetch_add(1, Ordering::SeqCst);
-        if !CHECK.load(Ordering::SeqCst) {
+        if !CHECK.load(Ordering::SeqCst) && !cfg!(feature = "check-refresh") {
             return;
         }
         if let Some(difference) = crate::semantic::compare::patch_difference(program, patched) {
@@ -466,5 +518,5 @@ pub(super) fn count_build() {
 #[cfg(feature = "test-hooks")]
 pub use tally::{
     check_patches_for_tests, force_rebuilds_for_tests, last_stale_for_tests,
-    refresh_counts_for_tests, RefreshCounts, STALE_PATCH,
+    refresh_counts_for_tests, RefreshCounts,
 };

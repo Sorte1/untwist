@@ -11,6 +11,10 @@ All notable changes to this project are documented in this file. The format is b
 - javascript-obfuscator 5.11.0 is pinned in `tools/obfuscated` and covered by the version matrix
   (`fixtures/obfuscator-versions`, 78 new fixtures; the older cells are unchanged). `sweep.mjs
   --obfuscator javascript-obfuscator-5.11` runs the option sweep on it.
+- A `check-refresh` cargo feature (`untwist-core`, forwarded by `untwist` and `untwist-cli`)
+  compares every patched semantic refresh with a full rebuild: tests panic on a difference, the
+  CLI aborts. CI's fuzz run uses a CLI built with it, and `cargo test --workspace --features
+  untwist-core/check-refresh` runs the whole suite with it on.
 
 ### Changed
 
@@ -35,6 +39,11 @@ All notable changes to this project are documented in this file. The format is b
   the 45 cases of the wrapper matrix (was 0), and `require` behind function wrappers decodes.
   `obf-options` gains 16 default-lane passes (10 in `fixtures/obfuscator-io`, 6 in
   `fixtures/obfuscator-versions`), whose `EXPECT` lines are removed.
+- Faster semantic refresh after each fixpoint round: the patch walk remembers, per function
+  context, whether a reference still resolves to its binding, and filters scope bindings by a
+  256-bit name set instead of 64 bits. The refresh costs 8% fewer instructions on Krunker 10.0.7
+  (4.09 G to 3.77 G; 3.6% fewer under `--unsafe`), about 0.9% of the whole run (0.5% under
+  `--unsafe`); output is unchanged.
 
 ## [0.8.1] - 2026-12-05
 

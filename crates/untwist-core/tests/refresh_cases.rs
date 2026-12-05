@@ -197,6 +197,36 @@ fn a_reference_moved_under_a_shadowing_binding_is_resolved_again() {
 }
 
 #[test]
+fn a_repeated_reference_moved_under_a_shadowing_parameter_is_resolved_again() {
+    let _serial = serial();
+    let source =
+        "var x = 1;\nfunction f() {\n  g(x);\n  function h(x) {\n    k(0);\n  }\n  g(x);\n}\n";
+    let (outcome, code) = refresh(source, |program, cx| {
+        let function = function_body(program, 1);
+        let moved = argument(inner_call(function, 2)).take_in(&*cx);
+        let body = function.body.as_mut().expect("a body");
+        let Some(Statement::FunctionDeclaration(inner)) = body.statements.get_mut(1) else {
+            panic!("an inner function");
+        };
+        *argument(inner_call(inner, 0)) = moved;
+    });
+    assert_eq!(outcome, Outcome::Patched);
+    assert!(code.contains("k(x)"), "{code}");
+}
+
+#[test]
+fn references_after_an_inner_function_resolve_like_before_it() {
+    let _serial = serial();
+    let source = "var x = 1;\nfunction f() {\n  g(x);\n  function h(x) {\n    k(x);\n  }\n  g(x);\n  g(1);\n}\n";
+    let (outcome, code) = refresh(source, |program, cx| {
+        let replacement = zero(cx);
+        *argument(inner_call(function_body(program, 1), 3)) = replacement;
+    });
+    assert_eq!(outcome, Outcome::Patched);
+    assert!(code.contains("g(0)"), "{code}");
+}
+
+#[test]
 fn a_reference_to_a_removed_binding_resolves_to_the_outer_binding() {
     let _serial = serial();
     let source = "var x = 1;\nfunction f() {\n  var x = 2;\n  g(x);\n}\nh(x);\n";
