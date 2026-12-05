@@ -17,7 +17,7 @@ const JScrewIt = require("jscrewit");
 const aaencode = require("mangle-js-webpack-plugin/util/aaencode.js");
 const jjencode = require("mangle-js-webpack-plugin/util/jjencode.js");
 
-const PROGRAMS = ["tiny", "words", "empty-log", "greeting", "strict", "lexical", "closures"];
+const PROGRAMS = ["tiny", "words", "empty-log", "greeting", "strict", "lexical", "closures", "choices", "loops"];
 const SHARED = new Set(["empty-log", "greeting"]);
 const sourceOf = (program) => join(SHARED.has(program) ? SHARED_SOURCES : SOURCES, `${program}.js`);
 const version = (name) => require(`${name}/package.json`).version;

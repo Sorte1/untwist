@@ -26,6 +26,9 @@ pub trait Host<'a> {
     fn object_prototype(&self) -> Option<ObjRef<'a>> {
         None
     }
+    fn object_tag(&self, _obj: &ObjRef<'a>) -> Option<&'static str> {
+        None
+    }
     fn new_array(&mut self, items: Vec<Value<'a>>) -> Value<'a>;
     fn call_value(
         &mut self,

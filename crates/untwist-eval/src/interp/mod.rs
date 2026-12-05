@@ -480,6 +480,10 @@ impl<'a> Host<'a> for Interp<'a> {
         self.budget.spend(steps)
     }
 
+    fn object_tag(&self, obj: &ObjRef<'a>) -> Option<&'static str> {
+        self.sink_tag(obj)
+    }
+
     fn shared_regex(&mut self, pattern: &str, flags: &str) -> Option<regress::Regex> {
         self.regexes.get(pattern, flags)
     }
@@ -593,7 +597,7 @@ impl<'a> Host<'a> for Interp<'a> {
             },
             Value::Object(obj) => {
                 if let Some(name) = self.realm.hostile_name(obj) {
-                    if !self.sink_reads_hostile(obj) {
+                    if !self.sink_reads_hostile(obj, key) {
                         return Err(Bail::hostile_global(name).into());
                     }
                 }
