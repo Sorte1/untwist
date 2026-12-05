@@ -1322,6 +1322,18 @@
   unit whose own decoder is called in that print, or whose decoder is passed a non-literal argument,
   is refused (behaviour fixtures `second-unit-*`).
 
+- **A bundler's helper prelude before a rotator is inert under `--unsafe`**. esbuild, rollup and
+  vite put `var __defProp = Object.defineProperty;`, arrow helpers such as `__defNormalProp` and
+  `__publicField`, and `var __hasOwnProp = Object.prototype.hasOwnProperty;` before the module
+  code, and a plugin that obfuscates the bundle puts its rotator after them. A `var` initialised
+  with an arrow function runs nothing, so it is inert in both lanes, like a function expression.
+  A chain of static member reads off a free `Object`, `Array`, `Math`, `JSON`, `Symbol`, `Number`,
+  `String` or `Boolean` (not shadowed, never `caller` or `arguments`) runs no code when the
+  built-ins are pristine, which only the unsafe lane assumes; the default lane still refuses the
+  unit with `CODE_BEFORE_ROTATOR` or the global-reach note. A computed member, a call, a member of
+  any other global and a getter on a local object still refuse in both lanes
+  (`crates/untwist/tests/bundler_prelude_rows.rs`, node-checked in both lanes).
+
 
 - **A string array is decoded only where its state at every call site is proven.** The reference deobfuscator's `findArrayRotator` needs one `try` per loop and a `parseInt` call;
   any other rotator is missed, and the reference deobfuscator then evaluates every call against the unrotated array,

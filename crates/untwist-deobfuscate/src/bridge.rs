@@ -341,6 +341,7 @@ struct Evidence<'r, 'p> {
     rotator_sites: Vec<(usize, RotatorSite)>,
     foreign: ForeignUnits<'r, 'p>,
     protections: FxHashSet<Span>,
+    builtins_intact: bool,
 }
 
 fn first_per_unit(found: impl Iterator<Item = (usize, Span)>) -> FxHashMap<usize, Span> {
@@ -378,6 +379,7 @@ fn evidence<'r, 'p>(
         rotator_sites: collected.rotator_sites.clone(),
         foreign: ForeignUnits::new(stamped, sites, &collected.rotator_sites),
         protections: FxHashSet::default(),
+        builtins_intact: false,
     }
 }
 
@@ -412,7 +414,11 @@ fn rotator_check<'p>(
         .filter_map(|decoder| decoder.symbol)
         .chain(inputs.array.symbol)
         .collect();
-    let foreign = (Some((&evidence.foreign, unit)), &evidence.protections);
+    let foreign = (
+        Some((&evidence.foreign, unit)),
+        &evidence.protections,
+        evidence.builtins_intact,
+    );
     if let Some(refusal) =
         rotator_refusal_at(inputs.program, inputs.scoping, &sites, &allowed, foreign)
     {
@@ -759,6 +765,7 @@ pub fn build_requests_in_lane<'p>(
     let mut evidence = evidence(program, &stamped, &orphans, &collected, &sites, scoping);
     if unsafe_lane {
         evidence.protections = crate::debug_protection::interval_statements(program, scoping);
+        evidence.builtins_intact = true;
     }
     let mut escaped_by_unit = escaped_decoders_by_unit(&collected, &sites);
     let mut plan = DecodePlan {

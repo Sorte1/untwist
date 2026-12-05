@@ -32,7 +32,7 @@ pub struct Request {
     #[arg(
         long,
         default_value = DIR,
-        help = "the generated fixture dir: fixtures/obfuscator-io, fixtures/obfuscator-versions, fixtures/js-confuser, fixtures/encoders or fixtures/closure"
+        help = "the generated fixture dir: fixtures/obfuscator-io, fixtures/obfuscator-versions, fixtures/js-confuser, fixtures/encoders, fixtures/closure or fixtures/obfuscator-plugins"
     )]
     pub dir: String,
     #[arg(long)]

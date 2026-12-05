@@ -40,7 +40,7 @@ fn rotator_refusal(
         scoping,
         &sites.found,
         allowed,
-        (None, &FxHashSet::default()),
+        (None, &FxHashSet::default(), false),
     )
 }
 
