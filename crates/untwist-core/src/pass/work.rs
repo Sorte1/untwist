@@ -9,6 +9,7 @@ pub struct Traversal {
     pub statements_shelved: u32,
     pub confirming: bool,
     pub skipped: bool,
+    pub first_pass: &'static str,
 }
 
 thread_local! {

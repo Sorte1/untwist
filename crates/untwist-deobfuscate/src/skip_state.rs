@@ -86,6 +86,25 @@ pub(crate) fn replayed((before, after): (&Carried, &Carried), now: &Carried) -> 
     (from.fixed == to.fixed).then(|| after.clone())
 }
 
+pub(crate) fn replayed_by(
+    (before, after): (&Carried, &Carried),
+    now: &Carried,
+    own: impl FnOnce([&[u64]; 3]) -> Option<Vec<u64>>,
+) -> Option<Carried> {
+    let (from, to, at) = (split(before)?, split(after)?, split(now)?);
+    let fixed = from.fixed == at.fixed && from.fixed == to.fixed;
+    if !fixed || from.flags != at.flags {
+        return None;
+    }
+    let own = own([from.own, to.own, at.own])?;
+    let mut values = Vec::with_capacity(own.len() + to.fixed.len() + 2);
+    values.push(own.len() as u64);
+    values.extend_from_slice(&own);
+    values.push(to.flags);
+    values.extend_from_slice(to.fixed);
+    Some(Carried::new(values))
+}
+
 pub(crate) fn carry(carried: &Carried) -> &[u64] {
     let Some(split) = split(carried) else {
         return &[];
@@ -96,7 +115,7 @@ pub(crate) fn carry(carried: &Carried) -> &[u64] {
 
 #[cfg(test)]
 mod tests {
-    use super::{carried, carry, replayed, world_flags};
+    use super::{carried, carry, replayed, replayed_by, world_flags};
     use crate::calls::{call_flags, restore_call_flags, CallFlags};
 
     #[test]
@@ -118,6 +137,26 @@ mod tests {
         let before = carried(&[0], &[7]);
         let now = carried(&[1], &[7]);
         assert_eq!(replayed((&before, &before), &now), None);
+    }
+
+    #[test]
+    fn a_replay_by_rule_keeps_the_recorded_end_state_and_the_rule_own_state() {
+        let before = carried(&[1, 0], &[7]);
+        let after = carried(&[1, 5], &[7]);
+        let now = carried(&[1, 9], &[7]);
+        let replayed = replayed_by((&before, &after), &now, |[from, to, at]| {
+            Some(vec![from[0], to[1] + at[1]])
+        });
+        assert_eq!(replayed, Some(carried(&[1, 14], &[7])));
+    }
+
+    #[test]
+    fn a_replay_by_rule_needs_the_fixed_state_unmoved() {
+        let before = carried(&[0], &[7]);
+        let after = carried(&[0], &[8]);
+        let rule = |[_, to, _]: [&[u64]; 3]| Some(to.to_vec());
+        assert_eq!(replayed_by((&before, &after), &before, rule), None);
+        assert_eq!(replayed_by((&before, &before), &after, rule), None);
     }
 
     #[test]

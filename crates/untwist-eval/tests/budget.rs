@@ -124,3 +124,18 @@ fn decode_stats_sum_the_steps_and_keep_the_peaks_until_taken() {
         untwist_eval::stats::DecodeStats::default()
     );
 }
+
+#[test]
+fn added_decode_stats_merge_like_recorded_ones() {
+    let _ = untwist_eval::stats::take();
+    let mut unit = Budget::new(100);
+    unit.spend(30).unwrap();
+    untwist_eval::stats::record(&unit);
+    let recorded = untwist_eval::stats::take();
+    untwist_eval::stats::record(&unit);
+    untwist_eval::stats::add(recorded);
+    let taken = untwist_eval::stats::take();
+    assert_eq!(taken.steps, 60);
+    assert_eq!(taken.peak_unit_steps, 30);
+    assert_eq!(taken.units, 2);
+}

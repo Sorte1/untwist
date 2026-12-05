@@ -244,6 +244,7 @@ impl<'a> PassGroup<'a> {
         #[cfg(feature = "test-hooks")]
         super::super::work::record(super::super::work::Traversal {
             skipped: true,
+            first_pass: self.pass_names().first().copied().unwrap_or_default(),
             ..super::super::work::Traversal::default()
         });
     }

@@ -295,6 +295,7 @@ impl<'a> PassGroup<'a> {
             statements_shelved: self.scope.statements_shelved,
             confirming: self.scope.confirming(),
             skipped: false,
+            first_pass: self.pass_names().first().copied().unwrap_or_default(),
         });
     }
 }
