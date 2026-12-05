@@ -146,9 +146,9 @@ enum Passed {
 }
 
 pub(super) struct Record<'a> {
-    symbol: SymbolId,
-    literal: &'a ObjectExpression<'a>,
-    caches: Vec<&'a IdentifierReference<'a>>,
+    pub(super) symbol: SymbolId,
+    pub(super) literal: &'a ObjectExpression<'a>,
+    pub(super) caches: Vec<&'a IdentifierReference<'a>>,
 }
 
 fn sequenced<'a>(expr: &'a Expression<'a>, span: Span) -> Option<&'a AssignmentExpression<'a>> {
@@ -241,6 +241,19 @@ pub(super) fn module_record<'a>(scoping: &Scoping, shape: &Shape<'a>) -> Option<
         literal,
         caches,
     })
+}
+
+pub(super) fn sealed_record<'a>(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    shape: &Shape<'a>,
+    cache_read: bool,
+) -> Option<Record<'a>> {
+    let found = module_record(scoping, shape)?;
+    let sealed = fresh_exports(found.literal)
+        && (found.caches.is_empty()
+            || (!cache_read && caches_confined(program, scoping, shape, &found.caches)));
+    sealed.then_some(found)
 }
 
 fn passed_values(

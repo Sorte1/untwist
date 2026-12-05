@@ -480,7 +480,7 @@ impl<'s, 'a> Fresh<'s, 'a> {
             .then_some(fields)
     }
 
-    fn accessed_key(&self, member: &MemberExpression<'_>) -> Option<Cow<'a, str>> {
+    pub(super) fn accessed_key(&self, member: &MemberExpression<'_>) -> Option<Cow<'a, str>> {
         match member {
             MemberExpression::StaticMemberExpression(m) => {
                 Some(Cow::Owned(m.property.name.to_string()))

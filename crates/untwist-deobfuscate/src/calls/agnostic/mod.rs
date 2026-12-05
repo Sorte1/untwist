@@ -24,6 +24,8 @@ mod markup;
 mod name_keys;
 mod namespace_uses;
 mod native_map;
+mod node_builtins;
+mod node_loads;
 mod observe;
 mod opaque;
 mod quiet;

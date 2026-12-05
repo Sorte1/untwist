@@ -157,7 +157,9 @@ impl<'a> Sites<'_, 'a> {
                 return true;
             }
         }
-        self.watched_element(expr) || self.str_value(expr, super::roles::KEY_DEPTH).is_some()
+        self.watched_element(expr)
+            || self.builtin_primitive(expr)
+            || self.str_value(expr, super::roles::KEY_DEPTH).is_some()
     }
 
     fn fresh_instance(&self, new: &NewExpression<'a>, depth: u8) -> bool {
@@ -172,6 +174,9 @@ impl<'a> Sites<'_, 'a> {
     fn call_hold(&self, call: &CallExpression<'a>, depth: u8) -> Hold {
         if self.resolve.is_some_and(|map| map.contains_key(&call.span)) {
             return Hold::No;
+        }
+        if let Some(hold) = self.builtin_hold(call) {
+            return hold;
         }
         let Some(func) = self.resolve_called_function(&call.callee) else {
             return Hold::Yes;

@@ -185,6 +185,7 @@ impl<'a> Bindings<'_, 'a> {
         if !self.sources.found()
             && self.reference_symbol(id).is_none()
             && !self.sources.standard(&id.name)
+            && !self.deferred_loader(id.span)
         {
             self.sources
                 .note(id.span, "a free name that may be a host global");

@@ -512,7 +512,9 @@ impl<'s, 'a> VisitJs<'a> for Sites<'s, 'a> {
         self.note_script_creator(it);
         self.note_text_node_call(it);
         if let Some(kind) = self.runner_callee(&it.callee) {
-            if !self.creation_only.contains(&span_key(it.span)) {
+            if !self.creation_only.contains(&span_key(it.span))
+                && !self.fresh.bindings.contained_load(it.span)
+            {
                 let closed_read = closed_runner_read(it, self.fresh.scoping).is_some();
                 let unused = self.tests.contains(&span_key(it.span))
                     || self.discarded_call == Some(it.span)
