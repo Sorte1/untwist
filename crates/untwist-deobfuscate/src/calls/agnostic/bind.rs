@@ -19,9 +19,19 @@ use super::defs::{
 use super::filtered::{self, Filters, Loop};
 use super::live::iife_returned;
 use super::native_map;
+use super::node_builtins::Builtin;
+use super::node_loads::{loader_shaped, Placement};
 use super::settle::Written;
 use super::source::Sources;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+fn shaped_by<'s, 'a>(scoping: &'s Scoping) -> impl Fn(&CallExpression<'a>) -> bool + 's {
+    move |call: &CallExpression<'a>| {
+        loader_shaped(call, true)
+            && matches!(call.callee.without_parentheses(), Expression::Identifier(id)
+                if id.reference_id.get().is_some_and(|reference| scoping.get_reference(reference).symbol_id().is_none()))
+    }
+}
 
 #[derive(Default)]
 struct ThisScan {
@@ -304,6 +314,14 @@ pub(super) struct Bindings<'s, 'a> {
     pub(super) accessed: FxHashMap<SymbolId, Vec<&'a MemberExpression<'a>>>,
     pub(super) called: FxHashSet<u32>,
     pub(super) loose: super::namespace_uses::Loose,
+    member_callees: FxHashSet<u64>,
+    bundled_builtins: FxHashMap<u64, Builtin>,
+    real_loader: std::cell::OnceCell<bool>,
+    external_loads: FxHashSet<u64>,
+    deferred_loaders: FxHashSet<u32>,
+    contained_loads: FxHashSet<u64>,
+    trusted_builtins: Vec<Builtin>,
+    pub(super) placement: Placement<'a>,
 }
 
 impl<'s, 'a> Bindings<'s, 'a> {
@@ -355,6 +373,14 @@ impl<'s, 'a> Bindings<'s, 'a> {
             accessed: FxHashMap::default(),
             called: FxHashSet::default(),
             loose: super::namespace_uses::Loose::default(),
+            member_callees: FxHashSet::default(),
+            bundled_builtins: FxHashMap::default(),
+            real_loader: std::cell::OnceCell::new(),
+            external_loads: FxHashSet::default(),
+            deferred_loaders: FxHashSet::default(),
+            contained_loads: FxHashSet::default(),
+            trusted_builtins: Vec::new(),
+            placement: Placement::default(),
         };
         bindings.visit_program(program);
         bindings.defs.finish();
@@ -379,6 +405,7 @@ impl<'s, 'a> Bindings<'s, 'a> {
             &candidates,
         ));
         bindings.prove_bootstraps(program, resolve);
+        bindings.settle_loads(program, resolve);
         if tracks_calls {
             bindings.collect_params();
             bindings
@@ -427,6 +454,18 @@ impl<'s, 'a> Bindings<'s, 'a> {
                 Ok(proven) => {
                     self.tables.extend(proven.table);
                     self.uncalled.extend(proven.uncalled);
+                    self.external_loads.extend(
+                        proven
+                            .external_loads
+                            .iter()
+                            .map(|span| super::sites::span_key(*span)),
+                    );
+                    self.bundled_builtins.extend(
+                        proven
+                            .builtins
+                            .into_iter()
+                            .map(|(span, builtin)| (super::sites::span_key(span), builtin)),
+                    );
                     if self.tracks_calls {
                         self.params.extend(proven.params);
                         self.calls_of.extend(proven.calls);
@@ -446,6 +485,50 @@ impl<'s, 'a> Bindings<'s, 'a> {
 
     pub(super) fn reads_a_proven_getter(&self, span: Span) -> bool {
         self.getter_reads.contains(&super::sites::span_key(span))
+    }
+
+    pub(super) fn keep_contained_loads(&mut self, loads: FxHashSet<u64>, trusted: Vec<Builtin>) {
+        self.contained_loads = loads;
+        self.trusted_builtins = trusted;
+    }
+
+    pub(super) fn trusts(&self, builtin: Builtin) -> bool {
+        self.trusted_builtins.contains(&builtin)
+    }
+
+    pub(super) fn contained_load(&self, call: Span) -> bool {
+        self.contained_loads.contains(&super::sites::span_key(call))
+    }
+
+    pub(super) fn deferred_loader(&self, span: Span) -> bool {
+        self.deferred_loaders.contains(&span.start)
+    }
+
+    pub(super) fn scoping(&self) -> &'s Scoping {
+        self.scoping
+    }
+
+    pub(super) fn bundled_builtins(&self) -> &FxHashMap<u64, Builtin> {
+        &self.bundled_builtins
+    }
+
+    pub(super) fn is_external_load(&self, call: Span) -> bool {
+        self.external_loads.contains(&super::sites::span_key(call))
+    }
+
+    pub(super) fn bundled_builtin(&self, call: u64) -> Option<Builtin> {
+        self.bundled_builtins.get(&call).copied()
+    }
+
+    pub(super) fn calls_member(&self, member: &MemberExpression<'_>) -> bool {
+        self.member_callees
+            .contains(&super::sites::span_key(member.span()))
+    }
+
+    pub(super) fn loader_is_real(&self) -> bool {
+        *self
+            .real_loader
+            .get_or_init(|| super::node_builtins::loader_is_real(self.scoping))
     }
 
     pub(super) fn holds_dispatched_object(&self, symbol: SymbolId) -> bool {
@@ -750,6 +833,8 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        let shaped = shaped_by(self.scoping);
+        self.placement.declarator(self.alloc(it), &shaped);
         if let (BindingPattern::ObjectPattern(_), Some(init)) = (&it.id, &it.init) {
             self.note_read_through(init);
         }
@@ -846,6 +931,8 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        let shaped = shaped_by(self.scoping);
+        self.placement.assignment(self.alloc(it), &shaped);
         if matches!(it.left, AssignmentTarget::ObjectAssignmentTarget(_)) {
             self.note_read_through(&it.right);
         }
@@ -886,8 +973,10 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
                 }
             }
         }
-        if let Some(member) = it.as_member_expression() {
+        if let Some(member) = self.alloc(it).as_member_expression() {
             self.member_written(member);
+            let shaped = shaped_by(self.scoping);
+            self.placement.target(member, &shaped);
         }
         walk_js::walk_simple_assignment_target(self, it);
     }
@@ -900,11 +989,17 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
         }
         if it.operator == UnaryOperator::Delete {
             self.scan_delete(it);
+            let shaped = shaped_by(self.scoping);
+            self.placement.deleted(self.alloc(it), &shaped);
         }
         walk_js::walk_unary_expression(self, it);
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let shaped = shaped_by(self.scoping);
+        if self.placement.call(self.alloc(it), &shaped) {
+            self.deferred_loaders.insert(it.callee.span().start);
+        }
         self.map_uses.call(self.scoping, it);
         self.note_iife(it);
         if let Some(member) = it.callee.without_parentheses().as_member_expression() {
@@ -912,6 +1007,8 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
                 if let Some(symbol) = self.reference_symbol(id) {
                     self.entry(symbol).set(METHOD_CALLED);
                     self.called.insert(member.span().start);
+                    self.member_callees
+                        .insert(super::sites::span_key(member.span()));
                 }
             }
         }
@@ -969,6 +1066,8 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
     }
 
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
+        let shaped = shaped_by(self.scoping);
+        self.placement.member(self.alloc(it), &shaped);
         self.map_uses.member(self.scoping, it);
         self.scan_member(it);
         if let Expression::Identifier(id) = it.object().without_parentheses() {

@@ -246,7 +246,7 @@ still renames them when only other scripts are the reason), and no input's new t
 name another input binds at the top level, reads free or uses as a key. Inputs that share no names
 come out as they would alone. A module (a file with `import`, `export`,
 `import.meta` or top-level `await`) is closed apart from its exports. Code from outside the file
-(`require` results, host functions, scripts not given to Untwist) writes no built-in. It also does not depend on
+(`require` results, host functions, scripts not given to Untwist) writes no built-in. A literal `require("node:path")`, `require("path")`, `require("node:url")` or `require("url")`, or a static import of one of them, returns node's own module, and a call of one of its listed exports returns a primitive or a fresh value, never the global object (the default lane uses this only for a never-written binding of the real `require`, or of a webpack external left as one, that is read for nothing but listed exports). It also does not depend on
 the names the obfuscator picked for the string array and its decoders, because that code was
 written before those names existed. So when such code is handed a value that may hold the global
 object, the machinery can still be removed. Outside code that prints that value still counts as
