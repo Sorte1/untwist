@@ -641,3 +641,11 @@ fn a_skipped_traversal_is_logged_as_skipped() {
         .collect();
     assert_eq!(skipped, [false, true]);
 }
+
+#[test]
+fn a_violation_found_by_a_forced_audit_panics_so_tests_can_catch_it() {
+    let _audit = audited();
+    let caught = catch_unwind(|| super::violation("found".to_string()));
+    audit_skips_for_tests(false);
+    assert!(caught.is_err());
+}

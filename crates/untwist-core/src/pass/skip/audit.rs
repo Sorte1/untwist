@@ -1,5 +1,5 @@
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
@@ -11,7 +11,11 @@ use crate::print::{print, PrintStyle};
 #[cfg(not(target_arch = "wasm32"))]
 const AUDIT_VAR: &str = "UNTWIST_SKIP_AUDIT";
 
-static FORCED: AtomicBool = AtomicBool::new(false);
+const FROM_ENV: u8 = 0;
+const FORCED_ON: u8 = 1;
+const FORCED_OFF: u8 = 2;
+
+static FORCED: AtomicU8 = AtomicU8::new(FROM_ENV);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn from_env() -> bool {
@@ -27,11 +31,15 @@ fn from_env() -> bool {
 }
 
 pub fn auditing() -> bool {
-    FORCED.load(Ordering::Relaxed) || from_env()
+    match FORCED.load(Ordering::Relaxed) {
+        FORCED_ON => true,
+        FORCED_OFF => false,
+        _ => from_env(),
+    }
 }
 
 pub fn violation(message: String) -> ! {
-    if from_env() {
+    if FORCED.load(Ordering::SeqCst) == FROM_ENV && from_env() {
         eprintln!("{message}");
         std::process::abort();
     }
@@ -40,7 +48,8 @@ pub fn violation(message: String) -> ! {
 
 #[doc(hidden)]
 pub fn audit_skips_for_tests(on: bool) {
-    FORCED.store(on, Ordering::SeqCst);
+    let forced = if on { FORCED_ON } else { FORCED_OFF };
+    FORCED.store(forced, Ordering::SeqCst);
 }
 
 pub(super) fn fingerprint(program: &Program<'_>) -> u64 {
