@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -29,7 +29,7 @@ use crate::proof::{
     encode_names, names_machinery, points_to_sites, reachable_by_name, scan_pending, AliasSite,
     EscapeContext, PendingSite, PreScan, ProtoWrite, BUILTIN_ALIAS_BITS,
 };
-use crate::reprinted::{is_scrambled, Reprinted};
+use crate::reprinted::{is_scrambled, ParsedReprint, Reprinted};
 use crate::stamp::{
     is_unedited, unstamp_block_note, unstamp_blocked, unstamp_names, DynamicScopes, RefusedByDecode,
 };
@@ -468,8 +468,9 @@ fn run_decode_units<'a, 'r>(
     defer_all: bool,
     heap: &mut InputHeap,
 ) -> (Vec<UnitRun<'a, 'r>>, (bool, bool)) {
+    let reprinted: OnceCell<Reprinted> = OnceCell::new();
+    let parsed: OnceCell<Option<ParsedReprint<'_>>> = OnceCell::new();
     let mut runs = Vec::new();
-    let mut reprinted: Option<Reprinted> = None;
     let mut deferred = false;
     let mut fuel_spent = false;
     for request in &plan.requests {
@@ -503,9 +504,10 @@ fn run_decode_units<'a, 'r>(
             && !heap.is_spent()
             && is_scrambled(&request.program);
         let replaced = match retried {
-            true => reprinted
-                .get_or_insert_with(|| Reprinted::of(main))
-                .program(&request.program),
+            true => parsed
+                .get_or_init(|| reprinted.get_or_init(|| Reprinted::of(main)).parsed())
+                .as_ref()
+                .and_then(|parsed| parsed.program(&request.program)),
             false => None,
         };
         if let Some(replaced) = &replaced {
