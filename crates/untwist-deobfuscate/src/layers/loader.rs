@@ -9,16 +9,21 @@ use oxc_ast::ast::{
     UpdateExpression, VariableDeclarator, WithStatement,
 };
 use oxc_ast_visit::{walk, Visit};
-use oxc_semantic::{Semantic, SemanticBuilder};
+use oxc_semantic::{Scoping, Semantic, SemanticBuilder};
 use oxc_span::GetSpan;
-use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
+use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::js_text::js_text;
 use untwist_core::host_globals::is_host_global_property;
 use untwist_core::parse::{has_error, parse_with, SourceType};
-use untwist_core::semantic::{is_foreign_global, other_inputs_given, program_is_strict};
+use untwist_core::semantic::{
+    is_foreign_global, observing_open, other_inputs_given, program_is_strict,
+};
+use untwist_eval::fold::{fold_binary, fold_literal_chain, Const};
 use untwist_eval::{function_text, run_sink, SinkCallee, SinkOutcome, SinkScript};
+
+use crate::calls::agnostic::names_reached_from;
 
 use super::decode::sloppy_script;
 use super::eval::{declared_names, declares_a_module_name, var_names_in, verdict};
@@ -67,6 +72,7 @@ struct Parts<'p, 'a> {
 enum Probed {
     Peeled(Layer),
     Refused(Refusal),
+    Abandoned,
     Missed,
 }
 
@@ -74,10 +80,12 @@ struct Spent {
     steps: u64,
     heap: u64,
     clean: bool,
+    bailed: bool,
 }
 
 pub fn decode(program: &Program<'_>, cx: &DecodeCx) -> Decoded {
     let site = site(program)?;
+    let mut abandoned = None;
     for shape in [Shape::Called, Shape::Evaluated] {
         let Some(parts) = parts(site.call, shape) else {
             continue;
@@ -90,10 +98,16 @@ pub fn decode(program: &Program<'_>, cx: &DecodeCx) -> Decoded {
                     reason,
                 }))
             }
+            Probed::Abandoned => abandoned = abandoned.or(Some(shape.form())),
             Probed::Missed => {}
         }
     }
-    None
+    abandoned.map(|form| {
+        Err(Refused {
+            form,
+            reason: Refusal::Bailed,
+        })
+    })
 }
 
 fn site<'p, 'a>(program: &'p Program<'a>) -> Option<Site<'p, 'a>> {
@@ -174,6 +188,7 @@ fn probed(site: &Site<'_, '_>, parts: &Parts<'_, '_>, cx: &DecodeCx) -> Probed {
         steps: 0,
         heap: 0,
         clean: false,
+        bailed: false,
     };
     let declared = declared_by(site.prefix);
     loop {
@@ -222,6 +237,7 @@ fn probed(site: &Site<'_, '_>, parts: &Parts<'_, '_>, cx: &DecodeCx) -> Probed {
                     Err(reason) => Probed::Refused(reason),
                 };
             }
+            SinkOutcome::Refused if spent.bailed && !pool.is_empty() => return Probed::Abandoned,
             SinkOutcome::Reached { .. } | SinkOutcome::Refused => return Probed::Missed,
         }
     }
@@ -350,6 +366,7 @@ fn oracle(
     spent.steps = spent.steps.saturating_add(run.steps);
     spent.heap = spent.heap.max(run.heap);
     spent.clean = run.prefix_clean;
+    spent.bailed = run.bailed;
     Some(run.outcome)
 }
 
@@ -418,7 +435,6 @@ pub(super) struct Syntax {
     unwatched: bool,
     names: Option<Vec<String>>,
     pub(super) bindings: Vec<String>,
-    words: Option<Vec<String>>,
     depth: usize,
     pub(super) this: bool,
     pub(super) arguments: bool,
@@ -428,6 +444,9 @@ pub(super) struct Syntax {
     keys: Vec<String>,
     loose: Vec<String>,
     quiet: bool,
+    looped: bool,
+    payload: bool,
+    reflective: bool,
 }
 
 impl Syntax {
@@ -465,6 +484,21 @@ impl Syntax {
         }
     }
 
+    fn folded_key(key: &Expression<'_>) -> Option<String> {
+        if !is_literal_arithmetic(key) {
+            return None;
+        }
+        let folded = fold_literal_chain(key)?;
+        match fold_binary(
+            BinaryOperator::Addition,
+            &Const::Str(String::new()),
+            &folded,
+        )? {
+            Const::Str(text) => Some(text),
+            _ => None,
+        }
+    }
+
     fn written_head<'a>(&mut self, left: &ForStatementLeft<'a>) {
         let start = self.bindings.len();
         self.visit_for_statement_left(left);
@@ -479,15 +513,13 @@ impl Syntax {
     }
 
     fn spell(&mut self, text: &str) {
-        self.reach |= REFLECTIVE.contains(&text);
-        let Some(words) = self.words.as_mut() else {
-            return;
-        };
-        let spelled = text
-            .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-            .filter(|word| !word.is_empty())
-            .map(str::to_string);
-        words.extend(spelled);
+        let whole = REFLECTIVE.contains(&text);
+        self.reach |= whole;
+        self.reflective |= whole
+            || self.payload
+                && text
+                    .split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+                    .any(|word| REFLECTIVE.contains(&word));
     }
 }
 
@@ -556,7 +588,8 @@ impl<'a> Visit<'a> for Syntax {
                 | Expression::StringLiteral(_)
         );
         if !named {
-            self.spell("constructor");
+            let key = Self::folded_key(&it.expression);
+            self.spell(key.as_deref().unwrap_or("constructor"));
         }
         if let Expression::Identifier(key) = it.expression.without_parentheses() {
             self.keys.push(key.name.to_string());
@@ -629,14 +662,14 @@ impl<'a> Visit<'a> for Syntax {
     }
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
-        self.unwatched = true;
+        self.looped = true;
         self.written_head(&it.left);
         self.visit_expression(&it.right);
         self.visit_statement(&it.body);
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
-        self.unwatched = true;
+        self.looped = true;
         self.written_head(&it.left);
         self.visit_expression(&it.right);
         self.visit_statement(&it.body);
@@ -672,6 +705,22 @@ fn is_literal(expr: &Expression<'_>) -> bool {
         expr.without_parentheses(),
         Expression::NumericLiteral(_) | Expression::StringLiteral(_)
     )
+}
+
+fn is_literal_arithmetic(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::NumericLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_) => true,
+        Expression::UnaryExpression(unary) => {
+            unary.operator != UnaryOperator::Delete && is_literal_arithmetic(&unary.argument)
+        }
+        Expression::BinaryExpression(binary) => {
+            is_literal_arithmetic(&binary.left) && is_literal_arithmetic(&binary.right)
+        }
+        _ => false,
+    }
 }
 
 fn deleted_name(argument: &Expression<'_>) -> Option<String> {
@@ -729,7 +778,7 @@ fn kept_prefix<'s>(
     for statement in site.prefix {
         written.visit_statement(statement);
     }
-    if other_inputs_given() || written.unwatched {
+    if other_inputs_given() || written.unwatched || written.looped {
         return prefix;
     }
     let mut read = Syntax {
@@ -750,7 +799,10 @@ fn kept_prefix<'s>(
             .map(|(body, params)| format!("(function ({}) {{\n{body}\n}})", params.join(","))),
         Shape::Evaluated => texts.first().cloned(),
     };
-    let Some(names) = decoded.as_deref().and_then(outside_names) else {
+    let Some(names) = decoded
+        .as_deref()
+        .and_then(|text| outside_names(text, &written))
+    else {
         return prefix;
     };
     read.extend(names);
@@ -783,22 +835,25 @@ const REFLECTIVE: [&str; 17] = [
     "setInterval",
 ];
 
-fn outside_names(text: &str) -> Option<Vec<String>> {
+fn outside_names(text: &str, written: &[String]) -> Option<Vec<String>> {
     let alloc = Allocator::default();
     let parsed = parse_with(&alloc, text, SourceType::script());
     if has_error(&parsed.diagnostics) {
         return None;
     }
     let mut with = Syntax {
-        words: Some(Vec::new()),
+        payload: true,
         ..Syntax::default()
     };
     with.visit_program(&parsed.program);
-    if with.unwatched {
+    if with.unwatched || with.reflective {
         return None;
     }
     let built = SemanticBuilder::new().build(&parsed.program);
     let scoping = built.semantic.scoping();
+    if written_names_reached(&parsed.program, scoping, written) {
+        return None;
+    }
     let root = scoping.root_scope_id();
     let mut names: Vec<String> = scoping
         .root_unresolved_references()
@@ -811,8 +866,13 @@ fn outside_names(text: &str) -> Option<Vec<String>> {
             .iter()
             .map(|(name, _)| name.to_string()),
     );
-    names.extend(with.words.unwrap_or_default());
     Some(names)
+}
+
+fn written_names_reached(program: &Program<'_>, scoping: &Scoping, written: &[String]) -> bool {
+    let names: Vec<&str> = written.iter().map(String::as_str).collect();
+    let found = observing_open(|| names_reached_from(program, scoping, &names));
+    found.reached || found.observed
 }
 
 fn kept_text<'s>(source: &'s str, kept: &[Argument<'_>]) -> &'s str {
@@ -925,6 +985,82 @@ mod tests {
         for source in rows {
             assert_eq!(peeled(source), None, "{source}");
         }
+    }
+
+    const UNSAFE: DecodeCx = DecodeCx {
+        unsafe_transforms: true,
+        ..CX
+    };
+
+    #[test]
+    fn the_setup_goes_when_the_text_reads_none_of_its_names() {
+        let rows = [
+            ("o = \"say(\\\"o\\\")\";\neval(o + \"\");", "say(\"o\")"),
+            (
+                "o = \"for (var x of [1]) say(x)\";\neval(o + \"\");",
+                "for (var x of [1]) say(x)",
+            ),
+            (
+                "o = \"for (var k in { a: 1 }) say(k)\";\neval(o + \"\");",
+                "for (var k in { a: 1 }) say(k)",
+            ),
+            (
+                "o = \"say([3][1 - 1])\";\neval(o + \"\");",
+                "say([3][1 - 1])",
+            ),
+            (
+                "o = \"say((function () { return typeof this; })())\";\neval(o + \"\");",
+                "say((function () { return typeof this; })())",
+            ),
+        ];
+        for (source, text) in rows {
+            assert_eq!(
+                peeled_with(source, &UNSAFE),
+                Some(Ok((LayerForm::LoaderEval, text.to_string()))),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_setup_stays_when_the_text_may_read_its_names() {
+        let rows = [
+            "o = \"say(o)\";\neval(o + \"\");",
+            "o = \"say((function () { return this.o; })())\";\neval(o + \"\");",
+            "o = \"say((function () { return this['o']; })())\";\neval(o + \"\");",
+            "o = \"say(globalThis.x)\";\neval(o + \"\");",
+            "o = \"say(require('vm').runInThisContext('o'))\";\neval(o + \"\");",
+            "o = \"say(document.defaultView['o'])\";\neval(o + \"\");",
+            "o = \"say([]['constr' + 'uctor'])\";\neval(o + \"\");",
+            "o = \"say([3][k + 1])\";\neval(o + \"\");",
+            "o = \"say([3][Math.PI + 1])\";\neval(o + \"\");",
+            "o = \"say([3][('' + 1).length])\";\neval(o + \"\");",
+            "o = \"say('x', 'a top b')\";\neval(o + \"\");",
+        ];
+        for source in rows {
+            let peeled = peeled_with(source, &UNSAFE);
+            let dropped = matches!(&peeled, Some(Ok((_, text))) if !text.starts_with("o = "));
+            assert!(!dropped, "{source}: {peeled:?}");
+        }
+    }
+
+    #[test]
+    fn a_var_text_with_a_constant_computed_key_is_peeled() {
+        let source =
+            "(0, [].constructor.constructor('return eval')())('var t = [3][1 - 1]; f(t);');";
+        assert_eq!(
+            peeled(source),
+            Some(Ok((
+                LayerForm::LoaderEval,
+                "var t = [3][1 - 1]; f(t);".to_string()
+            )))
+        );
+    }
+
+    #[test]
+    fn a_function_text_run_before_an_unmodelled_form_is_noted() {
+        let source = "[].constructor.constructor('return eval')()([] + [].constructor.constructor('return Date')()());";
+        assert_eq!(peeled(source), Some(Err(Refusal::Bailed)));
     }
 
     #[test]

@@ -44,6 +44,18 @@ All notable changes to this project are documented in this file. The format is b
   256-bit name set instead of 64 bits. The refresh costs 8% fewer instructions on Krunker 10.0.7
   (4.09 G to 3.77 G; 3.6% fewer under `--unsafe`), about 0.9% of the whole run (0.5% under
   `--unsafe`); output is unchanged.
+- JScrewIt output for text with `?` or `%` is peeled in both lanes. While it computes a loader's
+  text, the layer evaluator now prints a regular expression made by `RegExp()` (`/(?:)/`) and
+  prints `Intl` as `[object Intl]` (JScrewIt's `j`, which it needs for the `atob` text behind
+  `?` and `%`); any other use of `Intl` stops the evaluator. When the evaluator stops on an
+  unmodelled form after it has run a `Function` text on the way, the layer is kept with the
+  `LAYER_BAILED` note instead of no note at all.
+- A layer text whose computed key is literal arithmetic (`w[1 - 1]`) is no longer taken to reach
+  the global object, so such an eval text with a top-level `var` is peeled in both lanes.
+- `--unsafe` drops the aaencode and jjencode setup statements more often: a `for`-`in` or
+  `for`-`of` in the decoded text and a string equal to one of the setup's names (`f("o")`) no
+  longer keep them. The decoded text must instead pass the default lane's global-object scan
+  for the setup's names.
 
 ## [0.8.1] - 2026-12-05
 
