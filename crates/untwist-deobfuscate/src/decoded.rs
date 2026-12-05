@@ -10,7 +10,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::ExprEdits;
-use untwist_core::pass::{CodeTextSeen, Cx, Interest, Pass};
+use untwist_core::pass::{Carried, CodeTextSeen, Cx, Facts, Interest, Pass, Watch};
 use untwist_core::visit_js::VisitJs;
 use untwist_eval::bail::{Bail, EvalResult};
 use untwist_eval::decode::{is_decoded_string, Decoded as DecodedValue, InterpEvaluator};
@@ -40,6 +40,7 @@ mod latent_keys;
 mod layered;
 mod reach;
 mod root_keys;
+mod skip;
 mod syntactic_reach;
 pub(crate) use layered::settle as settle_layered;
 pub use layered::settle_observations as settle_layered_observations;
@@ -762,6 +763,27 @@ pub(crate) fn forget_alias_refusals() {
     crate::proof::forget_points_to_gave_up();
 }
 
+#[cfg(feature = "refusal-spans")]
+fn recorded_spans() -> u64 {
+    crate::refusal_spans::recorded() as u64
+}
+
+#[cfg(not(feature = "refusal-spans"))]
+fn recorded_spans() -> u64 {
+    0
+}
+
+fn alias_refusals_digest() -> u64 {
+    use std::hash::BuildHasher;
+    ALIAS_REFUSED.with(|refused| {
+        let refused = refused.borrow();
+        let folded = refused.iter().fold(0u64, |folded, entry| {
+            folded ^ rustc_hash::FxBuildHasher.hash_one(entry)
+        });
+        rustc_hash::FxBuildHasher.hash_one((refused.len(), folded))
+    })
+}
+
 fn alias_key(run: &UnitRun<'_, '_>) -> AliasKey {
     (
         run.request.unit,
@@ -960,16 +982,18 @@ pub struct InlineDecodedStrings {
     defer_budget: Cell<u32>,
     refused_by_decode: RefusedByDecode,
     heap: SharedHeap,
+    run: skip::RunMark,
+    applied: bool,
+    spans_recorded: u64,
 }
 
 impl Default for InlineDecodedStrings {
     fn default() -> Self {
-        Self {
-            memo: Rc::default(),
-            defer_budget: Cell::new(MAX_DEFER_ROUNDS),
-            refused_by_decode: RefusedByDecode::default(),
-            heap: SharedHeap::default(),
-        }
+        Self::sharing(
+            Rc::default(),
+            RefusedByDecode::default(),
+            SharedHeap::default(),
+        )
     }
 }
 
@@ -981,12 +1005,11 @@ pub fn boxed_with<'a>(
     memo: Rc<RefCell<RotationMemo>>,
     refused_by_decode: RefusedByDecode,
 ) -> Box<dyn Pass<'a> + 'a> {
-    Box::new(InlineDecodedStrings {
+    Box::new(InlineDecodedStrings::sharing(
         memo,
-        defer_budget: Cell::new(MAX_DEFER_ROUNDS),
         refused_by_decode,
-        heap: SharedHeap::default(),
-    })
+        SharedHeap::default(),
+    ))
 }
 
 pub(crate) fn boxed_sharing<'a>(
@@ -994,15 +1017,35 @@ pub(crate) fn boxed_sharing<'a>(
     refused_by_decode: RefusedByDecode,
     heap: SharedHeap,
 ) -> Box<dyn Pass<'a> + 'a> {
-    Box::new(InlineDecodedStrings {
-        memo,
-        defer_budget: Cell::new(MAX_DEFER_ROUNDS),
-        refused_by_decode,
-        heap,
-    })
+    Box::new(InlineDecodedStrings::sharing(memo, refused_by_decode, heap))
 }
 
 impl InlineDecodedStrings {
+    fn sharing(
+        memo: Rc<RefCell<RotationMemo>>,
+        refused_by_decode: RefusedByDecode,
+        heap: SharedHeap,
+    ) -> Self {
+        Self {
+            memo,
+            defer_budget: Cell::new(MAX_DEFER_ROUNDS),
+            refused_by_decode,
+            heap,
+            run: skip::RunMark::default(),
+            applied: false,
+            spans_recorded: 0,
+        }
+    }
+
+    fn snapshot(&self) -> skip::Snapshot {
+        skip::Snapshot {
+            defer_budget: self.defer_budget.get(),
+            heap: self.heap.borrow().mark(),
+            run: self.run,
+            aliases: alias_refusals_digest(),
+        }
+    }
+
     fn report(decoded: &Decoded, cx: &mut Cx<'_, '_>) {
         for (note, span) in &decoded.notes {
             cx.note(note.clone(), *span);
@@ -1090,6 +1133,34 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
         PASS
     }
 
+    fn watch(&self) -> Watch {
+        Watch::Program(Facts::DEFER)
+    }
+
+    fn carried(&self) -> Carried {
+        let fixed = [
+            u64::from(untwist_core::budget::tripped()),
+            u64::from(self.applied),
+            self.spans_recorded,
+            self.memo.borrow().stored() as u64,
+        ];
+        skip::carried(&self.snapshot(), &fixed)
+    }
+
+    fn replayed(&self, recorded: (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        skip::replayed(recorded, now)
+    }
+
+    fn carry(&mut self, carried: &Carried) {
+        let Some(snapshot) = skip::carry(carried) else {
+            return;
+        };
+        self.defer_budget.set(snapshot.defer_budget);
+        self.heap.borrow_mut().resume(snapshot.heap);
+        untwist_eval::stats::add(snapshot.run.stats);
+        self.run = snapshot.run;
+    }
+
     fn interest(&self) -> Interest {
         Interest::ENTER_PROGRAM
     }
@@ -1108,6 +1179,8 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
             alias_checks: !cx.opts.rule_disabled(BUILTIN_ALIAS_CHECKS),
             points_to: cx.opts.rule_disabled(BUILTIN_ALIAS_BITS),
         };
+        let earlier = untwist_eval::stats::take();
+        let spans = recorded_spans();
         let mut heap = self.heap.borrow_mut();
         heap.start_fuel(program.source_text.len(), limits.fuel);
         heap.start(
@@ -1115,6 +1188,8 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
             cx.opts.heap_budget,
             cx.opts.room.as_ref(),
         );
+        let started = heap.mark();
+        heap.begin_run();
         let (outcome, deferred) = {
             let view: &Program<'_> = program;
             decode_program(
@@ -1126,7 +1201,20 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
                 &cx.opts.code_text,
             )
         };
+        let stats = untwist_eval::stats::take();
+        untwist_eval::stats::add(earlier);
+        untwist_eval::stats::add(stats);
+        self.run = skip::RunMark {
+            started,
+            needed: heap.needed(),
+            spent: started
+                .fuel
+                .zip(heap.mark().fuel)
+                .map_or(0, |(from, left)| from.saturating_sub(left)),
+            stats,
+        };
         drop(heap);
+        self.spans_recorded = recorded_spans().saturating_sub(spans);
         if deferred {
             cx.defer();
         }
@@ -1139,6 +1227,9 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
             Outcome::Decoded(decoded) => decoded,
         };
 
+        self.applied = !decoded.substitutions.is_empty()
+            || !decoded.unstamp.is_empty()
+            || !decoded.refused.is_empty();
         Self::report(&decoded, cx);
         self.apply_unstamp(&decoded, program, cx);
         Self::apply_substitutions(&decoded, program, cx);

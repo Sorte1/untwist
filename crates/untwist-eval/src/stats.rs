@@ -43,6 +43,10 @@ pub fn record(budget: &Budget) {
     RECORDED.with(|recorded| recorded.set(recorded.get().merged(unit)));
 }
 
+pub fn add(stats: DecodeStats) {
+    RECORDED.with(|recorded| recorded.set(recorded.get().merged(stats)));
+}
+
 pub fn take() -> DecodeStats {
     RECORDED.with(|recorded| recorded.replace(DecodeStats::default()))
 }

@@ -99,6 +99,48 @@ pub(crate) struct InputHeap {
     room: Option<InputRoom>,
     run_clamped: bool,
     fuel_left: Option<u64>,
+    run_from: Option<u64>,
+    needed: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HeapMark {
+    pub(crate) ledger: bool,
+    pub(crate) limit: u64,
+    pub(crate) live: u64,
+    pub(crate) peak: u64,
+    pub(crate) inline: u64,
+    pub(crate) fuel: Option<u64>,
+}
+
+impl HeapMark {
+    pub(crate) const LEN: usize = 7;
+
+    pub(crate) fn values(self) -> [u64; Self::LEN] {
+        [
+            u64::from(self.ledger),
+            self.limit,
+            self.live,
+            self.peak,
+            self.inline,
+            u64::from(self.fuel.is_some()),
+            self.fuel.unwrap_or(0),
+        ]
+    }
+
+    pub(crate) fn parse(values: &[u64]) -> Option<Self> {
+        let [ledger, limit, live, peak, inline, fueled, fuel] = *values else {
+            return None;
+        };
+        Some(Self {
+            ledger: ledger == 1,
+            limit,
+            live,
+            peak,
+            inline,
+            fuel: (fueled == 1).then_some(fuel),
+        })
+    }
 }
 
 pub(crate) fn printed_bytes(value: &Decoded) -> u64 {
@@ -164,7 +206,45 @@ impl InputHeap {
             .get_or_insert_with(|| input_fuel(input_len, fuel.base()));
     }
 
-    pub(crate) fn unit_fuel(&self, wanted: u64) -> Option<u64> {
+    pub(crate) fn mark(&self) -> HeapMark {
+        let ledger = self.ledger.as_ref();
+        HeapMark {
+            ledger: ledger.is_some(),
+            limit: ledger.map_or(0, |ledger| ledger.limit()),
+            live: ledger.map_or(0, |ledger| ledger.live()),
+            peak: ledger.map_or(0, |ledger| ledger.peak()),
+            inline: self.inline,
+            fuel: self.fuel_left,
+        }
+    }
+
+    pub(crate) fn begin_run(&mut self) {
+        self.run_from = self.fuel_left;
+        self.needed = 0;
+    }
+
+    pub(crate) fn needed(&self) -> u64 {
+        self.needed
+    }
+
+    pub(crate) fn resume(&mut self, mark: HeapMark) {
+        self.fuel_left = mark.fuel;
+        self.inline = mark.inline;
+        if let Some(ledger) = &self.ledger {
+            ledger.raise_peak(mark.peak);
+        }
+    }
+
+    fn spent_this_run(&self) -> u64 {
+        self.run_from
+            .zip(self.fuel_left)
+            .map_or(0, |(from, left)| from.saturating_sub(left))
+    }
+
+    pub(crate) fn unit_fuel(&mut self, wanted: u64) -> Option<u64> {
+        self.needed = self
+            .needed
+            .max(self.spent_this_run().saturating_add(wanted));
         match self.fuel_left {
             Some(0) => None,
             Some(left) => Some(wanted.min(left)),
@@ -212,7 +292,7 @@ impl InputHeap {
 
 #[cfg(test)]
 mod tests {
-    use super::InputHeap;
+    use super::{HeapMark, InputHeap};
     use rustc_hash::FxHashSet;
     use untwist_core::pass::InputRoom;
     use untwist_eval::bail::Bail;
@@ -249,6 +329,34 @@ mod tests {
         let long = format!("{}a\"\u{e9}", "x".repeat(40));
         let quoted = untwist_eval::decode::Decoded::Str(long.as_str().into());
         assert_eq!(super::printed_bytes(&quoted), 2 + 40 + 1 + 2 + 6);
+    }
+
+    #[test]
+    fn a_run_needs_the_fuel_it_spent_before_its_last_unit_plus_that_unit() {
+        let mut heap = InputHeap::default();
+        heap.start_fuel(0, super::UnitFuel::Fixed(1000));
+        heap.begin_run();
+        assert_eq!(heap.unit_fuel(300), Some(300));
+        heap.spend_fuel(100);
+        assert_eq!(heap.unit_fuel(300), Some(300));
+        heap.spend_fuel(50);
+        assert_eq!(heap.needed(), 400);
+        heap.begin_run();
+        assert_eq!(heap.needed(), 0);
+    }
+
+    #[test]
+    fn a_resumed_mark_sets_the_fuel_and_inline_room_and_raises_the_peak() {
+        let mut heap = InputHeap::default();
+        heap.start(0, Some(1000), None);
+        heap.start_fuel(0, super::UnitFuel::Fixed(1000));
+        let mut mark = heap.mark();
+        assert_eq!(HeapMark::parse(&mark.values()), Some(mark));
+        mark.fuel = Some(7);
+        mark.peak = 500;
+        mark.inline = 3;
+        heap.resume(mark);
+        assert_eq!(heap.mark(), mark);
     }
 
     #[test]
