@@ -1,0 +1,17 @@
+{
+  "name": "untwist-obfuscator-plugins-matrix",
+  "private": true,
+  "description": "Pinned bundler plugins around javascript-obfuscator (webpack-obfuscator, rollup-plugin-obfuscator, vite-plugin-javascript-obfuscator, gulp-javascript-obfuscator) for tools/obfuscator-plugins/matrix.mjs, which writes fixtures/obfuscator-plugins.",
+  "dependencies": {
+    "gulp-javascript-obfuscator": "1.1.6",
+    "javascript-obfuscator": "5.11.0",
+    "rollup": "4.52.0",
+    "rollup-plugin-obfuscator": "1.1.0",
+    "vinyl": "3.0.0",
+    "vinyl-sourcemaps-apply": "0.2.1",
+    "vite": "6.3.5",
+    "vite-plugin-javascript-obfuscator": "3.1.0",
+    "webpack": "5.98.0",
+    "webpack-obfuscator": "3.6.1"
+  }
+}

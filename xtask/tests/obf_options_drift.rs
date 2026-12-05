@@ -144,3 +144,17 @@ fn a_sample_of_the_js_confuser_matrix_matches_expect_without_node() {
         problems.join("\n")
     );
 }
+
+#[test]
+fn the_plugin_matrix_matches_expect_without_node() {
+    let root = root();
+    let dir = "fixtures/obfuscator-plugins";
+    let entries = manifest::load_dir(&root, dir).expect("MANIFEST");
+    assert!(entries.len() >= 100, "{} fixtures", entries.len());
+    let problems = problems_in(&root, dir, &entries);
+    assert!(
+        problems.is_empty(),
+        "{dir} drifted from EXPECT; run cargo xtask obf-options --dir {dir}:\n{}",
+        problems.join("\n")
+    );
+}
