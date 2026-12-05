@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use untwist::{all_pass_ctors, pass_named, PassInfo, PASSES};
 use untwist_deobfuscate::unstamp::UNSTAMP_REMAINING_PASS;
-use untwist_unminify::untranspile_ctors;
+use untwist_unminify::{closure_ctors, untranspile_ctors};
 
 const RENAME_PASSES: [&str; 6] = [
     "name-commonjs-wrappers",
@@ -17,6 +17,7 @@ fn engine_names() -> BTreeSet<&'static str> {
     let mut names: BTreeSet<&'static str> = all_pass_ctors()
         .iter()
         .chain(untranspile_ctors().iter())
+        .chain(closure_ctors().iter())
         .map(|ctor| ctor().name())
         .collect();
     names.extend(RENAME_PASSES);
