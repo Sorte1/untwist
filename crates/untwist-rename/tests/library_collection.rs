@@ -397,3 +397,129 @@ fn a_collection_has_filters_only_once_its_bloom_file_is_attached() {
     assert!(!bare.has_filters());
     assert!(parsed().has_filters());
 }
+
+fn found_pairs(pairs: &[(u32, u64)]) -> untwist_rename::library::collection::ProgramKeys {
+    untwist_rename::library::collection::ProgramKeys {
+        loose: pairs.iter().map(|(loose, _)| *loose).collect(),
+        strong: pairs.iter().map(|(loose, _)| *loose).collect(),
+        program: None,
+        pairs: pairs.to_vec(),
+    }
+}
+
+fn distinct_pairs(collection: &Collection, package: usize, count: usize) -> Vec<(u32, u64)> {
+    let mut seen = FxHashSet::default();
+    shard_pairs(collection, package)
+        .into_iter()
+        .filter(|(loose, _)| seen.insert(*loose))
+        .take(count)
+        .collect()
+}
+
+fn wanted_packages(
+    collection: &Collection,
+    keys: &untwist_rename::library::collection::ProgramKeys,
+) -> Vec<usize> {
+    let mut packages: Vec<usize> = collection
+        .shards_wanted(keys)
+        .into_iter()
+        .map(|(package, _)| package)
+        .collect();
+    packages.dedup();
+    packages
+}
+
+#[test]
+fn loose_hits_without_their_exact_twins_do_not_count_toward_the_cluster() {
+    use untwist_rename::library::CLUSTER_HITS;
+    let collection = with_exact_filters(&parsed());
+    let pairs = distinct_pairs(&collection, 0, CLUSTER_HITS + 5);
+    let mut found: Vec<(u32, u64)> = pairs[..CLUSTER_HITS - 1].to_vec();
+    found.extend(
+        pairs[CLUSTER_HITS - 1..]
+            .iter()
+            .map(|&(loose, exact)| (loose, !exact)),
+    );
+    assert!(!wanted_packages(&collection, &found_pairs(&found)).contains(&0));
+    assert!(wanted_packages(&collection, &found_pairs(&pairs[..CLUSTER_HITS])).contains(&0));
+}
+
+fn reindexed(collection: &Collection, bytes: &[u8], extension: &str) -> Collection {
+    let sha = sha256_hex(bytes);
+    let mut index = collection.index.clone();
+    index.filters = Some(untwist_rename::library::collection::FileRef {
+        file: format!("shards/{sha}.{extension}"),
+        sha256: sha,
+        bytes: bytes.len() as u64,
+    });
+    let json = serde_json::to_string(&index).expect("the index serialises");
+    Collection::parse(&json).expect("the index parses")
+}
+
+fn with_prints(collection: &Collection) -> Collection {
+    use untwist_rename::library::collection::pair_key;
+    use untwist_rename::library::prints::{print_file, PrintSet};
+    let entries: Vec<(String, PrintSet)> = (0..collection.packages().len())
+        .map(|package| {
+            let hashes = shard_pairs(collection, package)
+                .into_iter()
+                .map(|(loose, exact)| pair_key(loose, exact));
+            (
+                collection.packages()[package].id.clone(),
+                PrintSet::with_hashes(hashes),
+            )
+        })
+        .collect();
+    let bytes = print_file(&entries);
+    let mut printed = reindexed(collection, &bytes, "prints");
+    printed.attach_filters(&bytes).expect("the prints load");
+    printed
+}
+
+#[test]
+fn a_print_file_selects_a_package_on_three_exact_pairs_and_one_strong() {
+    use untwist_rename::library::CLUSTER_HITS;
+    let collection = with_prints(&parsed());
+    assert!(collection.has_filters());
+    assert!(collection.has_exact_filters());
+    for package in 0..collection.packages().len() {
+        let enough = distinct_pairs(&collection, package, CLUSTER_HITS);
+        assert_eq!(
+            wanted_packages(&collection, &found_pairs(&enough)),
+            [package]
+        );
+        let short = &enough[..CLUSTER_HITS - 1];
+        assert!(wanted_packages(&collection, &found_pairs(short)).is_empty());
+        let mut weak = found_pairs(&enough);
+        weak.strong.clear();
+        assert!(wanted_packages(&collection, &weak).is_empty());
+        let twisted: Vec<(u32, u64)> = shard_pairs(&collection, package)
+            .into_iter()
+            .map(|(loose, exact)| (loose, !exact))
+            .collect();
+        assert!(wanted_packages(&collection, &found_pairs(&twisted)).is_empty());
+    }
+}
+
+#[test]
+fn a_print_file_selects_a_whole_program_on_its_own() {
+    let collection = with_prints(&parsed());
+    let pair = shard_pairs(&collection, 1)[0];
+    let mut keys = found_pairs(&[pair]);
+    keys.strong.clear();
+    keys.program = Some(pair.0);
+    assert_eq!(wanted_packages(&collection, &keys), [1]);
+}
+
+#[test]
+fn a_print_file_that_does_not_parse_is_refused() {
+    let broken = b"UTPRINT1\x01\0\0\0";
+    let mut collection = reindexed(&parsed(), broken, "prints");
+    assert_eq!(
+        collection.attach_filters(broken),
+        Err(CollectionError::Filters(
+            "the file does not parse".to_string()
+        ))
+    );
+    assert!(!collection.has_filters());
+}

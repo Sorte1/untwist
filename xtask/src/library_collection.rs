@@ -5,13 +5,14 @@ use std::process::Command;
 use anyhow::{bail, Context, Result};
 use serde_json::Value;
 use untwist_rename::library::collection::{
-    bloom_file, sha256_hex, FileRef, Index, Package, Shard, INDEX, SCHEMA,
+    sha256_hex, FileRef, Index, Package, Shard, INDEX, SCHEMA,
 };
+use untwist_rename::library::prints::print_file;
 use untwist_rename::library::table::{Role, RowData as Row, Table};
 use untwist_rename::library::SHAPE_EPOCH;
 
 use crate::library_build::{build, BuildRun};
-use crate::library_shards::Blooms;
+use crate::library_shards::Prints;
 
 pub(crate) const TOOLS: &str = "tools/library-collection";
 const RUNTIMES: &str = "runtimes";
@@ -19,12 +20,14 @@ const RUNTIME_KEYS: &str = "runtimes.keys";
 const MIN_UNIT_TOKENS: u32 = 12;
 const LANES: [&[&str]; 2] = [&[], &["--unsafe"]];
 pub(crate) const PINNED_LIBRARIES: [&str; 2] = ["--libraries", "builtin"];
-const BABEL_6_HELPERS: [&str; 3] = [
+const BABEL_6_HELPERS: [&str; 4] = [
     "sliceIterator",
     "possibleConstructorReturn",
     "interopRequireDefault",
+    "toConsumableArray",
 ];
 const SHARDS: &str = "shards";
+pub(crate) const PRINTS: &str = "prints";
 const SHARED_LABELS: usize = 8;
 const POPULARITY: &str = "popularity.json";
 const OVERRIDES: &str = "overrides.json";
@@ -489,30 +492,6 @@ fn merged_rows(rows: Vec<Row>) -> Vec<Row> {
     merged.into_values().collect()
 }
 
-fn read_keys(work: &Path) -> Result<BTreeMap<String, BTreeSet<String>>> {
-    let mut keys: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let Ok(entries) = std::fs::read_dir(work.join("tables")) else {
-        return Ok(keys);
-    };
-    for entry in entries {
-        let path = entry?.path();
-        if !path.to_string_lossy().ends_with(".keys.json") {
-            continue;
-        }
-        let value: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
-        for (label, list) in value["labels"].as_object().into_iter().flatten() {
-            let set = keys.entry(label.clone()).or_default();
-            set.extend(
-                list.as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|key| key.as_str().map(str::to_string)),
-            );
-        }
-    }
-    Ok(keys)
-}
-
 pub(crate) fn write_content(dir: &Path, bytes: &[u8], extension: &str) -> Result<(String, String)> {
     let sha = sha256_hex(bytes);
     let file = format!("{SHARDS}/{sha}.{extension}");
@@ -539,7 +518,6 @@ pub(crate) struct Curated {
     id: String,
     bytes: Vec<u8>,
     rows: Vec<Row>,
-    keys: Vec<String>,
 }
 
 fn curated_tables(root: &Path, only: Option<&str>) -> Result<Vec<Curated>> {
@@ -569,21 +547,10 @@ fn curated_tables(root: &Path, only: Option<&str>) -> Result<Vec<Curated>> {
         if wanted.as_ref().is_some_and(|wanted| !named(wanted)) {
             continue;
         }
-        let keys_path = path.with_file_name(format!("{id}.keys.json"));
-        let keys = match std::fs::read_to_string(&keys_path) {
-            Ok(text) => serde_json::from_str::<Value>(&text)?["keys"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|key| key.as_str().map(str::to_string))
-                .collect(),
-            Err(_) => Vec::new(),
-        };
         curated.push(Curated {
             id,
             bytes: std::fs::read(&path)?,
             rows,
-            keys,
         });
     }
     Ok(curated)
@@ -597,7 +564,7 @@ pub(crate) fn range_of(versions: &[String]) -> String {
     }
 }
 
-fn curated_package(out: &Path, curated: &Curated) -> Result<(Package, Blooms)> {
+fn curated_package(out: &Path, curated: &Curated) -> Result<(Package, Prints)> {
     let (file, sha256) = write_content(out, &curated.bytes, "utl")?;
     let versions = versions_of(&curated.rows);
     let label = curated
@@ -615,11 +582,14 @@ fn curated_package(out: &Path, curated: &Curated) -> Result<(Package, Blooms)> {
             rows: curated.rows.len() as u64,
         }],
         versions,
-        keys: curated.keys.clone(),
+        keys: Vec::new(),
         curated: true,
     };
-    let blooms = crate::library_shards::shard_blooms(&curated.id, &curated.rows);
-    Ok((package, blooms))
+    let prints = vec![crate::library_shards::shard_prints(
+        &curated.id,
+        &curated.rows,
+    )];
+    Ok((package, prints))
 }
 
 #[cfg(test)]
@@ -704,31 +674,27 @@ fn pack_owned(
         by_label.entry(row.label.clone()).or_default().push(row);
     }
     std::fs::create_dir_all(out.join(SHARDS))?;
-    let keys = read_keys(work)?;
     let mut packages = Vec::new();
-    let mut blooms = Vec::new();
+    let mut prints = Vec::new();
     for (label, rows) in &by_label {
-        let (shards, package_blooms) = crate::library_shards::package_shards(out, label, rows)?;
-        blooms.extend(package_blooms);
+        let (shards, package_prints) = crate::library_shards::package_shards(out, label, rows)?;
+        prints.extend(package_prints);
         packages.push(Package {
             id: label.clone(),
             label: label.clone(),
             versions: versions_of(rows),
             shards,
-            keys: keys
-                .get(label)
-                .map(|set| set.iter().cloned().collect())
-                .unwrap_or_default(),
+            keys: Vec::new(),
             curated: false,
         });
     }
     for table in curated {
-        let (package, package_blooms) = curated_package(out, table)?;
-        blooms.extend(package_blooms);
+        let (package, package_prints) = curated_package(out, table)?;
+        prints.extend(package_prints);
         packages.push(package);
     }
-    let bloom = bloom_file(&blooms);
-    let (file, sha256) = write_content(out, &bloom, "bloom")?;
+    let filters = print_file(&prints);
+    let (file, sha256) = write_content(out, &filters, PRINTS)?;
     let index = Index {
         schema: SCHEMA.to_string(),
         version: version.to_string(),
@@ -738,17 +704,13 @@ fn pack_owned(
         filters: Some(FileRef {
             file,
             sha256,
-            bytes: bloom.len() as u64,
+            bytes: filters.len() as u64,
         }),
     };
     std::fs::write(
         out.join(INDEX),
         serde_json::to_string_pretty(&index)? + "\n",
     )?;
-    let generated = index.packages.iter().filter(|package| !package.curated);
-    if generated.clone().count() > 0 && generated.clone().all(|package| package.keys.is_empty()) {
-        bail!("no package has string keys: the tables were built without literal keys");
-    }
     eprintln!(
         "{} packages ({} curated, unfiltered), {} of {total} generated rows kept ({vendored} vendored copies, {lost} left to a more downloaded package, {dropped_labels} of dropped labels, {dropped_builtin} helper or bundler runtime shapes, {} in {SHARED_LABELS}+ packages)",
         index.packages.len(),

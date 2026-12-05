@@ -2,7 +2,8 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::Result;
-use untwist_rename::library::collection::{exact_bloom_id, shard_bloom_id, Bloom, Shard};
+use untwist_rename::library::collection::{pair_key, shard_bloom_id, Shard};
+use untwist_rename::library::prints::PrintSet;
 use untwist_rename::library::table::{Role, RowData as Row, Table};
 use untwist_rename::library::{parse_ranges, version_key};
 
@@ -38,14 +39,12 @@ pub(crate) fn split_by_major(rows: &[Row]) -> Vec<Vec<Row>> {
     groups.into_values().collect()
 }
 
-pub(crate) fn shard_blooms(id: &str, rows: &[Row]) -> Blooms {
-    let matched: Vec<&Row> = rows.iter().filter(|row| row.role != Role::Order).collect();
-    let loose: Vec<u32> = matched.iter().map(|row| row.loose).collect();
-    let pairs: Vec<(u32, u64)> = matched.iter().map(|row| (row.loose, row.exact)).collect();
-    vec![
-        (id.to_string(), Bloom::with_keys(&loose)),
-        (exact_bloom_id(id), Bloom::with_pairs(&pairs)),
-    ]
+pub(crate) fn shard_prints(id: &str, rows: &[Row]) -> (String, PrintSet) {
+    let hashes = rows
+        .iter()
+        .filter(|row| row.role != Role::Order)
+        .map(|row| pair_key(row.loose, row.exact));
+    (id.to_string(), PrintSet::with_hashes(hashes))
 }
 
 fn shard_of(out: &Path, label: &str, rows: &[Row]) -> Result<Shard> {
@@ -61,13 +60,13 @@ fn shard_of(out: &Path, label: &str, rows: &[Row]) -> Result<Shard> {
     Ok(shard)
 }
 
-pub(crate) type Blooms = Vec<(String, Bloom)>;
+pub(crate) type Prints = Vec<(String, PrintSet)>;
 
 pub(crate) fn package_shards(
     out: &Path,
     label: &str,
     rows: &[Row],
-) -> Result<(Vec<Shard>, Blooms)> {
+) -> Result<(Vec<Shard>, Prints)> {
     let whole = crate::library_gz::bytes(&Table::from_rows(rows).write(label));
     let groups = match whole.len() > SPLIT_BYTES {
         true => split_by_major(rows),
@@ -75,15 +74,15 @@ pub(crate) fn package_shards(
     };
     if groups.len() < 2 {
         let shard = shard_of(out, label, rows)?;
-        return Ok((vec![shard], shard_blooms(label, rows)));
+        return Ok((vec![shard], vec![shard_prints(label, rows)]));
     }
     let mut shards = Vec::new();
-    let mut blooms = Vec::new();
+    let mut prints = Vec::new();
     for (index, group) in groups.iter().enumerate() {
         shards.push(shard_of(out, label, group)?);
-        blooms.extend(shard_blooms(&shard_bloom_id(label, index), group));
+        prints.push(shard_prints(&shard_bloom_id(label, index), group));
     }
-    Ok((shards, blooms))
+    Ok((shards, prints))
 }
 
 #[cfg(test)]

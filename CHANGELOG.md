@@ -33,6 +33,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Changed
 
+- The library collection's filter file is now a set of Rice-coded fingerprints of each shard's
+  `(loose, exact)` keys (`shards/<sha256>.prints`, about 18.5 bits a row) instead of two Bloom
+  filters per shard (36 bits a row), and `collection.json` no longer carries the string keys the
+  filters replaced. For the 2,000-package collection the index a library run loads drops from
+  12.8 MB (5.6 MB `collection.json` gzipped plus a 7.15 MB Bloom file) to 3.8 MB. A package is
+  fetched only when at least three of its exact keys hit, one from a unit of 60 or more tokens, or
+  the whole program does, the rule the matcher applies; loose-key hits no longer count. A typical
+  app loads about 5.7 MB of package shards instead of 13 MB, Krunker 10.0.7 9.5 MB instead of
+  27 MB, with the same matches. `oauth` (node only; its `lib/sha1.js` is a copy of Paul Johnston's
+  SHA-1) is left out of the collection, and rows named `toConsumableArray` count as Babel helpers.
 - The default lane's outside-code premise now covers node's `path` and `url` modules: a literal
   `require("node:path")` (or `path`, `node:url`, `url`), or a static import of one, returns node's
   own module, and a call of a listed export (`basename`, `extname`, `join`, `fileURLToPath`, ...)

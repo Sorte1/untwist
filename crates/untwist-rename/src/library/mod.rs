@@ -5,6 +5,7 @@ mod guard;
 pub mod hash;
 mod inlined;
 pub mod pass;
+pub mod prints;
 pub mod registry;
 pub mod rename;
 pub mod shape;

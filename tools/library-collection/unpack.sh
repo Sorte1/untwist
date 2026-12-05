@@ -18,7 +18,7 @@ if tar -tvzf "$tarball" | cut -c1 | grep -v '^[-d]$' | grep -q .; then
   echo "$tarball holds an entry that is neither a file nor a folder" >&2
   exit 1
 fi
-if tar -tzf "$tarball" | grep -Ev '^(collection\.json|shards/|shards/[0-9a-f]{64}\.(utl|bloom))$' | grep -q .; then
+if tar -tzf "$tarball" | grep -Ev '^(collection\.json|shards/|shards/[0-9a-f]{64}\.(utl|bloom|prints))$' | grep -q .; then
   echo "$tarball holds a path other than collection.json and shards/<sha256>" >&2
   exit 1
 fi
