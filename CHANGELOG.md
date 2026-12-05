@@ -36,6 +36,9 @@ All notable changes to this project are documented in this file. The format is b
   rotation memo is keyed with SipHash-1-3 instead of SHA-256. Krunker 10.0.7 runs about 1 G
   instructions (2.6%) fewer natively and 2.4 G (2.7%) fewer in the playground's wasm build;
   output is unchanged.
+- The playground's wasm build is 5,606 bytes smaller: the early-error check strips parentheses
+  with the JavaScript-only visitor instead of one that also walks TypeScript nodes, which plain
+  JavaScript input never has. Output is unchanged.
 - The default lane now decodes javascript-obfuscator output whose global-object check tripped on
   keys and `require` specifiers that were still decoder or wrapper calls. When the check fails on
   a site that holds such a call whose value it could not use yet, the unit is decoded
