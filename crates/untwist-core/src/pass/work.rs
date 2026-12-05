@@ -8,6 +8,7 @@ pub struct Traversal {
     pub lists_parked: u32,
     pub statements_shelved: u32,
     pub confirming: bool,
+    pub skipped: bool,
 }
 
 thread_local! {

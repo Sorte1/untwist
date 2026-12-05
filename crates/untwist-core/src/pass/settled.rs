@@ -39,6 +39,16 @@ pub fn edited() {
         return;
     }
     EDITS.with(|edits| edits.set(edits.get().wrapping_add(1)));
+    super::skip::bump_all();
+}
+
+pub(crate) fn edited_tracked() {
+    #[cfg(feature = "test-hooks")]
+    if STALE.load(Ordering::SeqCst) {
+        return;
+    }
+    EDITS.with(|edits| edits.set(edits.get().wrapping_add(1)));
+    super::skip::bump_bindings();
 }
 
 pub fn edits() -> u64 {

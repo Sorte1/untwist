@@ -7,6 +7,8 @@ use super::super::interest::Interest;
 use super::super::Cx;
 use super::nested::Cascading;
 use super::scope::{Edit, Steer};
+#[cfg(not(target_arch = "wasm32"))]
+use super::tracked::Tracking;
 use super::{above, has_unscoped, park, unpark, Dispatched, Mode, PassGroup};
 
 macro_rules! listed {
@@ -158,6 +160,11 @@ impl<'a> PassGroup<'a> {
         program: &mut Program<'a>,
         scoping: Scoping,
     ) -> Scoping {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.scratch.kinds.tracking {
+            self.scope.set_steering(false);
+            return traverse_mut(&mut Tracking(self), alloc, program, scoping, ());
+        }
         let steering = self.scope.steers_next() && self.walks;
         self.scope.set_steering(steering);
         match (steering, self.cascades) {
@@ -287,6 +294,7 @@ impl<'a> PassGroup<'a> {
             lists_parked: self.scope.lists_parked,
             statements_shelved: self.scope.statements_shelved,
             confirming: self.scope.confirming(),
+            skipped: false,
         });
     }
 }
