@@ -1,0 +1,336 @@
+use oxc_allocator::Vec as AVec;
+use oxc_ast::ast::*;
+use oxc_semantic::Scoping;
+use oxc_span::Span;
+use rustc_hash::FxHashSet;
+use untwist_core::pass::{Cx, Interest, Pass, PassCtor};
+use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
+use untwist_core::semantic::has_module_syntax;
+
+mod advanced;
+mod chain;
+mod global;
+mod iterate;
+mod loops;
+mod namespace;
+mod polyfill;
+pub mod prints;
+mod runtime;
+mod sweep;
+
+use crate::notes::UNTRANSPILE_CLOSURE_KEPT;
+use polyfill::{Call, Factory};
+use runtime::Runtime;
+
+pub const PASS: &str = "untranspile-closure";
+
+const RELIED_ON: Reliance = Reliance {
+    roots: &[
+        "Object", "Array", "String", "Symbol", "Reflect", "Map", "Set", "WeakMap", "WeakSet",
+        "Promise", "Math", "Number", "Iterator", "Function", "Proxy",
+    ],
+    members: &[],
+};
+
+#[derive(Default)]
+pub struct ClosureRuntime {
+    done: bool,
+}
+
+pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
+    Box::new(ClosureRuntime::default())
+}
+
+pub fn closure_ctors<'a>() -> Vec<PassCtor<'a>> {
+    vec![boxed]
+}
+
+fn calls_own_function(init: &Expression<'_>, scoping: &Scoping) -> bool {
+    let Expression::CallExpression(call) = init.without_parentheses() else {
+        return false;
+    };
+    let this_only = matches!(call.arguments.as_slice(), [Argument::ThisExpression(_)]);
+    let Expression::Identifier(callee) = call.callee.without_parentheses() else {
+        return false;
+    };
+    let top_function = callee
+        .reference_id
+        .get()
+        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+        .is_some_and(|symbol| {
+            scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
+                && scoping.symbol_flags(symbol).is_function()
+        });
+    this_only && top_function
+}
+
+fn may_hold_renamed(program: &Program<'_>, scoping: &Scoping) -> bool {
+    program.body.iter().any(|statement| match statement {
+        Statement::VariableDeclaration(declaration) => declaration
+            .declarations
+            .iter()
+            .filter_map(|declarator| declarator.init.as_ref())
+            .any(|init| calls_own_function(init, scoping)),
+        _ => false,
+    })
+}
+
+fn may_hold_namespace(program: &Program<'_>) -> bool {
+    program.body.iter().any(|statement| match statement {
+        Statement::VariableDeclaration(declaration) => {
+            declaration.declarations.iter().any(|declarator| {
+                matches!(&declarator.id, BindingPattern::BindingIdentifier(id)
+                    if id.name.as_str() == "$jscomp")
+            })
+        }
+        _ => false,
+    })
+}
+
+fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
+    if may_hold_namespace(program) {
+        return namespace::identify(program, scoping);
+    }
+    if may_hold_renamed(program, scoping) {
+        return advanced::identify(program, scoping);
+    }
+    None
+}
+
+fn inert(statement: &Statement<'_>, at: usize, runtime: &Runtime, calls: &[Call]) -> bool {
+    if matches!(
+        statement,
+        Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_)
+    ) {
+        return true;
+    }
+    if let Some(call) = calls.iter().find(|call| call.at == at) {
+        return call.inert();
+    }
+    let known = runtime.is_definition_at(at)
+        && runtime
+            .definitions
+            .iter()
+            .filter(|definition| definition.at == at)
+            .all(|definition| definition.recognised);
+    known
+        || matches!(statement, Statement::VariableDeclaration(declaration)
+        if declaration.kind == VariableDeclarationKind::Var
+            && declaration.declarations.iter().all(|declarator| {
+                declarator.init.as_ref().is_none_or(namespace::is_function)
+                    || is_namespace_init(declarator, runtime)
+            }))
+}
+
+fn is_namespace_init(declarator: &VariableDeclarator<'_>, runtime: &Runtime) -> bool {
+    matches!(&declarator.id, BindingPattern::BindingIdentifier(id)
+        if id.symbol_id.get().is_some() && id.symbol_id.get() == runtime.namespace)
+}
+
+fn declared_function(expression: &Expression<'_>, scoping: &Scoping) -> bool {
+    let Expression::Identifier(id) = expression.without_parentheses() else {
+        return false;
+    };
+    id.reference_id
+        .get()
+        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+        .is_some_and(|symbol| {
+            scoping.symbol_flags(symbol).is_function()
+                && scoping.symbol_redeclarations(symbol).is_empty()
+                && !scoping
+                    .get_resolved_references(symbol)
+                    .any(|reference| reference.is_write())
+        })
+}
+
+fn on_prototype(object: &Expression<'_>, scoping: &Scoping) -> bool {
+    matches!(object.without_parentheses(),
+        Expression::StaticMemberExpression(prototype)
+            if prototype.property.name.as_str() == "prototype"
+                && declared_function(&prototype.object, scoping))
+}
+
+fn prototype_member(expression: &Expression<'_>, scoping: &Scoping) -> bool {
+    match expression.without_parentheses() {
+        Expression::StaticMemberExpression(member) => on_prototype(&member.object, scoping),
+        Expression::ComputedMemberExpression(member) => {
+            matches!(member.expression, Expression::StringLiteral(_))
+                && on_prototype(&member.object, scoping)
+        }
+        _ => false,
+    }
+}
+
+fn prototype_method(statement: &Statement<'_>, scoping: &Scoping) -> bool {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return false;
+    };
+    let Expression::AssignmentExpression(assign) = statement.expression.without_parentheses()
+    else {
+        return false;
+    };
+    let target = match &assign.left {
+        AssignmentTarget::StaticMemberExpression(member) => on_prototype(&member.object, scoping),
+        AssignmentTarget::ComputedMemberExpression(member) => {
+            matches!(member.expression, Expression::StringLiteral(_))
+                && on_prototype(&member.object, scoping)
+        }
+        _ => false,
+    };
+    let value = matches!(
+        assign.right.without_parentheses(),
+        Expression::FunctionExpression(_)
+    ) || prototype_member(&assign.right, scoping);
+    assign.operator == oxc_syntax::operator::AssignmentOperator::Assign && target && value
+}
+
+fn known_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
+    if prototype_method(statement, scoping) {
+        return true;
+    }
+    let print =
+        super::fingerprint::of_statement(statement, scoping.root_scope_id(), scoping, prints::CAP);
+    if let Some(print) = &print {
+        prints::record(|| format!("statement {:#034x} tokens {}", print.hash, print.tokens));
+    }
+    print.is_some_and(|print| prints::inert(print.hash))
+}
+
+fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: &Scoping) -> usize {
+    program
+        .body
+        .iter()
+        .enumerate()
+        .find(|(at, statement)| {
+            !inert(statement, *at, runtime, calls)
+                && (runtime.namespace.is_some() || !known_statement(statement, scoping))
+        })
+        .map_or(program.body.len(), |(at, _)| at)
+}
+
+struct Removal {
+    spans: FxHashSet<Span>,
+}
+
+fn removable(runtime: &Runtime, calls: &[Call]) -> Removal {
+    let Some((_, polyfill_ready)) = runtime.role(runtime::Role::Polyfill) else {
+        return Removal {
+            spans: FxHashSet::default(),
+        };
+    };
+    let mut spans = FxHashSet::default();
+    for call in calls {
+        let ready = match call.factory {
+            Factory::GuardFirst => Some(polyfill_ready),
+            Factory::Known(deps) => deps.map(|deps| deps.max(polyfill_ready)),
+            Factory::Opaque => None,
+        };
+        if call.native() && ready.is_some_and(|ready| ready <= call.at) {
+            spans.insert(call.span);
+        }
+    }
+    let native_kept = calls
+        .iter()
+        .any(|call| call.native() && !spans.contains(&call.span));
+    if native_kept {
+        spans.retain(|span| {
+            calls
+                .iter()
+                .any(|call| call.span == *span && call.factory == Factory::GuardFirst)
+        });
+    }
+    Removal { spans }
+}
+
+fn builtins_verdict(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    runtime: &Runtime,
+    removal: &Removal,
+) -> Builtins {
+    let mut skipped: FxHashSet<Span> = runtime.trusted_spans().into_iter().collect();
+    skipped.extend(removal.spans.iter().copied());
+    scan_outside(
+        program,
+        scoping,
+        has_module_syntax(program),
+        &RELIED_ON,
+        &skipped,
+    )
+}
+
+fn remove_calls<'a>(program: &mut Program<'a>, spans: &FxHashSet<Span>, cx: &Cx<'a, '_>) -> usize {
+    let old = std::mem::replace(&mut program.body, AVec::new_in(cx));
+    let before = old.len();
+    for statement in old {
+        if !spans.contains(&oxc_span::GetSpan::span(&statement)) {
+            program.body.push(statement);
+        }
+    }
+    before - program.body.len()
+}
+
+impl ClosureRuntime {
+    fn run<'a>(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        let Some(mut runtime) = identify(program, cx.scoping()) else {
+            return;
+        };
+        let calls = polyfill::calls(program, &runtime, cx.scoping());
+        runtime.opaque_at = opaque_at(program, &runtime, &calls, cx.scoping());
+        runtime.user = program
+            .body
+            .iter()
+            .enumerate()
+            .filter(|(at, statement)| global::user_statement(statement, *at, &runtime))
+            .map(|(_, statement)| oxc_span::GetSpan::span(statement))
+            .filter(|span| !span.is_unspanned())
+            .collect();
+        let mut changes = global::rewrite(program, &runtime, cx);
+        let removal = removable(&runtime, &calls);
+        let verdict = builtins_verdict(program, cx.scoping(), &runtime, &removal);
+        let unsafe_transforms = cx.opts.unsafe_transforms;
+        let scanned_ok = verdict.allows_safe(unsafe_transforms);
+        let spans: FxHashSet<Span> = calls
+            .iter()
+            .filter(|call| removal.spans.contains(&call.span))
+            .filter(|call| call.at < runtime.opaque_at || scanned_ok)
+            .map(|call| call.span)
+            .collect();
+        if spans.len() < removal.spans.len() {
+            cx.note(UNTRANSPILE_CLOSURE_KEPT, None);
+        }
+        changes += remove_calls(program, &spans, cx);
+        if unsafe_transforms && verdict.allows_unsafe() {
+            changes += iterate::rewrite(program, &runtime, cx);
+            changes += sweep::sweep(program, &runtime, cx);
+        }
+        if changes > 0 {
+            cx.changed_by(changes);
+        }
+    }
+}
+
+impl<'a> Pass<'a> for ClosureRuntime {
+    fn name(&self) -> &'static str {
+        PASS
+    }
+
+    fn interest(&self) -> Interest {
+        Interest::ENTER_PROGRAM
+    }
+
+    fn retired(&self) -> Interest {
+        if self.done {
+            Interest::ENTER_PROGRAM
+        } else {
+            Interest::NONE
+        }
+    }
+
+    fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        if std::mem::replace(&mut self.done, true) {
+            return;
+        }
+        self.run(program, cx);
+    }
+}

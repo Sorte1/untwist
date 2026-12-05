@@ -23,6 +23,7 @@ mod class_parent;
 mod class_proto;
 mod class_super;
 mod class_super_prop;
+pub mod closure;
 mod define_chain;
 mod destructure;
 mod fingerprint;

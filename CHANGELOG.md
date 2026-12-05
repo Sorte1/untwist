@@ -8,6 +8,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
+  runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
+  fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill
+  registrations for names node 22 has when they provably install nothing; `--unsafe` also turns
+  `makeIterator` loops back into `for … of`, `[].concat(arrayFromIterable(x))` into `[...x]`, and
+  removes the runtime nothing reads any more. A modified or shadowed runtime stays as written.
+  Closure Compiler 20261201.0.0 is pinned in `tools/closure`, which compiles the untranspile
+  feature sources at `SIMPLE` and `ADVANCED` into `fixtures/closure` (with `EXPECT` and
+  `BASELINE`; `cargo xtask obf-options --dir fixtures/closure`).
 - javascript-obfuscator 5.11.0 is pinned in `tools/obfuscated` and covered by the version matrix
   (`fixtures/obfuscator-versions`, 78 new fixtures; the older cells are unchanged). `sweep.mjs
   --obfuscator javascript-obfuscator-5.11` runs the option sweep on it.

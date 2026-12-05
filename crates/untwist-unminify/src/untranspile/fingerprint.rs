@@ -113,6 +113,17 @@ pub fn of_expression(
     printer.finish()
 }
 
+pub fn of_statement(
+    statement: &Statement<'_>,
+    outer: ScopeId,
+    scoping: &Scoping,
+    cap: u32,
+) -> Option<Print> {
+    let mut printer = Printer::new(scoping, outer, None, cap);
+    printer.visit_statement(statement);
+    printer.finish()
+}
+
 impl<'s> Printer<'s> {
     fn new(scoping: &'s Scoping, outer: ScopeId, own: Option<SymbolId>, cap: u32) -> Self {
         Self {

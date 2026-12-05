@@ -37,6 +37,10 @@ pub const UNTRANSPILE_HELPER_UNTRUSTED: &str = "a transpiler helper was left in 
      can replace, a shared `this && this.x` definition outside a module, or a var helper whose \
      initialiser may not have run first)";
 
+pub const UNTRANSPILE_CLOSURE_KEPT: &str = "Closure Compiler polyfill registrations kept: \
+     the program may write a built-in they test, or one of them may install a polyfill over a \
+     built-in node has";
+
 catalogue!(
     ALL_NOTES,
     LET_TO_CONST_SCOPE_HAZARD,
@@ -48,5 +52,6 @@ catalogue!(
     UNTRANSPILE_CLASS_PROTOTYPE_OPEN,
     UNTRANSPILE_MACHINE_KEPT,
     UNTRANSPILE_ASYNC_KEPT,
-    UNTRANSPILE_HELPER_UNTRUSTED
+    UNTRANSPILE_HELPER_UNTRUSTED,
+    UNTRANSPILE_CLOSURE_KEPT
 );
