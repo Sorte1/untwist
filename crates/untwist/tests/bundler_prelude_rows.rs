@@ -25,7 +25,10 @@ const ACTIVE_PRELUDES: [(&str, &str); 6] = [
         "var o = { get d() { return 1; } };\nvar d = o.d;\n",
     ),
     ("a member of a host global", "var d = globalThis.process;\n"),
-    ("a computed member", "var k = \"defineProperty\";\nvar d = Object[k];\n"),
+    (
+        "a computed member",
+        "var k = \"defineProperty\";\nvar d = Object[k];\n",
+    ),
     (
         "a built-in call",
         "var d = Object.defineProperty({}, \"x\", { value: 1 });\n",
@@ -86,9 +89,7 @@ fn array_functions(source: &str) -> Vec<&str> {
         .map(|(at, _)| &source[at + "function ".len()..])
         .filter_map(|rest| {
             let end = rest.find('(')?;
-            rest[end..]
-                .starts_with("()")
-                .then_some(&rest[..end])
+            rest[end..].starts_with("()").then_some(&rest[..end])
         })
         .collect()
 }
@@ -135,7 +136,11 @@ fn an_arrow_function_prelude_does_not_block_the_rotator_in_either_lane() {
     for unsafe_lane in [false, true] {
         let out = run(&source, unsafe_lane);
         let code = out.code();
-        assert!(!refused_before_rotator(&out), "{unsafe_lane}: {:#?}", out.notes);
+        assert!(
+            !refused_before_rotator(&out),
+            "{unsafe_lane}: {:#?}",
+            out.notes
+        );
         assert!(!code.contains(DECODER), "{unsafe_lane}:\n{code}");
         prints_the_same(&source, code);
     }

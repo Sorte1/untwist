@@ -309,8 +309,7 @@ impl LiteralBindings {
                                 self.runs_no_code(scoping, init)
                                     || hoisted_function(scoping, init, self.scope)
                                     || creates_a_function(init)
-                                    || (self.builtins_intact
-                                        && builtin_member_read(scoping, init))
+                                    || (self.builtins_intact && builtin_member_read(scoping, init))
                             })
                     })
             }
