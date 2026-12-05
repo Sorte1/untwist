@@ -1,0 +1,48 @@
+# Library collection
+
+`cargo xtask library-collection` builds the library collection that `untwist --libraries` and the playground load. The package list is `selection.json`. The bundlers and minifiers are pinned in `package.json` / `package-lock.json`, and the build matrix (bundler x minifier) is `matrix.json`.
+
+## Per-version cache
+
+Published npm versions never change, so each package-version is built once and kept as a cache entry: the untwist observations of every build of that version, in both lanes. An entry is stored as `entries/<key>.gz`, where the key is the SHA-256 of:
+
+- the package name and version, and the tarball integrity from the npm registry (checked against the installed `package-lock.json`);
+- the npm cutoff date the dependencies were resolved at (`taken` in `selection.json`, or the version's own date in `cutoffs`);
+- `SHAPE_EPOCH`;
+- the SHA-256 of `package-lock.json` (the bundlers and minifiers);
+- the generator: the SHA-256 of `install.mjs`, `build.mjs`, `common.mjs`, `browser.mjs` and the xtask code that turns a build into rows;
+- the SHA-256 of `matrix.json`.
+
+Each entry also holds those inputs, and an entry whose inputs do not hash to its file name is rebuilt. `build` builds only the versions with no entry, then makes every package table from the entries. `pack` is unchanged, so the collection is byte-identical whether the entries were built now or came from the cache.
+
+The untwist binary is not part of the key: `SHAPE_EPOCH` stands for untwist's output on library code. When a change alters that output, bump `SHAPE_EPOCH` (the canary test in `fixtures/library-collection/canary` catches it), and the next build starts a new cache.
+
+To grow the collection, add packages with `select.mjs --wanted <file> --previous selection.json`. With `--previous`, versions already in the old selection keep their cutoff date, so their entries stay valid when the snapshot is taken again.
+
+## Build locally
+
+Nothing built here is executed. `install.mjs` installs with `--ignore-scripts` into `<work>/pkgs`, and the bundlers only read the package code.
+
+```sh
+cd tools/library-collection && npm ci --ignore-scripts --no-audit --no-fund && cd ../..
+cargo build --release --locked -p untwist-cli -p xtask
+work=~/.cache/untwist-tmp/library-work
+cache=~/.cache/untwist-tmp/library-cache
+tag=library-cache-e$(target/release/xtask library-collection epoch)
+mkdir -p "$work" && cp tools/library-collection/selection.json "$work/"
+tools/library-collection/cache.sh pull "$cache" "$tag"
+target/release/xtask library-collection build --work "$work" --cache "$cache" --untwist target/release/untwist --jobs 24
+target/release/xtask library-collection pack --work "$work" --out "$work/collection"
+```
+
+`build` deletes a version's install and bundles once its entry is written (`--keep-builds` keeps them). The cache defaults to `<work>/cache`.
+
+## Share new entries
+
+```sh
+tools/library-collection/cache.sh push "$cache" "$tag"
+```
+
+`push` packs the entries the shared cache lacks into `batch-<sha256>.tar` (with a `SHA256SUMS` of its entries) and uploads it to the `library-cache-e<epoch>` prerelease with `gh`, creating the prerelease if needed. `pull` downloads each batch it has not seen, checks the batch SHA-256 against its name, allows only `SHA256SUMS` and `entries/<sha256>.gz` in the tar, checks every entry against `SHA256SUMS`, and never overwrites an entry it already has.
+
+The release workflow pulls the cache, builds only the missing versions, and a separate job with write access uploads the new batch. Entries for an old epoch or an old generator stay in their release unused; delete the release to start it again.

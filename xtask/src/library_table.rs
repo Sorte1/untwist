@@ -143,6 +143,10 @@ impl Manifest {
     pub(crate) fn build(&self, index: usize) -> &Build {
         &self.builds[index]
     }
+
+    pub(crate) fn build_files(&self) -> impl Iterator<Item = &str> {
+        self.builds.iter().map(|build| build.file.as_str())
+    }
 }
 
 pub(crate) fn read_manifest(path: &Path) -> Result<Manifest> {
@@ -820,6 +824,14 @@ fn order_slot(row: &Row) -> Option<(u32, Option<String>)> {
 }
 
 pub(crate) fn aggregate(observed: Vec<Observed>, manifest: &Manifest) -> Vec<Row> {
+    aggregate_with(observed, manifest.npm, &manifest.versions)
+}
+
+pub(crate) fn aggregate_npm(observed: Vec<Observed>) -> Vec<Row> {
+    aggregate_with(observed, true, &[])
+}
+
+fn aggregate_with(observed: Vec<Observed>, npm: bool, listed: &[String]) -> Vec<Row> {
     let mut groups: BTreeMap<OrderedKey, Aggregate> = BTreeMap::new();
     let mut orders: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     let mut sorted = observed;
@@ -860,12 +872,12 @@ pub(crate) fn aggregate(observed: Vec<Observed>, manifest: &Manifest) -> Vec<Row
         .map(|((exact, label, module, role, _), group)| Row {
             loose: group.loose,
             exact,
-            versions: match manifest.npm {
+            versions: match npm {
                 true => version_ranges(
                     &group.versions,
                     &orders[&label].iter().cloned().collect::<Vec<_>>(),
                 ),
-                false => version_ranges(&group.versions, &manifest.versions),
+                false => version_ranges(&group.versions, listed),
             },
             label,
             module,

@@ -1,21 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 use untwist_rename::library::collection::{
     bloom_file, sha256_hex, FileRef, Index, Package, Shard, INDEX, SCHEMA,
 };
 use untwist_rename::library::table::{Role, RowData as Row, Table};
 use untwist_rename::library::SHAPE_EPOCH;
 
+use crate::library_build::{build, BuildRun};
 use crate::library_shards::Blooms;
-use crate::library_table::{aggregate, process_build, read_manifest, Observed};
 
-const TOOLS: &str = "tools/library-collection";
+pub(crate) const TOOLS: &str = "tools/library-collection";
 const RUNTIMES: &str = "runtimes";
 const RUNTIME_KEYS: &str = "runtimes.keys";
 const MIN_UNIT_TOKENS: u32 = 12;
@@ -28,7 +26,7 @@ const BABEL_6_HELPERS: [&str; 3] = [
 ];
 const SHARDS: &str = "shards";
 const SHARED_LABELS: usize = 3;
-const KEY_LIMIT: usize = 300;
+pub(crate) const KEY_LIMIT: usize = 300;
 const CURATED_DIRS: [&str; 2] = [
     "crates/untwist-libraries-core/data",
     "crates/untwist-libraries-corejs/data",
@@ -65,7 +63,12 @@ pub enum Action {
         only: Option<String>,
         #[arg(long)]
         wrap: Option<String>,
+        #[arg(long)]
+        cache: Option<PathBuf>,
+        #[arg(long)]
+        keep_builds: bool,
     },
+    Epoch,
     Pack {
         #[arg(long)]
         work: PathBuf,
@@ -108,14 +111,24 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
             jobs,
             only,
             wrap,
+            cache,
+            keep_builds,
         } => build(
             root,
             work,
-            untwist.as_deref(),
-            *jobs,
-            only.as_deref(),
-            wrap.as_deref(),
+            &BuildRun {
+                untwist: untwist.clone(),
+                jobs: *jobs,
+                only: only.clone(),
+                wrap: wrap.clone(),
+                cache: cache.clone(),
+                keep_builds: *keep_builds,
+            },
         ),
+        Action::Epoch => {
+            println!("{SHAPE_EPOCH}");
+            Ok(())
+        }
         Action::Pack {
             work,
             out,
@@ -141,7 +154,7 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
     }
 }
 
-fn node(root: &Path, wrap: Option<&str>, script: &str) -> Command {
+pub(crate) fn node(root: &Path, wrap: Option<&str>, script: &str) -> Command {
     let tools = root.join(TOOLS);
     let mut command = match wrap {
         Some(wrapper) => {
@@ -156,7 +169,7 @@ fn node(root: &Path, wrap: Option<&str>, script: &str) -> Command {
     command
 }
 
-fn checked(mut command: Command, what: &str) -> Result<()> {
+pub(crate) fn checked(mut command: Command, what: &str) -> Result<()> {
     let status = command
         .status()
         .with_context(|| format!("running {what}"))?;
@@ -187,10 +200,11 @@ fn select(
     checked(command, "select.mjs")
 }
 
-struct Selected {
-    name: String,
-    versions: Vec<String>,
-    taken: Option<String>,
+pub(crate) struct Selected {
+    pub(crate) name: String,
+    pub(crate) versions: Vec<String>,
+    pub(crate) taken: Option<String>,
+    pub(crate) cutoffs: BTreeMap<String, String>,
 }
 
 fn selection_json(work: &Path) -> Result<Value> {
@@ -200,7 +214,7 @@ fn selection_json(work: &Path) -> Result<Value> {
     )?)
 }
 
-fn selection(work: &Path) -> Result<Vec<Selected>> {
+pub(crate) fn selection(work: &Path) -> Result<Vec<Selected>> {
     let value = selection_json(work)?;
     let taken = value["taken"].as_str().map(str::to_string);
     Ok(value["packages"]
@@ -216,6 +230,14 @@ fn selection(work: &Path) -> Result<Vec<Selected>> {
                     .filter_map(|version| version.as_str().map(str::to_string))
                     .collect(),
                 taken: taken.clone(),
+                cutoffs: package["cutoffs"]
+                    .as_object()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|(version, date)| {
+                        Some((version.clone(), date.as_str()?.to_string()))
+                    })
+                    .collect(),
             })
         })
         .collect())
@@ -229,11 +251,11 @@ fn default_version(work: &Path) -> Result<String> {
     Ok(format!("{}-e{SHAPE_EPOCH}", taken.replace('-', ".")))
 }
 
-fn safe_name(name: &str) -> String {
+pub(crate) fn safe_name(name: &str) -> String {
     name.replace('/', "__")
 }
 
-fn untwist_binary(root: &Path, given: Option<&Path>) -> Result<PathBuf> {
+pub(crate) fn untwist_binary(root: &Path, given: Option<&Path>) -> Result<PathBuf> {
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("target"));
@@ -242,157 +264,6 @@ fn untwist_binary(root: &Path, given: Option<&Path>) -> Result<PathBuf> {
         bail!("build first: cargo build --release -p untwist-cli");
     }
     Ok(binary)
-}
-
-fn build_package(
-    root: &Path,
-    work: &Path,
-    package: &Selected,
-    wrap: Option<&str>,
-) -> Result<Vec<PathBuf>> {
-    let builds = work.join("builds").join(safe_name(&package.name));
-    let mut manifests = Vec::new();
-    for version in &package.versions {
-        let pinned = format!("{}@{version}", safe_name(&package.name));
-        let manifest = builds.join(format!("{pinned}.manifest.json"));
-        if manifest.exists() {
-            manifests.push(manifest);
-            continue;
-        }
-        let install = work.join("pkgs").join(&pinned);
-        let mut command = node(root, wrap, "install.mjs");
-        command.arg(&install).arg(&package.name).arg(version);
-        if let Some(taken) = &package.taken {
-            command.arg(taken);
-        }
-        if let Err(error) = checked(command, "install.mjs") {
-            eprintln!("{pinned}: {error:#}");
-            continue;
-        }
-        let mut command = node(root, wrap, "build.mjs");
-        command
-            .arg(&install)
-            .arg(&package.name)
-            .arg(version)
-            .arg(&builds);
-        if let Err(error) = checked(command, "build.mjs") {
-            eprintln!("{pinned}: {error:#}");
-            continue;
-        }
-        manifests.push(manifest);
-    }
-    Ok(manifests)
-}
-
-fn table_package(
-    untwist: &Path,
-    work: &Path,
-    package: &Selected,
-    manifests: &[PathBuf],
-    jobs: usize,
-) -> Result<()> {
-    let out = work
-        .join("tables")
-        .join(format!("{}.table.gz", safe_name(&package.name)));
-    if out.exists() {
-        return Ok(());
-    }
-    let builds_dir = work.join("builds").join(safe_name(&package.name));
-    let manifests: Vec<_> = manifests
-        .iter()
-        .map(|path| read_manifest(path))
-        .collect::<Result<_>>()?;
-    let jobs_list: Vec<(usize, usize)> = manifests
-        .iter()
-        .enumerate()
-        .flat_map(|(index, manifest)| (0..manifest.builds_len()).map(move |build| (index, build)))
-        .collect();
-    let next = AtomicUsize::new(0);
-    let observed: Mutex<Vec<Observed>> = Mutex::new(Vec::new());
-    let keys: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
-    std::thread::scope(|scope| {
-        for _ in 0..jobs.max(1) {
-            scope.spawn(|| loop {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(&(manifest, build)) = jobs_list.get(index) else {
-                    break;
-                };
-                let manifest = &manifests[manifest];
-                match process_build(untwist, &builds_dir, manifest.build(build), manifest) {
-                    Ok((rows, found)) => {
-                        let mut known = keys.lock().expect("keys lock");
-                        for (key, module) in found {
-                            known.entry(key).or_default().insert(module);
-                        }
-                        drop(known);
-                        observed.lock().expect("observed lock").extend(rows);
-                    }
-                    Err(error) => eprintln!("{}: {error:#}", package.name),
-                }
-            });
-        }
-    });
-    let Some(first) = manifests.first() else {
-        bail!("{}: nothing was built", package.name);
-    };
-    let rows = aggregate(observed.into_inner().expect("observed lock"), first);
-    std::fs::create_dir_all(out.parent().context("a tables folder")?)?;
-    crate::library_gz::write(&out, &Table::from_rows(&rows).write(&package.name))?;
-    let mut by_label: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
-    for (key, modules) in keys.into_inner().expect("keys lock") {
-        for module in &modules {
-            if let Some(owner) = crate::library_table::parse_npm_key(module) {
-                *by_label
-                    .entry(owner.label)
-                    .or_default()
-                    .entry(key.clone())
-                    .or_default() += 1;
-            }
-        }
-    }
-    let labels: BTreeMap<String, Vec<String>> = by_label
-        .into_iter()
-        .map(|(label, counts)| {
-            let mut ranked: Vec<(String, usize)> = counts.into_iter().collect();
-            ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            ranked.truncate(KEY_LIMIT);
-            let mut keys: Vec<String> = ranked.into_iter().map(|(key, _)| key).collect();
-            keys.sort();
-            (label, keys)
-        })
-        .collect();
-    std::fs::write(
-        out.with_extension("").with_extension("keys.json"),
-        serde_json::to_string_pretty(&json!({ "labels": labels }))? + "\n",
-    )?;
-    eprintln!("{}: {} rows", package.name, rows.len());
-    Ok(())
-}
-
-fn build(
-    root: &Path,
-    work: &Path,
-    untwist: Option<&Path>,
-    jobs: usize,
-    only: Option<&str>,
-    wrap: Option<&str>,
-) -> Result<()> {
-    let untwist = untwist_binary(root, untwist)?;
-    runtime_keys(root, work, &untwist, wrap)?;
-    for package in selection(work)? {
-        if only.is_some_and(|only| !only.split(',').any(|name| name == package.name)) {
-            continue;
-        }
-        let manifests = build_package(root, work, &package, wrap)?;
-        if manifests.is_empty() {
-            eprintln!("{}: no build", package.name);
-            continue;
-        }
-        if let Err(error) = table_package(&untwist, work, &package, &manifests, jobs) {
-            eprintln!("{}: {error:#}", package.name);
-        }
-    }
-    Ok(())
 }
 
 fn unit_keys(text: &str, into: &mut BTreeSet<u64>) {
@@ -409,7 +280,12 @@ fn unit_keys(text: &str, into: &mut BTreeSet<u64>) {
     }
 }
 
-fn runtime_keys(root: &Path, work: &Path, untwist: &Path, wrap: Option<&str>) -> Result<()> {
+pub(crate) fn runtime_keys(
+    root: &Path,
+    work: &Path,
+    untwist: &Path,
+    wrap: Option<&str>,
+) -> Result<()> {
     let keys_file = work.join(RUNTIME_KEYS);
     if keys_file.exists() {
         return Ok(());
@@ -606,7 +482,7 @@ pub(crate) fn versions_of(rows: &[Row]) -> Vec<String> {
     versions
 }
 
-struct Curated {
+pub(crate) struct Curated {
     id: String,
     bytes: Vec<u8>,
     rows: Vec<Row>,
@@ -693,7 +569,7 @@ fn curated_package(out: &Path, curated: &Curated) -> Result<(Package, Blooms)> {
     Ok((package, blooms))
 }
 
-fn pack(
+pub(crate) fn pack(
     work: &Path,
     out: &Path,
     version: &str,
