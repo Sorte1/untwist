@@ -622,6 +622,7 @@ fn curated_package(out: &Path, curated: &Curated) -> Result<(Package, Blooms)> {
     Ok((package, blooms))
 }
 
+#[cfg(test)]
 pub(crate) fn pack(
     work: &Path,
     out: &Path,
