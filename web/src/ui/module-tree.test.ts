@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSafeRelative, zipPlan } from './download';
+import { isSafeRelative, zipPlan } from './zip';
 import { bundleOf, limitFor, shownModules, TREE_PAGE, treeOrder } from './module-tree';
 
 describe('the module tree', () => {

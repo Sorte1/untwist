@@ -1,3 +1,5 @@
+import type { AppState } from '../../state';
+
 export interface RestoredComponent {
   readonly path: string;
   readonly code: string;
@@ -25,4 +27,8 @@ export function restoredOf(json: string | undefined): Restored {
   } catch {
     return NONE;
   }
+}
+
+export function restoredComponents(state: AppState): Restored {
+  return restoredOf(state.run.result?.svelte);
 }

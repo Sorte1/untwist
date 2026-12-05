@@ -1,14 +1,10 @@
 import { byId, setText } from '../dom';
 import type { AppState } from '../state';
 import type { Store } from '../store';
-import { restoredOf, type Restored } from './components/components';
+import { restoredComponents } from './components/components';
 import type { ComponentsView } from './components/panel';
 
 type Render = (holder: HTMLElement, view: ComponentsView) => void;
-
-export function restoredComponents(state: AppState): Restored {
-  return restoredOf(state.run.result?.svelte);
-}
 
 export function mountComponentsTab(store: Store<AppState>, run: () => void): void {
   const tab = byId<HTMLButtonElement>('components-tab');
@@ -52,18 +48,22 @@ export function mountComponentsTab(store: Store<AppState>, run: () => void): voi
       paint();
     }
   };
+  const label = (state: AppState) => {
+    const restored = restoredComponents(state);
+    const count = restored.files.length;
+    const kept = restored.kept.length;
+    tab.hidden = count + kept === 0;
+    setText(byId('components-count'), count === 0 ? '' : String(count));
+    tab.title = `${count} restored Svelte components${kept > 0 ? `, ${kept} kept as JavaScript` : ''}`;
+    if (tab.hidden && open) {
+      show(false);
+    }
+  };
   tab.addEventListener('click', () => show(!open));
+  label(store.get());
   store.subscribe((state, previous) => {
     if (state.run.result !== previous.run.result) {
-      const restored = restoredComponents(state);
-      const count = restored.files.length;
-      const kept = restored.kept.length;
-      tab.hidden = count + kept === 0;
-      setText(byId('components-count'), count === 0 ? '' : String(count));
-      tab.title = `${count} restored Svelte components${kept > 0 ? `, ${kept} kept as JavaScript` : ''}`;
-      if (tab.hidden && open) {
-        show(false);
-      }
+      label(state);
     }
     if (state.run.result !== previous.run.result || state.settings.svelte !== previous.settings.svelte) {
       paint();
