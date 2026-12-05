@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { tableLabels } from "../labels.mjs";
 import { eligible } from "../npm.mjs";
 import { browserReady, bundleable, nodeOnly, pickVersions, toolingName } from "../policy.mjs";
 
 const limits = { major: 4, minor: 8 };
 
 test("type packages and build tooling are not candidates", () => {
-  for (const name of ["@types/react", "@babel/core", "eslint-plugin-react", "css-loader", "postcss-nested", "@vitejs/plugin-react", "jest-util", "create-react-cli"]) {
+  for (const name of ["@types/react", "@babel/core", "eslint-plugin-react", "css-loader", "postcss-nested", "@vitejs/plugin-react", "jest-util", "create-react-cli", "react-native-svg", "expo-modules-core"]) {
     assert.equal(toolingName(name), true, name);
   }
   for (const name of ["react", "three", "@vue/runtime-core", "globalthis", "node-forge", "lodash-es"]) {
@@ -84,4 +85,9 @@ test("candidates rank by downloads and drop skipped, unknown and non-browser pac
   };
   assert.deepEqual(eligible(data, ["a", "b", "@s/c", "d", "e", "f"], new Set(), new Set(["e"])), ["b", "a"]);
   assert.deepEqual(eligible(data, ["a", "d"], new Set(["d"]), new Set()), ["d", "a"]);
+});
+
+test("table labels are read from the rows, order rows aside", () => {
+  const text = ["#untwist-library-table\tv2\tvue", "#strings\t4", "-", "vue", "@vue/shared", "hidden", "#lists\t1", "0", "#rows\t3", "1\t2\t1\t0\t0\tf\t0\t0\t0\t3", "1\t3\t2\t0\t0\tm\t0\t0\t0\t3", "1\t4\t3\t0\t0\to\t0\t0\t0\t3"].join("\n");
+  assert.deepEqual([...tableLabels(text)], ["vue", "@vue/shared"]);
 });

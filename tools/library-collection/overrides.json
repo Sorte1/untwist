@@ -29,7 +29,8 @@
   "@babylonjs/loaders",
   "echarts",
   "mapbox-gl",
-  "core-js-compat"
+  "core-js-compat",
+  "cytoscape"
  ],
  "always": [
   "three",
@@ -53,5 +54,30 @@
    "0.187.0"
   ]
  },
- "entries": {}
+ "entries": {},
+ "drop_labels": [
+  "@vue/compiler-sfc"
+ ],
+ "unbuildable": [
+  "@better-auth/drizzle-adapter@1.7.7",
+  "@better-auth/kysely-adapter@1.7.7",
+  "@better-auth/memory-adapter@1.7.7",
+  "@better-auth/passkey@1.7.14",
+  "@better-auth/passkey@1.7.7",
+  "@better-auth/prisma-adapter@1.7.7",
+  "@better-auth/telemetry@1.7.7",
+  "@langfuse/otel@5.10.0",
+  "@langfuse/otel@5.14.0",
+  "@react-three/drei@9.122.0",
+  "@react-three/fiber@8.18.0",
+  "@react-three/fiber@9.6.1",
+  "@sentry/node-core@9.47.1",
+  "blake3-wasm@3.0.0",
+  "langchain@0.3.37",
+  "lucide-react-native@0.475.0",
+  "notistack@2.0.8",
+  "preact-render-to-string@5.2.6",
+  "preact-render-to-string@6.5.11",
+  "preact-render-to-string@6.6.5"
+ ]
 }

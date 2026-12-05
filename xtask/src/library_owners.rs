@@ -25,7 +25,11 @@ fn owns(small: (&str, usize), large: (&str, usize)) -> bool {
     (small.1, small.0) < (large.1, large.0)
 }
 
-pub(crate) fn vendored_copies(rows: &[Row]) -> BTreeSet<(String, u64)> {
+pub(crate) fn vendored_copies(
+    rows: &[Row],
+    downloads: &BTreeMap<String, u64>,
+) -> BTreeSet<(String, u64)> {
+    let popularity = |label: &str| downloads.get(label).copied().unwrap_or(0);
     let keys = label_keys(rows);
     let mut holders: BTreeMap<u64, Vec<&str>> = BTreeMap::new();
     for (label, exacts) in &keys {
@@ -45,7 +49,8 @@ pub(crate) fn vendored_copies(rows: &[Row]) -> BTreeSet<(String, u64)> {
     for ((owner, copy), count) in shared {
         let owner_size = keys[owner].len();
         let vendored = count as f64 >= owner_size as f64 * VENDORED_SHARE;
-        if !vendored || !owns((owner, owner_size), (copy, keys[copy].len())) {
+        let original = popularity(owner) >= popularity(copy);
+        if !vendored || !original || !owns((owner, owner_size), (copy, keys[copy].len())) {
             continue;
         }
         for exact in keys[owner].intersection(&keys[copy]) {
@@ -53,6 +58,36 @@ pub(crate) fn vendored_copies(rows: &[Row]) -> BTreeSet<(String, u64)> {
         }
     }
     copies
+}
+
+fn holders(rows: &[Row]) -> BTreeMap<u64, BTreeSet<&str>> {
+    let mut holders: BTreeMap<u64, BTreeSet<&str>> = BTreeMap::new();
+    for row in rows.iter().filter(|row| row.role != Role::Order) {
+        holders.entry(row.exact).or_default().insert(&row.label);
+    }
+    holders
+}
+
+pub(crate) fn popular_owners(
+    rows: &[Row],
+    downloads: &BTreeMap<String, u64>,
+) -> BTreeSet<(String, u64)> {
+    let count = |label: &str| downloads.get(label).copied().unwrap_or(0);
+    let mut losers = BTreeSet::new();
+    for (exact, labels) in holders(rows)
+        .into_iter()
+        .filter(|(_, labels)| labels.len() > 1)
+    {
+        let owner = labels
+            .iter()
+            .copied()
+            .max_by(|a, b| count(a).cmp(&count(b)).then_with(|| b.cmp(a)))
+            .unwrap_or_default();
+        for label in labels.into_iter().filter(|label| *label != owner) {
+            losers.insert((label.to_string(), exact));
+        }
+    }
+    losers
 }
 
 #[cfg(test)]
@@ -80,10 +115,53 @@ mod tests {
         rows.extend((1..=3).map(|exact| row(exact, "phaser")));
         rows.extend((10..=40).map(|exact| row(exact, "phaser")));
         rows.extend([row(10, "other"), row(50, "other"), row(51, "other")]);
-        let copies = vendored_copies(&rows);
+        let copies = vendored_copies(&rows, &BTreeMap::new());
         let expected: BTreeSet<(String, u64)> =
             (1..=3).map(|exact| ("phaser".to_string(), exact)).collect();
         assert_eq!(copies, expected);
+    }
+
+    #[test]
+    fn a_shape_in_a_few_packages_stays_with_the_most_downloaded_one() {
+        let rows = [
+            row(1, "ms"),
+            row(1, "mqtt"),
+            row(1, "engine.io-client"),
+            row(2, "mqtt"),
+            row(3, "unknown"),
+            row(3, "mqtt"),
+        ];
+        let downloads = BTreeMap::from([
+            ("ms".to_string(), 300),
+            ("mqtt".to_string(), 20),
+            ("engine.io-client".to_string(), 90),
+        ]);
+        let losers = popular_owners(&rows, &downloads);
+        let expected = BTreeSet::from([
+            ("mqtt".to_string(), 1),
+            ("engine.io-client".to_string(), 1),
+            ("unknown".to_string(), 3),
+        ]);
+        assert_eq!(losers, expected);
+    }
+
+    #[test]
+    fn a_tie_in_downloads_goes_to_the_first_label_by_name() {
+        let rows = [row(1, "b"), row(1, "a")];
+        let losers = popular_owners(&rows, &BTreeMap::new());
+        assert_eq!(losers, BTreeSet::from([("b".to_string(), 1)]));
+    }
+
+    #[test]
+    fn a_small_clone_with_fewer_downloads_does_not_take_the_original_rows() {
+        let mut rows: Vec<Row> = (1..=3).map(|exact| row(exact, "buffer-clone")).collect();
+        rows.extend((1..=40).map(|exact| row(exact, "buffer")));
+        let downloads = BTreeMap::from([
+            ("buffer".to_string(), 1_000),
+            ("buffer-clone".to_string(), 5),
+        ]);
+        assert!(vendored_copies(&rows, &downloads).is_empty());
+        assert_eq!(vendored_copies(&rows, &BTreeMap::new()).len(), 3);
     }
 
     #[test]

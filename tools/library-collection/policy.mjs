@@ -30,7 +30,7 @@ const TOOLING_NAMES = [
   /^fsevents$/, /^chokidar$/, /^glob$/, /^glob-/, /^globby$/, /^fs-/, /-fs$/, /^graceful-fs$/, /^mkdirp/, /^rimraf/, /^tar(-|$)/,
   /^dotenv/, /^cross-env$/, /^concurrently$/, /^serve(-|$)/, /^http-proxy/, /^proxy-agent/, /-agent$/,
   /^mysql/, /^pg(-|$)/, /^sqlite/, /^mongo/, /^redis/, /^ioredis/, /^knex$/, /^sequelize/, /^typeorm/, /^aws-/,
-  /^@?swc/, /^lightningcss/, /^browserslist/, /^caniuse/, /^core-js/, /^@?types-/,
+  /^react-native/, /^expo(-|$)/, /^@?swc/, /^lightningcss/, /^browserslist/, /^caniuse/, /^core-js/, /^@?types-/,
 ];
 
 const NODE_ONLY_DEPENDENCIES = new Set([

@@ -21,8 +21,10 @@ async function fetchJson(url, tries, backoff) {
     const response = await fetch(url, { headers: { "user-agent": "untwist-library-collection" } }).catch(() => null);
     if (response?.status === 404) return null;
     if (response?.ok) return response.json();
-    const wait = Number(response?.headers.get("retry-after"));
-    await pause(wait > 0 ? wait * 1000 : backoff(attempt));
+    const after = Number(response?.headers.get("retry-after"));
+    const wait = after > 0 ? after * 1000 : backoff(attempt);
+    console.error(`${url.slice(0, 120)}: ${response?.status ?? "no connection"}, again in ${wait / 1000} s`);
+    await pause(wait);
   }
   console.error(`${url}: no answer, skipped`);
   return null;
@@ -95,6 +97,20 @@ async function perVersion(data, name) {
     const weekly = Object.values(versions).reduce((sum, count) => sum + count, 0);
     data.packages[name].downloads = Math.round((weekly * DAYS_PER_MONTH) / DAYS_PER_WEEK);
   }
+}
+
+export async function downloadCounts(names) {
+  const counts = {};
+  const plain = names.filter((name) => !name.startsWith("@"));
+  for (let at = 0; at < plain.length; at += BULK) {
+    const chunk = plain.slice(at, at + BULK);
+    const found = await apiJson(DOWNLOADS + chunk.join(","));
+    for (const name of chunk) counts[name] = (chunk.length === 1 ? found?.downloads : found?.[name]?.downloads) ?? 0;
+  }
+  for (const name of names.filter((name) => name.startsWith("@"))) {
+    counts[name] = (await apiJson(DOWNLOADS + name))?.downloads ?? 0;
+  }
+  return counts;
 }
 
 export function eligible(data, names, curated, skip) {

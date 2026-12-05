@@ -25,7 +25,9 @@ const BABEL_6_HELPERS: [&str; 3] = [
     "interopRequireDefault",
 ];
 const SHARDS: &str = "shards";
-const SHARED_LABELS: usize = 3;
+const SHARED_LABELS: usize = 8;
+const POPULARITY: &str = "popularity.json";
+const OVERRIDES: &str = "overrides.json";
 pub(crate) const KEY_LIMIT: usize = 300;
 const CURATED_DIRS: [&str; 2] = [
     "crates/untwist-libraries-core/data",
@@ -144,7 +146,11 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
                 Some(version) => version.clone(),
                 None => default_version(work)?,
             };
-            pack(work, out, &version, only.as_deref(), &curated)
+            let ownership = Ownership {
+                downloads: package_downloads(root, work)?,
+                dropped: dropped_labels(&read_overrides(root)?),
+            };
+            pack_owned(work, out, (&version, only.as_deref()), &curated, &ownership)
         }
         Action::Hints {
             files,
@@ -241,6 +247,53 @@ pub(crate) fn selection(work: &Path) -> Result<Vec<Selected>> {
             })
         })
         .collect())
+}
+
+#[derive(Default)]
+pub(crate) struct Ownership {
+    pub(crate) downloads: BTreeMap<String, u64>,
+    pub(crate) dropped: BTreeSet<String>,
+}
+
+fn read_overrides(root: &Path) -> Result<Value> {
+    let path = root.join(TOOLS).join(OVERRIDES);
+    Ok(serde_json::from_str(
+        &std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?,
+    )?)
+}
+
+fn dropped_labels(overrides: &Value) -> BTreeSet<String> {
+    overrides["drop_labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|label| label.as_str().map(str::to_string))
+        .collect()
+}
+
+fn package_downloads(root: &Path, work: &Path) -> Result<BTreeMap<String, u64>> {
+    let popularity = root.join(TOOLS).join(POPULARITY);
+    let mut downloads: BTreeMap<String, u64> = match popularity.exists() {
+        true => serde_json::from_str(
+            &std::fs::read_to_string(&popularity)
+                .with_context(|| format!("read {}", popularity.display()))?,
+        )?,
+        false => BTreeMap::new(),
+    };
+    let value = selection_json(work)?;
+    downloads.extend(
+        value["packages"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|package| {
+                Some((
+                    package["name"].as_str()?.to_string(),
+                    package["downloads"].as_u64()?,
+                ))
+            }),
+    );
+    Ok(downloads)
 }
 
 fn default_version(work: &Path) -> Result<String> {
@@ -576,6 +629,16 @@ pub(crate) fn pack(
     only: Option<&str>,
     curated: &[Curated],
 ) -> Result<()> {
+    pack_owned(work, out, (version, only), curated, &Ownership::default())
+}
+
+fn pack_owned(
+    work: &Path,
+    out: &Path,
+    (version, only): (&str, Option<&str>),
+    curated: &[Curated],
+    ownership: &Ownership,
+) -> Result<()> {
     let mut rows = Vec::new();
     let mut tables: Vec<PathBuf> = std::fs::read_dir(work.join("tables"))
         .context("no tables: run build first")?
@@ -600,7 +663,7 @@ pub(crate) fn pack(
     let builtin = builtin_exact();
     let runtimes = read_runtime_keys(work)?;
     let helpers = builtin_helper_names();
-    let copies = crate::library_owners::vendored_copies(&rows);
+    let copies = crate::library_owners::vendored_copies(&rows, &ownership.downloads);
     let total = rows.len();
     let rows: Vec<Row> = rows
         .into_iter()
@@ -608,7 +671,20 @@ pub(crate) fn pack(
         .collect();
     let vendored = total - rows.len();
     let shared = shared_exact(&rows, SHARED_LABELS);
-    let mut rows = rows;
+    let losers = crate::library_owners::popular_owners(&rows, &ownership.downloads);
+    let before_owners = rows.len();
+    let mut rows: Vec<Row> = rows
+        .into_iter()
+        .filter(|row| {
+            row.role == Role::Order
+                || shared.contains(&row.exact)
+                || !losers.contains(&(row.label.clone(), row.exact))
+        })
+        .collect();
+    let lost = before_owners - rows.len();
+    let before_dropped = rows.len();
+    rows.retain(|row| !ownership.dropped.contains(&row.label));
+    let dropped_labels = before_dropped - rows.len();
     rows.retain(|row| !curated_labels.contains(row.label.as_str()));
     let known = |row: &Row| {
         row.role != Role::Order
@@ -673,7 +749,7 @@ pub(crate) fn pack(
         bail!("no package has string keys: the tables were built without literal keys");
     }
     eprintln!(
-        "{} packages ({} curated, unfiltered), {} of {total} generated rows kept ({vendored} vendored copies, {dropped_builtin} helper or bundler runtime shapes, {} in {SHARED_LABELS}+ packages)",
+        "{} packages ({} curated, unfiltered), {} of {total} generated rows kept ({vendored} vendored copies, {lost} left to a more downloaded package, {dropped_labels} of dropped labels, {dropped_builtin} helper or bundler runtime shapes, {} in {SHARED_LABELS}+ packages)",
         index.packages.len(),
         curated.len(),
         kept_rows,
@@ -797,6 +873,18 @@ mod tests {
             row(3, "a"),
         ];
         assert_eq!(shared_exact(&rows, 3), BTreeSet::from([1]));
+        assert_eq!(shared_exact(&rows, SHARED_LABELS), BTreeSet::new());
+    }
+
+    #[test]
+    fn labels_listed_to_drop_are_read_from_the_overrides() {
+        let overrides =
+            serde_json::json!({"skip": ["ws"], "drop_labels": ["@vue/compiler-sfc", 3]});
+        assert_eq!(
+            dropped_labels(&overrides),
+            BTreeSet::from(["@vue/compiler-sfc".to_string()])
+        );
+        assert!(dropped_labels(&serde_json::json!({})).is_empty());
     }
 
     #[test]

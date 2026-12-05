@@ -27,6 +27,7 @@ const curated = new Set([...lines(join(HERE, "candidates.txt")), ...always]);
 const found = existsSync(join(HERE, "candidates-npm.txt")) ? lines(join(HERE, "candidates-npm.txt")) : [];
 const names = [...new Set([...curated, ...found, ...(options.wanted ? lines(options.wanted) : [])])];
 const skip = new Set(overrides.skip ?? []);
+const unbuildable = new Set(overrides.unbuildable ?? []);
 const top = Number(options.top);
 const limits = { major: Number(options["max-versions"]), minor: Number(options["minor-versions"]) };
 
@@ -52,7 +53,7 @@ function cutoffs(name, versions) {
 }
 const selection = chosen
   .map((name, rank) => {
-    const versions = pickVersions(data.packages[name], rank, limits, overrides.versions?.[name]);
+    const versions = pickVersions(data.packages[name], rank, limits, overrides.versions?.[name]).filter((version) => !unbuildable.has(`${name}@${version}`));
     return { name, downloads: data.packages[name].downloads, versions, ...cutoffs(name, versions) };
   })
   .filter((item) => item.versions.length > 0);
