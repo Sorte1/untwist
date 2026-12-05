@@ -1,3 +1,4 @@
+use crate::skip_state;
 use oxc_allocator::GetAllocator;
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
@@ -14,7 +15,7 @@ use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::ast_util::rename::Renames;
 use untwist_core::ast_util::scope::binding_symbol;
 use untwist_core::ast_util::search::{expression_at, statement_at};
-use untwist_core::pass::{Cx, Interest, Pass};
+use untwist_core::pass::{Carried, Cx, Interest, Pass, Watch};
 use untwist_core::semantic::{
     has_module_syntax, is_constant_binding, is_shared_global, observers, other_inputs_given,
     scope_hazard, write_reference_count, Observers,
@@ -1375,6 +1376,29 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 impl<'a> Pass<'a> for InlineDecoderWrappers {
     fn name(&self) -> &'static str {
         "inline-decoder-wrappers"
+    }
+
+    fn watch(&self) -> Watch {
+        skip_state::UNCHANGED_PROGRAM
+    }
+
+    fn replayed(&self, recorded: (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        skip_state::replayed(recorded, now)
+    }
+
+    fn carried(&self) -> Carried {
+        let own = [
+            u64::from(self.immediate_tried),
+            u64::from(self.constants_tried),
+        ];
+        skip_state::carried(&own, &[])
+    }
+
+    fn carry(&mut self, carried: &Carried) {
+        if let [immediate, constants] = skip_state::carry(carried) {
+            self.immediate_tried = *immediate == 1;
+            self.constants_tried = *constants == 1;
+        }
     }
 
     fn interest(&self) -> Interest {

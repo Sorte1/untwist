@@ -50,18 +50,30 @@ impl SpanCounter {
 thread_local! {
     static COUNTER: SpanCounter = const { SpanCounter::new() };
     static FOLLOWED: RefCell<FxHashSet<Span>> = RefCell::new(FxHashSet::default());
+    static FOLLOWED_EDITS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn followed_mut<R>(edit: impl FnOnce(&mut FxHashSet<Span>) -> R) -> R {
+    FOLLOWED_EDITS.with(|edits| edits.set(edits.get().wrapping_add(1)));
+    FOLLOWED.with(|followed| edit(&mut followed.borrow_mut()))
+}
+
+pub fn synthetic_spans_used() -> u64 {
+    COUNTER.with(|counter| counter.next.load(Ordering::Relaxed))
+}
+
+pub fn respan_digest(hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    FOLLOWED_EDITS.with(std::cell::Cell::get).hash(hasher);
+    COUNTER.with(|counter| counter.next.load(Ordering::Relaxed).hash(hasher));
 }
 
 pub fn follow_spans(spans: &[Span]) {
-    FOLLOWED.with(|followed| followed.borrow_mut().extend(spans.iter().copied()));
+    followed_mut(|followed| followed.extend(spans.iter().copied()));
 }
 
 pub fn take_followed_spans() -> Vec<Span> {
-    FOLLOWED.with(|followed| {
-        std::mem::take(&mut *followed.borrow_mut())
-            .into_iter()
-            .collect()
-    })
+    followed_mut(|followed| std::mem::take(followed).into_iter().collect())
 }
 
 fn follows_any() -> bool {
@@ -69,12 +81,9 @@ fn follows_any() -> bool {
 }
 
 fn follow_respan(old: Span, fresh: Span) {
-    FOLLOWED.with(|followed| {
-        let mut followed = followed.borrow_mut();
-        if followed.contains(&old) {
-            followed.insert(fresh);
-        }
-    });
+    if FOLLOWED.with(|followed| followed.borrow().contains(&old)) {
+        followed_mut(|followed| followed.insert(fresh));
+    }
 }
 
 pub fn reset_synthetic_spans() {

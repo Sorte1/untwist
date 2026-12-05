@@ -8,6 +8,7 @@ use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::hash::BuildHasher;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::ast_util::global::{is_global_reference, is_global_reference_id};
 use untwist_core::ast_util::literal::{is_undefined_like, undefined_expression};
@@ -16,7 +17,9 @@ use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::ast_util::readonly::{readonly_bindings_uses, ObjectUses, PropRead};
 use untwist_core::ast_util::rename::Renames;
 use untwist_core::ast_util::search::statements_at;
-use untwist_core::pass::{Cx, Interest, NoteKind, Pass, RepeatedSites};
+
+use crate::skip_state;
+use untwist_core::pass::{Carried, Cx, Interest, NoteKind, Pass, RepeatedSites, Watch};
 use untwist_core::semantic::is_constant_binding;
 
 use crate::inert_vars::{is_uninitialised, without_inert};
@@ -772,6 +775,33 @@ fn apply_and_account<'a>(
 impl<'a> Pass<'a> for FindStringArray {
     fn name(&self) -> &'static str {
         PASS
+    }
+
+    fn watch(&self) -> Watch {
+        skip_state::UNCHANGED_PROGRAM
+    }
+
+    fn replayed(&self, recorded: (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        skip_state::replayed(recorded, now)
+    }
+
+    fn carried(&self) -> Carried {
+        let refused = self
+            .legacy_refused
+            .as_ref()
+            .map(|(note, span)| (note, span.start, span.end));
+        let fixed = [
+            skip_state::set_digest(self.simple_arrays_seen.as_ref()),
+            rustc_hash::FxBuildHasher.hash_one(refused),
+            skip_state::refused_digest(&self.refused_by_decode),
+        ];
+        skip_state::carried(&[u64::from(self.legacy_searched)], &fixed)
+    }
+
+    fn carry(&mut self, carried: &Carried) {
+        if let Some(searched) = skip_state::carry(carried).first() {
+            self.legacy_searched = *searched == 1;
+        }
     }
 
     fn interest(&self) -> Interest {

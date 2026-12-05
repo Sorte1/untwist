@@ -1,3 +1,4 @@
+use crate::skip_state;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
@@ -8,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::matcher::{call_parts, var_function_or_declaration};
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::ast_util::rename::Renames;
-use untwist_core::pass::{Cx, Interest, Pass};
+use untwist_core::pass::{Carried, Cx, Interest, Pass, Watch};
 
 use crate::init_order::{early_or_written, pass_done, read_before_declaration};
 use crate::notes;
@@ -218,6 +219,22 @@ pub fn boxed_with<'a>(refused_by_decode: RefusedByDecode) -> Box<dyn Pass<'a> + 
 impl<'a> Pass<'a> for FindDecoders {
     fn name(&self) -> &'static str {
         "find-decoders"
+    }
+
+    fn watch(&self) -> Watch {
+        skip_state::UNCHANGED_PROGRAM
+    }
+
+    fn replayed(&self, recorded: (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        skip_state::replayed(recorded, now)
+    }
+
+    fn carried(&self) -> Carried {
+        skip_state::carried(&[], &[skip_state::refused_digest(&self.refused_by_decode)])
+    }
+
+    fn carry(&mut self, carried: &Carried) {
+        skip_state::carry(carried);
     }
 
     fn interest(&self) -> Interest {

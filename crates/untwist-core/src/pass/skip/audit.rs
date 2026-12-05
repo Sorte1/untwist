@@ -1,6 +1,6 @@
 #[cfg(not(target_arch = "wasm32"))]
 use std::hash::{Hash, Hasher};
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
 
@@ -20,6 +20,8 @@ const FORCED_ON: u8 = 1;
 const FORCED_OFF: u8 = 2;
 
 static FORCED: AtomicU8 = AtomicU8::new(FROM_ENV);
+
+static OFF: AtomicBool = AtomicBool::new(false);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn from_env() -> bool {
@@ -54,6 +56,15 @@ pub fn violation(message: String) -> ! {
         std::process::abort();
     }
     panic!("{message}");
+}
+
+pub fn skipping() -> bool {
+    !OFF.load(Ordering::Relaxed)
+}
+
+#[doc(hidden)]
+pub fn skips_off_for_tests(off: bool) {
+    OFF.store(off, Ordering::SeqCst);
 }
 
 #[doc(hidden)]

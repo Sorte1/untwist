@@ -46,6 +46,7 @@ pub use names::{
     written_outside, NameScan, Write,
 };
 pub use pending::{resolve_pending_sites, PendingSite, PreScan};
+pub(crate) use points_to::restore_points_to_gave_up;
 pub use points_to::{
     forget_points_to_gave_up, points_to_dump, points_to_gave_up, points_to_sites,
     BUILTIN_ALIAS_BITS,

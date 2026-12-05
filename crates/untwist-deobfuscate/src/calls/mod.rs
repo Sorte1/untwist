@@ -239,6 +239,19 @@ pub(crate) fn call_flags() -> CallFlags {
     }
 }
 
+impl CallFlags {
+    pub(crate) fn bits(self) -> [bool; 2] {
+        [self.dynamic_seen, self.constant_retry]
+    }
+
+    pub(crate) fn of([dynamic_seen, constant_retry]: [bool; 2]) -> Self {
+        Self {
+            dynamic_seen,
+            constant_retry,
+        }
+    }
+}
+
 pub(crate) fn restore_call_flags(flags: CallFlags) {
     DYNAMIC_SEEN.with(|seen| seen.set(flags.dynamic_seen));
     CONSTANT_RETRY.with(|retry| retry.set(flags.constant_retry));

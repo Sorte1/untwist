@@ -7,9 +7,12 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
+use std::hash::BuildHasher;
 use untwist_core::ast_util::edit::StmtEdits;
 use untwist_core::ast_util::matcher::var_function_or_declaration;
-use untwist_core::pass::{Cx, Interest, Pass};
+
+use crate::skip_state;
+use untwist_core::pass::{Carried, Cx, Interest, Pass, Watch};
 use untwist_core::semantic::{is_shared_global, observers, Observers};
 
 use oxc_semantic::Scoping;
@@ -686,6 +689,11 @@ pub struct ObservedNames {
 }
 
 impl ObservedNames {
+    fn digest(&self) -> u64 {
+        let judged = self.judged.get().map(|(judged_at, _)| judged_at);
+        rustc_hash::FxBuildHasher.hash_one((self.generation.get(), judged))
+    }
+
     pub fn at(&self, generation: u32) {
         self.generation.set(generation);
     }
@@ -771,6 +779,26 @@ impl RemoveDecoderMachinery {
 impl<'a> Pass<'a> for RemoveDecoderMachinery {
     fn name(&self) -> &'static str {
         NAME
+    }
+
+    fn watch(&self) -> Watch {
+        skip_state::UNCHANGED_PROGRAM
+    }
+
+    fn replayed(&self, recorded: (&Carried, &Carried), now: &Carried) -> Option<Carried> {
+        skip_state::replayed(recorded, now)
+    }
+
+    fn carried(&self) -> Carried {
+        let observed = self
+            .observed
+            .as_ref()
+            .map_or(u64::MAX, |observed| observed.digest());
+        skip_state::carried(&[], &[observed])
+    }
+
+    fn carry(&mut self, carried: &Carried) {
+        skip_state::carry(carried);
     }
 
     fn interest(&self) -> Interest {
