@@ -498,3 +498,26 @@ fn nested_flattening_is_undone_in_the_default_lane() {
         assert!(!code.contains("_main("), "{name}:\n{code}");
     }
 }
+
+#[test]
+fn literal_arrays_and_dead_code_reached_only_through_the_global_object_go_under_unsafe() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for (name, marker) in [
+        ("duplicate-literals--objects-1.js", "_dlrArray"),
+        ("dead-code--classes-1.js", "_dummyFunction"),
+    ] {
+        let source = named(&matrix, name);
+        assert!(!unsafe_lane(&source).contains(marker), "{name}");
+        assert!(default_lane(&source).contains(marker), "{name}");
+    }
+}
+
+#[test]
+fn a_low_preset_decodes_its_strings_under_unsafe() {
+    let source = named(
+        &js_files_in("fixtures/js-confuser"),
+        "preset-low--classes-1.js",
+    );
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("TextDecoder"), "{code}");
+}
