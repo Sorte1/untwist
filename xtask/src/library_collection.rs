@@ -721,53 +721,6 @@ fn pack_owned(
     Ok(())
 }
 
-fn hint_names(text: &str) -> BTreeSet<String> {
-    let mut names = BTreeSet::new();
-    let valid = |name: &str| {
-        let plain = |part: &str| {
-            !part.is_empty()
-                && part.len() <= 64
-                && !part.starts_with('.')
-                && part.bytes().all(|byte| {
-                    byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-._".contains(&byte)
-                })
-        };
-        match name.split_once('/') {
-            Some((scope, rest)) => scope.starts_with('@') && plain(&scope[1..]) && plain(rest),
-            None => plain(name),
-        }
-    };
-    for (at, _) in text.match_indices("node_modules/") {
-        let rest = &text[at + "node_modules/".len()..];
-        let end = rest
-            .find(|ch: char| !(ch.is_ascii_alphanumeric() || "@/-._".contains(ch)))
-            .unwrap_or(rest.len());
-        let mut parts = rest[..end].split('/');
-        let first = parts.next().unwrap_or_default();
-        let name = match first.starts_with('@') {
-            true => format!("{first}/{}", parts.next().unwrap_or_default()),
-            false => first.to_string(),
-        };
-        if valid(&name) {
-            names.insert(name);
-        }
-    }
-    for (at, _) in text.match_indices("/*!") {
-        let rest = text[at + 3..].trim_start();
-        let word: String = rest
-            .chars()
-            .take_while(|ch| ch.is_ascii_alphanumeric() || "@/-._".contains(*ch))
-            .collect();
-        let after = rest[word.len()..].trim_start();
-        let versioned = after.starts_with('v') || after.starts_with(|ch: char| ch.is_ascii_digit());
-        let name = word.to_ascii_lowercase();
-        if versioned && valid(&name) {
-            names.insert(name);
-        }
-    }
-    names
-}
-
 fn hints(files: &[PathBuf], collection: Option<&Path>, log: Option<&Path>) -> Result<()> {
     let known: BTreeSet<String> = match collection {
         Some(dir) => {
@@ -783,7 +736,9 @@ fn hints(files: &[PathBuf], collection: Option<&Path>, log: Option<&Path>) -> Re
     let mut found: BTreeSet<String> = BTreeSet::new();
     for file in files {
         let text = std::fs::read(file).with_context(|| format!("read {}", file.display()))?;
-        found.extend(hint_names(&String::from_utf8_lossy(&text)));
+        found.extend(untwist_rename::library::hints::package_hints(
+            &String::from_utf8_lossy(&text),
+        ));
     }
     let mut logged: BTreeSet<String> = log
         .and_then(|log| std::fs::read_to_string(log).ok())
@@ -857,12 +812,5 @@ mod tests {
         let merged = merged_rows(vec![row(1, "a"), later]);
         assert_eq!(merged.len(), 1);
         assert_eq!(merged[0].versions, "1.0.0,2.0.0");
-    }
-
-    #[test]
-    fn hints_come_from_node_modules_paths_and_license_banners() {
-        let text = "/*! jQuery v3.7.1 | (c) */\n\"./node_modules/@vue/shared/dist/x.js\"\n// node_modules/lodash/lodash.js\n/*! not-a-version here */";
-        let names: Vec<String> = hint_names(text).into_iter().collect();
-        assert_eq!(names, ["@vue/shared", "jquery", "lodash"]);
     }
 }

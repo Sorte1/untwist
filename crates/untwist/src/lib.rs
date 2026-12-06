@@ -76,6 +76,7 @@ pub mod libraries {
     pub use untwist_rename::library::collection::{
         sha256_hex, Collection, CollectionError, Index, Package, Shard, INDEX, SCHEMA,
     };
+    pub use untwist_rename::library::hints::package_hints;
     pub use untwist_rename::library::registry::{
         attach, collection_status, listed_but_unloaded, load_shard, provides, use_builtin, wanted,
         CollectionStatus, ShardSource,

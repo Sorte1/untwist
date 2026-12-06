@@ -93,6 +93,37 @@ fn a_run_with_a_library_collection_matches_the_report_schema() {
 }
 
 #[test]
+fn library_candidates_name_hinted_packages_no_library_matched() {
+    let collection = repo().join("fixtures/library-collection");
+    let input =
+        std::fs::read_to_string(collection.join("inputs/eventemitter3.rollup-cjs.terser.js"))
+            .expect("the fixture input");
+    let hinted = format!(
+        "/*! left-pad v1.3.0 */\n/*! eventemitter3 v5.0.1 */\n// node_modules/@scope/kit/index.js\n{input}"
+    );
+    let dir = collection.display().to_string();
+    let json = check(&hinted, &["--unsafe", "--libraries", &dir]);
+    let matched: Vec<&str> = json["libraries"]
+        .as_array()
+        .expect("libraries")
+        .iter()
+        .filter_map(|library| library["library"].as_str())
+        .collect();
+    assert!(matched.contains(&"eventemitter3"), "{json}");
+    assert_eq!(
+        json["library_candidates"],
+        serde_json::json!(["@scope/kit", "left-pad"]),
+        "{json}"
+    );
+}
+
+#[test]
+fn a_report_without_hints_has_no_library_candidates() {
+    let json = check("console.log(1);\n", &[]);
+    assert!(json.get("library_candidates").is_none(), "{json}");
+}
+
+#[test]
 fn a_run_with_a_view_split_matches_the_report_schema() {
     let dir = tempfile::tempdir().expect("a temp dir");
     let view = dir.path().join("view");
