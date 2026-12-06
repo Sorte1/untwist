@@ -107,9 +107,8 @@ fn html_comment_opener(program: &Program<'_>, tokens: &[Span]) -> Option<Span> {
             .chain(tokens.iter().copied())
             .any(|span| span.start <= at && at < span.end)
     };
-    source
-        .match_indices("<!--")
-        .filter_map(|(at, _)| u32::try_from(at).ok())
+    crate::text::positions(source, "<!--")
+        .filter_map(|at| u32::try_from(at).ok())
         .find(|at| !skipped(*at))
         .map(|at| Span::sized(at, 4))
 }

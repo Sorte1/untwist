@@ -280,9 +280,11 @@ fn reaches_the_realm(scoping: &Scoping) -> bool {
         .any(|name| REALM_NAMES.contains(&name.as_str()))
 }
 
+const MATH_POW: &str = "Math.pow";
+
 fn may_alias(text: &str) -> bool {
-    text.match_indices("Math.pow").any(|(at, found)| {
-        let rest = text[at + found.len()..].trim_start();
+    untwist_core::text::positions(text, MATH_POW).any(|at| {
+        let rest = text[at + MATH_POW.len()..].trim_start();
         !rest.starts_with('(')
     })
 }
