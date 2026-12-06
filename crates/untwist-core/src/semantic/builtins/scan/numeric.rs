@@ -13,6 +13,10 @@ use super::GLOBAL_OBJECTS;
 use crate::host_globals::{is_host_global, is_host_global_property};
 use crate::semantic::{is_foreign_global, AnnexBWrites};
 
+mod shape;
+
+use shape::{Sets, Shaped, Shapes};
+
 pub(super) type NumericBindings = FxHashSet<SymbolId>;
 
 pub(super) struct KeyBindings {
@@ -139,24 +143,49 @@ pub(super) fn is_harmless_key(
 
 const MAX_PASSES: usize = 8;
 
-struct Collect<'s> {
+enum Event {
+    Declared {
+        symbol: SymbolId,
+        init: Option<Shaped>,
+    },
+    Assigned {
+        operator: AssignmentOperator,
+        reference: Option<ReferenceId>,
+        symbol: Option<SymbolId>,
+        right: Shaped,
+    },
+}
+
+struct Gather<'s> {
     scoping: &'s Scoping,
     aliases: &'s GlobalAliases,
-    annex_b: &'s AnnexBWrites,
-    fixed: Option<&'s NumericBindings>,
-    current: NumericBindings,
     module: bool,
-    local_top: bool,
+    shapes: Shapes<'s>,
     bindings: FxHashMap<SymbolId, usize>,
     plain_bindings: FxHashMap<SymbolId, usize>,
     plain_values: FxHashSet<SymbolId>,
-    numeric_writes: FxHashSet<ReferenceId>,
-    refused: FxHashSet<SymbolId>,
+    updated: FxHashSet<ReferenceId>,
+    loop_refused: FxHashSet<SymbolId>,
     params: FxHashMap<SymbolId, ReferenceId>,
     strict: Vec<bool>,
     global_keys: FxHashSet<String>,
     global_unknown: bool,
     direct_eval: bool,
+    events: Vec<Event>,
+}
+
+struct Facts<'s> {
+    annex_b: &'s AnnexBWrites,
+    local_top: bool,
+    gathered: Gather<'s>,
+}
+
+struct Replay<'f, 's> {
+    facts: &'f Facts<'s>,
+    fixed: Option<&'f NumericBindings>,
+    current: NumericBindings,
+    numeric_writes: FxHashSet<ReferenceId>,
+    refused: FxHashSet<SymbolId>,
 }
 
 fn uses_arguments(function: &Function<'_>) -> bool {
@@ -209,29 +238,29 @@ fn has_simple_params(function: &Function<'_>) -> bool {
         })
 }
 
-impl Collect<'_> {
+impl<'s> Gather<'s> {
+    fn new(scoping: &'s Scoping, aliases: &'s GlobalAliases, module: bool) -> Self {
+        Self {
+            scoping,
+            aliases,
+            module,
+            shapes: Shapes::new(scoping),
+            bindings: FxHashMap::default(),
+            plain_bindings: FxHashMap::default(),
+            plain_values: FxHashSet::default(),
+            updated: FxHashSet::default(),
+            loop_refused: FxHashSet::default(),
+            params: FxHashMap::default(),
+            strict: Vec::new(),
+            global_keys: FxHashSet::default(),
+            global_unknown: false,
+            direct_eval: false,
+            events: Vec::new(),
+        }
+    }
+
     fn is_strict(&self) -> bool {
         self.strict.last().copied().unwrap_or(self.module)
-    }
-
-    fn numeric(&self, expression: &Expression<'_>) -> bool {
-        match self.fixed {
-            Some(numeric) => is_led(expression, self.scoping, numeric, &self.current),
-            None => is_numeric(expression, self.scoping, &self.current),
-        }
-    }
-
-    fn adds_to(&self, symbol: SymbolId, right: &Expression<'_>) -> bool {
-        match self.fixed {
-            Some(_) => self.current.contains(&symbol),
-            None => self.current.contains(&symbol) && self.numeric(right),
-        }
-    }
-
-    fn forget(&mut self, symbol: SymbolId) {
-        if !self.params.contains_key(&symbol) {
-            self.current.remove(&symbol);
-        }
     }
 
     fn decoder_param(&mut self, function: &Function<'_>) {
@@ -264,18 +293,10 @@ impl Collect<'_> {
         if let ForStatementLeft::VariableDeclaration(declaration) = left {
             for declarator in &declaration.declarations {
                 if let BindingPattern::BindingIdentifier(id) = &declarator.id {
-                    self.refused.extend(id.symbol_id.get());
+                    self.loop_refused.extend(id.symbol_id.get());
                 }
             }
         }
-    }
-
-    fn shared(&self, symbol: SymbolId) -> bool {
-        if self.local_top || self.scoping.symbol_scope_id(symbol) != self.scoping.root_scope_id() {
-            return false;
-        }
-        let name = self.scoping.symbol_name(symbol);
-        self.global_unknown || self.global_keys.contains(name) || is_foreign_global(name)
     }
 
     fn is_global_object(&self, object: &Expression<'_>) -> bool {
@@ -308,49 +329,9 @@ impl Collect<'_> {
             Key::Unknown(_) => self.global_unknown = true,
         }
     }
-
-    fn host_provided(&self, symbol: SymbolId) -> bool {
-        let name = self.scoping.symbol_name(symbol);
-        name == ARGUMENTS
-            || (self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id()
-                && (is_host_global(name) || is_host_global_property(name)))
-    }
-
-    fn holds(&self, symbol: SymbolId) -> bool {
-        if self.direct_eval || self.annex_b.may_write(symbol) || self.host_provided(symbol) {
-            return false;
-        }
-        let flags = self.scoping.symbol_flags(symbol);
-        let variable = flags.is_variable()
-            && !flags.intersects(
-                SymbolFlags::Function
-                    | SymbolFlags::Class
-                    | SymbolFlags::CatchVariable
-                    | SymbolFlags::Import,
-            );
-        if !variable || self.refused.contains(&symbol) || self.shared(symbol) {
-            return false;
-        }
-        let count = self.bindings.get(&symbol).copied().unwrap_or(0);
-        let writes = self
-            .scoping
-            .get_resolved_reference_ids(symbol)
-            .iter()
-            .filter(|&&reference| self.scoping.get_reference(reference).flags().is_write());
-        if let Some(&only) = self.params.get(&symbol) {
-            return count == 1 && writes.clone().all(|&reference| reference == only);
-        }
-        let plain = self.plain_bindings.get(&symbol).copied().unwrap_or(0);
-        count > 0
-            && count == plain
-            && self.plain_values.contains(&symbol)
-            && writes
-                .clone()
-                .all(|reference| self.numeric_writes.contains(reference))
-    }
 }
 
-impl<'a> VisitJs<'a> for Collect<'_> {
+impl<'a> VisitJs<'a> for Gather<'_> {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         if let Some(symbol) = it.symbol_id.get() {
             *self.bindings.entry(symbol).or_default() += 1;
@@ -361,11 +342,8 @@ impl<'a> VisitJs<'a> for Collect<'_> {
         if let BindingPattern::BindingIdentifier(id) = &it.id {
             if let Some(symbol) = id.symbol_id.get() {
                 *self.plain_bindings.entry(symbol).or_default() += 1;
-                let numeric = it.init.as_ref().is_none_or(|init| self.numeric(init));
-                if !numeric {
-                    self.refused.insert(symbol);
-                    self.forget(symbol);
-                }
+                let init = it.init.as_ref().map(|init| self.shapes.shape(init));
+                self.events.push(Event::Declared { symbol, init });
                 self.plain_values.insert(symbol);
             }
         }
@@ -384,20 +362,13 @@ impl<'a> VisitJs<'a> for Collect<'_> {
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(target) = &it.left {
-            let numeric = match it.operator {
-                AssignmentOperator::Assign
-                | AssignmentOperator::LogicalAnd
-                | AssignmentOperator::LogicalOr
-                | AssignmentOperator::LogicalNullish => self.numeric(&it.right),
-                AssignmentOperator::Addition => reference_symbol(target, self.scoping)
-                    .is_some_and(|symbol| self.adds_to(symbol, &it.right)),
-                operator => is_numeric_compound(operator),
+            let event = Event::Assigned {
+                operator: it.operator,
+                reference: target.reference_id.get(),
+                symbol: reference_symbol(target, self.scoping),
+                right: self.shapes.shape(&it.right),
             };
-            if let (true, Some(reference)) = (numeric, target.reference_id.get()) {
-                self.numeric_writes.insert(reference);
-            } else if let Some(symbol) = reference_symbol(target, self.scoping) {
-                self.forget(symbol);
-            }
+            self.events.push(event);
         }
         walk_js::walk_assignment_expression(self, it);
     }
@@ -418,7 +389,7 @@ impl<'a> VisitJs<'a> for Collect<'_> {
 
     fn visit_update_expression(&mut self, it: &UpdateExpression<'a>) {
         if let SimpleAssignmentTarget::AssignmentTargetIdentifier(target) = &it.argument {
-            self.numeric_writes.extend(target.reference_id.get());
+            self.updated.extend(target.reference_id.get());
         }
         walk_js::walk_update_expression(self, it);
     }
@@ -438,64 +409,154 @@ impl<'a> VisitJs<'a> for Collect<'_> {
     }
 }
 
-struct Sources<'s, 'a> {
-    program: &'s Program<'a>,
-    scoping: &'s Scoping,
-    aliases: &'s GlobalAliases,
-    annex_b: &'s AnnexBWrites,
-    module: bool,
-    local_top: bool,
+impl Replay<'_, '_> {
+    fn numeric(&self, shaped: Shaped) -> bool {
+        let sets = Sets {
+            fixed: self.fixed,
+            current: &self.current,
+        };
+        self.facts.gathered.shapes.holds_now(shaped, sets)
+    }
+
+    fn adds_to(&self, symbol: SymbolId, right: Shaped) -> bool {
+        match self.fixed {
+            Some(_) => self.current.contains(&symbol),
+            None => self.current.contains(&symbol) && self.numeric(right),
+        }
+    }
+
+    fn forget(&mut self, symbol: SymbolId) {
+        if !self.facts.gathered.params.contains_key(&symbol) {
+            self.current.remove(&symbol);
+        }
+    }
+
+    fn apply(&mut self, event: &Event) {
+        match *event {
+            Event::Declared { symbol, init } => {
+                let numeric = init.is_none_or(|init| self.numeric(init));
+                if !numeric {
+                    self.refused.insert(symbol);
+                    self.forget(symbol);
+                }
+            }
+            Event::Assigned {
+                operator,
+                reference,
+                symbol,
+                right,
+            } => self.assigned(operator, (reference, symbol), right),
+        }
+    }
+
+    fn assigned(
+        &mut self,
+        operator: AssignmentOperator,
+        (reference, symbol): (Option<ReferenceId>, Option<SymbolId>),
+        right: Shaped,
+    ) {
+        let numeric = match operator {
+            AssignmentOperator::Assign
+            | AssignmentOperator::LogicalAnd
+            | AssignmentOperator::LogicalOr
+            | AssignmentOperator::LogicalNullish => self.numeric(right),
+            AssignmentOperator::Addition => {
+                symbol.is_some_and(|symbol| self.adds_to(symbol, right))
+            }
+            operator => is_numeric_compound(operator),
+        };
+        if let (true, Some(reference)) = (numeric, reference) {
+            self.numeric_writes.insert(reference);
+        } else if let Some(symbol) = symbol {
+            self.forget(symbol);
+        }
+    }
+
+    fn shared(&self, symbol: SymbolId) -> bool {
+        let gathered = &self.facts.gathered;
+        let scoping = gathered.scoping;
+        if self.facts.local_top || scoping.symbol_scope_id(symbol) != scoping.root_scope_id() {
+            return false;
+        }
+        let name = scoping.symbol_name(symbol);
+        gathered.global_unknown || gathered.global_keys.contains(name) || is_foreign_global(name)
+    }
+
+    fn host_provided(&self, symbol: SymbolId) -> bool {
+        let scoping = self.facts.gathered.scoping;
+        let name = scoping.symbol_name(symbol);
+        name == ARGUMENTS
+            || (scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
+                && (is_host_global(name) || is_host_global_property(name)))
+    }
+
+    fn holds(&self, symbol: SymbolId) -> bool {
+        let gathered = &self.facts.gathered;
+        let scoping = gathered.scoping;
+        if gathered.direct_eval
+            || self.facts.annex_b.may_write(symbol)
+            || self.host_provided(symbol)
+        {
+            return false;
+        }
+        let flags = scoping.symbol_flags(symbol);
+        let variable = flags.is_variable()
+            && !flags.intersects(
+                SymbolFlags::Function
+                    | SymbolFlags::Class
+                    | SymbolFlags::CatchVariable
+                    | SymbolFlags::Import,
+            );
+        if !variable || self.refused.contains(&symbol) || self.shared(symbol) {
+            return false;
+        }
+        let count = gathered.bindings.get(&symbol).copied().unwrap_or(0);
+        let writes = scoping
+            .get_resolved_reference_ids(symbol)
+            .iter()
+            .filter(|&&reference| scoping.get_reference(reference).flags().is_write());
+        if let Some(&only) = gathered.params.get(&symbol) {
+            return count == 1 && writes.clone().all(|&reference| reference == only);
+        }
+        let plain = gathered.plain_bindings.get(&symbol).copied().unwrap_or(0);
+        count > 0
+            && count == plain
+            && gathered.plain_values.contains(&symbol)
+            && writes
+                .clone()
+                .all(|reference| self.numeric_writes.contains(reference))
+    }
 }
 
 fn narrowed(
-    sources: &Sources<'_, '_>,
+    facts: &Facts<'_>,
     fixed: Option<&NumericBindings>,
     current: NumericBindings,
 ) -> NumericBindings {
-    let Sources {
-        program,
-        scoping,
-        aliases,
-        annex_b,
-        module,
-        local_top,
-    } = *sources;
-    let mut collect = Collect {
-        scoping,
-        aliases,
-        annex_b,
+    let mut replay = Replay {
+        facts,
         fixed,
         current,
-        module,
-        local_top,
-        bindings: FxHashMap::default(),
-        plain_bindings: FxHashMap::default(),
-        plain_values: FxHashSet::default(),
-        numeric_writes: FxHashSet::default(),
-        refused: FxHashSet::default(),
-        params: FxHashMap::default(),
-        strict: Vec::new(),
-        global_keys: FxHashSet::default(),
-        global_unknown: false,
-        direct_eval: false,
+        numeric_writes: facts.gathered.updated.clone(),
+        refused: facts.gathered.loop_refused.clone(),
     };
-    collect
-        .strict
-        .push(module || crate::semantic::program_is_strict(program));
-    collect.visit_program(program);
-    collect
+    for event in &facts.gathered.events {
+        replay.apply(event);
+    }
+    replay
         .current
         .iter()
         .copied()
-        .filter(|&symbol| collect.holds(symbol))
+        .filter(|&symbol| replay.holds(symbol))
         .collect()
 }
 
-fn fixpoint(sources: &Sources<'_, '_>, fixed: Option<&NumericBindings>) -> NumericBindings {
-    let mut current: NumericBindings = sources.scoping.symbol_ids().collect();
+fn fixpoint(facts: &Facts<'_>, fixed: Option<&NumericBindings>) -> NumericBindings {
+    let scoping = facts.gathered.scoping;
+    let mut current: NumericBindings = scoping.symbol_ids().collect();
     for _ in 0..MAX_PASSES {
         let before = current.len();
-        current = narrowed(sources, fixed, current);
+        current = narrowed(facts, fixed, current);
         if current.len() == before {
             return current;
         }
@@ -510,15 +571,17 @@ pub(super) fn key_bindings(
     aliases: &GlobalAliases,
 ) -> KeyBindings {
     let annex_b = AnnexBWrites::of(program, scoping);
-    let sources = Sources {
-        program,
-        scoping,
-        aliases,
+    let mut gathered = Gather::new(scoping, aliases, module);
+    gathered
+        .strict
+        .push(module || crate::semantic::program_is_strict(program));
+    gathered.visit_program(program);
+    let facts = Facts {
         annex_b: &annex_b,
-        module,
         local_top,
+        gathered,
     };
-    let numeric = fixpoint(&sources, None);
-    let led = fixpoint(&sources, Some(&numeric));
+    let numeric = fixpoint(&facts, None);
+    let led = fixpoint(&facts, Some(&numeric));
     KeyBindings { numeric, led }
 }

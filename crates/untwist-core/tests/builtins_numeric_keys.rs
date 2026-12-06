@@ -68,3 +68,25 @@ fn a_key_that_may_be_a_string_still_counts() {
         assert_ne!(verdict(source), Builtins::Intact, "{source}");
     }
 }
+
+#[test]
+fn a_key_loses_its_proof_when_a_later_write_breaks_what_it_was_built_from() {
+    for source in [
+        "function f(a, k) { var i = j; var j = 0; j = k; g(a[i]); }",
+        "function f(a, k) { var i = j + 1; var j = m; var m = 0; m = k; g(a[i]); }",
+        "function f(a, k) { var i = j; var j = m; var m = n; var n = 0; n = k; g(a[i]); }",
+    ] {
+        assert_ne!(verdict(source), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn a_chain_of_numeric_bindings_keeps_its_proof() {
+    for source in [
+        "function f(a, n) { var i = j; var j = m + 1; var m = n | 0; g(a[i]); }",
+        "function f(a, n) { var i = j; var j = 0; j = n - 1; g(a[i]); }",
+        "function f(a, n) { var i = 0; i = (j, m ? j : 1); var j = 2, m = 3; g(a[i]); }",
+    ] {
+        assert_eq!(verdict(source), Builtins::Intact, "{source}");
+    }
+}
