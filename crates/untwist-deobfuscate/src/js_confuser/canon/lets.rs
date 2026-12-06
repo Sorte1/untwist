@@ -43,7 +43,11 @@ pub(super) fn leading_lets(statements: &[Statement<'_>], scoping: &Scoping) -> F
         .iter()
         .take_while(|s| let_symbols(s).is_some())
         .collect();
-    let watched: FxHashSet<SymbolId> = run.iter().filter_map(|s| let_symbols(s)).flatten().collect();
+    let watched: FxHashSet<SymbolId> = run
+        .iter()
+        .filter_map(|s| let_symbols(s))
+        .flatten()
+        .collect();
     let mut reads = Reads {
         scoping,
         watched: &watched,

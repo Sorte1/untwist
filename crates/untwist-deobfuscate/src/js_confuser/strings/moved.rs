@@ -333,7 +333,9 @@ pub(super) fn find_moved_prelude(
             let symbol = scoping
                 .get_reference(target.reference_id.get()?)
                 .symbol_id()?;
-            if written_once(symbol, (refs, scoping), root::scope(program, scoping)) != Some(target.span) {
+            if written_once(symbol, (refs, scoping), root::scope(program, scoping))
+                != Some(target.span)
+            {
                 return None;
             }
             if assigned.insert(symbol, &part.right).is_some() {
@@ -393,8 +395,8 @@ fn proven(
     let reads_only = outside
         .iter()
         .all(|s| Some(*s) == array || sandbox.helpers.contains(s));
-    let template =
-        at_span(root::body(program), getter_span).is_some_and(|s| matches_moved_get_global(s, names));
+    let template = at_span(root::body(program), getter_span)
+        .is_some_and(|s| matches_moved_get_global(s, names));
     if !reads_only || !template {
         return None;
     }

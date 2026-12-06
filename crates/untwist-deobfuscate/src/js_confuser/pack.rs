@@ -262,9 +262,15 @@ mod tests {
 
     #[test]
     fn the_pack_object_goes_only_when_every_read_is_replaced_and_arguments_is_unread() {
-        assert!(whole("(function(P){return P.w})({get w(){return window}});"));
-        assert!(!whole("(function(P){return typeof P.w+P.w})({get w(){return window}});"));
-        assert!(!whole("(function(P){return arguments[0]&&P.w})({get w(){return window}});"));
+        assert!(whole(
+            "(function(P){return P.w})({get w(){return window}});"
+        ));
+        assert!(!whole(
+            "(function(P){return typeof P.w+P.w})({get w(){return window}});"
+        ));
+        assert!(!whole(
+            "(function(P){return arguments[0]&&P.w})({get w(){return window}});"
+        ));
     }
 
     #[test]
@@ -276,7 +282,9 @@ mod tests {
     #[test]
     fn a_pack_object_that_escapes_or_a_shadowed_global_is_kept() {
         assert!(replaced("(function(P){f(P);return P.w})({get w(){return window}});").is_empty());
-        assert!(replaced("(function(P){var window;return P.w})({get w(){return window}});").is_empty());
+        assert!(
+            replaced("(function(P){var window;return P.w})({get w(){return window}});").is_empty()
+        );
         assert!(replaced("(function(P){return P.w})({w:1});").is_empty());
     }
 }

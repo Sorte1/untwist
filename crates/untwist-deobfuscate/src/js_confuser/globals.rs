@@ -307,7 +307,10 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
     if refs.has_with || may_call_eval(scoping) {
         return refuse("the program has a with statement or may call eval");
     }
-    if !super::root::body(program)[..holder.index].iter().all(runs_no_code) {
+    if !super::root::body(program)[..holder.index]
+        .iter()
+        .all(runs_no_code)
+    {
         return refuse("code before the global object is fetched may call a mapper");
     }
     let skipped: Vec<Span> = [getter.statement, holder.statement]

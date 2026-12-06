@@ -25,9 +25,9 @@ use self::entry::Finder;
 use self::shape::{helpers, root, Helpers};
 use super::masking::unmask;
 use super::names::names;
+use super::pack::unpack_globals;
 use super::refs::{scan, shared_elsewhere, Refs};
 use super::resolution::Spans;
-use super::pack::unpack_globals;
 use super::scrambler::unscramble;
 
 pub const PASS: &str = "undo-js-confuser-cff";

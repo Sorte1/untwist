@@ -10,8 +10,8 @@ use untwist_eval::fold::Const;
 
 use super::super::base91;
 use super::super::names::{names, Names};
-use super::super::root;
 use super::super::refs::{declared_inside, inside, no_op_helpers, scan, shared_elsewhere, Refs};
+use super::super::root;
 use super::super::templates::{matches_prelude, PRELUDE_LENGTHS};
 use super::super::tokens::FIXED;
 use super::moved::{declared_bare, find_moved_prelude, literal_array, written_once, LiteralArray};
@@ -171,7 +171,11 @@ fn closed(
         })
 }
 
-fn top_level_symbols(spans: &[Span], scoping: &Scoping, root: oxc_syntax::scope::ScopeId) -> Vec<SymbolId> {
+fn top_level_symbols(
+    spans: &[Span],
+    scoping: &Scoping,
+    root: oxc_syntax::scope::ScopeId,
+) -> Vec<SymbolId> {
     scoping
         .symbol_ids()
         .filter(|symbol| scoping.symbol_scope_id(*symbol) == root)
