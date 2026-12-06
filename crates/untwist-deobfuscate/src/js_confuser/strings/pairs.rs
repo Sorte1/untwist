@@ -7,7 +7,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 
 use super::super::names::Names;
-use super::super::templates::{matches_decoder, matches_getter, matches_moved_getter};
+use super::super::templates::{at_span, matches_decoder, matches_getter, matches_moved_getter};
 use super::lifted::{lifted_rest, Lift};
 
 const TABLE_LEN: usize = 91;
@@ -41,11 +41,11 @@ pub(super) enum Decoding {
 pub(super) struct PairScan<'s> {
     pub(super) source: &'s str,
     pub(super) scoping: &'s Scoping,
-    pub(super) names: &'s Names,
+    pub(super) names: &'s Names<'s>,
     pub(super) pairs: Vec<Pair>,
     pub(super) depth: usize,
     pub(super) block: Span,
-    pub(super) params: Option<(Option<SymbolId>, Span, Vec<SymbolId>)>,
+    pub(super) params: Option<(Option<SymbolId>, Span, Vec<Option<SymbolId>>)>,
     pub(super) lift: Option<Lift>,
     pub(super) rest: Option<SymbolId>,
 }
@@ -191,10 +191,10 @@ impl PairScan<'_> {
     fn decoding(
         &self,
         function: &Function<'_>,
-        statement: Span,
+        node: &Statement<'_>,
         moved: Option<SymbolId>,
     ) -> Option<Decoding> {
-        let text = text_of(self.source, statement);
+        let text = text_of(self.source, node.span());
         if text.len() > MAX_DECODER_TEXT {
             return None;
         }
@@ -203,7 +203,7 @@ impl PairScan<'_> {
             None => DECODER_MARKS
                 .iter()
                 .any(|m| text.contains(m))
-                .then(|| matches_decoder(self.source, statement, self.names))
+                .then(|| matches_decoder(node, self.names))
                 .flatten()
                 .filter(|table| table.len() == TABLE_LEN),
         };
@@ -250,10 +250,10 @@ impl PairScan<'_> {
             else {
                 continue;
             };
-            let Some(decoding) = self.decoding(decoder_fn, window[0].span(), None) else {
+            let Some(decoding) = self.decoding(decoder_fn, &window[0], None) else {
                 continue;
             };
-            if !matches_getter(self.source, window[1].span(), self.names) {
+            if !matches_getter(&window[1], self.names) {
                 continue;
             }
             let found = Candidate {
@@ -272,19 +272,24 @@ impl PairScan<'_> {
         let leading: Vec<(SymbolId, &Function<'_>, Span)> = statements
             .iter()
             .map_while(|s| moved_function(s, self.scoping).map(|(p, f)| (p, f, s.span())))
-            .filter(|(p, _, _)| params.contains(p))
+            .filter(|(p, _, _)| params.contains(&Some(*p)))
             .collect();
         for window in leading.windows(2) {
             for (decoder, getter) in [(window[0], window[1]), (window[1], window[0])] {
-                if !matches_moved_getter(self.source, getter.2, self.names) {
+                if !at_span(statements, getter.2)
+                    .is_some_and(|s| matches_moved_getter(s, self.names))
+                {
                     continue;
                 }
-                let Some(decoding) = self.decoding(decoder.1, decoder.2, Some(decoder.0)) else {
+                let Some(node) = at_span(statements, decoder.2) else {
+                    continue;
+                };
+                let Some(decoding) = self.decoding(decoder.1, node, Some(decoder.0)) else {
                     continue;
                 };
                 let first_param = params
                     .iter()
-                    .position(|p| *p == decoder.0 || *p == getter.0)
+                    .position(|p| *p == Some(decoder.0) || *p == Some(getter.0))
                     .unwrap_or(0);
                 let found = Candidate {
                     decoder,
@@ -304,7 +309,7 @@ impl PairScan<'_> {
     }
 }
 
-fn param_symbols(function: &Function<'_>) -> Option<Vec<SymbolId>> {
+fn param_symbols(function: &Function<'_>) -> Option<Vec<Option<SymbolId>>> {
     if function.params.rest.is_some() || function.r#async || function.generator {
         return None;
     }
@@ -313,7 +318,8 @@ fn param_symbols(function: &Function<'_>) -> Option<Vec<SymbolId>> {
         .items
         .iter()
         .map(|item| match (&item.pattern, &item.initializer) {
-            (BindingPattern::BindingIdentifier(id), None) => id.symbol_id.get(),
+            (BindingPattern::BindingIdentifier(id), None) => id.symbol_id.get().map(Some),
+            (BindingPattern::BindingIdentifier(_), Some(_)) => Some(None),
             _ => None,
         })
         .collect()
