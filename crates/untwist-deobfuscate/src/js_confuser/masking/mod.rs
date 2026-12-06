@@ -21,11 +21,11 @@ use crate::calls::agnostic::{global_reach, ReachWatch};
 const HINT: &str = "(...";
 
 static RELIED_ON: Reliance = Reliance {
-    roots: &["Array"],
+    roots: &["Array", "Object"],
     members: &[],
 };
 
-const KEPT_PATCHED: &str = "js-confuser variable masking kept: the program may give Array.prototype an element that a masked parameter reads";
+const KEPT_PATCHED: &str = "js-confuser variable masking kept: the program may give Array.prototype or Object.prototype an element that a masked parameter or local reads";
 
 const KEPT_REACHED: &str = "js-confuser variable masking kept: code may reach a masked function through the global object or code text, and read its length";
 

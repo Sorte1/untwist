@@ -185,25 +185,32 @@ impl<'a> VisitMut<'a> for Unmasker<'_, 'a> {
     }
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        if let Expression::ComputedMemberExpression(member) = it {
-            if let Some(name) = self.slots.get(&member.span).copied() {
-                *it = Expression::new_identifier(member.span, self.ident(name), self.builder);
-                return;
-            }
+        let span = match it {
+            Expression::ComputedMemberExpression(member) => Some(member.span),
+            Expression::StaticMemberExpression(member) => Some(member.span),
+            _ => None,
+        };
+        if let Some(name) = span.and_then(|span| self.slots.get(&span).copied()) {
+            let span = span.unwrap_or(SPAN);
+            *it = Expression::new_identifier(span, self.ident(name), self.builder);
+            return;
         }
         walk_mut::walk_expression(self, it);
     }
 
     fn visit_simple_assignment_target(&mut self, it: &mut SimpleAssignmentTarget<'a>) {
-        if let SimpleAssignmentTarget::ComputedMemberExpression(member) = it {
-            if let Some(name) = self.slots.get(&member.span).copied() {
-                *it = SimpleAssignmentTarget::new_assignment_target_identifier(
-                    member.span,
-                    self.ident(name),
-                    self.builder,
-                );
-                return;
-            }
+        let span = match it {
+            SimpleAssignmentTarget::ComputedMemberExpression(member) => Some(member.span),
+            SimpleAssignmentTarget::StaticMemberExpression(member) => Some(member.span),
+            _ => None,
+        };
+        if let Some((span, name)) = span.and_then(|span| Some((span, *self.slots.get(&span)?))) {
+            *it = SimpleAssignmentTarget::new_assignment_target_identifier(
+                span,
+                self.ident(name),
+                self.builder,
+            );
+            return;
         }
         walk_mut::walk_simple_assignment_target(self, it);
     }
