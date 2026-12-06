@@ -1,4 +1,4 @@
-use untwist_core::text::{contains, find, find_from, positions};
+use untwist_core::text::{byte_positions, contains, find, find_from, positions};
 
 const LONG_PREFIX: usize = 5000;
 
@@ -64,5 +64,20 @@ fn positions_match_std_match_indices() {
         let ours: Vec<usize> = positions(&text, needle).collect();
         let std: Vec<usize> = text.match_indices(needle).map(|(at, _)| at).collect();
         assert_eq!(ours, std, "{needle:?}");
+    }
+}
+
+#[test]
+fn byte_positions_list_every_occurrence_in_order() {
+    let text = long_text_with("x.js).mjs)");
+    for byte in [b'.', b')', b'#'] {
+        let ours: Vec<usize> = byte_positions(text.as_bytes(), byte).collect();
+        let expected: Vec<usize> = text
+            .bytes()
+            .enumerate()
+            .filter(|(_, b)| *b == byte)
+            .map(|(at, _)| at)
+            .collect();
+        assert_eq!(ours, expected);
     }
 }

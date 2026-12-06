@@ -125,11 +125,7 @@ fn may_hide_names(source: &str) -> bool {
 }
 
 fn closing_parens(bytes: &[u8]) -> impl Iterator<Item = usize> + '_ {
-    bytes
-        .iter()
-        .enumerate()
-        .filter(|(_, &byte)| byte == b')')
-        .map(|(at, _)| at)
+    crate::text::byte_positions(bytes, b')')
 }
 
 pub(super) fn keep_unnamed<'a>(alloc: &'a Allocator, source: &str, program: &mut Program<'a>) {

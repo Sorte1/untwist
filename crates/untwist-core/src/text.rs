@@ -19,3 +19,7 @@ pub fn positions<'h, 'n>(
 ) -> impl Iterator<Item = usize> + use<'h, 'n> {
     memmem::find_iter(haystack.as_bytes(), needle.as_bytes())
 }
+
+pub fn byte_positions(haystack: &[u8], byte: u8) -> impl Iterator<Item = usize> + '_ {
+    memchr::memchr_iter(byte, haystack)
+}

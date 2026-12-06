@@ -108,17 +108,13 @@ fn holds_a_separator(text: &str) -> bool {
 
 pub(super) fn mentions_a_script(text: &str) -> bool {
     let bytes = text.as_bytes();
-    bytes
-        .iter()
-        .enumerate()
-        .filter(|(_, byte)| **byte == b'.')
-        .any(|(at, _)| {
-            SCRIPT_EXTENSIONS.iter().any(|extension| {
-                bytes
-                    .get(at..at + extension.len())
-                    .is_some_and(|window| window.eq_ignore_ascii_case(extension.as_bytes()))
-            })
+    untwist_core::text::byte_positions(bytes, b'.').any(|at| {
+        SCRIPT_EXTENSIONS.iter().any(|extension| {
+            bytes
+                .get(at..at + extension.len())
+                .is_some_and(|window| window.eq_ignore_ascii_case(extension.as_bytes()))
         })
+    })
 }
 
 fn whole(value: f64) -> Option<u32> {
