@@ -1,4 +1,5 @@
 mod expr;
+mod lets;
 mod stmt;
 
 use oxc_ast::ast::*;
@@ -44,6 +45,7 @@ struct Frame {
     scope: Option<oxc_syntax::scope::ScopeId>,
     body: oxc_span::Span,
     hoists: bool,
+    lets: FxHashSet<SymbolId>,
 }
 
 struct Canon<'s> {
@@ -403,6 +405,22 @@ mod tests {
         assert_eq!(
             canonical("function f(...r){ r.length = 1; r.push(r[0]); return r }"),
             None
+        );
+    }
+
+    #[test]
+    fn leading_lets_of_a_function_body_read_like_vars() {
+        same(
+            "function f(a){ let i; let c = void 0; let n = a.length; i = 0; c = a[i]; return c + n }",
+            "function f(a){ n = a.length; i = 0; c = a[i]; return c + n; var n, i, c }",
+        );
+        differ(
+            "function f(a){ let n = a.length; let i = n; return i }",
+            "function f(a){ n = a.length; i = n; return i; var n, i }",
+        );
+        differ(
+            "function f(a){ g(); let n = a.length; return n }",
+            "function f(a){ g(); n = a.length; return n; var n }",
         );
     }
 
