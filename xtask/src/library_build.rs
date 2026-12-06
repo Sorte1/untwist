@@ -462,6 +462,7 @@ mod tests {
             "build.mjs",
             "common.mjs",
             "browser.mjs",
+            "sources.mjs",
             "package-lock.json",
             "matrix.json",
         ] {

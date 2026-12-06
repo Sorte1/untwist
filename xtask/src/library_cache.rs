@@ -12,7 +12,13 @@ use crate::library_table::Observed;
 pub(crate) const SCHEMA: &str = "untwist.library-cache/1";
 const ENTRIES: &str = "entries";
 const ENTRY_EXTENSION: &str = "gz";
-const NODE_SOURCES: [&str; 4] = ["install.mjs", "build.mjs", "common.mjs", "browser.mjs"];
+const NODE_SOURCES: [&str; 5] = [
+    "install.mjs",
+    "build.mjs",
+    "common.mjs",
+    "browser.mjs",
+    "sources.mjs",
+];
 const RUST_SOURCES: [&str; 4] = [
     include_str!("library_build.rs"),
     include_str!("library_table.rs"),
