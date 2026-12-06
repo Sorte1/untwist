@@ -333,6 +333,63 @@ impl Table {
     }
 
     pub fn write(&self, id: &str) -> String {
+        let lists: Vec<u32> = (0..self.lists.len() as u32).collect();
+        self.write_ordered(id, self.rows.iter().chain(&self.order).copied(), &lists)
+    }
+
+    pub fn write_grouped(&self, id: &str) -> String {
+        let rows = self.grouped_rows();
+        let lists = list_order(rows.iter().chain(&self.order), self.lists.len());
+        let mut renumbered = vec![0u32; lists.len()];
+        for (new, &old) in lists.iter().enumerate() {
+            renumbered[old as usize] = new as u32;
+        }
+        let renumber = |row: &Row| Row {
+            inner: renumbered
+                .get(row.inner as usize)
+                .copied()
+                .unwrap_or(row.inner),
+            outer: renumbered
+                .get(row.outer as usize)
+                .copied()
+                .unwrap_or(row.outer),
+            ..*row
+        };
+        let ordered = rows.iter().chain(&self.order).map(renumber);
+        self.write_ordered(id, ordered, &lists)
+    }
+
+    fn grouped_rows(&self) -> Vec<Row> {
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
+        order.sort_by(|&a, &b| {
+            let key = |row: &Row| {
+                (
+                    self.module(row),
+                    self.text(row.own),
+                    row.role,
+                    self.versions(row),
+                )
+            };
+            key(&self.rows[a]).cmp(&key(&self.rows[b]))
+        });
+        let mut taken: FxHashMap<u64, u32> = FxHashMap::default();
+        order
+            .into_iter()
+            .map(|index| {
+                let exact = self.rows[index].exact;
+                let first = self
+                    .exact
+                    .get(&exact)
+                    .map_or(index as u32, |(first, _)| *first);
+                let next = taken.entry(exact).or_default();
+                let row = self.rows[(first + *next) as usize];
+                *next += 1;
+                row
+            })
+            .collect()
+    }
+
+    fn write_ordered(&self, id: &str, rows: impl Iterator<Item = Row>, lists: &[u32]) -> String {
         let checked = match self.rows.iter().any(|row| row.role == Role::Complete) {
             true => format!("\t{COMPLETE_CHECKED}"),
             false => String::new(),
@@ -345,14 +402,14 @@ impl Table {
             text.push_str(string);
             text.push('\n');
         }
-        text.push_str(&format!("#lists\t{}\n", self.lists.len()));
-        for list in (0..self.lists.len()).filter_map(|list| self.lists.get(list as u32)) {
+        text.push_str(&format!("#lists\t{}\n", lists.len()));
+        for list in lists.iter().filter_map(|&list| self.lists.get(list)) {
             let ids: Vec<String> = list.iter().map(u32::to_string).collect();
             text.push_str(&ids.join(" "));
             text.push('\n');
         }
         text.push_str(&format!("#rows\t{}\n", self.rows.len() + self.order.len()));
-        for row in self.rows.iter().chain(&self.order) {
+        for row in rows {
             text.push_str(&format!(
                 "{:08x}\t{:016x}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 row.loose,
@@ -404,6 +461,19 @@ impl Table {
         }
         Some(Self::assemble(strings, lists, rows))
     }
+}
+
+fn list_order<'r>(rows: impl Iterator<Item = &'r Row>, count: usize) -> Vec<u32> {
+    let mut seen = vec![false; count];
+    let mut order = Vec::with_capacity(count);
+    for list in rows.flat_map(|row| [row.inner, row.outer]) {
+        if let Some(slot) = seen.get_mut(list as usize).filter(|slot| !**slot) {
+            *slot = true;
+            order.push(list);
+        }
+    }
+    order.extend((0..count as u32).filter(|&list| !seen[list as usize]));
+    order
 }
 
 struct TextLines<'t> {
@@ -566,6 +636,48 @@ mod tests {
             let slow: Vec<&str> = text.lines().collect();
             assert_eq!(fast, slow, "{text:?}");
         }
+    }
+
+    fn grouped_row(exact: u64, module: &str, own: &str, inner: &[&str], role: Role) -> RowData {
+        RowData {
+            loose: exact as u32 % 3,
+            exact,
+            label: "pkg".to_string(),
+            versions: format!("1.{}.0", exact % 4),
+            module: module.to_string(),
+            role,
+            own: Some(own.to_string()),
+            inner: inner.iter().map(|name| Some(name.to_string())).collect(),
+            outer: vec![None, Some(format!("o{exact}"))],
+            specific: 2,
+        }
+    }
+
+    fn read_back(table: &Table) -> Vec<RowData> {
+        table
+            .rows
+            .iter()
+            .chain(&table.order)
+            .map(|row| table.data(row))
+            .collect()
+    }
+
+    #[test]
+    fn a_grouped_table_reads_back_to_the_same_rows_in_the_same_order() {
+        let rows = vec![
+            grouped_row(5, "b.js", "same", &["x", "y"], Role::Function),
+            grouped_row(5, "a.js", "Same", &["y"], Role::Function),
+            grouped_row(1, "b.js", "f", &["x", "y"], Role::Function),
+            grouped_row(9, "a.js", "g", &[], Role::Wrapper),
+            grouped_row(5, "a.js", "s_ame", &["z"], Role::Function),
+            grouped_row(3, "c.js", "h", &["q"], Role::Order),
+            grouped_row(2, "a.js", "i", &["x", "y"], Role::Function),
+        ];
+        let table = Table::from_rows(&rows);
+        let grouped = table.write_grouped("pkg");
+        assert_ne!(grouped, table.write("pkg"));
+        let back = Table::parse(&grouped).expect("the grouped table parses");
+        assert_eq!(read_back(&back), read_back(&table));
     }
 
     #[test]

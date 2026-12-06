@@ -48,7 +48,7 @@ pub(crate) fn shard_prints(id: &str, rows: &[Row]) -> (String, PrintSet) {
 }
 
 fn shard_of(out: &Path, label: &str, rows: &[Row]) -> Result<Shard> {
-    let bytes = crate::library_gz::bytes(&Table::from_rows(rows).write(label));
+    let bytes = crate::library_gz::bytes(&Table::from_rows(rows).write_grouped(label));
     let (file, sha256) = write_content(out, &bytes, "utl")?;
     let shard = Shard {
         file,
