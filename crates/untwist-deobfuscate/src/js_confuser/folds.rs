@@ -1,3 +1,4 @@
+use super::cff::root_body;
 use super::masking::unmask;
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
@@ -273,14 +274,14 @@ fn literal_values(statement: &Statement<'_>) -> Option<Vec<Const>> {
 }
 
 fn helpers(program: &Program<'_>, refs: &Refs<'_>, scoping: &Scoping) -> Vec<Helper> {
+    let body = root_body(program);
     let mut found = Vec::new();
-    let arrays: Vec<(SymbolId, Vec<Const>)> = program
-        .body
+    let arrays: Vec<(SymbolId, Vec<Const>)> = body
         .iter()
         .enumerate()
         .filter_map(|(index, statement)| {
             let helper = literal_array(statement, refs, scoping)?;
-            let usable = program.body[..index].iter().all(runs_no_code) && repeats_a_read(&helper);
+            let usable = body[..index].iter().all(runs_no_code) && repeats_a_read(&helper);
             usable.then(|| Some((helper.symbol, literal_values(statement)?)))?
         })
         .collect();
@@ -288,13 +289,13 @@ fn helpers(program: &Program<'_>, refs: &Refs<'_>, scoping: &Scoping) -> Vec<Hel
         [(symbol, values)] => Some((*symbol, values.as_slice())),
         _ => None,
     };
-    for (index, statement) in program.body.iter().enumerate() {
+    for (index, statement) in body.iter().enumerate() {
         if let Some(helper) = calculator(statement, (refs, scoping), array) {
             found.push(helper);
             continue;
         }
         if let Some(helper) = literal_array(statement, refs, scoping) {
-            if program.body[..index].iter().all(runs_no_code) && repeats_a_read(&helper) {
+            if body[..index].iter().all(runs_no_code) && repeats_a_read(&helper) {
                 found.push(helper);
             }
             continue;
@@ -445,11 +446,17 @@ fn analyse(
             .push("js-confuser helpers kept: another input names them".to_string());
         return plan;
     }
-    let watched: Vec<&str> = named.iter().map(|s| scoping.symbol_name(*s)).collect();
+    let root = scoping.root_scope_id();
+    let global: Vec<SymbolId> = named
+        .iter()
+        .copied()
+        .filter(|s| scoping.symbol_scope_id(*s) == root)
+        .collect();
+    let watched: Vec<&str> = global.iter().map(|s| scoping.symbol_name(*s)).collect();
     let watch = ReachWatch {
         names: &watched,
         props: &watched,
-        fns: &fns,
+        fns: &global,
         observe: true,
     };
     let excluded: Vec<Span> = found
