@@ -1,3 +1,5 @@
+use super::masking::unmask;
+use super::scrambler::unscramble;
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
@@ -528,6 +530,8 @@ impl<'a> Pass<'a> for FoldHelpers {
             return;
         }
         self.settled = true;
+        unscramble(program, cx);
+        unmask(program, cx);
         let plan = analyse(
             program,
             cx.scoping(),
