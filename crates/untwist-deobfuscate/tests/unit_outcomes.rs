@@ -222,9 +222,9 @@ fn a_unit_decoded_while_the_rotation_memo_grew_is_not_replayed() {
     let sources = vec![format!("{MACHINERY}{IN_ORDER}"); 3];
     let (kept, hits) = observed_rounds(&sources, true, Some(0));
     let (fresh, _) = observed_rounds(&sources, false, Some(0));
-    assert_ne!(
+    assert_eq!(
         fresh[0].1, fresh[1].1,
-        "the first round searches the rotation"
+        "a round that hits the rotation memo spends what the search spent"
     );
     assert_eq!(kept, fresh);
     assert_eq!(hits, 1);

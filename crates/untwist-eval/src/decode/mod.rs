@@ -26,7 +26,7 @@ use crate::object::{
     self, array_element, array_items, array_length, array_rotate_left, with_array_items, ProtoRead,
 };
 use crate::ops::{binary_op, strict_equals};
-use crate::rotation::{machinery_key, RotationKey, RotationMemo};
+use crate::rotation::{machinery_key, RotationKey, RotationMemo, Searched};
 use crate::value::{js_str_in, FnCode, JsString, Value};
 
 pub use checksum::{checksum_from_rotator, Checksum};
@@ -460,18 +460,38 @@ impl<'a> Session<'a> {
             DeadTerms::Skip => self.rotation_key(program),
             DeadTerms::Probe { .. } => None,
         };
-        if let Some(rotation) = key.as_ref().and_then(|key| memo.cached(key)) {
-            if self.confirm_rotation(prepared, rotation)? {
+        let from = self.interp.budget;
+        if let Some(searched) = key.as_ref().and_then(|key| memo.cached(key)) {
+            self.interp.budget = from.unmetered();
+            let confirmed = self.confirm_rotation(prepared, searched.rotation);
+            self.interp.budget = from;
+            if confirmed? {
                 memo.record_hit();
-                return Ok(Some(rotation));
+                self.charge_search(searched)?;
+                return Ok(Some(searched.rotation));
             }
         }
         memo.record_search();
         let found = self.find_rotation(prepared)?;
         if let (Some(key), Some(rotation)) = (key, found) {
-            memo.store(key, rotation);
+            memo.store(key, self.searched(from, rotation));
         }
         Ok(found)
+    }
+
+    fn searched(&self, from: Budget, rotation: usize) -> Searched {
+        let budget = &self.interp.budget;
+        Searched {
+            rotation,
+            steps: budget.steps_used().saturating_sub(from.steps_used()),
+            peak_call_depth: budget.peak_call_depth(),
+        }
+    }
+
+    fn charge_search(&mut self, searched: Searched) -> EvalResult<()> {
+        let budget = &mut self.interp.budget;
+        budget.raise_peak_call_depth(searched.peak_call_depth);
+        budget.spend(searched.steps)
     }
 
     pub fn apply_rotation(&mut self, program: &DecoderProgram<'a>) -> EvalResult<Option<usize>> {

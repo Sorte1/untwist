@@ -392,7 +392,7 @@ fn an_array_that_holds_an_object_bypasses_the_memo_and_searches_every_time() {
 }
 
 #[test]
-fn a_memo_hit_leaves_the_fuel_the_search_it_replaces_would_have_spent() {
+fn a_memo_hit_does_not_fit_where_the_search_it_replaces_does_not() {
     common::with_program(LATE_ROTATION, |program| {
         let decoder_program = common::decoder_program(program, "a", &["b"], Some(0));
         let calls = common::calls_for(program, 0);
@@ -409,14 +409,61 @@ fn a_memo_hit_leaves_the_fuel_the_search_it_replaces_would_have_spent() {
         let mut shared = RotationMemo::default();
         let searched = decoded(&decoder_program, &calls, &mut shared);
         let mut evaluator = InterpEvaluator::new(Budget::new(TIGHT_BUDGET));
-        let memoised = evaluator
-            .decode_with_memo(&decoder_program, &calls, &mut shared, &FxHashSet::default())
-            .expect("a confirmed hit must fit inside the tight budget");
-        assert_eq!(memoised.len(), searched.len());
-        for (value, expected) in memoised.iter().zip(&searched) {
-            assert!(matches!(value, Decoded::Str(text) if &text.to_lossy_string() == expected));
-        }
+        assert!(
+            evaluator
+                .decode_with_memo(&decoder_program, &calls, &mut shared, &FxHashSet::default())
+                .is_err(),
+            "a confirmed hit charges what its search charged"
+        );
+        assert_eq!(evaluator.budget.steps_left(), starved.budget.steps_left());
         assert_eq!(searched, ["10"]);
         assert_eq!((shared.searches(), shared.hits()), (1, 1));
+    });
+}
+
+fn spent(
+    program: &DecoderProgram<'_>,
+    calls: &[Call<'_>],
+    memo: &mut RotationMemo,
+    fuel: u64,
+) -> (Result<usize, String>, u64, u32) {
+    let mut evaluator = InterpEvaluator::new(Budget::new(fuel));
+    let values = evaluator.decode_with_memo(program, calls, memo, &FxHashSet::default());
+    let budget = evaluator.budget;
+    (
+        values
+            .map(|values| values.len())
+            .map_err(|bail| format!("{bail:?}")),
+        budget.steps_used(),
+        budget.peak_call_depth(),
+    )
+}
+
+#[test]
+fn a_memo_hit_spends_the_fuel_and_call_depth_its_search_spent() {
+    common::with_program(ROTATED, |program| {
+        let decoder_program = common::decoder_program(program, "a", &["b"], Some(0));
+        let calls = common::calls_for(program, 0);
+        let mut memo = RotationMemo::default();
+        let cold = spent(&decoder_program, &calls, &mut memo, 1_000_000);
+        let warm = spent(&decoder_program, &calls, &mut memo, 1_000_000);
+        assert_eq!(memo.hits(), 1);
+        assert_eq!(warm, cold);
+        assert_eq!(cold.0, Ok(3));
+    });
+}
+
+#[test]
+fn a_memo_hit_runs_out_of_fuel_where_its_search_would() {
+    common::with_program(ROTATED, |program| {
+        let decoder_program = common::decoder_program(program, "a", &["b"], Some(0));
+        let calls = common::calls_for(program, 0);
+        let mut memo = RotationMemo::default();
+        let (_, steps, _) = spent(&decoder_program, &calls, &mut memo, 1_000_000);
+        for fuel in [1, steps / 4, steps / 2, steps - 1, steps] {
+            let cold = spent(&decoder_program, &calls, &mut RotationMemo::default(), fuel);
+            let warm = spent(&decoder_program, &calls, &mut memo, fuel);
+            assert_eq!(warm, cold, "fuel {fuel}");
+        }
     });
 }

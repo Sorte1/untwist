@@ -29,9 +29,16 @@ pub(crate) struct MemoCounters {
     pub(crate) hits: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Searched {
+    pub(crate) rotation: usize,
+    pub(crate) steps: u64,
+    pub(crate) peak_call_depth: u32,
+}
+
 #[derive(Default)]
 pub struct RotationMemo {
-    entries: FxHashMap<RotationKey, usize>,
+    entries: FxHashMap<RotationKey, Searched>,
     searches: usize,
     hits: usize,
     pub(crate) units: KeptUnits,
@@ -58,7 +65,7 @@ impl RotationMemo {
         self.entries.len()
     }
 
-    pub(crate) fn cached(&self, key: &RotationKey) -> Option<usize> {
+    pub(crate) fn cached(&self, key: &RotationKey) -> Option<Searched> {
         self.entries.get(key).copied()
     }
 
@@ -83,8 +90,8 @@ impl RotationMemo {
         self.hits += hits;
     }
 
-    pub(crate) fn store(&mut self, key: RotationKey, rotation: usize) {
-        self.entries.entry(key).or_insert(rotation);
+    pub(crate) fn store(&mut self, key: RotationKey, searched: Searched) {
+        self.entries.entry(key).or_insert(searched);
     }
 }
 
@@ -204,7 +211,7 @@ pub(crate) fn machinery_key(
 
 #[cfg(test)]
 mod tests {
-    use super::{hash_element, RotationKey, RotationMemo};
+    use super::{hash_element, RotationKey, RotationMemo, Searched};
     use crate::value::Value;
     use siphasher::sip128::{Hasher128, SipHasher13};
     use std::time::{Duration, Instant};
@@ -227,6 +234,14 @@ mod tests {
         assert_eq!(elements_key(&[&longer]), elements_key(&[&longer]));
     }
 
+    fn searched(rotation: usize) -> Searched {
+        Searched {
+            rotation,
+            steps: 0,
+            peak_call_depth: 0,
+        }
+    }
+
     fn key(index: usize) -> RotationKey {
         let mut key = [0u8; 16];
         key[..8].copy_from_slice(&index.to_le_bytes());
@@ -239,10 +254,10 @@ mod tests {
                 let started = Instant::now();
                 let mut memo = RotationMemo::default();
                 for index in 0..count {
-                    memo.store(key(index), index);
+                    memo.store(key(index), searched(index));
                 }
                 for index in 0..count {
-                    assert_eq!(memo.cached(&key(index)), Some(index));
+                    assert_eq!(memo.cached(&key(index)), Some(searched(index)));
                 }
                 started.elapsed()
             })
@@ -264,9 +279,9 @@ mod tests {
     #[test]
     fn the_first_stored_rotation_for_a_key_wins() {
         let mut memo = RotationMemo::default();
-        memo.store(key(1), 3);
-        memo.store(key(1), 5);
-        assert_eq!(memo.cached(&key(1)), Some(3));
+        memo.store(key(1), searched(3));
+        memo.store(key(1), searched(5));
+        assert_eq!(memo.cached(&key(1)), Some(searched(3)));
         assert_eq!(memo.stored(), 1);
     }
 }
