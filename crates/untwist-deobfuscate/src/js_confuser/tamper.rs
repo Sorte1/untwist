@@ -6,9 +6,6 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::builtins::Reliance;
 
-use oxc_allocator::Vec as ArenaVec;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
-
 use super::refs::{judge_replaced, names_observed, scan, shared_elsewhere, Refs};
 
 pub(super) const NATIVE_MARK: &str = "{ [native code] }";
@@ -263,52 +260,20 @@ pub(super) fn removals<'a>(
     (spans, checkers.len())
 }
 
-struct Probes<'s> {
-    scoping: &'s Scoping,
-    found: Vec<Probe>,
-}
-
-impl<'a> VisitJs<'a> for Probes<'_> {
-    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
-        match probe(it, self.scoping) {
-            Some(found) => self.found.push(found),
-            None => walk_js::walk_expression_statement(self, it),
-        }
-    }
-}
-
-struct Strip<'s> {
-    scoping: &'s Scoping,
-    checkers: &'s [SymbolId],
-    removed: usize,
-}
-
-impl Strip<'_> {
-    fn stripped(&self, statement: &Statement<'_>) -> bool {
-        match statement {
-            Statement::ExpressionStatement(it) => probe(it, self.scoping).is_some(),
-            Statement::FunctionDeclaration(it) => it
-                .id
-                .as_ref()
-                .and_then(|id| id.symbol_id.get())
-                .is_some_and(|s| self.checkers.contains(&s)),
-            Statement::VariableDeclaration(it) => match it.declarations.as_slice() {
-                [declarator] => matches!(&declarator.id, BindingPattern::BindingIdentifier(id)
-                    if id.symbol_id.get().is_some_and(|s| self.checkers.contains(&s))),
-                _ => false,
+fn stripped(statement: &Statement<'_>, scoping: &Scoping, checkers: &[SymbolId]) -> bool {
+    let declared = match statement {
+        Statement::ExpressionStatement(it) => return probe(it, scoping).is_some(),
+        Statement::FunctionDeclaration(it) => it.id.as_ref().and_then(|id| id.symbol_id.get()),
+        Statement::VariableDeclaration(it) => match it.declarations.as_slice() {
+            [declarator] => match &declarator.id {
+                BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+                _ => None,
             },
-            _ => false,
-        }
-    }
-}
-
-impl<'a> VisitMut<'a> for Strip<'_> {
-    fn visit_statements(&mut self, it: &mut ArenaVec<'a, Statement<'a>>) {
-        let before = it.len();
-        it.retain(|statement| !self.stripped(statement));
-        self.removed += before - it.len();
-        walk_mut::walk_statements(self, it);
-    }
+            _ => None,
+        },
+        _ => None,
+    };
+    declared.is_some_and(|symbol| checkers.contains(&symbol))
 }
 
 pub(super) fn strip_unused_lock(
@@ -316,31 +281,32 @@ pub(super) fn strip_unused_lock(
     scoping: &Scoping,
     nested_root: bool,
 ) -> Option<(usize, Vec<String>)> {
-    let mut probes = Probes {
-        scoping,
-        found: Vec::new(),
-    };
-    probes.visit_program(program);
-    if probes.found.is_empty() {
+    let probes: Vec<Probe> = program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ExpressionStatement(it) => probe(it, scoping),
+            _ => None,
+        })
+        .collect();
+    if probes.is_empty() {
         return Some((0, Vec::new()));
     }
     let refs = scan(program, scoping);
-    let mut checkers: Vec<SymbolId> = unused_checker(program, (&refs, scoping), &probes.found)
+    let mut checkers: Vec<SymbolId> = unused_checker(program, (&refs, scoping), &probes)
         .into_iter()
         .map(|(symbol, _)| symbol)
         .collect();
     if shared_elsewhere(program, scoping, nested_root, &checkers) {
         checkers.clear();
     }
-    let mut strip = Strip {
-        scoping,
-        checkers: &checkers,
-        removed: 0,
-    };
-    strip.visit_program(program);
+    let before = program.body.len();
+    program
+        .body
+        .retain(|statement| !stripped(statement, scoping, &checkers));
+    let removed = before - program.body.len();
     let names = checkers.iter().map(|s| scoping.symbol_name(*s).to_string());
-    let removed = strip.removed;
-    (removed == probes.found.len() + checkers.len()).then(|| (removed, names.collect()))
+    (removed == probes.len() + checkers.len()).then(|| (removed, names.collect()))
 }
 
 #[cfg(test)]
