@@ -46,6 +46,7 @@ thread_local! {
     static REFUSED_FOR_BUILTINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CODE_TEXT: std::cell::RefCell<Option<(ProgramKey, FoldRecord)>> =
         const { std::cell::RefCell::new(None) };
+    static OBJECT_MERGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static STALE: std::cell::RefCell<Option<FoldRecord>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -54,6 +55,7 @@ struct ProgramKey {
     program: usize,
     text: usize,
     len: usize,
+    merges: u64,
 }
 
 impl ProgramKey {
@@ -62,7 +64,14 @@ impl ProgramKey {
             program: std::ptr::from_ref(program).addr(),
             text: program.source_text.as_ptr().addr(),
             len: program.source_text.len(),
+            merges: OBJECT_MERGES.with(std::cell::Cell::get),
         }
+    }
+}
+
+pub fn note_object_merges(merged: usize) {
+    if merged > 0 {
+        OBJECT_MERGES.with(|merges| merges.set(merges.get().wrapping_add(1)));
     }
 }
 
