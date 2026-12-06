@@ -1,7 +1,5 @@
 mod common;
 
-use std::time::{Duration, Instant};
-
 use common::render;
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
@@ -10,6 +8,7 @@ use untwist_core::semantic::build_scoping;
 use untwist_rename::collisions::{self, Collisions};
 use untwist_rename::usage::collect_naming_usage;
 use untwist_rename::{RenameConfig, RenameMode};
+use untwist_testing::work::{fewest, Work};
 
 const REFUSALS_PER_BINDING: u64 = 4;
 
@@ -111,15 +110,8 @@ fn the_chain_is_still_fully_restored() {
     }
 }
 
-fn fastest(mut work: impl FnMut()) -> Duration {
-    (0..3)
-        .map(|_| {
-            let started = Instant::now();
-            work();
-            started.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
+fn fastest(work: impl FnMut()) -> Work {
+    fewest(3, work)
 }
 
 #[test]
@@ -158,7 +150,7 @@ fn object_literal_keys_are_looked_up_in_constant_time() {
     assert_eq!(found, count);
     assert!(
         lookups < walk * 2,
-        "{} lookups took {lookups:?}, the walk that built them {walk:?}",
+        "{} lookups took {lookups}, the walk that built them {walk}",
         symbols.len()
     );
 }

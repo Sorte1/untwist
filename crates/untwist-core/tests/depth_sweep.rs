@@ -21,6 +21,9 @@ mod depth_oracle;
 #[allow(dead_code)]
 #[path = "../../untwist-testing/src/depth_soup.rs"]
 mod depth_soup;
+#[allow(dead_code)]
+#[path = "../../untwist-testing/src/work.rs"]
+mod work;
 
 use std::ffi::OsString;
 use std::time::{Duration, Instant};
@@ -39,6 +42,8 @@ use untwist_core::parse::{has_error, parse_program, parse_with, SourceType};
 
 const CHILD: &str = "UNTWIST_DEPTH_CHILD";
 const PROBE_RATIO: f64 = 4.5;
+const PROBE_WORK_RATIO: f64 = 3.0;
+const WORK_LINE: &str = "work ";
 const SOUP_SEED: u64 = 0x5eed_1c0d;
 const SOUP_PROGRAMS: usize = 1_000_000;
 const SOUP_SECONDS: u64 = 60;
@@ -228,12 +233,19 @@ fn parse_on_its_segment(source: &str) {
 
 fn parse_only(source: &str) {
     let alloc = Allocator::default();
-    let parsed = parse_program(&alloc, source);
+    let (parsed, spent) = work::spent(|| parse_program(&alloc, source));
     println!(
         "diagnostics {} arena {}",
         parsed.diagnostics.len(),
         alloc.used_bytes()
     );
+    println!("{WORK_LINE}{}", spent.encode());
+}
+
+fn child_work(outcome: &Outcome) -> Option<work::Work> {
+    String::from_utf8_lossy(&outcome.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix(WORK_LINE).and_then(work::Work::parse))
 }
 
 #[test]
@@ -348,18 +360,22 @@ fn the_scan_bounds_the_parse_on_its_segment(failures: &mut Vec<String>) {
 
 fn rewind_sites_stay_linear(failures: &mut Vec<String>) {
     for site in ["jsxextends", "jsxarrow", "conflict"] {
-        let (small, small_time) = run_child("probe", site, 1_000);
-        let (large, large_time) = run_child("probe", site, 2_000);
+        let (small, _) = run_child("probe", site, 1_000);
+        let (large, _) = run_child("probe", site, 2_000);
         failures.extend(problem(&format!("probe {site} 1000"), &small));
         failures.extend(problem(&format!("probe {site} 2000"), &large));
+        let (Some(small_work), Some(large_work)) = (child_work(&small), child_work(&large)) else {
+            failures.push(format!("probe {site}: a child did not report its work"));
+            continue;
+        };
         let rss = large.peak_rss_kb as f64 / small.peak_rss_kb.max(1) as f64;
-        let time = large_time.as_secs_f64() / small_time.as_secs_f64().max(1e-3);
+        let cost = large_work.ratio_to(small_work.at_least(Duration::from_micros(100)));
         println!(
-            "probe {site}: rss {} -> {} kB ({rss:.2}x), {:?} -> {:?} ({time:.2}x)",
-            small.peak_rss_kb, large.peak_rss_kb, small_time, large_time
+            "probe {site}: rss {} -> {} kB ({rss:.2}x), {small_work} -> {large_work} ({cost:.2}x)",
+            small.peak_rss_kb, large.peak_rss_kb
         );
-        if rss > PROBE_RATIO || time > PROBE_RATIO {
-            failures.push(format!("probe {site}: rss {rss:.2}x, time {time:.2}x"));
+        if rss > PROBE_RATIO || cost > PROBE_WORK_RATIO {
+            failures.push(format!("probe {site}: rss {rss:.2}x, work {cost:.2}x"));
         }
     }
 }

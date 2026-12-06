@@ -1,9 +1,10 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use oxc_allocator::Allocator;
 use oxc_span::GetSpan;
 use untwist_core::parse::parse_program;
 use untwist_deobfuscate::stamp::{context_is_strict, context_is_strict_in, find_stamped};
+use untwist_testing::work::{fewest, Work};
 
 fn units(count: usize) -> String {
     (0..count)
@@ -19,22 +20,17 @@ fn units(count: usize) -> String {
         .collect()
 }
 
-fn lookups(count: usize) -> Duration {
+fn lookups(count: usize) -> Work {
     let source = units(count);
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, &source);
     let sorted = find_stamped(&parsed.program).top_level;
     assert!(sorted.sorted);
-    (0..3)
-        .map(|_| {
-            let started = Instant::now();
-            for statement in &parsed.program.body {
-                context_is_strict_in(&parsed.program, statement.span(), sorted);
-            }
-            started.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
+    fewest(3, || {
+        for statement in &parsed.program.body {
+            context_is_strict_in(&parsed.program, statement.span(), sorted);
+        }
+    })
 }
 
 #[test]
@@ -58,11 +54,8 @@ fn the_sorted_lookup_answers_as_the_full_walk_does() {
 
 #[test]
 fn one_lookup_per_unit_does_not_walk_every_top_level_statement() {
-    let small = lookups(2_000).max(Duration::from_micros(200));
+    let small = lookups(2_000).at_least(Duration::from_micros(200));
     let large = lookups(8_000);
-    let ratio = large.as_secs_f64() / small.as_secs_f64();
-    assert!(
-        ratio < 8.0,
-        "8000 lookups took {large:?}, 2000 took {small:?}"
-    );
+    let ratio = large.ratio_to(small);
+    assert!(ratio < 8.0, "8000 lookups took {large}, 2000 took {small}");
 }

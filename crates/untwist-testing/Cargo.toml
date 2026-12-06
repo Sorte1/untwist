@@ -13,6 +13,7 @@ oxc_allocator.workspace = true
 insta.workspace = true
 tempfile.workspace = true
 serde_json.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 oxc_ast.workspace = true

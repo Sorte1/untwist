@@ -1,6 +1,6 @@
 mod common;
 
-use common::cpu_or_wall;
+use common::{measured, Work};
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
 use untwist_unpack::unpack;
@@ -10,10 +10,10 @@ const DIRECT: &str = "var __commonJS = (cb, mod) => () => (mod || cb((mod = { ex
 
 const RUNS: usize = 3;
 
-fn fastest<T>(mut work: impl FnMut() -> T) -> (T, std::time::Duration) {
-    let (mut kept, mut best) = cpu_or_wall(&mut work);
+fn fastest<T>(mut work: impl FnMut() -> T) -> (T, Work) {
+    let (mut kept, mut best) = measured(&mut work);
     for _ in 1..RUNS {
-        let (done, spent) = cpu_or_wall(&mut work);
+        let (done, spent) = measured(&mut work);
         if spent < best {
             (kept, best) = (done, spent);
         }
@@ -55,7 +55,7 @@ fn hostile_bundle(modules: usize) -> String {
 #[test]
 fn a_hostile_hundred_thousand_module_bundle_splits_in_linear_time() {
     const MODULES: usize = 100_000;
-    const LINEAR_FACTOR: u32 = 5;
+    const LINEAR_FACTOR: u64 = 5;
     let source = hostile_bundle(MODULES);
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, &source);
@@ -70,6 +70,6 @@ fn a_hostile_hundred_thousand_module_bundle_splits_in_linear_time() {
     let bound = (parse + scope) * LINEAR_FACTOR;
     assert!(
         spent < bound,
-        "{MODULES} modules took {spent:?}, over {LINEAR_FACTOR} x parse {parse:?} + scoping {scope:?}"
+        "{MODULES} modules took {spent}, over {LINEAR_FACTOR} x parse {parse} + scoping {scope}"
     );
 }

@@ -1,0 +1,252 @@
+use std::fmt;
+use std::ops::{Add, Mul};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+const METER_VAR: &str = "UNTWIST_WORK_METER";
+const NOMINAL_INSTRUCTIONS_PER_SECOND: u128 = 3_000_000_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Unit {
+    Instructions,
+    CpuNanos,
+    WallNanos,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Work {
+    amount: u64,
+    unit: Unit,
+}
+
+impl Work {
+    pub fn new(amount: u64, unit: Unit) -> Self {
+        Self { amount, unit }
+    }
+
+    pub fn amount(self) -> u64 {
+        self.amount
+    }
+
+    pub fn unit(self) -> Unit {
+        self.unit
+    }
+
+    pub fn ratio_to(self, base: Work) -> f64 {
+        same_unit(self, base);
+        self.amount as f64 / base.amount.max(1) as f64
+    }
+
+    pub fn at_least(self, floor: Duration) -> Work {
+        self.max(allowance(floor))
+    }
+
+    pub fn parse(text: &str) -> Option<Work> {
+        let (amount, unit) = text.trim().split_once(' ')?;
+        let unit = match unit {
+            "instructions" => Unit::Instructions,
+            "cpu-ns" => Unit::CpuNanos,
+            "wall-ns" => Unit::WallNanos,
+            _ => return None,
+        };
+        Some(Work::new(amount.parse().ok()?, unit))
+    }
+
+    pub fn encode(self) -> String {
+        format!("{} {}", self.amount, unit_word(self.unit))
+    }
+}
+
+fn unit_word(unit: Unit) -> &'static str {
+    match unit {
+        Unit::Instructions => "instructions",
+        Unit::CpuNanos => "cpu-ns",
+        Unit::WallNanos => "wall-ns",
+    }
+}
+
+fn same_unit(left: Work, right: Work) {
+    assert_eq!(
+        left.unit, right.unit,
+        "work measured in two units: {left} against {right}"
+    );
+}
+
+impl Add for Work {
+    type Output = Work;
+
+    fn add(self, other: Work) -> Work {
+        same_unit(self, other);
+        Work::new(self.amount.saturating_add(other.amount), self.unit)
+    }
+}
+
+impl Mul<u64> for Work {
+    type Output = Work;
+
+    fn mul(self, factor: u64) -> Work {
+        Work::new(self.amount.saturating_mul(factor), self.unit)
+    }
+}
+
+impl fmt::Display for Work {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.unit {
+            Unit::Instructions => write!(formatter, "{} instructions", self.amount),
+            Unit::CpuNanos => write!(formatter, "{:?} cpu", Duration::from_nanos(self.amount)),
+            Unit::WallNanos => write!(formatter, "{:?} wall", Duration::from_nanos(self.amount)),
+        }
+    }
+}
+
+pub fn unit() -> Unit {
+    static CHOSEN: OnceLock<Unit> = OnceLock::new();
+    *CHOSEN.get_or_init(choose_unit)
+}
+
+pub fn allowance(time: Duration) -> Work {
+    let nanos = time.as_nanos();
+    let amount = match unit() {
+        Unit::Instructions => nanos * NOMINAL_INSTRUCTIONS_PER_SECOND / 1_000_000_000,
+        Unit::CpuNanos | Unit::WallNanos => nanos,
+    };
+    Work::new(u64::try_from(amount).unwrap_or(u64::MAX), unit())
+}
+
+pub fn spent<T>(body: impl FnOnce() -> T) -> (T, Work) {
+    let unit = unit();
+    let before = reading(unit);
+    let done = body();
+    let after = reading(unit);
+    (done, Work::new(after.saturating_sub(before), unit))
+}
+
+pub fn fewest(runs: usize, mut body: impl FnMut()) -> Work {
+    (0..runs.max(1))
+        .map(|_| spent(&mut body).1)
+        .min()
+        .expect("at least one run")
+}
+
+fn choose_unit() -> Unit {
+    match std::env::var(METER_VAR).as_deref() {
+        Ok("instructions") => Unit::Instructions,
+        Ok("cpu") => Unit::CpuNanos,
+        Ok("wall") => Unit::WallNanos,
+        _ if counter::instructions().is_some() => Unit::Instructions,
+        _ if thread_cpu_nanos().is_some() => Unit::CpuNanos,
+        _ => Unit::WallNanos,
+    }
+}
+
+fn reading(unit: Unit) -> u64 {
+    match unit {
+        Unit::Instructions => counter::instructions().unwrap_or_else(|| {
+            panic!("the instruction counter does not open on this thread; set {METER_VAR}=cpu")
+        }),
+        Unit::CpuNanos => thread_cpu_nanos()
+            .unwrap_or_else(|| panic!("no thread cpu clock here; set {METER_VAR}=wall")),
+        Unit::WallNanos => wall_nanos(),
+    }
+}
+
+fn wall_nanos() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    let start = *START.get_or_init(Instant::now);
+    u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX)
+}
+
+fn thread_cpu_nanos() -> Option<u64> {
+    let stat = std::fs::read_to_string("/proc/thread-self/schedstat").ok()?;
+    stat.split_whitespace().next()?.parse().ok()
+}
+
+#[cfg(target_os = "linux")]
+mod counter {
+    use std::cell::RefCell;
+    use std::fs::File;
+    use std::io::Read;
+    use std::os::fd::FromRawFd;
+
+    thread_local! {
+        static COUNTER: RefCell<Option<Option<File>>> = const { RefCell::new(None) };
+    }
+
+    const PERF_TYPE_HARDWARE: u32 = 0;
+    const PERF_COUNT_HW_INSTRUCTIONS: u64 = 1;
+    const EXCLUDE_KERNEL: u64 = 1 << 5;
+    const EXCLUDE_HV: u64 = 1 << 6;
+    const TOTAL_TIME_ENABLED: u64 = 1;
+    const TOTAL_TIME_RUNNING: u64 = 2;
+    const FD_CLOEXEC: libc::c_ulong = 8;
+
+    #[repr(C)]
+    struct Attr {
+        kind: u32,
+        size: u32,
+        config: u64,
+        sample_period: u64,
+        sample_type: u64,
+        read_format: u64,
+        flags: u64,
+        wakeup_events: u32,
+        bp_type: u32,
+        config1: u64,
+    }
+
+    fn open() -> Option<File> {
+        let attr = Attr {
+            kind: PERF_TYPE_HARDWARE,
+            size: std::mem::size_of::<Attr>() as u32,
+            config: PERF_COUNT_HW_INSTRUCTIONS,
+            sample_period: 0,
+            sample_type: 0,
+            read_format: TOTAL_TIME_ENABLED | TOTAL_TIME_RUNNING,
+            flags: EXCLUDE_KERNEL | EXCLUDE_HV,
+            wakeup_events: 0,
+            bp_type: 0,
+            config1: 0,
+        };
+        let fd = unsafe {
+            libc::syscall(
+                libc::SYS_perf_event_open,
+                &attr as *const Attr,
+                0 as libc::pid_t,
+                -1 as libc::c_int,
+                -1 as libc::c_int,
+                FD_CLOEXEC,
+            )
+        };
+        let fd = i32::try_from(fd).ok().filter(|&fd| fd >= 0)?;
+        let mut file = unsafe { File::from_raw_fd(fd) };
+        read(&mut file).filter(|&count| count > 0)?;
+        Some(file)
+    }
+
+    fn read(file: &mut File) -> Option<u64> {
+        let mut bytes = [0u8; 24];
+        file.read_exact(&mut bytes).ok()?;
+        let word = |at: usize| u64::from_ne_bytes(bytes[at..at + 8].try_into().expect("8 bytes"));
+        let (value, enabled, running) = (word(0), word(8), word(16));
+        if running == 0 {
+            return None;
+        }
+        let scaled = u128::from(value) * u128::from(enabled) / u128::from(running);
+        u64::try_from(scaled).ok()
+    }
+
+    pub fn instructions() -> Option<u64> {
+        COUNTER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            let file = slot.get_or_insert_with(open).as_mut()?;
+            read(file)
+        })
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+mod counter {
+    pub fn instructions() -> Option<u64> {
+        None
+    }
+}

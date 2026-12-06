@@ -2536,6 +2536,7 @@ dependencies = [
 name = "untwist-core"
 version = "0.8.1"
 dependencies = [
+ "libc",
  "memchr",
  "oxc_allocator",
  "oxc_ast",
@@ -2723,6 +2724,7 @@ name = "untwist-testing"
 version = "0.8.1"
 dependencies = [
  "insta",
+ "libc",
  "oxc_allocator",
  "oxc_ast",
  "oxc_str",
