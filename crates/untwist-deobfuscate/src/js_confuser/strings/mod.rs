@@ -10,7 +10,7 @@ use super::refs::{judge_replaced, names_observed};
 use analyse::{analyse, Plan};
 
 mod analyse;
-mod lifted;
+pub(in crate::js_confuser) mod lifted;
 mod moved;
 mod pairs;
 mod sandbox;

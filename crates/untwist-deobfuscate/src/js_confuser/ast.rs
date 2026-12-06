@@ -1,6 +1,5 @@
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
-use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::visit_js::VisitJs;
 
@@ -21,20 +20,6 @@ impl Ctx<'_> {
 
     pub(in crate::js_confuser) fn is(&self, expr: &Expression<'_>, symbol: SymbolId) -> bool {
         self.symbol(expr) == Some(symbol)
-    }
-
-    pub(in crate::js_confuser) fn target_symbol(
-        &self,
-        target: &AssignmentTarget<'_>,
-    ) -> Option<(SymbolId, Span)> {
-        let AssignmentTarget::AssignmentTargetIdentifier(id) = target else {
-            return None;
-        };
-        let symbol = self
-            .scoping
-            .get_reference(id.reference_id.get()?)
-            .symbol_id()?;
-        Some((symbol, id.span))
     }
 }
 
