@@ -13,7 +13,7 @@ use untwist_eval::fold::Const;
 use super::super::base91;
 use super::super::names::{names, Names};
 use super::super::refs::{scan_expression, scan_function, Refs};
-use super::super::templates::matches_get_global;
+use super::super::templates::matches_get_global_at;
 use super::super::tokens::FIXED;
 use super::pairs::PairScan;
 use super::sandbox::{js_string_literal, run, BYTE_SINK};
@@ -47,7 +47,7 @@ struct Env<'k, 'a, 's> {
     program: &'k Program<'a>,
     scoping: &'s Scoping,
     refs: &'s Refs<'a>,
-    names: Names,
+    names: Names<'s>,
     lift: Lift,
     values: FxHashMap<SymbolId, &'k Expression<'a>>,
 }
@@ -141,7 +141,7 @@ impl<'k, 'a> Env<'k, 'a, '_> {
             (Some(at), Some(used)) => at < used,
             _ => false,
         };
-        before && matches_get_global(self.program.source_text, facts.span, &self.names)
+        before && matches_get_global_at(self.program, facts.span, &self.names)
     }
 
     fn pairs(&self, prelude: &Prelude) -> Option<(Vec<Pair>, SymbolId)> {

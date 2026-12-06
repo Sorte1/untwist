@@ -1,5 +1,6 @@
 mod ast;
 mod base91;
+mod canon;
 mod cff;
 mod dispatcher;
 mod flatten;

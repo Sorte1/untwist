@@ -1,0 +1,1 @@
+function $0 ( $1 ) { if ( ( ( ( typeof $2 ) !== "undefined" ) && $2 ) ) { return ( ( new $2 ( ) ) . decode ( ( new $3 ( $1 ) ) ) ) ; } else { if ( ( ( ( typeof $4 ) !== "undefined" ) && $4 ) ) { return ( ( $4 . from ( $1 ) ) . toString ( "utf-8" ) ) ; } else { return ( $5 ( $1 ) ) ; } } }

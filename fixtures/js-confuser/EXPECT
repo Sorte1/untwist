@@ -58,7 +58,6 @@ pair-strings+scrambler--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: saf
 pair-strings+dispatcher--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 pair-strings+globals--*	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-pair-strings+globals--*	unsafe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 pair-rename+dispatcher--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 pair-rename+dispatcher--control-1.js	*	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 pair-rename+globals--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written

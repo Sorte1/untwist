@@ -1,21 +1,24 @@
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
-use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator};
+use oxc_syntax::operator::{AssignmentOperator, LogicalOperator};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashMap;
 use untwist_eval::fold::Const;
 
+use super::super::ast::{member, Key};
 use super::super::names::Names;
 use super::super::refs::{inside, literal_value, Refs};
 use super::super::templates::{
-    matches_buffer_to_string, matches_moved_assignments, matches_moved_get_global,
+    at_span, matches_buffer_to_string, matches_moved_assignments, matches_moved_get_global,
 };
 use super::pairs::{function_symbol, text_of};
 use super::sandbox::{outside_symbols, Sandbox};
 use crate::pure_calls::literal_data;
 
 const GLOBAL_MARK: &str = "return globalThis";
+
+const MAX_ASSIGNMENT_STATEMENTS: usize = 8;
 
 pub(super) struct LiteralArray {
     pub(super) symbol: SymbolId,
@@ -157,8 +160,8 @@ struct Prelude<'k, 'a> {
 }
 
 fn member_of(expr: &Expression<'_>, object: SymbolId, property: &str, scoping: &Scoping) -> bool {
-    matches!(expr.without_parentheses(), Expression::StaticMemberExpression(member)
-        if member.property.name == property && identifier_symbol(&member.object, scoping) == Some(object))
+    matches!(member(expr), Some((target, Key::Str(key)))
+        if key == property && identifier_symbol(target, scoping) == Some(object))
 }
 
 fn global_object(expr: &Expression<'_>, getter: SymbolId, scoping: &Scoping) -> bool {
@@ -176,22 +179,37 @@ fn global_object(expr: &Expression<'_>, getter: SymbolId, scoping: &Scoping) -> 
         && identifier_symbol(&call.callee, scoping) == Some(getter)
 }
 
+fn first_returned<'k, 'a>(function: &'k Function<'a>) -> Option<&'k Expression<'a>> {
+    match function.body.as_ref()?.statements.as_slice() {
+        [Statement::ReturnStatement(ret)] => match ret.argument.as_ref()?.without_parentheses() {
+            Expression::ConditionalExpression(choice) => Some(&choice.consequent),
+            _ => None,
+        },
+        [Statement::IfStatement(choice)] => match &choice.consequent {
+            Statement::ReturnStatement(ret) => ret.argument.as_ref(),
+            Statement::BlockStatement(block) => match block.body.as_slice() {
+                [Statement::ReturnStatement(ret)] => ret.argument.as_ref(),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn text_decoder_parts(function: &Function<'_>, scoping: &Scoping) -> Option<(SymbolId, SymbolId)> {
-    let [Statement::ReturnStatement(ret)] = function.body.as_ref()?.statements.as_slice() else {
+    let Expression::CallExpression(call) = first_returned(function)?.without_parentheses() else {
         return None;
     };
-    let Some(Expression::ConditionalExpression(choice)) = &ret.argument else {
+    let Some((object, Key::Str(method))) = member(&call.callee) else {
         return None;
     };
-    let Expression::CallExpression(call) = &choice.consequent else {
+    let Expression::NewExpression(decoder) = object.without_parentheses() else {
         return None;
     };
-    let Expression::StaticMemberExpression(member) = &call.callee else {
+    if method != "decode" {
         return None;
-    };
-    let Expression::NewExpression(decoder) = member.object.without_parentheses() else {
-        return None;
-    };
+    }
     let [Argument::NewExpression(bytes)] = call.arguments.as_slice() else {
         return None;
     };
@@ -256,8 +274,24 @@ fn closed_to(
         })
 }
 
-fn not_equal_undefined(expr: &Expression<'_>) -> bool {
-    matches!(expr, Expression::BinaryExpression(b) if b.operator == BinaryOperator::StrictInequality)
+fn buffer_to_string_at<'k, 'a>(
+    statement: &'k Statement<'a>,
+    names: &Names,
+) -> Option<(SymbolId, &'k Function<'a>)> {
+    let (buffer, function) = function_symbol(statement)?;
+    matches_buffer_to_string(statement, names).then_some((buffer, function))
+}
+
+fn run_parts<'k, 'a>(
+    run: &'k [Statement<'a>],
+    helpers: &rustc_hash::FxHashSet<SymbolId>,
+    scoping: &Scoping,
+) -> Option<Vec<&'k AssignmentExpression<'a>>> {
+    let mut parts = Vec::new();
+    for statement in run {
+        parts.extend(assignments(statement, helpers, scoping)?);
+    }
+    Some(parts)
 }
 
 pub(super) fn find_moved_prelude(
@@ -273,22 +307,18 @@ pub(super) fn find_moved_prelude(
         if !text_of(program.source_text, body[index].span()).contains(GLOBAL_MARK) {
             continue;
         }
-        let Some((buffer, function)) = function_symbol(&body[index + 2]) else {
+        let last = body.len().min(index + 2 + MAX_ASSIGNMENT_STATEMENTS);
+        let Some(end) = (index + 2..last).find(|at| function_symbol(&body[*at]).is_some()) else {
             continue;
         };
-        let checked = function.body.as_ref().is_some_and(|b| match b.statements.as_slice() {
-            [Statement::ReturnStatement(ret)] => matches!(&ret.argument, Some(Expression::ConditionalExpression(c))
-                if matches!(&c.test, Expression::LogicalExpression(l) if not_equal_undefined(&l.left))),
-            _ => false,
-        });
-        if !checked || !matches_buffer_to_string(program.source_text, body[index + 2].span(), names)
-        {
-            continue;
-        }
-        let Some(parts) = assignments(&body[index + 1], sandbox.helpers, scoping) else {
+        let Some((buffer, function)) = buffer_to_string_at(&body[end], names) else {
             continue;
         };
-        if !matches_moved_assignments(program.source_text, body[index + 1].span(), names) {
+        let run = &body[index + 1..end];
+        let Some(parts) = run_parts(run, sandbox.helpers, scoping) else {
+            continue;
+        };
+        if !matches_moved_assignments(run, names) {
             continue;
         }
         let mut assigned = FxHashMap::default();
@@ -316,9 +346,15 @@ pub(super) fn find_moved_prelude(
         let prelude = Prelude {
             getter: (getter, body[index].span()),
             assigned,
-            buffer_to_string: (buffer, body[index + 2].span()),
+            buffer_to_string: (buffer, body[end].span()),
         };
-        return proven(program, (refs, scoping, names), sandbox, &prelude, index);
+        return proven(
+            program,
+            (refs, scoping, names),
+            sandbox,
+            &prelude,
+            (index, end),
+        );
     }
     None
 }
@@ -328,10 +364,10 @@ fn proven(
     (refs, scoping, names): (&Refs<'_>, &Scoping, &Names),
     sandbox: &Sandbox<'_>,
     prelude: &Prelude<'_, '_>,
-    index: usize,
+    (index, end): (usize, usize),
 ) -> Option<Moved> {
     let body = &program.body;
-    let span = Span::new(body[index].span().start, body[index + 2].span().end);
+    let span = Span::new(body[index].span().start, body[end].span().end);
     let vars: Vec<SymbolId> = prelude.assigned.keys().copied().collect();
     let array = sandbox.array.map(|(symbol, _)| symbol);
     let allowed = |symbol: SymbolId| {
@@ -353,15 +389,16 @@ fn proven(
     let reads_only = outside
         .iter()
         .all(|s| Some(*s) == array || sandbox.helpers.contains(s));
-    let template = matches_moved_get_global(program.source_text, getter_span, names);
+    let template =
+        at_span(&program.body, getter_span).is_some_and(|s| matches_moved_get_global(s, names));
     if !reads_only || !template {
         return None;
     }
     Some(Moved {
-        statements: body[index..=index + 2].iter().map(GetSpan::span).collect(),
+        statements: body[index..=end].iter().map(GetSpan::span).collect(),
         span,
         buffer_to_string: prelude.buffer_to_string.0,
-        last_index: index + 2,
+        last_index: end,
         vars,
     })
 }

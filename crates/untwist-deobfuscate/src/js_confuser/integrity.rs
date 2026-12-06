@@ -82,7 +82,7 @@ fn find_region(program: &Program<'_>, names: &Names) -> Option<Region> {
                 continue;
             };
             let span = Span::new(run[0].span().start, run[length - 1].span().end);
-            if !matches_integrity(program.source_text, span, names) {
+            if !matches_integrity(run, names) {
                 continue;
             }
             let Statement::FunctionDeclaration(hash) = &run[length - 1] else {

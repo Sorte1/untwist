@@ -112,7 +112,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 109);
+    assert_eq!(fixtures.len(), 110);
     fixtures
 }
 
@@ -164,6 +164,13 @@ fn concealed_strings_decode_and_their_machinery_goes_in_both_lanes() {
         assert!(!code.contains("_MAIN_STR("), "{code}");
         assert!(!code.contains("TextDecoder"), "{code}");
     }
+}
+
+#[test]
+fn an_unminified_moved_prelude_with_split_assignments_decodes_under_unsafe() {
+    let code = unsafe_lane(&named(&fixtures(), "moved-plain-prelude.js"));
+    assert!(code.contains("\"hello, \""), "{code}");
+    assert!(!code.contains("TextDecoder"), "{code}");
 }
 
 #[test]

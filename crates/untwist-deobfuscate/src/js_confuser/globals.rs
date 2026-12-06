@@ -110,8 +110,8 @@ fn getters(
     program
         .body
         .iter()
+        .filter(|statement| matches_get_global(statement, names))
         .filter_map(declared_function)
-        .filter(|(_, function)| matches_get_global(program.source_text, function.span, names))
         .filter(|(symbol, function)| {
             refs.stable(*symbol, scoping)
                 && refs

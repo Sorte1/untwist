@@ -135,7 +135,7 @@ pub(super) fn root<'k, 'a>(program: &'k Program<'a>) -> Root<'k, 'a> {
 }
 
 pub(super) fn helpers(
-    (body, source): (&[Statement<'_>], &str),
+    body: &[Statement<'_>],
     (refs, scoping, names): (&Refs<'_>, &Scoping, &Names),
 ) -> Option<Helpers> {
     let mut sum = None;
@@ -150,7 +150,7 @@ pub(super) fn helpers(
         let Some(symbol) = function.id.as_ref().and_then(|id| id.symbol_id.get()) else {
             continue;
         };
-        let Some(kind) = cff_helper(source, statement.span(), names) else {
+        let Some(kind) = cff_helper(statement, names) else {
             continue;
         };
         if !refs.stable(symbol, scoping) {

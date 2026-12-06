@@ -53,7 +53,7 @@ fn tested_function(statement: &ExpressionStatement<'_>) -> Option<Span> {
 
 struct Find<'s> {
     source: &'s str,
-    names: &'s Names,
+    names: &'s Names<'s>,
     scoping: &'s Scoping,
     found: Vec<(Span, Span)>,
     probes: Vec<Probe>,
@@ -69,7 +69,7 @@ impl<'a> VisitJs<'a> for Find<'_> {
             .source
             .get(it.span.start as usize..it.span.end as usize)
             .unwrap_or("");
-        if text.contains(MARK) && matches_self_defending(self.source, it.span, self.names) {
+        if text.contains(MARK) && matches_self_defending(it, self.names) {
             if let Some(tested) = tested_function(it) {
                 self.found.push((it.span, tested));
                 return;
