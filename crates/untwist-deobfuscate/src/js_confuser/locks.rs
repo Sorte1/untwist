@@ -10,12 +10,14 @@ use untwist_core::semantic::{is_foreign_global, may_call_eval};
 
 use super::names::{names, Names};
 use super::refs::{inside, scan, unpatched_outside, Refs};
+use super::tamper::{probe, removals as tamper_removals, Probe, NATIVE_MARK};
 use super::templates::matches_self_defending;
 use super::tokens::FIXED;
 
 pub const PASS: &str = "remove-js-confuser-self-defending";
 
 const MARK: &str = "RegExp(\"\\n\")";
+const CFF_HINTS: [&str; 2] = ["2654435769", "0x9e3779b9"];
 
 static SOURCE_TEXT: Reliance = Reliance {
     roots: &["RegExp", "Function", "Object", "String"],
@@ -51,11 +53,17 @@ fn tested_function(statement: &ExpressionStatement<'_>) -> Option<Span> {
 struct Find<'s> {
     source: &'s str,
     names: &'s Names,
+    scoping: &'s Scoping,
     found: Vec<(Span, Span)>,
+    probes: Vec<Probe>,
 }
 
 impl<'a> VisitJs<'a> for Find<'_> {
     fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        if let Some(found) = probe(it, self.scoping) {
+            self.probes.push(found);
+            return;
+        }
         let text = self
             .source
             .get(it.span.start as usize..it.span.end as usize)
@@ -80,33 +88,41 @@ fn closed(refs: &Refs<'_>, scoping: &Scoping, region: Span) -> bool {
         })
 }
 
-fn removable(
-    program: &Program<'_>,
-    scoping: &Scoping,
-    unsafe_lane: bool,
-) -> Result<Vec<Span>, &'static str> {
+struct Found {
+    checks: Vec<(Span, Span)>,
+    probes: Vec<Probe>,
+}
+
+fn find(program: &Program<'_>, scoping: &Scoping) -> Found {
     let names = names(program, scoping);
     let mut find = Find {
         source: program.source_text,
         names: &names,
+        scoping,
         found: Vec::new(),
+        probes: Vec::new(),
     };
     find.visit_program(program);
-    if find.found.is_empty() {
-        return Ok(Vec::new());
+    Found {
+        checks: find.found,
+        probes: find.probes,
     }
-    let refs = scan(program, scoping);
-    if refs.has_with || may_call_eval(scoping) {
-        return Err("the program has a with statement or may call eval");
-    }
-    let skipped: Vec<Span> = find.found.iter().map(|(statement, _)| *statement).collect();
+}
+
+fn removable(
+    program: &Program<'_>,
+    (refs, scoping): (&Refs<'_>, &Scoping),
+    found: Vec<(Span, Span)>,
+    unsafe_lane: bool,
+) -> Result<Vec<Span>, &'static str> {
+    let skipped: Vec<Span> = found.iter().map(|(statement, _)| *statement).collect();
     if !unsafe_lane && !unpatched_outside(program, scoping, &SOURCE_TEXT, &skipped) {
         return Err(
             "the program may replace RegExp or Function.prototype.toString, which the check uses",
         );
     }
     let mut out = Vec::new();
-    for (statement, tested) in find.found {
+    for (statement, tested) in found {
         let source = program
             .source_text
             .get(tested.start as usize..tested.end as usize)
@@ -114,12 +130,35 @@ fn removable(
         if source.contains('\n') {
             return Err("a checked function's source text holds a newline, so the check would hang the input");
         }
-        if !closed(&refs, scoping, statement) {
+        if !closed(refs, scoping, statement) {
             return Err("a check reads a name from outside");
         }
         out.push(statement);
     }
     Ok(out)
+}
+
+fn remove<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>, spans: &[Span]) -> usize {
+    let mut removals = StmtEdits::new();
+    for span in spans {
+        removals.remove(*span);
+    }
+    let removed = removals.apply(program, cx.allocator(), cx.scoping_mut());
+    cx.changed_by(removed);
+    removed
+}
+
+fn remove_tamper<'a>(
+    program: &mut Program<'a>,
+    cx: &mut Cx<'a, '_>,
+    refs: &Refs<'_>,
+    probes: &[Probe],
+) {
+    let (spans, checkers) = tamper_removals(program, cx, refs, probes);
+    let removed = remove(program, cx, &spans);
+    if removed > 0 {
+        cx.note(format!("{} js-confuser tamper protection probe(s) and {checkers} unused native-function check(s) removed: the probe only hangs strict code and this code is sloppy", removed - checkers), None);
+    }
 }
 
 impl<'a> Pass<'a> for RemoveSelfDefending {
@@ -132,19 +171,35 @@ impl<'a> Pass<'a> for RemoveSelfDefending {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if self.settled || !program.source_text.contains(MARK) {
+        let text = program.source_text;
+        if self.settled || !(text.contains(MARK) || text.contains(NATIVE_MARK)) {
             return;
         }
-        self.settled = true;
-        match removable(program, cx.scoping(), cx.opts.unsafe_transforms) {
-            Ok(spans) if spans.is_empty() => {}
+        let found = find(program, cx.scoping());
+        let flattened = CFF_HINTS.iter().any(|hint| text.contains(hint));
+        self.settled = !found.checks.is_empty() || !found.probes.is_empty() || !flattened;
+        if found.checks.is_empty() && found.probes.is_empty() {
+            return;
+        }
+        let refs = scan(program, cx.scoping());
+        if refs.has_with || may_call_eval(cx.scoping()) {
+            cx.note(
+                "js-confuser locks kept: the program has a with statement or may call eval",
+                None,
+            );
+            return;
+        }
+        if !found.probes.is_empty() {
+            remove_tamper(program, cx, &refs, &found.probes);
+        }
+        if found.checks.is_empty() {
+            return;
+        }
+        let refs = scan(program, cx.scoping());
+        let lane = cx.opts.unsafe_transforms;
+        match removable(program, (&refs, cx.scoping()), found.checks, lane) {
             Ok(spans) => {
-                let mut removals = StmtEdits::new();
-                for span in &spans {
-                    removals.remove(*span);
-                }
-                let removed = removals.apply(program, cx.allocator(), cx.scoping_mut());
-                cx.changed_by(removed);
+                let removed = remove(program, cx, &spans);
                 cx.note(format!("{removed} js-confuser self-defending check(s) removed: each checked function's source text holds no newline, so the check never fires on the input"), None);
             }
             Err(reason) => cx.note(

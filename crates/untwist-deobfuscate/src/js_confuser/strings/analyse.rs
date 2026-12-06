@@ -459,6 +459,8 @@ pub(super) fn analyse(
         depth: 0,
         block: program.span,
         params: None,
+        lift: None,
+        rest: None,
     };
     scanner.visit_program(program);
     let pairs = scanner.pairs;

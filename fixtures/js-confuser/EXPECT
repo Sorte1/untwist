@@ -39,7 +39,6 @@ lock-self-defending--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe l
 lock-self-defending--mixed-1.js	safe	runs	allow	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser lock reads, so the lock is kept, and the output would print the function it tests across lines, so the input is passed through unchanged
 lock-self-defending--mixed-1.js	safe	simplified	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser lock reads, so the lock is kept, and the output would print the function it tests across lines, so the input is passed through unchanged
 lock-anti-debug--*	*	machinery	xfail	jsc-anti-debug: lock.antiDebug's debugger statements are kept
-lock-tamper--*	*	machinery	xfail	jsc-tamper: lock.tamperProtection's native-function check and strict-mode probe are not recognised
 lock-integrity--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 lock-integrity--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 lock-integrity--mixed-1.js	safe	runs	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
@@ -120,15 +119,15 @@ cff+global-concealing--control-1.js	*	machinery	xfail	jsc-cff: controlFlowFlatte
 cff+global-concealing--strings-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+global-concealing--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+global-concealing--numbers-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--empty-log-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--functions-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--objects-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--control-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--strings-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+string-concealing--numbers-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--empty-log-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--functions-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--objects-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--control-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+string-concealing--numbers-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+string-encoding--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+string-encoding--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+string-encoding--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
@@ -140,12 +139,12 @@ cff+string-splitting--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlat
 cff+string-splitting--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--greeting-1.js	unsafe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
-cff+duplicate-literals--functions-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+duplicate-literals--objects-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+duplicate-literals--functions-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+duplicate-literals--objects-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+duplicate-literals--control-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+duplicate-literals--strings-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+duplicate-literals--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+duplicate-literals--control-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+duplicate-literals--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+duplicate-literals--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--numbers-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--numbers-1.js	unsafe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
 cff+dispatcher--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
@@ -168,7 +167,7 @@ cff+object-extraction--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFl
 cff+object-extraction--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+object-extraction--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+object-extraction--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+flatten--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+flatten--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+flatten--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+flatten--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+flatten--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
@@ -178,7 +177,7 @@ cff+dead-code--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's 
 cff+dead-code--functions-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+dead-code--functions-1.js	unsafe	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
 cff+dead-code--objects-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+dead-code--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+dead-code--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+dead-code--control-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+dead-code--control-1.js	unsafe	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
 cff+dead-code--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
@@ -199,7 +198,7 @@ cff+opaque-predicates--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFl
 cff+opaque-predicates--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+opaque-predicates--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+opaque-predicates--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+variable-masking--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+variable-masking--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+variable-masking--functions-1.js	*	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 cff+variable-masking--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+variable-masking--classes-1.js	unsafe	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
@@ -207,11 +206,11 @@ cff+variable-masking--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlat
 cff+variable-masking--strings-1.js	unsafe	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 cff+variable-masking--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+variable-masking--mixed-1.js	unsafe	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
-cff+ast-scrambler--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+ast-scrambler--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+ast-scrambler--objects-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+ast-scrambler--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+ast-scrambler--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+ast-scrambler--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+ast-scrambler--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+pack--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+pack--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+pack--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
@@ -245,15 +244,15 @@ cff+lock-anti-debug--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlatt
 cff+lock-anti-debug--strings-1.js	unsafe	machinery	xfail	jsc-anti-debug: lock.antiDebug's debugger statements are kept
 cff+lock-anti-debug--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+lock-anti-debug--numbers-1.js	*	machinery	xfail	jsc-anti-debug: lock.antiDebug's debugger statements are kept
-cff+lock-tamper--empty-log-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--greeting-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--functions-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--objects-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--control-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--strings-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--mixed-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+lock-tamper--numbers-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--empty-log-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--functions-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--objects-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--control-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+lock-tamper--numbers-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+lock-integrity--empty-log-1.js	*	machinery	xfail	jsc-cff-integrity: lock.integrity's hash check is kept when controlFlowFlattening hides it from the integrity pass
 cff+lock-integrity--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+lock-integrity--greeting-1.js	unsafe	machinery	xfail	jsc-cff-integrity: lock.integrity's hash check is kept when controlFlowFlattening hides it from the integrity pass

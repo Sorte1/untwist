@@ -10,11 +10,14 @@ use super::refs::{judge_replaced, names_observed};
 use analyse::{analyse, Plan};
 
 mod analyse;
+mod lifted;
 mod moved;
 mod pairs;
 mod sandbox;
 
 pub const PASS: &str = "decode-js-confuser-strings";
+
+const LIFTED_MARKS: [&str; 1] = ["return globalThis"];
 
 static RELIED_ON: Reliance = Reliance {
     roots: &[
@@ -49,6 +52,7 @@ static EVALUATED_RELIED_ON: Reliance = Reliance {
 #[derive(Default)]
 pub struct DecodeStrings {
     settled: bool,
+    retry: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -113,6 +117,69 @@ fn apply<'a>(
     true
 }
 
+fn lifted_marks(program: &Program<'_>, cx: &Cx<'_, '_>) -> bool {
+    cx.opts.unsafe_transforms
+        && LIFTED_MARKS
+            .iter()
+            .all(|mark| program.source_text.contains(mark))
+}
+
+fn lifted_decode<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> bool {
+    use oxc_allocator::CloneIn;
+    let scoping = cx.scoping();
+    let refs = super::refs::scan(program, scoping);
+    let module = untwist_core::semantic::has_module_syntax(program);
+    if module || refs.has_with || untwist_core::semantic::may_call_eval(scoping) {
+        return false;
+    }
+    let Some(found) = lifted::analyse(program, scoping, &refs) else {
+        return false;
+    };
+    let mut trial = program.clone_in(cx.allocator());
+    let mut folds = ExprEdits::new();
+    for (span, text) in &found.folds {
+        let Some(literal) = const_to_expression(&Const::Str(text.clone()), *span, &*cx) else {
+            return false;
+        };
+        if !folds.insert(*span, literal) {
+            return false;
+        }
+    }
+    let mut trial_scoping = untwist_core::semantic::build_scoping(&trial).scoping;
+    if folds.apply(&mut trial, cx.allocator(), &mut trial_scoping) != found.folds.len() {
+        return false;
+    }
+    let pruned = lifted::prune(&mut trial, &found.dead, cx.scoping());
+    let mut leftovers = StmtEdits::new();
+    for (symbol, span) in &found.statements {
+        if !pruned.removed.contains(symbol) && (span.is_empty() || !leftovers.remove(*span)) {
+            return false;
+        }
+    }
+    let mut wanted = found.dead.len() - pruned.removed.len();
+    for (span, symbols) in &found.bare {
+        let reached = symbols.iter().any(|s| pruned.undeclared.contains(s));
+        if !reached && !span.is_empty() && leftovers.remove(*span) {
+            wanted += 1;
+        }
+    }
+    if leftovers.apply(&mut trial, cx.allocator(), &mut trial_scoping) != wanted {
+        return false;
+    }
+    *program = trial;
+    *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
+    cx.binding_moved();
+    cx.changed_by(found.folds.len() + found.dead.len());
+    cx.note(
+        format!(
+            "{} js-confuser concealed string(s) decoded from machinery that control flow flattening had moved",
+            found.folds.len()
+        ),
+        None,
+    );
+    true
+}
+
 impl<'a> Pass<'a> for DecodeStrings {
     fn name(&self) -> &'static str {
         PASS
@@ -122,10 +189,15 @@ impl<'a> Pass<'a> for DecodeStrings {
         Interest::ENTER_PROGRAM
     }
 
+    fn reset(&mut self) {
+        self.settled &= !self.retry;
+    }
+
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         if self.settled {
             return;
         }
+        self.retry = false;
         let plan = match analyse(program, cx.scoping(), cx.opts.nested_root) {
             Ok(plan)
                 if plan.folds.is_empty()
@@ -133,15 +205,23 @@ impl<'a> Pass<'a> for DecodeStrings {
                     && plan.top_removals.is_empty() =>
             {
                 self.settled = true;
+                self.retry = lifted_marks(program, cx) && !lifted_decode(program, cx);
                 return;
             }
             Ok(plan) => plan,
+            Err(_) if lifted_marks(program, cx) && lifted_decode(program, cx) => {
+                self.settled = true;
+                return;
+            }
             Err(reason) => {
                 self.settled = true;
-                cx.note(
-                    format!("js-confuser string concealing kept: {reason}"),
-                    None,
-                );
+                self.retry = lifted_marks(program, cx);
+                if !self.retry {
+                    cx.note(
+                        format!("js-confuser string concealing kept: {reason}"),
+                        None,
+                    );
+                }
                 return;
             }
         };
