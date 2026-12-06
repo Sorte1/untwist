@@ -49,6 +49,7 @@ enum Cmd {
     LibraryFalsePositives(xtask::library_false_positives::Request),
     ModernTable(xtask::modern_table::Request),
     ObfOptions(xtask::obf_options::Request),
+    StageWork(xtask::stage_work::Request),
     ObfFuzz(xtask::obf_fuzz::Request),
     CorpusExport(xtask::corpus_export::Request),
     Corpus,
@@ -502,6 +503,7 @@ fn main() -> Result<()> {
             xtask::library_false_positives::run(&repo_root(), &request)
         }
         Cmd::ObfOptions(request) => xtask::obf_options::run(&repo_root(), &request),
+        Cmd::StageWork(request) => xtask::stage_work::run(&repo_root(), &request),
         Cmd::ObfFuzz(request) => xtask::obf_fuzz::run(&repo_root(), &request),
         Cmd::CorpusExport(request) => xtask::corpus_export::run(&repo_root(), &request),
         Cmd::DiffEval { seed, cases } => run_diff_eval(seed, cases),

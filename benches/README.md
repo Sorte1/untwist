@@ -37,4 +37,29 @@ cargo xtask bench-compare [filter]                        # speedup table, 20 ru
   several malloc policies; `benches/rss-split.sh <binary> <args...>` splits the peak into heap,
   anonymous and file-backed memory.
 
+## Work per stage (CI guard)
+
+`cargo xtask stage-work` runs a fixed set of repository fixtures through the pipeline under
+callgrind and counts the instructions spent in each stage (parse, prepare, deobfuscate, unminify,
+cleanup, print and the rest), summed over the inputs. Instruction counts do not depend on machine
+load, so the check is exact enough to run on every pull request. It fails when a stage grows by more
+than 2% (and more than 2 million instructions) over `benches/stage-work.tsv`, naming the stage, the
+delta and the input that grew most. A stage that appears or disappears also fails.
+
+The CI job `stage-work` measures on GitHub's runner image and uploads what it measured as the
+artifact `stage-work-baseline`. Counts depend on the toolchain and the C library, so the committed
+baseline comes from that job, not from a local run. To accept a change in work on purpose:
+
+```sh
+gh run download <run id> -n stage-work-baseline -D /tmp/stage-work
+cp /tmp/stage-work/stage-work.tsv benches/stage-work.tsv   # commit it with the reason
+```
+
+To compare two local builds instead (needs `valgrind`):
+
+```sh
+cargo xtask stage-work --write /tmp/before.tsv     # on main
+cargo xtask stage-work --against /tmp/before.tsv   # on the branch
+```
+
 Fuzzing is described in [`fuzz/README.md`](../fuzz/README.md).
