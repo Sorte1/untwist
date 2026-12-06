@@ -105,7 +105,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
     }
     let refs = scan(program, scoping);
     let names = names(program, scoping);
-    let Some(found) = helpers((root.body, program.source_text), (&refs, scoping, &names)) else {
+    let Some(found) = helpers(root.body, (&refs, scoping, &names)) else {
         return analysis;
     };
     let note = |reason: &str| format!("js-confuser control flow flattening kept: {reason}");
@@ -258,4 +258,9 @@ impl<'a> Pass<'a> for UndoCff {
             None,
         );
     }
+}
+
+#[cfg(test)]
+pub(super) fn root_body<'k, 'a>(program: &'k Program<'a>) -> &'k [Statement<'a>] {
+    root(program).body
 }

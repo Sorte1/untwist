@@ -58,7 +58,7 @@ fn find_prelude(program: &Program<'_>, names: &Names) -> Option<Prelude> {
                 continue;
             };
             let span = Span::new(run[0].span().start, run[length - 1].span().end);
-            if !matches_prelude(program.source_text, span, names) {
+            if !matches_prelude(run, names) {
                 continue;
             }
             let (buffer_to_string, _) = function_symbol(&run[length - 1])?;
