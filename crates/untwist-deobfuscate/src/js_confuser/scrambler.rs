@@ -87,7 +87,9 @@ fn self_redefinition_hint(source: &str, hint: &str) -> bool {
         let before = source[..at].trim_end();
         let name = before
             .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
-            .map_or(0, |i| i + before[i..].chars().next().map_or(1, char::len_utf8));
+            .map_or(0, |i| {
+                i + before[i..].chars().next().map_or(1, char::len_utf8)
+            });
         name < before.len() && before[..name].trim_end().ends_with('{')
     })
 }
@@ -272,9 +274,18 @@ mod tests {
 
     #[test]
     fn only_a_name_set_to_an_empty_function_first_in_a_body_hints_at_the_scrambler() {
-        assert!(self_redefinition_hint("function f(){f=function(){}}", HINTS[0]));
-        assert!(self_redefinition_hint("function f() {\n  f = function () {};\n}", HINTS[1]));
-        assert!(!self_redefinition_hint("a.prototype.b=function(){}", HINTS[0]));
+        assert!(self_redefinition_hint(
+            "function f(){f=function(){}}",
+            HINTS[0]
+        ));
+        assert!(self_redefinition_hint(
+            "function f() {\n  f = function () {};\n}",
+            HINTS[1]
+        ));
+        assert!(!self_redefinition_hint(
+            "a.prototype.b=function(){}",
+            HINTS[0]
+        ));
         assert!(!self_redefinition_hint("var x=function(){}", HINTS[0]));
         assert!(!self_redefinition_hint("=function(){}", HINTS[0]));
     }
