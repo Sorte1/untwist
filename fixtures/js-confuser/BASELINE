@@ -7,7 +7,7 @@ cff+ast-scrambler	9	4/9	9/9	-	0	jsc-cff (5)
 cff+calculator	9	4/9	8/9	-	0	jsc-cff (4), jsc-cff-calculator (2)
 cff+compact-false	9	5/9	9/9	-	0	jsc-cff (4)
 cff+dead-code	9	0/9	2/9	-	0	jsc-cff (12), jsc-opaque-predicates (4)
-cff+dispatcher	9	1/9	2/9	-	0	jsc-cff (15)
+cff+dispatcher	9	1/9	9/9	-	0	jsc-cff (8)
 cff+duplicate-literals	9	1/9	6/9	-	0	jsc-cff (9), jsc-duplicate-literals (2)
 cff+flatten	9	5/9	8/9	-	0	jsc-cff (4), jsc-flatten (1)
 cff+global-concealing	9	0/9	0/9	-	0	jsc-cff (18)
@@ -65,7 +65,7 @@ pair-dispatcher+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 pair-minify+dispatcher	9	8/9	9/9	-	0	jsc-dispatcher (1)
 pair-minify+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 pair-minify+scrambler	9	9/9	9/9	-	0	-
-pair-rename+dispatcher	9	8/9	9/9	-	0	jsc-dispatcher (1)
+pair-rename+dispatcher	9	7/9	8/9	-	0	jsc-dispatcher (3)
 pair-rename+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 pair-rename+minify	9	9/9	9/9	-	0	-
 pair-rename+scrambler	9	9/9	9/9	-	0	-
@@ -90,10 +90,10 @@ string-encoding	9	9/9	9/9	-	0	-
 string-splitting	9	9/9	9/9	-	0	-
 variable-masking	9	1/9	1/9	-	0	jsc-variable-masking (16)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-jsc-cff	30	165	217	0	controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+jsc-cff	30	165	210	0	controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 jsc-builtin-patched	15	37	37	0	safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 jsc-lock-kept	5	13	21	0	js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
-jsc-dispatcher	5	5	5	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
+jsc-dispatcher	5	6	7	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
 jsc-opaque-predicates	3	8	11	0	opaquePredicates' "key" in emptyFunction tests are not folded
 jsc-anti-debug	2	17	30	0	lock.antiDebug's debugger statements are kept
 jsc-string-concealing	2	14	19	0	stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
