@@ -46,6 +46,7 @@ thread_local! {
     static REFUSED_FOR_BUILTINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static CODE_TEXT: std::cell::RefCell<Option<(ProgramKey, FoldRecord)>> =
         const { std::cell::RefCell::new(None) };
+    static STALE: std::cell::RefCell<Option<FoldRecord>> = const { std::cell::RefCell::new(None) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -79,6 +80,7 @@ fn held_code_text(key: ProgramKey) -> Option<FoldRecord> {
 }
 
 fn record_for(program: &Program<'_>, scoping: &Scoping) -> FoldRecord {
+    STALE.with(|held| held.borrow_mut().take());
     let key = ProgramKey::of(program);
     if let Some(held) = held_code_text(key) {
         audit_reuse(program, scoping);
@@ -96,11 +98,18 @@ fn audit_reuse(program: &Program<'_>, scoping: &Scoping) {
         return;
     }
     let fresh = fold_record(program, scoping);
-    if !fresh.code_text {
-        untwist_core::pass::skip::violation(format!(
-            "skip audit: {PASS} reused a code-text fold record, but a fresh one is {fresh:?}"
-        ));
-    }
+    let stale = (!fresh.code_text).then_some(fresh);
+    STALE.with(|held| *held.borrow_mut() = stale);
+}
+
+fn stale_allows(allows: impl Fn(&FoldRecord) -> bool) -> bool {
+    STALE.with(|held| held.borrow().as_ref().is_some_and(allows))
+}
+
+fn refused_by_reuse(what: &str) {
+    untwist_core::pass::skip::violation(format!(
+        "skip audit: {PASS} refused {what} under a reused code-text fold record that a fresh record allows"
+    ));
 }
 
 pub fn take_refused_for_builtins() -> bool {
@@ -498,7 +507,13 @@ fn fold_call<'a>(
     let Some(folded) = fold_literal_chain(expr) else {
         return;
     };
-    if !references_are_global(expr, cx.scoping()) || may_be_patched(expr, root, cx, a) {
+    if !references_are_global(expr, cx.scoping()) {
+        return;
+    }
+    if may_be_patched(expr, root, cx, a) {
+        if stale_allows(|fresh| !may_be_patched(expr, root, cx, Some(fresh))) {
+            refused_by_reuse("a chain fold");
+        }
         return;
     }
     if !intact {
@@ -568,6 +583,9 @@ fn fold_char_code<'a>(
         return;
     }
     if !cx.opts.unsafe_transforms && char_code_patched(cx, a) {
+        if stale_allows(|fresh| !char_code_patched(cx, Some(fresh))) {
+            refused_by_reuse("a char-code fold");
+        }
         return;
     }
     if !intact {

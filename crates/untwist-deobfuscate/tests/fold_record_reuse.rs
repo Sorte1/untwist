@@ -69,3 +69,26 @@ fn the_skip_audit_catches_a_reused_record_whose_code_text_site_is_gone() {
     audit_skips_for_tests(false);
     assert!(caught.is_err(), "a stale code-text record went unseen");
 }
+
+#[test]
+fn the_skip_audit_lets_a_stale_record_pass_when_no_fold_depends_on_it() {
+    forget_code_text_record();
+    let alloc = Allocator::default();
+    let source = "Function(source)();\nconsole.log(f(\"cba\"));\n";
+    let mut parsed = parse_program(&alloc, source);
+    let sem = build_scoping(&parsed.program);
+    let mut group = PassGroup::from_ctors(&[boxed], options());
+    run_once(&alloc, &mut parsed.program, sem, &mut group);
+    parsed.program.body.remove(0);
+    let sem = build_scoping(&parsed.program);
+    let mut group = PassGroup::from_ctors(&[boxed], options());
+    audit_skips_for_tests(true);
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        run_once(&alloc, &mut parsed.program, sem, &mut group);
+    }));
+    audit_skips_for_tests(false);
+    assert!(
+        outcome.is_ok(),
+        "a stale record with nothing to fold was flagged"
+    );
+}
