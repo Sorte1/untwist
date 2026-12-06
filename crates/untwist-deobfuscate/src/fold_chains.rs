@@ -44,6 +44,63 @@ static RELIED_ON: Reliance = Reliance {
 
 thread_local! {
     static REFUSED_FOR_BUILTINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CODE_TEXT: std::cell::RefCell<Option<(ProgramKey, FoldRecord)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProgramKey {
+    program: usize,
+    text: usize,
+    len: usize,
+}
+
+impl ProgramKey {
+    fn of(program: &Program<'_>) -> Self {
+        Self {
+            program: std::ptr::from_ref(program).addr(),
+            text: program.source_text.as_ptr().addr(),
+            len: program.source_text.len(),
+        }
+    }
+}
+
+pub fn forget_code_text_record() {
+    CODE_TEXT.with(|held| held.borrow_mut().take());
+}
+
+fn held_code_text(key: ProgramKey) -> Option<FoldRecord> {
+    CODE_TEXT.with(|held| {
+        held.borrow()
+            .as_ref()
+            .filter(|(held, _)| *held == key)
+            .map(|(_, record)| record.clone())
+    })
+}
+
+fn record_for(program: &Program<'_>, scoping: &Scoping) -> FoldRecord {
+    let key = ProgramKey::of(program);
+    if let Some(held) = held_code_text(key) {
+        audit_reuse(program, scoping);
+        return held;
+    }
+    let fresh = fold_record(program, scoping);
+    counted::fresh();
+    let kept = fresh.code_text.then(|| (key, fresh.clone()));
+    CODE_TEXT.with(|held| *held.borrow_mut() = kept);
+    fresh
+}
+
+fn audit_reuse(program: &Program<'_>, scoping: &Scoping) {
+    if !untwist_core::pass::skip::auditing() {
+        return;
+    }
+    let fresh = fold_record(program, scoping);
+    if !fresh.code_text {
+        untwist_core::pass::skip::violation(format!(
+            "skip audit: {PASS} reused a code-text fold record, but a fresh one is {fresh:?}"
+        ));
+    }
 }
 
 pub fn take_refused_for_builtins() -> bool {
@@ -585,7 +642,7 @@ impl<'a> Pass<'a> for FoldLiteralChains {
         if self.intact && !was_intact {
             cx.walk_whole_round();
         }
-        self.a = Some(fold_record(program, cx.scoping()));
+        self.a = Some(record_for(program, cx.scoping()));
     }
 
     fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
@@ -597,5 +654,28 @@ impl<'a> Pass<'a> for FoldLiteralChains {
             let a = (self.a.as_ref(), self.intact);
             fold_call(expr, cx, a, &mut self.rooted);
         }
+    }
+}
+
+#[cfg(not(feature = "test-hooks"))]
+mod counted {
+    pub(super) fn fresh() {}
+}
+
+#[cfg(feature = "test-hooks")]
+pub mod counted {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FRESH: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn fresh() {
+        FRESH.with(|fresh| fresh.set(fresh.get() + 1));
+    }
+
+    #[doc(hidden)]
+    pub fn fresh_records_for_tests() -> usize {
+        FRESH.with(Cell::get)
     }
 }
