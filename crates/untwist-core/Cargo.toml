@@ -26,6 +26,7 @@ oxc_traverse.workspace = true
 oxc_codegen.workspace = true
 oxc_diagnostics.workspace = true
 oxc_sourcemap.workspace = true
+memchr.workspace = true
 rustc-hash.workspace = true
 ryu-js.workspace = true
 

@@ -118,7 +118,7 @@ pub fn unread_by_node(program: &Program<'_>) -> Vec<OxcDiagnostic> {
     let module = program.source_type.is_module();
     let mut walk = Walk {
         source: program.source_text,
-        module: module && program.source_text.contains("<!--"),
+        module: module && crate::text::contains(program.source_text, "<!--"),
         found: Vec::new(),
         tokens: Vec::new(),
     };

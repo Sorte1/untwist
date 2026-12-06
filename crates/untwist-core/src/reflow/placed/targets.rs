@@ -37,7 +37,7 @@ pub(super) fn located(code: &str, targets: Vec<Target>) -> Option<Vec<Guard>> {
     if targets.is_empty() {
         return Some(Vec::new());
     }
-    let mut markers = code.match_indices(MARKER).map(|(at, _)| at);
+    let mut markers = crate::text::positions(code, MARKER);
     let mut guards = Vec::with_capacity(targets.len());
     for target in targets {
         guards.push(locate(code, markers.next()?, target)?);

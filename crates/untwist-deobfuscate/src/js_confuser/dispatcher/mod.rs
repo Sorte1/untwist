@@ -285,7 +285,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Analysis {
         planned: Vec::new(),
         notes: Vec::new(),
     };
-    if has_module_syntax(program) || !program.source_text.contains(HINT) {
+    if has_module_syntax(program) || !untwist_core::text::contains(program.source_text, HINT) {
         return analysis;
     }
     let mut lists = Lists {

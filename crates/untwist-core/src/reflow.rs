@@ -136,7 +136,11 @@ impl<const GUARDS: bool> Scan<'_, GUARDS> {
     fn holds_a_comment(&self, (from, to): (u32, u32)) -> bool {
         self.code
             .get(from as usize..to as usize)
-            .is_some_and(|text| COMMENT_OPENERS.iter().any(|opener| text.contains(opener)))
+            .is_some_and(|text| {
+                COMMENT_OPENERS
+                    .iter()
+                    .any(|opener| crate::text::contains(text, opener))
+            })
     }
 
     fn is_a_bare_separator(&self, (from, to): (u32, u32), commas: usize) -> bool {

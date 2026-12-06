@@ -400,7 +400,11 @@ fn analyse(
         removals: Vec::new(),
         notes: Vec::new(),
     };
-    if has_module_syntax(program) || !HINTS.iter().any(|hint| program.source_text.contains(hint)) {
+    if has_module_syntax(program)
+        || !HINTS
+            .iter()
+            .any(|hint| untwist_core::text::contains(program.source_text, hint))
+    {
         return plan;
     }
     let refs = scan(program, scoping);

@@ -283,7 +283,8 @@ fn bound_names(scoping: &Scoping) -> FxHashSet<&str> {
 }
 
 fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Option<Plan> {
-    if has_module_syntax(program) || !program.source_text.contains(GETTER_MARK) {
+    if has_module_syntax(program) || !untwist_core::text::contains(program.source_text, GETTER_MARK)
+    {
         return None;
     }
     let refs = scan(program, scoping);

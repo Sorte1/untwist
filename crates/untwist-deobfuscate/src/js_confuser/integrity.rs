@@ -371,7 +371,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
         plan,
         checked: Vec::new(),
     };
-    if has_module_syntax(program) || !program.source_text.contains(MARK) {
+    if has_module_syntax(program) || !untwist_core::text::contains(program.source_text, MARK) {
         return unchecked(Ok(Plan::default()));
     }
     let names = names(program, scoping);

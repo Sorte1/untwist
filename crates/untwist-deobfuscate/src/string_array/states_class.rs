@@ -497,7 +497,7 @@ impl<'a> VisitMut<'a> for Drop {
 }
 
 pub(super) fn drop_states_classes<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>) -> usize {
-    if !program.source_text.contains("newState") {
+    if !untwist_core::text::contains(program.source_text, "newState") {
         return 0;
     }
     let scoping = cx.scoping();

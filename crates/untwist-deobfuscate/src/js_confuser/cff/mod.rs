@@ -96,7 +96,9 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
     };
     let root = root(program);
     if has_module_syntax(program)
-        || !HINTS.iter().any(|h| program.source_text.contains(h))
+        || !HINTS
+            .iter()
+            .any(|h| untwist_core::text::contains(program.source_text, h))
         || !root.body.iter().any(sum_shaped)
     {
         return analysis;

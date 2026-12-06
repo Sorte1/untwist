@@ -436,7 +436,8 @@ impl<'a> Pass<'a> for Exponentiation {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        let asks = !cx.opts.unsafe_transforms && program.source_text.contains("pow");
+        let asks =
+            !cx.opts.unsafe_transforms && untwist_core::text::contains(program.source_text, "pow");
         if self.unpatched.is_none() && asks {
             let scoping = cx.scoping();
             let module = has_module_syntax(program);
