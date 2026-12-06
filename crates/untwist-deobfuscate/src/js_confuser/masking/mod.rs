@@ -173,7 +173,7 @@ fn reached(program: &Program<'_>, scoping: &Scoping, named: &[SymbolId]) -> bool
 }
 
 fn rest_function_hint(source: &str) -> bool {
-    source.match_indices(HINT).any(|(at, _)| {
+    untwist_core::text::positions(source, HINT).any(|at| {
         let rest = &source[at + HINT.len()..];
         let name = rest
             .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))

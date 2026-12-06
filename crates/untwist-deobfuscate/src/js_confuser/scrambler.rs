@@ -83,7 +83,7 @@ fn only_called(symbol: SymbolId, scoping: &Scoping, calls: &[(Span, SymbolId, Sp
 }
 
 fn self_redefinition_hint(source: &str, hint: &str) -> bool {
-    source.match_indices(hint).any(|(at, _)| {
+    untwist_core::text::positions(source, hint).any(|at| {
         let before = source[..at].trim_end();
         let name = before
             .rfind(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
