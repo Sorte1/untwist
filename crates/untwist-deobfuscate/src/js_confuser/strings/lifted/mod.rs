@@ -20,6 +20,7 @@ use super::sandbox::{js_string_literal, run, BYTE_SINK};
 use collect::{top_values, FnFacts, LiftDef};
 use shape::{bound_object, global_member, Satellite};
 
+pub(in crate::js_confuser) use collect::{inert, rest_symbol};
 pub(super) use collect::{rest_symbol as lifted_rest, Lift};
 
 pub(super) struct Lifted {

@@ -1,4 +1,5 @@
 mod hazards;
+mod lifted;
 mod rewrite;
 mod shape;
 mod sites;
@@ -7,7 +8,8 @@ use oxc_allocator::{CloneIn, GetAllocator};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs, VisitMut};
 use oxc_semantic::Scoping;
-use oxc_span::Span;
+use oxc_syntax::reference::ReferenceId;
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
@@ -16,19 +18,15 @@ use untwist_core::semantic::{
     build_scoping, has_module_syntax, is_foreign_global, is_shared_global, may_call_eval,
 };
 
-use self::rewrite::{Restore, Rewrite};
-use self::shape::{member, Ctx, Key, Machine};
+use self::rewrite::{Restore, Rewrite, StmtKey};
+use self::shape::{member, Anchor, Ctx, Key, Machine};
 use self::sites::{Kind, Sites};
-use super::refs::{
-    inside, names_observed, scan, shared_elsewhere, unpatched_outside, Refs, FUNCTION_KEYS,
-};
+use super::refs::{names_observed, scan, shared_elsewhere, unpatched_outside, Refs, FUNCTION_KEYS};
 use crate::calls::agnostic::{global_reach, ReachWatch};
 
 pub const PASS: &str = "inline-js-confuser-dispatcher";
 
 const HINT: &str = "apply";
-
-const NON_CALL_NAME: &str = "fn";
 
 static RELIED_ON: Reliance = Reliance {
     roots: &["Object", "Array", "Function", "Symbol"],
@@ -47,7 +45,15 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 struct Candidate {
     machine: Machine,
     top: bool,
-    declarations: Vec<Span>,
+    declarations: Vec<StmtKey>,
+    extra: Extra,
+}
+
+#[derive(Default)]
+pub(super) struct Extra {
+    pub(super) dispatcher: Vec<ReferenceId>,
+    pub(super) cache: Vec<ReferenceId>,
+    pub(super) payload: Vec<ReferenceId>,
 }
 
 struct Lists<'s> {
@@ -56,7 +62,7 @@ struct Lists<'s> {
     stubs: FxHashSet<SymbolId>,
 }
 
-fn creates_null_object(cx: &Ctx<'_>, init: Option<&Expression<'_>>) -> bool {
+pub(super) fn creates_null_object(cx: &Ctx<'_>, init: Option<&Expression<'_>>) -> bool {
     let Some(Expression::CallExpression(call)) = init.map(Expression::without_parentheses) else {
         return false;
     };
@@ -75,21 +81,17 @@ fn declarations(
     cx: &Ctx<'_>,
     statements: &[Statement<'_>],
     machine: &Machine,
-) -> Option<Vec<Span>> {
-    let mut spans = Vec::new();
+) -> Option<(Vec<StmtKey>, Extra)> {
+    if machine.lifted {
+        return lifted::lifted_declarations(cx, statements, machine);
+    }
+    let mut keys = Vec::new();
     let (mut cache, mut payload) = (false, false);
     for (at, statement) in statements.iter().enumerate() {
         let Statement::VariableDeclaration(declaration) = statement else {
             continue;
         };
-        let symbols: Vec<Option<SymbolId>> = declaration
-            .declarations
-            .iter()
-            .map(|d| match &d.id {
-                BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
-                _ => None,
-            })
-            .collect();
+        let symbols = declared_symbols(declaration);
         let ours = |s: &Option<SymbolId>| *s == Some(machine.cache) || *s == Some(machine.payload);
         if !symbols.iter().any(ours) {
             continue;
@@ -109,9 +111,20 @@ fn declarations(
                 _ => return None,
             }
         }
-        spans.push(declaration.span);
+        keys.push(StmtKey::Declares(symbols[0]?));
     }
-    (cache && payload).then_some(spans)
+    (cache && payload).then_some((keys, Extra::default()))
+}
+
+pub(super) fn declared_symbols(declaration: &VariableDeclaration<'_>) -> Vec<Option<SymbolId>> {
+    declaration
+        .declarations
+        .iter()
+        .map(|d| match &d.id {
+            BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+            _ => None,
+        })
+        .collect()
 }
 
 fn runs_no_code(statement: &Statement<'_>) -> bool {
@@ -132,11 +145,12 @@ impl Lists<'_> {
             let Some(machine) = shape::dispatcher(&self.cx, statement) else {
                 continue;
             };
-            if let Some(declarations) = declarations(&self.cx, statements, &machine) {
+            if let Some((declarations, extra)) = declarations(&self.cx, statements, &machine) {
                 self.found.push(Candidate {
                     machine,
                     top,
                     declarations,
+                    extra,
                 });
             }
         }
@@ -155,17 +169,39 @@ impl<'a> VisitJs<'a> for Lists<'_> {
     }
 }
 
-fn stub_symbol(statement: &Statement<'_>) -> Option<SymbolId> {
-    let Statement::FunctionDeclaration(it) = statement else {
-        return None;
-    };
-    let empty = it.params.items.is_empty()
-        && it.params.rest.is_none()
-        && it
+fn empty_function(function: &Function<'_>) -> bool {
+    function.params.items.is_empty()
+        && !function.r#async
+        && !function.generator
+        && function
             .body
             .as_ref()
-            .is_some_and(|b| b.statements.is_empty() && b.directives.is_empty());
-    empty.then(|| it.id.as_ref()?.symbol_id.get()).flatten()
+            .is_some_and(|b| b.statements.is_empty() && b.directives.is_empty())
+}
+
+fn stub_symbol(statement: &Statement<'_>) -> Option<SymbolId> {
+    match statement {
+        Statement::FunctionDeclaration(it) => (empty_function(it) && it.params.rest.is_none())
+            .then(|| it.id.as_ref()?.symbol_id.get())
+            .flatten(),
+        Statement::VariableDeclaration(declaration) => {
+            let [declarator] = declaration.declarations.as_slice() else {
+                return None;
+            };
+            let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                return None;
+            };
+            match &declarator.init {
+                Some(Expression::FunctionExpression(it))
+                    if empty_function(it) && it.id.is_none() =>
+                {
+                    id.symbol_id.get()
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
 }
 
 struct Planned {
@@ -174,23 +210,28 @@ struct Planned {
     non_call: FxHashSet<String>,
 }
 
-fn sorted(mut spans: Vec<Span>) -> Vec<Span> {
-    spans.sort_unstable_by_key(|s| (s.start, s.end));
-    spans
+fn accounted(scoping: &Scoping, symbol: SymbolId, parts: &[&Vec<ReferenceId>]) -> bool {
+    let mut found: Vec<ReferenceId> = scoping.get_resolved_reference_ids(symbol).to_vec();
+    let mut expected: Vec<ReferenceId> = parts.iter().flat_map(|p| p.iter().copied()).collect();
+    found.sort_unstable();
+    expected.sort_unstable();
+    found == expected
 }
 
-fn accounted(refs: &Refs<'_>, symbol: SymbolId, expected: Vec<Span>) -> bool {
-    let found: Vec<Span> = refs.of(symbol).iter().map(|r| r.span).collect();
-    sorted(found) == sorted(expected)
+fn wrapper_name<'s>(scoping: &'s Scoping, machine: &Machine) -> &'s str {
+    scoping.symbol_name(machine.wrapper)
+}
+
+fn within(scoping: &Scoping, scope: ScopeId, outer: ScopeId) -> bool {
+    scoping.scope_ancestors(scope).any(|s| s == outer)
 }
 
 fn fn_name_free(scoping: &Scoping, machine: &Machine) -> bool {
-    !scoping
-        .root_unresolved_references()
-        .contains_key(NON_CALL_NAME)
+    let name = wrapper_name(scoping, machine);
+    !scoping.root_unresolved_references().contains_key(name)
         && scoping.symbol_ids().all(|symbol| {
-            scoping.symbol_name(symbol) != NON_CALL_NAME
-                || inside(machine.span, scoping.symbol_span(symbol))
+            scoping.symbol_name(symbol) != name
+                || within(scoping, scoping.symbol_scope_id(symbol), machine.scope)
         })
 }
 
@@ -231,22 +272,17 @@ fn check(
     if !symbols.iter().all(|s| refs.declared_once(*s, scoping)) {
         return Err("its names are declared twice");
     }
-    if refs.of(machine.dispatcher).iter().any(|r| r.write)
-        || !accounted(refs, machine.dispatcher, sites.dispatcher_refs.clone())
-    {
+    let extra = &candidate.extra;
+    let dispatcher = [&sites.dispatcher_refs, &extra.dispatcher];
+    if !accounted(scoping, machine.dispatcher, &dispatcher) {
         return Err("the dispatcher is used other than through its call forms");
     }
-    let payload: Vec<Span> = machine
-        .payload_refs
-        .iter()
-        .chain(&sites.payload_refs)
-        .copied()
-        .collect();
-    if !accounted(refs, machine.payload, payload) {
+    let payload = [&machine.payload_refs, &sites.payload_refs, &extra.payload];
+    if !accounted(scoping, machine.payload, &payload) {
         return Err("the payload variable is used other than to pass arguments");
     }
-    let cache = refs.of(machine.cache);
-    if cache.is_empty() || cache.iter().any(|r| !inside(machine.span, r.span)) {
+    let cache = [&machine.cache_refs, &extra.cache];
+    if !accounted(scoping, machine.cache, &cache) {
         return Err("the function cache is used outside the dispatcher");
     }
     let keys: FxHashSet<&str> = machine.entries.iter().map(|e| e.key.as_str()).collect();
@@ -305,12 +341,12 @@ fn analyse(program: &Program<'_>, scoping: &Scoping) -> Analysis {
             .push(note("the program has a with statement or may call eval"));
         return analysis;
     }
-    let spans: Vec<Span> = lists.found.iter().map(|c| c.machine.span).collect();
+    let scopes: Vec<ScopeId> = lists.found.iter().map(|c| c.machine.scope).collect();
     for candidate in lists.found {
-        let span = candidate.machine.span;
-        if spans
+        let scope = candidate.machine.scope;
+        if scopes
             .iter()
-            .any(|outer| *outer != span && inside(*outer, span))
+            .any(|outer| *outer != scope && within(scoping, scope, *outer))
         {
             continue;
         }
@@ -340,7 +376,7 @@ fn names<'a>(planned: &Planned, cx: &mut Cx<'a, '_>) -> Option<Vec<String>> {
         .entries
         .iter()
         .map(|entry| match planned.non_call.contains(&entry.key) {
-            true => Some(NON_CALL_NAME.to_string()),
+            true => Some(wrapper_name(cx.scoping(), &planned.candidate.machine).to_string()),
             false => cx.invent_name(&base_name(&entry.key)),
         })
         .collect()
@@ -383,6 +419,25 @@ fn removed_names(scoping: &Scoping, planned: &Planned) -> Vec<String> {
         .collect()
 }
 
+fn restore_of(planned: &Planned, names: &[String]) -> (StmtKey, Restore) {
+    let machine = &planned.candidate.machine;
+    let anchor = match machine.anchor {
+        Anchor::Declared => StmtKey::Declares(machine.dispatcher),
+        Anchor::Assigned(reference) => StmtKey::Assigns(reference),
+    };
+    let restore = Restore {
+        fns: machine.fns,
+        names: names.to_vec(),
+        exact: machine
+            .entries
+            .iter()
+            .map(|e| planned.non_call.contains(&e.key))
+            .collect(),
+        lifted: machine.entries.iter().map(|e| e.lifted).collect(),
+    };
+    (anchor, restore)
+}
+
 fn rewrite<'b, 'a>(
     builder: &'b oxc_ast::builder::AstBuilder<'a>,
     accepted: &[(&Planned, Vec<String>)],
@@ -408,36 +463,24 @@ fn rewrite<'b, 'a>(
                 .unwrap_or_default()
         };
         for site in &planned.sites.standalone {
-            rewrite.standalone.insert(
-                site.span,
-                (name_of(&site.key), site.kind, site.receiver.clone()),
-            );
+            let value = (name_of(&site.key), site.kind, site.receiver.clone());
+            rewrite.failed |= rewrite
+                .standalone
+                .insert((site.callee, site.member), value)
+                .is_some();
             expected += 1;
         }
         for pair in &planned.sites.pairs {
-            rewrite
-                .pairs
-                .entry(pair.sequence)
-                .or_default()
-                .push((pair.index, name_of(&pair.key)));
+            let name = name_of(&pair.key);
+            rewrite.failed |= rewrite.pairs.insert(pair.store, name).is_some();
             expected += 1;
         }
-        for span in &planned.candidate.declarations {
-            rewrite.removals.insert(*span);
+        for key in &planned.candidate.declarations {
+            rewrite.failed |= !rewrite.removals.insert(*key);
             expected += 1;
         }
-        rewrite.machines.insert(
-            machine.span,
-            Restore {
-                fns_span: machine.fns_span,
-                names: names.clone(),
-                exact: machine
-                    .entries
-                    .iter()
-                    .map(|e| planned.non_call.contains(&e.key))
-                    .collect(),
-            },
-        );
+        let (anchor, restore) = restore_of(planned, names);
+        rewrite.failed |= rewrite.machines.insert(anchor, restore).is_some();
         expected += 1;
     }
     (rewrite, expected)
@@ -459,7 +502,12 @@ fn apply<'a>(
     complete.then_some(expected)
 }
 
-fn judged_names(index: usize, planned: &Planned, taken: &FxHashSet<&str>) -> Option<Vec<String>> {
+fn judged_names(
+    scoping: &Scoping,
+    index: usize,
+    planned: &Planned,
+    taken: &FxHashSet<&str>,
+) -> Option<Vec<String>> {
     planned
         .candidate
         .machine
@@ -467,7 +515,7 @@ fn judged_names(index: usize, planned: &Planned, taken: &FxHashSet<&str>) -> Opt
         .iter()
         .enumerate()
         .map(|(at, entry)| match planned.non_call.contains(&entry.key) {
-            true => Some(NON_CALL_NAME.to_string()),
+            true => Some(wrapper_name(scoping, &planned.candidate.machine).to_string()),
             false => {
                 let name = format!("__jsc_judged_{index}_{at}");
                 (!taken.contains(name.as_str())).then_some(name)
@@ -509,14 +557,14 @@ pub(in crate::js_confuser) fn undone<'a>(
         .collect();
     let mut accepted = Vec::new();
     for (index, planned) in analysis.planned.iter().enumerate() {
-        let names = judged_names(index, planned, &taken)?;
+        let names = judged_names(scoping, index, planned, &taken)?;
         if planned.candidate.top && shared(program, scoping, cx.opts.nested_root, (planned, &names))
         {
             return None;
         }
         accepted.push((planned, names));
     }
-    let mut trial = program.clone_in(cx.allocator());
+    let mut trial = program.clone_in_with_semantic_ids(cx.allocator());
     apply(&mut trial, cx, &accepted)?;
     let restored = build_scoping(&trial).scoping;
     if !cx.opts.unsafe_transforms && !unpatched_outside(&trial, &restored, &RELIED_ON, &[]) {
@@ -576,7 +624,7 @@ impl<'a> Pass<'a> for InlineDispatcher {
         if accepted.is_empty() {
             return;
         }
-        let mut trial = program.clone_in(cx.allocator());
+        let mut trial = program.clone_in_with_semantic_ids(cx.allocator());
         if apply(&mut trial, cx, &accepted).is_none() {
             cx.note(
                 "js-confuser dispatcher kept: the restored functions could not be put in place",

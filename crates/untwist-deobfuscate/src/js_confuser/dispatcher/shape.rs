@@ -1,12 +1,23 @@
 use oxc_ast::ast::*;
-use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator};
+use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 
+use super::super::strings::lifted::rest_symbol;
+pub(super) use super::lifted::lifted_head;
+use super::lifted::{lifted_params, unpacks_into_lets};
+
 pub(super) struct Entry {
     pub(super) key: String,
+    pub(super) lifted: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Anchor {
+    Declared,
+    Assigned(ReferenceId),
 }
 
 pub(super) struct Machine {
@@ -14,12 +25,16 @@ pub(super) struct Machine {
     pub(super) payload: SymbolId,
     pub(super) cache: SymbolId,
     pub(super) setter: SymbolId,
-    pub(super) span: Span,
+    pub(super) wrapper: SymbolId,
+    pub(super) fns: SymbolId,
+    pub(super) anchor: Anchor,
+    pub(super) scope: ScopeId,
+    pub(super) lifted: bool,
     pub(super) keys: [String; 4],
     pub(super) lengths: FxHashMap<String, f64>,
     pub(super) entries: Vec<Entry>,
-    pub(super) payload_refs: Vec<Span>,
-    pub(super) fns_span: Span,
+    pub(super) payload_refs: Vec<ReferenceId>,
+    pub(super) cache_refs: Vec<ReferenceId>,
 }
 
 pub(super) const CLEAR: usize = 0;
@@ -62,46 +77,49 @@ fn returned<'k, 'a>(stmt: &'k Statement<'a>) -> Option<&'k Expression<'a>> {
     }
 }
 
-fn assignment<'k, 'a>(
+pub(super) fn reference(expr: &Expression<'_>) -> Option<ReferenceId> {
+    match expr.without_parentheses() {
+        Expression::Identifier(id) => id.reference_id.get(),
+        _ => None,
+    }
+}
+
+pub(super) fn assignment<'k, 'a>(
     cx: &Ctx<'_>,
     expr: &'k Expression<'a>,
-) -> Option<(SymbolId, Span, &'k Expression<'a>)> {
+) -> Option<(SymbolId, ReferenceId, &'k Expression<'a>)> {
     let Expression::AssignmentExpression(assign) = expr.without_parentheses() else {
+        return None;
+    };
+    let AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left else {
         return None;
     };
     if assign.operator != AssignmentOperator::Assign {
         return None;
     }
-    let (symbol, span) = cx.target_symbol(&assign.left)?;
-    Some((symbol, span, &assign.right))
-}
-
-fn compared(cx: &Ctx<'_>, expr: &Expression<'_>, symbol: SymbolId) -> Option<String> {
-    let Expression::BinaryExpression(binary) = expr.without_parentheses() else {
-        return None;
-    };
-    if binary.operator != BinaryOperator::StrictEquality {
-        return None;
-    }
-    if cx.is(&binary.left, symbol) {
-        return string(&binary.right);
-    }
-    if cx.is(&binary.right, symbol) {
-        return string(&binary.left);
-    }
-    None
+    let reference = id.reference_id.get()?;
+    let symbol = cx.scoping.get_reference(reference).symbol_id()?;
+    Some((symbol, reference, &assign.right))
 }
 
 type Declared<'k, 'a> = Vec<(SymbolId, Option<&'k Expression<'a>>)>;
 
-fn leading_vars<'k, 'a>(statements: &'k [Statement<'a>]) -> Option<(Declared<'k, 'a>, usize)> {
+fn leading_vars<'k, 'a>(
+    statements: &'k [Statement<'a>],
+    lifted: bool,
+) -> Option<(Declared<'k, 'a>, usize)> {
     let mut declared = Vec::new();
     let mut used = 0;
     for statement in statements {
         let Statement::VariableDeclaration(declaration) = statement else {
             break;
         };
-        if declaration.kind != VariableDeclarationKind::Var {
+        let kind_ok = match declaration.kind {
+            VariableDeclarationKind::Var => !lifted,
+            VariableDeclarationKind::Let | VariableDeclarationKind::Const => lifted,
+            _ => false,
+        };
+        if !kind_ok {
             return None;
         }
         for declarator in &declaration.declarations {
@@ -116,6 +134,7 @@ fn leading_vars<'k, 'a>(statements: &'k [Statement<'a>]) -> Option<(Declared<'k,
 }
 
 struct Locals {
+    lifted: bool,
     name: SymbolId,
     flag: SymbolId,
     returns: SymbolId,
@@ -150,20 +169,29 @@ fn lengths_of(object: &ObjectExpression<'_>) -> Option<FxHashMap<String, f64>> {
         .collect()
 }
 
+#[derive(Default)]
 struct Found {
     payload: Option<SymbolId>,
     cache: Option<SymbolId>,
     setter: Option<SymbolId>,
-    payload_refs: Vec<Span>,
+    wrapper: Option<SymbolId>,
+    payload_refs: Vec<ReferenceId>,
+    cache_refs: Vec<ReferenceId>,
     keys: [Option<String>; 4],
 }
 
 impl Found {
-    fn payload(&mut self, symbol: SymbolId, span: Span) -> Option<()> {
+    fn payload(&mut self, symbol: SymbolId, reference: ReferenceId) -> Option<()> {
         if *self.payload.get_or_insert(symbol) != symbol {
             return None;
         }
-        self.payload_refs.push(span);
+        self.payload_refs.push(reference);
+        Some(())
+    }
+
+    fn cache(&mut self, expr: &Expression<'_>, cx: &Ctx<'_>) -> Option<()> {
+        Found::same(&mut self.cache, cx.symbol(expr)?)?;
+        self.cache_refs.push(reference(expr)?);
         Some(())
     }
 
@@ -225,33 +253,72 @@ fn wrapper(cx: &Ctx<'_>, expr: &Expression<'_>, l: &Locals, found: &mut Found) -
         .then_some(())
 }
 
+fn unused_rest(cx: &Ctx<'_>, function: &Function<'_>) -> bool {
+    match &function.params.rest {
+        None => true,
+        Some(_) => rest_symbol(function)
+            .is_some_and(|rest| cx.scoping.get_resolved_reference_ids(rest).is_empty()),
+    }
+}
+
+fn creator<'k, 'a>(
+    cx: &Ctx<'_>,
+    stmt: &'k Statement<'a>,
+    lifted: bool,
+) -> Option<(SymbolId, &'k Function<'a>)> {
+    match stmt {
+        Statement::FunctionDeclaration(function) if !lifted => {
+            let symbol = function.id.as_ref()?.symbol_id.get()?;
+            function.params.rest.is_none().then_some((symbol, function))
+        }
+        Statement::VariableDeclaration(declaration) if lifted => {
+            let [declarator] = declaration.declarations.as_slice() else {
+                return None;
+            };
+            let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                return None;
+            };
+            let Some(Expression::FunctionExpression(function)) = &declarator.init else {
+                return None;
+            };
+            let plain = function.id.is_none() && unused_rest(cx, function);
+            plain.then_some((id.symbol_id.get()?, function))
+        }
+        _ => None,
+    }
+}
+
 fn create_function(
     cx: &Ctx<'_>,
     stmt: &Statement<'_>,
     l: &Locals,
     found: &mut Found,
 ) -> Option<SymbolId> {
-    let Statement::FunctionDeclaration(function) = stmt else {
-        return None;
-    };
+    let (symbol, function) = creator(cx, stmt, l.lifted)?;
     let body = function.body.as_ref()?;
     if function.r#async
         || function.generator
         || !function.params.items.is_empty()
-        || function.params.rest.is_some()
         || !body.directives.is_empty()
     {
         return None;
     }
-    let (declared, used) = leading_vars(&body.statements)?;
+    let start = if l.lifted {
+        lifted_head(&body.statements)
+    } else {
+        0
+    };
+    let (declared, used) = leading_vars(&body.statements[start..], l.lifted)?;
     let [(fn_symbol, Some(fn_value)), (length, Some(length_value))] = declared.as_slice() else {
         return None;
     };
     wrapper(cx, fn_value, l, found)?;
+    Found::same(&mut found.wrapper, *fn_symbol)?;
     if !indexed(cx, length_value, l.lengths, l.name) {
         return None;
     }
-    let [Statement::IfStatement(check), Statement::ReturnStatement(ret)] = &body.statements[used..]
+    let [Statement::IfStatement(check), Statement::ReturnStatement(ret)] =
+        &body.statements[start + used..]
     else {
         return None;
     };
@@ -272,10 +339,7 @@ fn create_function(
         return None;
     }
     Found::same(&mut found.setter, cx.symbol(&set.callee)?)?;
-    if !cx.is(ret.argument.as_ref()?, *fn_symbol) {
-        return None;
-    }
-    function.id.as_ref()?.symbol_id.get()
+    cx.is(ret.argument.as_ref()?, *fn_symbol).then_some(symbol)
 }
 
 fn cached(
@@ -295,7 +359,7 @@ fn cached(
     let (cache, Key::Expr(index)) = member(&logical.left)? else {
         return None;
     };
-    Found::same(&mut found.cache, cx.symbol(cache)?)?;
+    found.cache(cache, cx)?;
     if !cx.is(index, l.name) {
         return None;
     }
@@ -307,7 +371,7 @@ fn cached(
     else {
         return None;
     };
-    Found::same(&mut found.cache, cx.symbol(&slot.object)?)?;
+    found.cache(&slot.object, cx)?;
     let Expression::CallExpression(call) = store.right.without_parentheses() else {
         return None;
     };
@@ -407,44 +471,74 @@ fn entry(
     {
         return None;
     }
-    let mut rest = body.statements.as_slice();
-    if let Some(Statement::VariableDeclaration(declaration)) = rest.first() {
-        if let (Some(declarator), VariableDeclarationKind::Var) =
-            (declaration.declarations.first(), declaration.kind)
-        {
-            if let (BindingPattern::ArrayPattern(pattern), Some(init)) =
-                (&declarator.id, &declarator.init)
-            {
-                let Expression::Identifier(id) = init.without_parentheses() else {
-                    return None;
-                };
-                let payload = cx.symbol(init)?;
-                found.payload(payload, id.span)?;
-                if pattern.elements.iter().any(Option::is_none)
-                    || PatternParts::of(&declarator.id).defaults
-                {
-                    return None;
-                }
-                rest = &rest[1..];
-            }
-        }
-    }
+    let (rest, lifted) = match payload_head(cx, &body.statements, found)? {
+        Some((used, lifted)) => (&body.statements[used..], lifted),
+        None => (body.statements.as_slice(), false),
+    };
     if let Some(Statement::ExpressionStatement(first)) = rest.first() {
         if matches!(first.expression, Expression::StringLiteral(_)) {
             return None;
         }
     }
-    Some(Entry { key })
+    Some(Entry { key, lifted })
 }
 
-fn locals<'k, 'a>(
-    function: &'k Function<'a>,
-) -> Option<(
-    Locals,
-    FxHashMap<String, f64>,
-    &'k ObjectExpression<'a>,
-    usize,
-)> {
+fn payload_head(
+    cx: &Ctx<'_>,
+    statements: &[Statement<'_>],
+    found: &mut Found,
+) -> Option<Option<(usize, bool)>> {
+    if let Some(((_, defaults, source), used)) = unpacks_into_lets(cx, statements) {
+        let Expression::Identifier(id) = source.without_parentheses() else {
+            return Some(None);
+        };
+        if used < 2 || defaults.is_some() {
+            return None;
+        }
+        found.payload(cx.symbol(source)?, id.reference_id.get()?)?;
+        return Some(Some((used, true)));
+    }
+    let Some(Statement::VariableDeclaration(declaration)) = statements.first() else {
+        return Some(None);
+    };
+    let (Some(declarator), VariableDeclarationKind::Var) =
+        (declaration.declarations.first(), declaration.kind)
+    else {
+        return Some(None);
+    };
+    let (BindingPattern::ArrayPattern(pattern), Some(init)) = (&declarator.id, &declarator.init)
+    else {
+        return Some(None);
+    };
+    let Expression::Identifier(id) = init.without_parentheses() else {
+        return None;
+    };
+    found.payload(cx.symbol(init)?, id.reference_id.get()?)?;
+    if pattern.elements.iter().any(Option::is_none) || PatternParts::of(&declarator.id).defaults {
+        return None;
+    }
+    Some(Some((1, false)))
+}
+
+fn compared(cx: &Ctx<'_>, expr: &Expression<'_>, symbol: SymbolId) -> Option<String> {
+    let Expression::BinaryExpression(binary) = expr.without_parentheses() else {
+        return None;
+    };
+    if binary.operator != BinaryOperator::StrictEquality {
+        return None;
+    }
+    if cx.is(&binary.left, symbol) {
+        return string(&binary.right);
+    }
+    if cx.is(&binary.right, symbol) {
+        return string(&binary.left);
+    }
+    None
+}
+
+pub(super) type Params<'k, 'a> = ([SymbolId; 4], &'k ObjectExpression<'a>, usize);
+
+fn declared_params<'k, 'a>(function: &'k Function<'a>) -> Option<Params<'k, 'a>> {
     let params = &function.params;
     let [name, flag, returns, lengths] = params.items.as_slice() else {
         return None;
@@ -460,22 +554,59 @@ fn locals<'k, 'a>(
     let Expression::ObjectExpression(defaults) = defaults.without_parentheses() else {
         return None;
     };
+    let symbols = [
+        plain_param(name)?,
+        plain_param(flag)?,
+        plain_param(returns)?,
+        lengths_id.symbol_id.get()?,
+    ];
+    Some((symbols, defaults, 0))
+}
+
+fn undefined_or_none(cx: &Ctx<'_>, init: Option<&Expression<'_>>, lifted: bool) -> bool {
+    let Some(init) = init else {
+        return true;
+    };
+    let undefined =
+        matches!(init.without_parentheses(), Expression::Identifier(id) if id.name == "undefined");
+    lifted && undefined && cx.symbol(init).is_none()
+}
+
+fn locals<'k, 'a>(
+    cx: &Ctx<'_>,
+    function: &'k Function<'a>,
+    lifted: bool,
+) -> Option<(
+    Locals,
+    FxHashMap<String, f64>,
+    &'k ObjectExpression<'a>,
+    usize,
+)> {
+    let (params, defaults, start) = match lifted {
+        true => lifted_params(cx, function)?,
+        false => declared_params(function)?,
+    };
     let body = function.body.as_ref()?;
     if !body.directives.is_empty() {
         return None;
     }
-    let (declared, used) = leading_vars(&body.statements)?;
-    let [(output, None), (fns, Some(table))] = declared.as_slice() else {
+    let (declared, used) = leading_vars(&body.statements[start..], lifted)?;
+    let [(output, output_init), (fns, Some(table))] = declared.as_slice() else {
         return None;
     };
+    if !undefined_or_none(cx, *output_init, lifted) {
+        return None;
+    }
     let Expression::ObjectExpression(table) = table.without_parentheses() else {
         return None;
     };
+    let [name, flag, returns, lengths] = params;
     let l = Locals {
-        name: plain_param(name)?,
-        flag: plain_param(flag)?,
-        returns: plain_param(returns)?,
-        lengths: lengths_id.symbol_id.get()?,
+        lifted,
+        name,
+        flag,
+        returns,
+        lengths,
         output: *output,
         fns: *fns,
     };
@@ -483,30 +614,61 @@ fn locals<'k, 'a>(
     if (0..symbols.len()).any(|i| symbols[..i].contains(&symbols[i])) {
         return None;
     }
-    Some((l, lengths_of(defaults)?, table, used))
+    Some((l, lengths_of(defaults)?, table, start + used))
+}
+
+fn anchored<'k, 'a>(
+    cx: &Ctx<'_>,
+    stmt: &'k Statement<'a>,
+) -> Option<(SymbolId, Anchor, &'k Function<'a>, bool)> {
+    match stmt {
+        Statement::FunctionDeclaration(function) => Some((
+            function.id.as_ref()?.symbol_id.get()?,
+            Anchor::Declared,
+            function,
+            false,
+        )),
+        Statement::VariableDeclaration(declaration) => {
+            let [declarator] = declaration.declarations.as_slice() else {
+                return None;
+            };
+            let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                return None;
+            };
+            let Some(Expression::FunctionExpression(function)) = &declarator.init else {
+                return None;
+            };
+            let symbol = id.symbol_id.get()?;
+            (declaration.kind == VariableDeclarationKind::Let).then_some((
+                symbol,
+                Anchor::Declared,
+                function,
+                true,
+            ))
+        }
+        Statement::ExpressionStatement(statement) => {
+            let (symbol, reference, value) = assignment(cx, &statement.expression)?;
+            let Expression::FunctionExpression(function) = value else {
+                return None;
+            };
+            Some((symbol, Anchor::Assigned(reference), function, true))
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn dispatcher(cx: &Ctx<'_>, stmt: &Statement<'_>) -> Option<Machine> {
-    let Statement::FunctionDeclaration(function) = stmt else {
-        return None;
-    };
+    let (symbol, anchor, function, lifted) = anchored(cx, stmt)?;
     if function.r#async || function.generator {
         return None;
     }
-    let symbol = function.id.as_ref()?.symbol_id.get()?;
-    let (l, lengths, table, used) = locals(function)?;
+    let (l, lengths, table, used) = locals(cx, function, lifted)?;
     let scope = function.scope_id.get()?;
     let statements = &function.body.as_ref()?.statements[used..];
     let [clear, non_call, rest @ ..] = statements else {
         return None;
     };
-    let mut found = Found {
-        payload: None,
-        cache: None,
-        setter: None,
-        payload_refs: Vec::new(),
-        keys: [None, None, None, None],
-    };
+    let mut found = Found::default();
     clear_branch(cx, clear, &l, &mut found)?;
     non_call_branch(cx, non_call, &l, &mut found)?;
     tail(cx, rest, &l, &mut found)?;
@@ -529,11 +691,15 @@ pub(super) fn dispatcher(cx: &Ctx<'_>, stmt: &Statement<'_>) -> Option<Machine> 
         payload: found.payload?,
         cache: found.cache?,
         setter: found.setter?,
-        span: stmt.span(),
+        wrapper: found.wrapper?,
+        fns: l.fns,
+        anchor,
+        scope,
+        lifted,
         keys,
         lengths,
         entries,
         payload_refs: found.payload_refs,
-        fns_span: table.span,
+        cache_refs: found.cache_refs,
     })
 }

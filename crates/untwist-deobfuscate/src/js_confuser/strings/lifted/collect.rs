@@ -62,7 +62,7 @@ pub(super) fn symbol_of(expr: &Expression<'_>, scoping: &Scoping) -> Option<Symb
     }
 }
 
-pub(in super::super) fn rest_symbol(function: &Function<'_>) -> Option<SymbolId> {
+pub(in crate::js_confuser) fn rest_symbol(function: &Function<'_>) -> Option<SymbolId> {
     match &function.params.rest.as_ref()?.rest.argument {
         BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
         _ => None,
@@ -120,7 +120,11 @@ pub(super) fn unpacks(statement: &Statement<'_>, rest: SymbolId, scoping: &Scopi
         && symbol_of(&assign.right, scoping) == Some(rest)
 }
 
-fn inert(statement: &Statement<'_>, rest: Option<SymbolId>, scoping: &Scoping) -> bool {
+pub(in crate::js_confuser) fn inert(
+    statement: &Statement<'_>,
+    rest: Option<SymbolId>,
+    scoping: &Scoping,
+) -> bool {
     match statement {
         Statement::FunctionDeclaration(_) => true,
         Statement::VariableDeclaration(declaration) => declaration

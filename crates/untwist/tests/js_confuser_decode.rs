@@ -2,7 +2,10 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 84] = [
+const KEPT: [(&str, &str); 87] = [
+    ("kept-lifted-dispatcher-early-call.js", "fns["),
+    ("kept-lifted-dispatcher-input-read.js", "fns["),
+    ("kept-lifted-dispatcher-reassigned.js", "fns["),
     ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
     ("kept-moved-getter-passed.js", "TextDecoder"),
     ("patched-cff-array.js", "_cff_sum"),
@@ -109,7 +112,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 104);
+    assert_eq!(fixtures.len(), 109);
     fixtures
 }
 
@@ -434,5 +437,39 @@ fn flattening_with_string_concealing_or_a_tamper_lock_is_undone_under_unsafe() {
         assert!(!code.contains("_cff_"), "{name}:\n{code}");
         assert!(!code.contains("TextDecoder"), "{name}:\n{code}");
         assert!(!code.contains("nativeFunctionCheck"), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn a_dispatcher_lifted_by_flattening_becomes_functions_again_in_both_lanes() {
+    let source = named(&fixtures(), "lifted-dispatcher.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("fns["), "{code}");
+        assert!(!code.contains("payload"), "{code}");
+        assert!(!code.contains("Object.create"), "{code}");
+        assert!(code.contains("function wrapped(...[value])"), "{code}");
+    }
+}
+
+#[test]
+fn flattening_with_a_dispatcher_is_undone_under_unsafe() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in [
+        "cff+dispatcher--greeting-1.js",
+        "cff+dispatcher--functions-1.js",
+        "cff+dispatcher--strings-1.js",
+    ] {
+        let code = unsafe_lane(&named(&matrix, name));
+        assert!(!code.contains(".apply(this)"), "{name}:\n{code}");
+        assert!(!code.contains("Object.create(null)"), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn a_dispatched_function_handed_out_as_a_value_keeps_its_wrapper_name() {
+    let source = named(&fixtures(), "dispatcher-renamed-wrapper.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("_dispatcher_0"), "{code}");
+        assert!(code.contains("function handed("), "{code}");
     }
 }
