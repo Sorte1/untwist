@@ -42,7 +42,9 @@ impl PrototypeSetters {
     }
 
     fn contained(&mut self, text: &str) {
-        self.found |= PROTOTYPE_SETTERS.iter().any(|name| text.contains(name));
+        self.found |= PROTOTYPE_SETTERS
+            .iter()
+            .any(|name| crate::text::contains(text, name));
     }
 }
 

@@ -150,9 +150,11 @@ pub fn plan(program: &Program<'_>, cx: &InlineCx<'_>) -> Plan {
     })
 }
 
+const EVAL: &str = "eval";
+
 fn mentions_an_eval_call(source: &str) -> bool {
-    source.match_indices("eval").any(|(at, word)| {
-        source[at + word.len()..]
+    untwist_core::text::positions(source, EVAL).any(|at| {
+        source[at + EVAL.len()..]
             .trim_start()
             .starts_with(['(', ')'])
     })

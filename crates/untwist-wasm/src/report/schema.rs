@@ -477,22 +477,7 @@ struct Wide {
 
 impl Utf16Index {
     pub fn new(text: &str, needed: bool) -> Self {
-        let mut wide = Vec::new();
-        if needed {
-            let mut units = 0u32;
-            for (byte, ch) in text.char_indices() {
-                units = units.saturating_add(u32::try_from(ch.len_utf16()).unwrap_or(2));
-                if !ch.is_ascii() {
-                    let start = u32::try_from(byte).unwrap_or(u32::MAX);
-                    let end = start.saturating_add(u32::try_from(ch.len_utf8()).unwrap_or(4));
-                    wide.push(Wide {
-                        start,
-                        end,
-                        units_after: units,
-                    });
-                }
-            }
-        }
+        let wide = if needed { wide_chars(text) } else { Vec::new() };
         Self { wide }
     }
 
@@ -503,6 +488,71 @@ impl Utf16Index {
         };
         (byte >= last.end).then(|| last.units_after + (byte - last.end))
     }
+}
+
+const ASCII_WINDOW: usize = 1 << 14;
+
+fn wide_chars(text: &str) -> Vec<Wide> {
+    let mut scan = WideScan {
+        wide: Vec::new(),
+        units: 0,
+        at: 0,
+    };
+    while scan.at < text.len() {
+        scan.window(text);
+    }
+    scan.wide
+}
+
+struct WideScan {
+    wide: Vec<Wide>,
+    units: u32,
+    at: usize,
+}
+
+impl WideScan {
+    #[inline(never)]
+    fn window(&mut self, text: &str) {
+        let end = text.len().min(self.at + ASCII_WINDOW);
+        while self.at < end {
+            let Some(offset) = text.as_bytes().get(self.at..end).and_then(first_wide) else {
+                self.skip_ascii(end);
+                return;
+            };
+            self.push(text, self.at + offset);
+        }
+    }
+
+    fn skip_ascii(&mut self, to: usize) {
+        let run = u32::try_from(to - self.at).unwrap_or(u32::MAX);
+        self.units = self.units.saturating_add(run);
+        self.at = to;
+    }
+
+    fn push(&mut self, text: &str, byte: usize) {
+        let Some(ch) = text.get(byte..).and_then(|rest| rest.chars().next()) else {
+            self.at = text.len();
+            return;
+        };
+        self.skip_ascii(byte);
+        self.units = self
+            .units
+            .saturating_add(u32::try_from(ch.len_utf16()).unwrap_or(2));
+        let start = u32::try_from(byte).unwrap_or(u32::MAX);
+        self.wide.push(Wide {
+            start,
+            end: start.saturating_add(u32::try_from(ch.len_utf8()).unwrap_or(4)),
+            units_after: self.units,
+        });
+        self.at = byte + ch.len_utf8();
+    }
+}
+
+fn first_wide(window: &[u8]) -> Option<usize> {
+    if window.is_ascii() {
+        return None;
+    }
+    window.iter().position(|byte| !byte.is_ascii())
 }
 
 #[cfg(test)]
@@ -582,5 +632,30 @@ mod tests {
         assert_eq!(index.at(2), None);
         assert_eq!(index.at(5), None);
         assert_eq!(text.encode_utf16().count(), 5);
+    }
+
+    fn reference_units(text: &str) -> Vec<Option<u32>> {
+        let mut units = vec![None; text.len() + 1];
+        let mut count = 0u32;
+        for (byte, ch) in text.char_indices() {
+            units[byte] = Some(count);
+            count += u32::try_from(ch.len_utf16()).unwrap_or(2);
+        }
+        units[text.len()] = Some(count);
+        units
+    }
+
+    #[test]
+    fn every_offset_of_a_long_mixed_text_maps_like_utf16_encoding() {
+        let mut text = "var a = 1;\n".repeat(9000);
+        text.push_str("é\u{2028}😀");
+        text.push_str(&"b".repeat(70_000));
+        text.push('€');
+        text.push_str(&"c😀".repeat(40));
+        let index = Utf16Index::new(&text, true);
+        for (byte, expected) in reference_units(&text).into_iter().enumerate() {
+            let at = u32::try_from(byte).unwrap_or(u32::MAX);
+            assert_eq!(index.at(at), expected, "byte {byte}");
+        }
     }
 }

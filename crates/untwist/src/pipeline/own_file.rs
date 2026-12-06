@@ -153,9 +153,11 @@ impl Spelled {
                 .iter()
                 .chain(&COPIES)
                 .chain(&COMMANDS)
-                .any(|method| text.contains(method)),
-            marked: OWN_MARKERS.iter().any(|marker| text.contains(marker)),
-            named: text.contains(PROCESS) || mentions_a_script(text),
+                .any(|method| untwist_core::text::contains(text, method)),
+            marked: OWN_MARKERS
+                .iter()
+                .any(|marker| untwist_core::text::contains(text, marker)),
+            named: untwist_core::text::contains(text, PROCESS) || mentions_a_script(text),
         }
     }
 

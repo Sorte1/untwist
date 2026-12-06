@@ -440,8 +440,8 @@ pub(super) fn analyse(
     scoping: &Scoping,
     nested_root: bool,
 ) -> Result<Plan, &'static str> {
-    let marked = program.source_text.contains(PROGRAM_MARKS[0]);
-    if !marked || !program.source_text.contains(PROGRAM_MARKS[1]) {
+    let marked = untwist_core::text::contains(program.source_text, PROGRAM_MARKS[0]);
+    if !marked || !untwist_core::text::contains(program.source_text, PROGRAM_MARKS[1]) {
         return Ok(Plan {
             marked,
             ..Plan::default()

@@ -41,7 +41,7 @@ pub fn may_hold_wasm(text: &str) -> bool {
 }
 
 pub fn may_reference_wasm(text: &str) -> bool {
-    text.contains(URL_MARKER)
+    untwist_core::text::contains(text, URL_MARKER)
 }
 
 pub fn may_embed_wasm(text: &str) -> bool {
@@ -74,15 +74,15 @@ fn holds_byte_module(text: &str) -> bool {
 
 fn holds_candidate(text: &str, magic: &str, mut judge: impl FnMut(usize) -> (bool, usize)) -> bool {
     let mut from = 0;
-    while let Some(found) = text.get(from..).and_then(|rest| rest.find(magic)) {
+    while let Some(at) = untwist_core::text::find_from(text, magic, from) {
         if untwist_core::budget::check().is_err() {
             return true;
         }
-        let (holds, end) = judge(from + found);
+        let (holds, end) = judge(at);
         if holds {
             return true;
         }
-        from = end.max(from + found + magic.len());
+        from = end.max(at + magic.len());
     }
     false
 }

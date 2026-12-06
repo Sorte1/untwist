@@ -107,9 +107,8 @@ fn html_comment_opener(program: &Program<'_>, tokens: &[Span]) -> Option<Span> {
             .chain(tokens.iter().copied())
             .any(|span| span.start <= at && at < span.end)
     };
-    source
-        .match_indices("<!--")
-        .filter_map(|(at, _)| u32::try_from(at).ok())
+    crate::text::positions(source, "<!--")
+        .filter_map(|at| u32::try_from(at).ok())
         .find(|at| !skipped(*at))
         .map(|at| Span::sized(at, 4))
 }
@@ -118,7 +117,7 @@ pub fn unread_by_node(program: &Program<'_>) -> Vec<OxcDiagnostic> {
     let module = program.source_type.is_module();
     let mut walk = Walk {
         source: program.source_text,
-        module: module && program.source_text.contains("<!--"),
+        module: module && crate::text::contains(program.source_text, "<!--"),
         found: Vec::new(),
         tokens: Vec::new(),
     };

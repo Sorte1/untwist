@@ -2536,6 +2536,7 @@ dependencies = [
 name = "untwist-core"
 version = "0.8.1"
 dependencies = [
+ "memchr",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",

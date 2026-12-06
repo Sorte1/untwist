@@ -18,8 +18,12 @@ fn odd(text: &str) -> bool {
     text.chars().any(|ch| is_hidden(ch) || ch == '\t')
 }
 
-fn breaks_lines(text: &str) -> bool {
-    text.contains(['\r', '\u{2028}', '\u{2029}'])
+const LINE_BREAKS: [&str; 3] = ["\r", "\u{2028}", "\u{2029}"];
+
+pub(super) fn breaks_lines(text: &str) -> bool {
+    LINE_BREAKS
+        .iter()
+        .any(|line_break| crate::text::contains(text, line_break))
 }
 
 pub(super) fn judged(program: &Program<'_>, hidden: bool) -> Respelling {

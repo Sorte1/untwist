@@ -168,7 +168,8 @@ impl RemoveSelfDefending {
         match self.seen {
             Some((ptr, len, marked)) if (ptr, len) == at => marked,
             _ => {
-                let marked = text.contains(MARK) || text.contains(NATIVE_MARK);
+                let marked = untwist_core::text::contains(text, MARK)
+                    || untwist_core::text::contains(text, NATIVE_MARK);
                 self.seen = Some((at.0, at.1, marked));
                 marked
             }
@@ -191,7 +192,9 @@ impl<'a> Pass<'a> for RemoveSelfDefending {
             return;
         }
         let found = find(program, cx.scoping());
-        let flattened = CFF_HINTS.iter().any(|hint| text.contains(hint));
+        let flattened = CFF_HINTS
+            .iter()
+            .any(|hint| untwist_core::text::contains(text, hint));
         self.settled = !found.checks.is_empty() || !found.probes.is_empty() || !flattened;
         if found.checks.is_empty() && found.probes.is_empty() {
             return;
