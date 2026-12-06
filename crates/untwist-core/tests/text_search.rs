@@ -70,7 +70,7 @@ fn positions_match_std_match_indices() {
 #[test]
 fn byte_positions_list_every_occurrence_in_order() {
     let text = long_text_with("x.js).mjs)");
-    for byte in [b'.', b')', b'#'] {
+    for byte in *b".)#" {
         let ours: Vec<usize> = byte_positions(text.as_bytes(), byte).collect();
         let expected: Vec<usize> = text
             .bytes()
