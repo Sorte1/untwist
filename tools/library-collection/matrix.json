@@ -1,10 +1,13 @@
 {
- "bundlers": ["rollup-cjs", "esbuild", "webpack5", "webpack5-prod", "vite8"],
+ "bundlers": ["rollup-cjs", "esbuild", "webpack5", "webpack5-prod", "vite8", "vite8-es2015", "esbuild-babel-es5", "esbuild-swc-es5"],
  "minified": {
   "rollup-cjs": ["none", "terser", "esbuild"],
   "esbuild": ["none", "terser", "esbuild"],
   "webpack5": ["none", "terser", "esbuild"],
   "webpack5-prod": ["terser"],
-  "vite8": ["oxc"]
+  "vite8": ["oxc"],
+  "vite8-es2015": ["oxc"],
+  "esbuild-babel-es5": ["none", "terser"],
+  "esbuild-swc-es5": ["none", "terser"]
  }
 }

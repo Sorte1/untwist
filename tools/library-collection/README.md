@@ -1,6 +1,8 @@
 # Library collection
 
-`cargo xtask library-collection` builds the library collection that `untwist --libraries` and the playground load. The package list is `selection.json`. The bundlers and minifiers are pinned in `package.json` / `package-lock.json`, and the build matrix (bundler x minifier) is `matrix.json`.
+`cargo xtask library-collection` builds the library collection that `untwist --libraries` and the playground load. The package list is `selection.json`. The bundlers and minifiers are pinned in `package.json` / `package-lock.json`, and the build matrix (bundler x minifier) is `matrix.json`. Besides the bundlers' own output, three lanes lower the package code the way older-browser builds do: `esbuild-babel-es5` and `esbuild-swc-es5` run every package file through Babel (`@babel/preset-env`, IE 11) or swc (`es5`) before esbuild bundles it, as `babel-loader` and `swc-loader` do, and `vite8-es2015` is Vite with `build.target: "es2015"` (oxc lowering).
+
+Names come from the bundle's source map. A binding name declared in several files of one package version (React's CommonJS builds repeat the client's function names in `profiling` and the server builds) is credited to the first of those files; a name declared in two packages, or outside the installed packages, is left out. A function a transpiler named after its object key (`createApp: function createApp() {...}`) counts only when no declaration has that name. Subpath exports that point only at types, CSS or JSON, and the `server`, `node`, `profiling`, `test` and `cli` subpaths, are not bundled.
 
 ## Per-version cache
 
@@ -10,7 +12,7 @@ Published npm versions never change, so each package-version is built once and k
 - the npm cutoff date the dependencies were resolved at (`taken` in `selection.json`, or the version's own date in `cutoffs`);
 - `SHAPE_EPOCH`;
 - the SHA-256 of `package-lock.json` (the bundlers and minifiers);
-- the generator: the SHA-256 of `install.mjs`, `build.mjs`, `common.mjs`, `browser.mjs` and the xtask code that turns a build into rows;
+- the generator: the SHA-256 of `install.mjs`, `build.mjs`, `common.mjs`, `browser.mjs`, `sources.mjs` and the xtask code that turns a build into rows;
 - the SHA-256 of `matrix.json`.
 
 Each entry also holds those inputs, and an entry whose inputs do not hash to its file name is rebuilt. `build` builds only the versions with no entry, then makes every package table from the entries. `pack` is unchanged, so the collection is byte-identical whether the entries were built now or came from the cache.

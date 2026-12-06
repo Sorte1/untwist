@@ -5,10 +5,11 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserSubstitution } from "./browser.mjs";
 import { owner, parseArgs } from "./common.mjs";
+import { creditedSources, scriptExport } from "./sources.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(HERE, "package.json"));
-const TOOLS = ["rollup", "@rollup/plugin-commonjs", "@rollup/plugin-json", "@rollup/plugin-node-resolve", "@rollup/plugin-replace", "esbuild", "webpack", "terser", "terser-webpack-plugin", "vite", "@jridgewell/trace-mapping"];
+const TOOLS = ["rollup", "@rollup/plugin-commonjs", "@rollup/plugin-json", "@rollup/plugin-node-resolve", "@rollup/plugin-replace", "esbuild", "webpack", "terser", "terser-webpack-plugin", "vite", "@jridgewell/trace-mapping", "@babel/core", "@babel/preset-env", "@swc/core"];
 const MATRIX = JSON.parse(readFileSync(join(HERE, "matrix.json"), "utf8"));
 const BUNDLERS = MATRIX.bundlers;
 const MINIFIED = MATRIX.minified;
@@ -73,7 +74,8 @@ function subpaths() {
   if (!exports || typeof exports !== "object" || Array.isArray(exports)) return [];
   return Object.keys(exports)
     .filter((key) => key.startsWith("./") && key !== "." && !key.includes("*") && !key.endsWith("/"))
-    .filter((key) => !/package\.json$|\.css$|\.json$|\.d\.ts$|(^|\/)(node|server|internal|test|tests|bin|cli)(\/|$)/.test(key))
+    .filter((key) => scriptExport(exports[key]))
+    .filter((key) => !/package\.json$|\.css$|\.json$|\.d\.ts$|(^|\/)(node|server|internal|test|tests|bin|cli|profiling)(\/|[.]|$)/.test(key))
     .slice(0, MAX_SUBPATHS)
     .map((key) => `${name}/${key.slice(2)}`);
 }
@@ -135,16 +137,13 @@ function namesFromMap(code, map) {
     }
     return low;
   };
-  const names = new Map();
-  for (const [binding, offset] of declarations(code)) {
+  const found = declarations(code).map(([binding, offset]) => {
     const line = lineOf(offset);
     const position = originalPositionFor(traced, { line: line + 1, column: offset - starts[line] });
     const path = position.source?.replace(/^webpack:\/\/[^/]*\//, "") ?? "";
-    const source = installedScript(path) ? ownerOf(path) : null;
-    if (names.has(binding) && names.get(binding) !== source) names.set(binding, null);
-    else names.set(binding, source);
-  }
-  return Object.fromEntries([...names].filter(([, value]) => value));
+    return [binding, installedScript(path) ? ownerOf(path) : null];
+  });
+  return creditedSources(found);
 }
 
 async function bundleRollup(entry) {
@@ -162,9 +161,9 @@ async function bundleRollup(entry) {
   return { code: output[0].code, map: output[0].map };
 }
 
-async function bundleEsbuild(entry) {
+async function bundleEsbuild(entry, plugins) {
   const { build } = require("esbuild");
-  const result = await build({ entryPoints: [entry], bundle: true, write: false, outfile: join(dirname(entry), "out.js"), format: "iife", platform: "browser", sourcemap: "external", logLevel: "silent", define: DEFINE, absWorkingDir: INSTALL, external: NODE_BUILTINS });
+  const result = await build({ entryPoints: [entry], bundle: true, write: false, outfile: join(dirname(entry), "out.js"), format: "iife", platform: "browser", sourcemap: "external", logLevel: "silent", define: DEFINE, absWorkingDir: INSTALL, external: NODE_BUILTINS, plugins });
   const code = result.outputFiles.find((file) => file.path.endsWith(".js")).text;
   const map = result.outputFiles.find((file) => file.path.endsWith(".map")).text;
   return { code, map };
@@ -257,7 +256,7 @@ function completeModules(modules) {
   return complete;
 }
 
-async function bundleVite(entry) {
+async function bundleVite(entry, target) {
   const { build } = await import(require.resolve("vite"));
   const result = await build({
     root: dirname(entry),
@@ -265,11 +264,43 @@ async function bundleVite(entry) {
     logLevel: "silent",
     define: DEFINE,
     resolve: { mainFields: ["browser", "module", "main"] },
-    build: { write: false, minify: "oxc", sourcemap: true, modulePreload: false, rolldownOptions: { input: entry, output: { minify: { mangle: false, compress: true } } } },
+    build: { write: false, ...(target ? { target } : {}), minify: "oxc", sourcemap: true, modulePreload: false, rolldownOptions: { input: entry, output: { minify: { mangle: false, compress: true } } } },
   });
   const outputs = (Array.isArray(result) ? result : [result]).flatMap((item) => item.output);
   const chunk = outputs.find((item) => item.type === "chunk" && item.isEntry);
   return { code: chunk.code, map: chunk.map };
+}
+
+async function babelModule(code, filename) {
+  const babel = require("@babel/core");
+  const presetEnv = require("@babel/preset-env");
+  const result = await babel.transformAsync(code, {
+    filename,
+    babelrc: false,
+    configFile: false,
+    sourceType: "unambiguous",
+    compact: false,
+    sourceMaps: "inline",
+    presets: [[presetEnv, { targets: { ie: "11" }, modules: false }]],
+  });
+  return result.code;
+}
+
+async function swcModule(code, filename) {
+  const { transform } = require("@swc/core");
+  const result = await transform(code, { filename, jsc: { target: "es5", parser: { syntax: "ecmascript" } }, isModule: "unknown", sourceMaps: "inline" });
+  return result.code;
+}
+
+const LOWER = { babel: babelModule, swc: swcModule };
+
+function lowered(tool) {
+  return {
+    name: `lower-${tool}`,
+    setup(build) {
+      build.onLoad({ filter: /\.(c|m)?js$/ }, async (args) => ({ contents: await LOWER[tool](readFileSync(args.path, "utf8"), args.path), loader: "js" }));
+    },
+  };
 }
 
 async function minify(code, minifier) {
@@ -281,10 +312,13 @@ async function minify(code, minifier) {
 
 async function bundle(bundler, entry) {
   if (bundler === "rollup-cjs") return bundleRollup(entry);
-  if (bundler === "esbuild") return bundleEsbuild(entry);
+  if (bundler === "esbuild") return bundleEsbuild(entry, []);
   if (bundler === "webpack5") return bundleWebpack(entry, false);
   if (bundler === "webpack5-prod") return bundleWebpack(entry, true);
-  if (bundler === "vite8") return bundleVite(entry);
+  if (bundler === "vite8") return bundleVite(entry, null);
+  if (bundler === "vite8-es2015") return bundleVite(entry, "es2015");
+  if (bundler === "esbuild-babel-es5") return bundleEsbuild(entry, [lowered("babel")]);
+  if (bundler === "esbuild-swc-es5") return bundleEsbuild(entry, [lowered("swc")]);
   throw new Error(`unknown bundler ${bundler}`);
 }
 
