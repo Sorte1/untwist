@@ -6,7 +6,7 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::builtins::Reliance;
 
-use super::refs::{judge_replaced, names_observed, shared_elsewhere, Refs};
+use super::refs::{judge_replaced, names_observed, scan, shared_elsewhere, Refs};
 
 pub(super) const NATIVE_MARK: &str = "{ [native code] }";
 
@@ -260,6 +260,55 @@ pub(super) fn removals<'a>(
     (spans, checkers.len())
 }
 
+fn stripped(statement: &Statement<'_>, scoping: &Scoping, checkers: &[SymbolId]) -> bool {
+    let declared = match statement {
+        Statement::ExpressionStatement(it) => return probe(it, scoping).is_some(),
+        Statement::FunctionDeclaration(it) => it.id.as_ref().and_then(|id| id.symbol_id.get()),
+        Statement::VariableDeclaration(it) => match it.declarations.as_slice() {
+            [declarator] => match &declarator.id {
+                BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    };
+    declared.is_some_and(|symbol| checkers.contains(&symbol))
+}
+
+pub(super) fn strip_unused_lock(
+    program: &mut Program<'_>,
+    scoping: &Scoping,
+    nested_root: bool,
+) -> Option<(usize, Vec<String>)> {
+    let probes: Vec<Probe> = program
+        .body
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::ExpressionStatement(it) => probe(it, scoping),
+            _ => None,
+        })
+        .collect();
+    if probes.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let refs = scan(program, scoping);
+    let mut checkers: Vec<SymbolId> = unused_checker(program, (&refs, scoping), &probes)
+        .into_iter()
+        .map(|(symbol, _)| symbol)
+        .collect();
+    if shared_elsewhere(program, scoping, nested_root, &checkers) {
+        checkers.clear();
+    }
+    let before = program.body.len();
+    program
+        .body
+        .retain(|statement| !stripped(statement, scoping, &checkers));
+    let removed = before - program.body.len();
+    let names = checkers.iter().map(|s| scoping.symbol_name(*s).to_string());
+    (removed == probes.len() + checkers.len()).then(|| (removed, names.collect()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,5 +343,43 @@ mod tests {
         assert_eq!(probes(&PROBE.replace("\"length\"", "\"other\"")), 0);
         assert_eq!(probes(&PROBE.replace("return false", "return true")), 0);
         assert_eq!(probes(&PROBE.replace("while(true){}", "")), 0);
+    }
+
+    const LOCK: &str = "var check = function(){return \"{ [native code] }\"};(function(){function isStrictMode(){try{var arr=[];delete arr[\"length\"]}catch(e){return true}return false}if(isStrictMode()){while(true){}check=undefined}})();";
+
+    fn stripped(source: &str) -> Option<(usize, Vec<String>, String)> {
+        let alloc = oxc_allocator::Allocator::default();
+        let mut parsed = parse_program(&alloc, source);
+        let scoping = build_scoping(&parsed.program).scoping;
+        let (removed, names) = strip_unused_lock(&mut parsed.program, &scoping, false)?;
+        let code = untwist_core::print::pretty_codegen(&parsed.program);
+        Some((removed, names, code))
+    }
+
+    #[test]
+    fn an_unused_check_goes_with_its_probe() {
+        let (removed, names, code) = stripped(&format!("{LOCK}console.log(1);")).unwrap();
+        assert_eq!((removed, names), (2, vec!["check".to_string()]));
+        assert!(
+            !code.contains("check") && !code.contains("delete"),
+            "{code}"
+        );
+    }
+
+    #[test]
+    fn a_called_check_stays_while_its_probe_goes() {
+        let (removed, names, code) = stripped(&format!("{LOCK}check(Math.max);")).unwrap();
+        assert_eq!((removed, names.len()), (1, 0));
+        assert!(
+            code.contains("native code") && !code.contains("delete"),
+            "{code}"
+        );
+    }
+
+    #[test]
+    fn strict_code_keeps_its_lock() {
+        let (removed, _, code) = stripped(&format!("\"use strict\";{LOCK}")).unwrap();
+        assert_eq!(removed, 0);
+        assert!(code.contains("delete"), "{code}");
     }
 }

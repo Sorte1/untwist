@@ -473,3 +473,28 @@ fn a_dispatched_function_handed_out_as_a_value_keeps_its_wrapper_name() {
         assert!(code.contains("function handed("), "{code}");
     }
 }
+
+#[test]
+fn flattening_around_a_tamper_lock_is_undone_in_the_default_lane() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in [
+        "cff+lock-tamper--functions-1.js",
+        "cff+lock-tamper--numbers-1.js",
+        "cff+lock-tamper--strings-1.js",
+    ] {
+        let code = default_lane(&named(&matrix, name));
+        assert!(!code.contains("_cff_"), "{name}:\n{code}");
+        assert!(!code.contains("nativeFunctionCheck"), "{name}:\n{code}");
+        assert!(!code.contains("delete"), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn nested_flattening_is_undone_in_the_default_lane() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in ["cff-1--strings-1.js", "cff+minify--strings-1.js"] {
+        let code = default_lane(&named(&matrix, name));
+        assert!(!code.contains("_cff_"), "{name}:\n{code}");
+        assert!(!code.contains("_main("), "{name}:\n{code}");
+    }
+}

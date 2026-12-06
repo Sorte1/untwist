@@ -19,7 +19,7 @@ use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{has_module_syntax, may_call_eval};
 
-use self::attempt::{attempt, Kept};
+use self::attempt::{attempt, nested, Kept};
 use self::build::{Context, Plan};
 use self::entry::Finder;
 use self::shape::{helpers, root, Helpers};
@@ -185,6 +185,12 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
     analysis
 }
 
+fn note_stripped(cx: &mut Cx<'_, '_>, stripped: usize) {
+    if stripped > 0 {
+        cx.note(format!("{stripped} js-confuser tamper protection probe(s) and unused native-function check(s) the nested machines hid removed: the probe only hangs strict code and this code is sloppy"), None);
+    }
+}
+
 impl<'a> Pass<'a> for UndoCff {
     fn name(&self) -> &'static str {
         PASS
@@ -220,7 +226,20 @@ impl<'a> Pass<'a> for UndoCff {
             }
             other => other,
         };
-        let (trial, restored) = match outcome {
+        let outcome = match outcome {
+            Ok((p, s)) => Ok((p, s, analysis.plans.len())),
+            Err(kept) if !cx.opts.unsafe_transforms && !analysis.remove_helpers => {
+                match nested(program, cx, &analysis) {
+                    Some(done) => {
+                        note_stripped(cx, done.stripped);
+                        Ok((done.program, done.scoping, done.undone))
+                    }
+                    None => Err(kept),
+                }
+            }
+            Err(kept) => Err(kept),
+        };
+        let (trial, restored, applied) = match outcome {
             Ok(done) => done,
             Err(Kept::Final(reason) | Kept::Retry(reason)) => {
                 cx.note(
@@ -230,7 +249,6 @@ impl<'a> Pass<'a> for UndoCff {
                 return;
             }
         };
-        let applied = analysis.plans.len();
         *program = trial;
         *cx.scoping_mut() = restored;
         cx.binding_moved();
