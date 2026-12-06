@@ -76,13 +76,34 @@ jobs:
           tool: cargo-nextest
       - run: cargo nextest run --workspace --cargo-profile ci --profile ci --partition slice:${{ matrix.shard }}/4
 
+  stage-work:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions-rust-lang/setup-rust-toolchain@166cdcfd11aee3cb47222f9ddb555ce30ddb9659 # v1.17.0
+        with:
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci-profile
+          save-if: false
+      - run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+      - run: cargo run -q --profile ci -p xtask -- stage-work --write target/stage-work.tsv
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: stage-work-baseline
+          path: target/stage-work.tsv
+          if-no-files-found: ignore
+
   test:
-    needs: [lint, release-differential, shard]
+    needs: [lint, release-differential, shard, stage-work]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "lint=${{ needs.lint.result }} release-differential=${{ needs.release-differential.result }} shard=${{ needs.shard.result }}"
+          echo "lint=${{ needs.lint.result }} release-differential=${{ needs.release-differential.result }} shard=${{ needs.shard.result }} stage-work=${{ needs.stage-work.result }}"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.release-differential.result }}" = success
           test "${{ needs.shard.result }}" = success
+          test "${{ needs.stage-work.result }}" = success

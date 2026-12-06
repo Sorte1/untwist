@@ -30,4 +30,5 @@ pub mod obf_matrix;
 pub mod obf_options;
 pub mod reference;
 pub mod release;
+pub mod stage_work;
 pub mod unpack_behaviour;
