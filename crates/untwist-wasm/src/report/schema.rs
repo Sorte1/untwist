@@ -493,41 +493,61 @@ impl Utf16Index {
 const ASCII_WINDOW: usize = 1 << 14;
 
 fn wide_chars(text: &str) -> Vec<Wide> {
-    let mut wide = Vec::new();
-    let mut units = 0u32;
-    let mut at = 0usize;
-    while let Some(byte) = next_wide(text.as_bytes(), at) {
+    let mut scan = WideScan {
+        wide: Vec::new(),
+        units: 0,
+        at: 0,
+    };
+    while scan.at < text.len() {
+        scan.window(text);
+    }
+    scan.wide
+}
+
+struct WideScan {
+    wide: Vec<Wide>,
+    units: u32,
+    at: usize,
+}
+
+impl WideScan {
+    #[inline(never)]
+    fn window(&mut self, text: &str) {
+        let end = text.len().min(self.at + ASCII_WINDOW);
+        while self.at < end {
+            let Some(offset) = text.as_bytes().get(self.at..end).and_then(first_wide) else {
+                self.skip_ascii(end);
+                return;
+            };
+            self.push(text, self.at + offset);
+        }
+    }
+
+    fn skip_ascii(&mut self, to: usize) {
+        let run = u32::try_from(to - self.at).unwrap_or(u32::MAX);
+        self.units = self.units.saturating_add(run);
+        self.at = to;
+    }
+
+    fn push(&mut self, text: &str, byte: usize) {
         let Some(ch) = text.get(byte..).and_then(|rest| rest.chars().next()) else {
-            break;
+            self.at = text.len();
+            return;
         };
-        let ascii_run = u32::try_from(byte - at).unwrap_or(u32::MAX);
-        units = units
-            .saturating_add(ascii_run)
+        self.skip_ascii(byte);
+        self.units = self
+            .units
             .saturating_add(u32::try_from(ch.len_utf16()).unwrap_or(2));
         let start = u32::try_from(byte).unwrap_or(u32::MAX);
-        wide.push(Wide {
+        self.wide.push(Wide {
             start,
             end: start.saturating_add(u32::try_from(ch.len_utf8()).unwrap_or(4)),
-            units_after: units,
+            units_after: self.units,
         });
-        at = byte + ch.len_utf8();
+        self.at = byte + ch.len_utf8();
     }
-    wide
 }
 
-fn next_wide(bytes: &[u8], from: usize) -> Option<usize> {
-    let mut at = from;
-    while let Some(window) = bytes.get(at..).filter(|rest| !rest.is_empty()) {
-        let window = &window[..window.len().min(ASCII_WINDOW)];
-        if let Some(offset) = first_wide(window) {
-            return Some(at + offset);
-        }
-        at += window.len();
-    }
-    None
-}
-
-#[inline(never)]
 fn first_wide(window: &[u8]) -> Option<usize> {
     if window.is_ascii() {
         return None;
