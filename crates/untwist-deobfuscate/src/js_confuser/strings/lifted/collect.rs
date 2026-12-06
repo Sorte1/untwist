@@ -280,7 +280,7 @@ pub(super) fn top_values<'k, 'a>(
     scoping: &Scoping,
 ) -> FxHashMap<SymbolId, &'k Expression<'a>> {
     let mut values = FxHashMap::default();
-    for statement in &program.body {
+    for statement in super::super::super::root::body(program) {
         for (symbol, value, _) in definitions(statement, scoping) {
             if let Value::Other(expr) = value {
                 values.insert(symbol, expr);
@@ -433,7 +433,7 @@ pub(super) fn prune<'a>(
         removed: FxHashSet::default(),
         undeclared: FxHashSet::default(),
     };
-    pruner.list(&mut program.body, true);
+    super::super::super::root::with_body_mut(program, |body| pruner.list(body, true));
     Pruned {
         removed: pruner.removed,
         undeclared: pruner.undeclared,

@@ -115,7 +115,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 116);
+    assert_eq!(fixtures.len(), 117);
     fixtures
 }
 
@@ -183,6 +183,24 @@ fn a_getter_moved_into_a_method_parameter_decodes_under_unsafe_only() {
     let code = unsafe_lane(&source);
     assert!(code.contains("\"hello there, \""), "{code}");
     assert!(!code.contains("TextDecoder"), "{code}");
+}
+
+#[test]
+fn concealed_strings_inside_a_packed_program_decode_in_both_lanes() {
+    let source = named(&fixtures(), "packed-strings.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("\"hello, ada!\""), "{code}");
+        assert!(!code.contains("TextDecoder"), "{code}");
+    }
+}
+
+#[test]
+fn a_packed_medium_preset_rewritten_by_cff_decodes_its_strings_under_unsafe() {
+    let presets = js_files_in("fixtures/js-confuser");
+    let source = named(&presets, "preset-medium--greeting-1.js");
+    let code = unsafe_lane(&source);
+    assert!(code.contains("\"hello, \""), "{code}");
+    assert!(code.contains("\"done with \""), "{code}");
 }
 
 #[test]

@@ -338,7 +338,7 @@ fn lift(program: &Program<'_>, scoping: &Scoping, names: &Names) -> Lift {
         scoping,
         names,
         pairs: Vec::new(),
-        depth: 0,
+        root: super::super::root::span(program),
         block: program.span,
         params: None,
         lift: Some(Lift::default()),

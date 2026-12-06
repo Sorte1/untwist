@@ -27,6 +27,7 @@ use super::masking::unmask;
 use super::names::names;
 use super::refs::{scan, shared_elsewhere, Refs};
 use super::resolution::Spans;
+use super::pack::unpack_globals;
 use super::scrambler::unscramble;
 
 pub const PASS: &str = "undo-js-confuser-cff";
@@ -210,6 +211,7 @@ impl<'a> Pass<'a> for UndoCff {
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         if !self.normalised {
             self.normalised = true;
+            unpack_globals(program, cx);
             unscramble(program, cx);
             unmask(program, cx);
         }

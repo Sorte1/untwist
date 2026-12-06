@@ -107,8 +107,7 @@ fn getters(
     names: &Names,
     helpers: &FxHashSet<SymbolId>,
 ) -> Vec<Getter> {
-    program
-        .body
+    super::root::body(program)
         .iter()
         .filter(|statement| matches_get_global(statement, names))
         .filter_map(declared_function)
@@ -151,8 +150,7 @@ fn holder(
     if refs.of(getter.symbol).len() != 1 || !call.args.is_empty() {
         return None;
     }
-    program
-        .body
+    super::root::body(program)
         .iter()
         .enumerate()
         .find_map(|(index, statement)| {
@@ -244,8 +242,7 @@ fn mappers(
     refs: &Refs<'_>,
     scoping: &Scoping,
 ) -> Vec<Mapper> {
-    program
-        .body
+    super::root::body(program)
         .iter()
         .filter_map(declared_function)
         .filter_map(|(symbol, function)| {
@@ -289,7 +286,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
     }
     let refs = scan(program, scoping);
     let names = names(program, scoping);
-    let helpers = no_op_helpers(&program.body, &refs, scoping);
+    let helpers = no_op_helpers(super::root::body(program), &refs, scoping);
     let found = getters(program, (&refs, scoping), &names, &helpers);
     let (getter, holder) = found
         .iter()
@@ -310,7 +307,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
     if refs.has_with || may_call_eval(scoping) {
         return refuse("the program has a with statement or may call eval");
     }
-    if !program.body[..holder.index].iter().all(runs_no_code) {
+    if !super::root::body(program)[..holder.index].iter().all(runs_no_code) {
         return refuse("code before the global object is fetched may call a mapper");
     }
     let skipped: Vec<Span> = [getter.statement, holder.statement]
