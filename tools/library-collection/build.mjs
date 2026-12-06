@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserSubstitution } from "./browser.mjs";
 import { owner, parseArgs } from "./common.mjs";
-import { scriptExport, settledSource } from "./sources.mjs";
+import { creditedSources, scriptExport } from "./sources.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const require = createRequire(join(HERE, "package.json"));
@@ -95,12 +95,10 @@ function declarations(code) {
   } catch {
     return found;
   }
-  const inferred = new WeakSet();
   const visit = (node) => {
     if (!node || typeof node.type !== "string") return;
-    if (node.type === "Property" && node.value?.id && node.key?.name === node.value.id.name) inferred.add(node.value);
-    if (/^(Function|Class)(Declaration|Expression)$/.test(node.type) && node.id) found.push([node.id.name, node.start, inferred.has(node)]);
-    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.init && /Function|Class/.test(node.init.type)) found.push([node.id.name, node.start, false]);
+    if (/^(Function|Class)(Declaration|Expression)$/.test(node.type) && node.id) found.push([node.id.name, node.start]);
+    if (node.type === "VariableDeclarator" && node.id?.type === "Identifier" && node.init && /Function|Class/.test(node.init.type)) found.push([node.id.name, node.start]);
     for (const value of Object.values(node)) {
       if (Array.isArray(value)) value.forEach(visit);
       else if (value && typeof value === "object" && typeof value.type === "string") visit(value);
@@ -139,19 +137,13 @@ function namesFromMap(code, map) {
     }
     return low;
   };
-  const sources = new Map();
-  const found = declarations(code);
-  const declared = new Set(found.filter(([, , inferredName]) => !inferredName).map(([binding]) => binding));
-  for (const [binding, offset, inferredName] of found) {
-    if (inferredName && declared.has(binding)) continue;
+  const found = declarations(code).map(([binding, offset]) => {
     const line = lineOf(offset);
     const position = originalPositionFor(traced, { line: line + 1, column: offset - starts[line] });
     const path = position.source?.replace(/^webpack:\/\/[^/]*\//, "") ?? "";
-    const source = installedScript(path) ? ownerOf(path) : null;
-    if (!sources.has(binding)) sources.set(binding, new Set());
-    sources.get(binding).add(source);
-  }
-  return Object.fromEntries([...sources].map(([binding, owners]) => [binding, settledSource(owners)]).filter(([, value]) => value));
+    return [binding, installedScript(path) ? ownerOf(path) : null];
+  });
+  return creditedSources(found);
 }
 
 async function bundleRollup(entry) {

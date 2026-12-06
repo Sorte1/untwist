@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { scriptExport, settledSource } from "../sources.mjs";
+import { creditedSources, scriptExport, settledSource } from "../sources.mjs";
 
 test("a subpath that only exports types is not a script", () => {
   assert.equal(scriptExport("./jsx.d.ts"), false);
@@ -25,4 +25,13 @@ test("a name declared in two packages or outside the packages is dropped", () =>
 
 test("a name declared in one file keeps it", () => {
   assert.equal(settledSource(new Set(["npm:a@1.0.0:lib/x.js"])), "npm:a@1.0.0:lib/x.js");
+});
+
+test("a name declared in one package and written as a method of another is dropped", () => {
+  const found = [
+    ["D", "npm:react-dom@18.3.1:cjs/react-dom.production.min.js"],
+    ["D", "npm:date-fns@2.30.0:esm/_lib/format/formatters/index.js"],
+    ["format", "npm:date-fns@2.30.0:esm/format/index.js"],
+  ];
+  assert.deepEqual(creditedSources(found), { format: "npm:date-fns@2.30.0:esm/format/index.js" });
 });

@@ -14,3 +14,12 @@ export function settledSource(found) {
   if (packages.size !== 1) return null;
   return [...found].sort()[0];
 }
+
+export function creditedSources(found) {
+  const sources = new Map();
+  for (const [binding, source] of found) {
+    if (!sources.has(binding)) sources.set(binding, new Set());
+    sources.get(binding).add(source);
+  }
+  return Object.fromEntries([...sources].map(([binding, owners]) => [binding, settledSource(owners)]).filter(([, value]) => value));
+}
