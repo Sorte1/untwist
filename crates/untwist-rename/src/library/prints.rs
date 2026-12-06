@@ -378,7 +378,7 @@ mod tests {
             }
             previous = previous
                 .checked_add(delta)
-                .filter(|&print| print <= (1u64 << bits) - 1)?;
+                .filter(|&print| print < (1u64 << bits))?;
             prints.push(previous);
         }
         (at.div_ceil(8) == bytes.len()).then_some(prints)
