@@ -684,6 +684,7 @@ impl<'a> Pass<'a> for MergeObjectAssignments {
             return;
         }
         let applied = inline_literals(program, &plans, cx);
+        crate::fold_chains::note_object_merges(applied);
         cx.changed_by(applied);
         pass_done(cx.opts.shares_init_order, applied > 0);
     }
@@ -698,6 +699,7 @@ impl<'a> Pass<'a> for MergeObjectAssignments {
             (&self.resolved, self.literal_heads),
             cx,
         );
+        crate::fold_chains::note_object_merges(folded);
         cx.changed_by(folded);
     }
 }

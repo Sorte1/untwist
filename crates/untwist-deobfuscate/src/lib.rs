@@ -80,6 +80,7 @@ pub use driver::{
 };
 
 pub fn reset_round_state() {
+    fold_chains::forget_code_text_record();
     calls::forget_call_flags();
     write_only::forget_write_only_flags();
     decoded::forget_alias_refusals();
@@ -87,6 +88,7 @@ pub fn reset_round_state() {
 }
 
 pub fn reset_run_state() {
+    fold_chains::forget_code_text_record();
     calls::forget_call_flags();
     write_only::forget_write_only_flags();
     decoded::forget_alias_refusals();

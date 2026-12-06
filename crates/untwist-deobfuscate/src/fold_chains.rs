@@ -44,6 +44,81 @@ static RELIED_ON: Reliance = Reliance {
 
 thread_local! {
     static REFUSED_FOR_BUILTINS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CODE_TEXT: std::cell::RefCell<Option<(ProgramKey, FoldRecord)>> =
+        const { std::cell::RefCell::new(None) };
+    static OBJECT_MERGES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static STALE: std::cell::RefCell<Option<FoldRecord>> = const { std::cell::RefCell::new(None) };
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ProgramKey {
+    program: usize,
+    text: usize,
+    len: usize,
+    merges: u64,
+}
+
+impl ProgramKey {
+    fn of(program: &Program<'_>) -> Self {
+        Self {
+            program: std::ptr::from_ref(program).addr(),
+            text: program.source_text.as_ptr().addr(),
+            len: program.source_text.len(),
+            merges: OBJECT_MERGES.with(std::cell::Cell::get),
+        }
+    }
+}
+
+pub fn note_object_merges(merged: usize) {
+    if merged > 0 {
+        OBJECT_MERGES.with(|merges| merges.set(merges.get().wrapping_add(1)));
+    }
+}
+
+pub fn forget_code_text_record() {
+    CODE_TEXT.with(|held| held.borrow_mut().take());
+}
+
+fn held_code_text(key: ProgramKey) -> Option<FoldRecord> {
+    CODE_TEXT.with(|held| {
+        held.borrow()
+            .as_ref()
+            .filter(|(held, _)| *held == key)
+            .map(|(_, record)| record.clone())
+    })
+}
+
+fn record_for(program: &Program<'_>, scoping: &Scoping) -> FoldRecord {
+    STALE.with(|held| held.borrow_mut().take());
+    let key = ProgramKey::of(program);
+    if let Some(held) = held_code_text(key) {
+        audit_reuse(program, scoping);
+        return held;
+    }
+    let fresh = fold_record(program, scoping);
+    counted::fresh();
+    let kept = fresh.code_text.then(|| (key, fresh.clone()));
+    CODE_TEXT.with(|held| *held.borrow_mut() = kept);
+    fresh
+}
+
+fn audit_reuse(program: &Program<'_>, scoping: &Scoping) {
+    if !untwist_core::pass::skip::auditing() {
+        return;
+    }
+    let fresh = fold_record(program, scoping);
+    let stale = (!fresh.code_text).then_some(fresh);
+    STALE.with(|held| *held.borrow_mut() = stale);
+}
+
+fn stale_allows(allows: impl Fn(&FoldRecord) -> bool) -> bool {
+    STALE.with(|held| held.borrow().as_ref().is_some_and(allows))
+}
+
+fn refused_by_reuse(what: &str) {
+    untwist_core::pass::skip::violation(format!(
+        "skip audit: {PASS} refused {what} under a reused code-text fold record that a fresh record allows"
+    ));
 }
 
 pub fn take_refused_for_builtins() -> bool {
@@ -441,7 +516,13 @@ fn fold_call<'a>(
     let Some(folded) = fold_literal_chain(expr) else {
         return;
     };
-    if !references_are_global(expr, cx.scoping()) || may_be_patched(expr, root, cx, a) {
+    if !references_are_global(expr, cx.scoping()) {
+        return;
+    }
+    if may_be_patched(expr, root, cx, a) {
+        if stale_allows(|fresh| !may_be_patched(expr, root, cx, Some(fresh))) {
+            refused_by_reuse("a chain fold");
+        }
         return;
     }
     if !intact {
@@ -511,6 +592,9 @@ fn fold_char_code<'a>(
         return;
     }
     if !cx.opts.unsafe_transforms && char_code_patched(cx, a) {
+        if stale_allows(|fresh| !char_code_patched(cx, Some(fresh))) {
+            refused_by_reuse("a char-code fold");
+        }
         return;
     }
     if !intact {
@@ -585,7 +669,7 @@ impl<'a> Pass<'a> for FoldLiteralChains {
         if self.intact && !was_intact {
             cx.walk_whole_round();
         }
-        self.a = Some(fold_record(program, cx.scoping()));
+        self.a = Some(record_for(program, cx.scoping()));
     }
 
     fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
@@ -597,5 +681,28 @@ impl<'a> Pass<'a> for FoldLiteralChains {
             let a = (self.a.as_ref(), self.intact);
             fold_call(expr, cx, a, &mut self.rooted);
         }
+    }
+}
+
+#[cfg(not(feature = "test-hooks"))]
+mod counted {
+    pub(super) fn fresh() {}
+}
+
+#[cfg(feature = "test-hooks")]
+pub mod counted {
+    use std::cell::Cell;
+
+    thread_local! {
+        static FRESH: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn fresh() {
+        FRESH.with(|fresh| fresh.set(fresh.get() + 1));
+    }
+
+    #[doc(hidden)]
+    pub fn fresh_records_for_tests() -> usize {
+        FRESH.with(Cell::get)
     }
 }
