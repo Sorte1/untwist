@@ -101,6 +101,9 @@ README lists them in full; in short:
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;
+- no call the scan cannot see passes a value into a parameter that js-confuser's string concealing
+  took for a getter or decoder, so the getter's calls decode even when its function is a method or
+  is passed around as a value;
 - the heuristic passes run: `template-literals`, `jsx` and `jsx-new`, and `fold-pure-calls` on a
   pure helper passed around as a value.
 

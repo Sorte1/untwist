@@ -220,6 +220,7 @@ struct Env<'k, 'p> {
     array: Option<&'k LiteralArray>,
     prelude: &'k Prelude,
     strict: bool,
+    unsafe_lane: bool,
 }
 
 impl Env<'_, '_> {
@@ -244,13 +245,16 @@ impl Env<'_, '_> {
     }
 
     fn moved_fits(&self, moved: &Moved) -> bool {
-        let Some(function) = moved.function else {
+        if text_of(self.program.source_text, moved.span).contains("arguments") {
             return false;
+        }
+        let Some(function) = moved.function else {
+            return self.unsafe_lane;
         };
         let calls = self.refs.calls_of(function);
-        !text_of(self.program.source_text, moved.span).contains("arguments")
-            && self.refs.stable(function, self.scoping)
-            && self.refs.of(function).len() == calls.len()
+        let only_called = self.refs.of(function).len() == calls.len();
+        self.refs.stable(function, self.scoping)
+            && (only_called || self.unsafe_lane)
             && calls
                 .iter()
                 .all(|call| !call.spread && call.args.len() <= moved.first_param)
@@ -438,7 +442,7 @@ fn locate_prelude(
 pub(super) fn analyse(
     program: &Program<'_>,
     scoping: &Scoping,
-    nested_root: bool,
+    (nested_root, unsafe_lane): (bool, bool),
 ) -> Result<Plan, &'static str> {
     let marked = untwist_core::text::contains(program.source_text, PROGRAM_MARKS[0]);
     if !marked || !untwist_core::text::contains(program.source_text, PROGRAM_MARKS[1]) {
@@ -497,6 +501,7 @@ pub(super) fn analyse(
         array: array.as_ref(),
         prelude: &prelude,
         strict: program.has_use_strict_directive(),
+        unsafe_lane,
     };
     plan(&env, &pairs, nested_root)
 }

@@ -189,7 +189,8 @@ impl<'a> Pass<'a> for DecodeStrings {
             return;
         }
         self.retry = false;
-        let plan = match analyse(program, cx.scoping(), cx.opts.nested_root) {
+        let lanes = (cx.opts.nested_root, cx.opts.unsafe_transforms);
+        let plan = match analyse(program, cx.scoping(), lanes) {
             Ok(plan)
                 if plan.folds.is_empty()
                     && plan.block_removals.is_empty()
