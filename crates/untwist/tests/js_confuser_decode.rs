@@ -3,7 +3,7 @@ use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const KEPT: [(&str, &str); 90] = [
-    ("kept-scrambler-global-write.js", "__p_scramble("),
+    ("patched-scrambler-global-write.js", "__p_scramble("),
     ("patched-masked-length-read.js", "...__p_mask"),
     ("patched-masked-prototype-element.js", "...__p_mask"),
     ("kept-lifted-dispatcher-early-call.js", "fns["),
