@@ -12,16 +12,16 @@ string-concealing-05--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: saf
 string-concealing-05--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 string-custom-encoding--classes-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 string-custom-encoding--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
-duplicate-literals--objects-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
-duplicate-literals--classes-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
-duplicate-literals--control-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
-duplicate-literals--strings-1.js	*	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
+duplicate-literals--objects-1.js	safe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
+duplicate-literals--classes-1.js	safe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
+duplicate-literals--control-1.js	safe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
+duplicate-literals--strings-1.js	safe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
 dispatcher--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 dispatcher-no-length--mixed-1.js	safe	machinery	xfail	jsc-dispatcher: dispatcher's name/flag/return-type function table and payload variable are not inlined back
 flatten--mixed-1.js	*	machinery	xfail	jsc-flatten: flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
-dead-code--classes-1.js	*	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
-dead-code--control-1.js	*	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
-dead-code--mixed-1.js	*	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
+dead-code--classes-1.js	safe	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
+dead-code--control-1.js	safe	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
+dead-code--mixed-1.js	safe	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
 opaque-predicates--mixed-1.js	safe	machinery	xfail	jsc-opaque-predicates: opaquePredicates' "key" in emptyFunction tests are not folded
 variable-masking--greeting-1.js	*	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 variable-masking--functions-1.js	*	machinery	xfail	jsc-variable-masking: variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
@@ -43,7 +43,7 @@ lock-integrity--mixed-1.js	safe	machinery	xfail	jsc-builtin-patched: safe lane: 
 lock-integrity--mixed-1.js	safe	runs	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 lock-integrity--mixed-1.js	safe	simplified	xfail	jsc-builtin-patched: safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 preset-low--greeting-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
-preset-low--classes-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
+preset-low--classes-1.js	safe	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 preset-low--control-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 preset-low--strings-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 preset-low--mixed-1.js	*	machinery	xfail	jsc-string-concealing: stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
@@ -134,7 +134,7 @@ cff+duplicate-literals--greeting-1.js	safe	machinery	xfail	jsc-cff: controlFlowF
 cff+duplicate-literals--greeting-1.js	unsafe	machinery	xfail	jsc-duplicate-literals: duplicateLiteralsRemoval's literal array read by constant index is not inlined
 cff+duplicate-literals--functions-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--objects-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-cff+duplicate-literals--classes-1.js	*	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
+cff+duplicate-literals--classes-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--control-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--strings-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
 cff+duplicate-literals--mixed-1.js	safe	machinery	xfail	jsc-cff: controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone

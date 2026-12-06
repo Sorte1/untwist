@@ -256,12 +256,13 @@ impl<'a> Pass<'a> for DecodeStrings {
             cx.note("js-confuser string concealing kept: the program may replace a standard built-in the decoder uses (String, Array, Object, globalThis, TextDecoder, Uint8Array)", None);
             return;
         }
-        if judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some() {
+        let reached = judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some();
+        if !cx.opts.unsafe_transforms && reached {
             cx.note("js-confuser string concealing kept: code may reach the machinery's names through the global object or code text", None);
             return;
         }
         let mut removals = plan.block_removals.clone();
-        let observed = names_observed(&judged.reach);
+        let observed = !cx.opts.unsafe_transforms && names_observed(&judged.reach);
         if observed {
             cx.note(
                 "js-confuser string machinery: code may observe the global object's names, so its top-level string machinery is kept",

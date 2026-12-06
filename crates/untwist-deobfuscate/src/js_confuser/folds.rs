@@ -457,14 +457,14 @@ fn analyse(
         .chain(dead.regions.iter().copied())
         .collect();
     let reach = global_reach(program, scoping, (None, &excluded), watch);
-    if reach.reach.is_some() || reach.reach_by_code.is_some() {
+    if !unsafe_lane && (reach.reach.is_some() || reach.reach_by_code.is_some()) {
         plan.notes.push(
             "js-confuser helpers kept: code may reach them through the global object or code text"
                 .to_string(),
         );
         return plan;
     }
-    let removable = !names_observed(&reach);
+    let removable = unsafe_lane || !names_observed(&reach);
     if !removable {
         plan.notes.push(
             "js-confuser helpers folded but kept: code may observe the global object's names"
