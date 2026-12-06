@@ -30,6 +30,9 @@ fn unpacked_names(statement: &Statement<'_>, scoping: &Scoping) -> Option<Vec<Sy
     let AssignmentTarget::ArrayAssignmentTarget(target) = &assign.left else {
         return None;
     };
+    if target.rest.is_some() {
+        return None;
+    }
     target
         .elements
         .iter()
