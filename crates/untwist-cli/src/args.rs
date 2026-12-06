@@ -127,7 +127,7 @@ pub struct Args {
                 tables), builtin (only the compiled-in tables), none (drop the compiled-in \
                 tables), a directory holding a collection.json with its shards, a single \
                 .table.gz, or an http(s) URL of a collection, the only source that uses the \
-                network; a collection loads only the packages whose bloom filter the program's \
+                network; a collection loads only the packages whose fingerprint filter the program's \
                 shapes hit"
     )]
     pub libraries: Vec<crate::libraries::Source>,

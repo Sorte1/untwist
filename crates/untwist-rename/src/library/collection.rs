@@ -1,8 +1,9 @@
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::hash::mix;
+use super::prints::{parse_print_file, PrintIndex, PrintSet, PRINT_MAGIC};
 use super::table::{inflate_with_limit, Table, INFLATED_LIMIT};
 use super::{CLUSTER_HITS, SHAPE_EPOCH};
 
@@ -232,6 +233,16 @@ struct Hits {
     program: bool,
 }
 
+impl Hits {
+    fn of(confirmed: &FxHashSet<u32>, keys: &ProgramKeys) -> Self {
+        Self {
+            all: confirmed.len().min(CLUSTER_HITS),
+            strong: usize::from(confirmed.iter().any(|key| keys.strong.contains(key))),
+            program: keys.program.is_some_and(|key| confirmed.contains(&key)),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProgramKeys {
     pub loose: FxHashSet<u32>,
@@ -253,7 +264,12 @@ pub struct Collection {
     blooms: Vec<Option<Bloom>>,
     shard_blooms: Vec<Vec<Option<Bloom>>>,
     exact_blooms: Vec<Vec<Option<Bloom>>>,
+    prints: Option<PrintIndex>,
+    print_slots: Vec<(usize, usize)>,
+    printed: FxHashSet<(usize, usize)>,
 }
+
+type PrintHits = FxHashMap<(usize, usize), FxHashSet<u32>>;
 
 pub fn shard_bloom_id(package: &str, shard: usize) -> String {
     format!("{package}{SHARD_BLOOM}{shard}")
@@ -319,6 +335,9 @@ impl Collection {
             blooms,
             exact_blooms: shard_blooms.clone(),
             shard_blooms,
+            prints: None,
+            print_slots: Vec::new(),
+            printed: FxHashSet::default(),
         })
     }
 
@@ -337,26 +356,18 @@ impl Collection {
         if sha256_hex(bytes) != expected.sha256 {
             return Err(CollectionError::Filters("SHA-256 mismatch".to_string()));
         }
-        let entries = parse_bloom_file(bytes)
-            .ok_or_else(|| CollectionError::Filters("the file does not parse".to_string()))?;
+        let unparsed = || CollectionError::Filters("the file does not parse".to_string());
+        if bytes.starts_with(PRINT_MAGIC) {
+            let entries = parse_print_file(bytes).ok_or_else(unparsed)?;
+            return self.attach_prints(entries);
+        }
+        let entries = parse_bloom_file(bytes).ok_or_else(unparsed)?;
         for (id, bloom) in entries {
             let (id, exact) = match id.strip_suffix(EXACT_BLOOM) {
                 Some(base) => (base.to_string(), true),
                 None => (id, false),
             };
-            let (package_id, shard) = match id.rsplit_once(SHARD_BLOOM) {
-                Some((package, shard)) => match shard.parse::<usize>() {
-                    Ok(shard) => (package.to_string(), Some(shard)),
-                    Err(_) => (id, None),
-                },
-                None => (id, None),
-            };
-            let Some(index) = self
-                .index
-                .packages
-                .iter()
-                .position(|package| package.id == package_id)
-            else {
+            let Some((index, shard)) = self.filter_owner(&id) else {
                 continue;
             };
             match (shard, exact) {
@@ -381,6 +392,64 @@ impl Collection {
         Ok(())
     }
 
+    fn filter_owner(&self, id: &str) -> Option<(usize, Option<usize>)> {
+        let (package_id, shard) = match id.rsplit_once(SHARD_BLOOM) {
+            Some((package, shard)) => match shard.parse::<usize>() {
+                Ok(shard) => (package, Some(shard)),
+                Err(_) => (id, None),
+            },
+            None => (id, None),
+        };
+        let index = self
+            .index
+            .packages
+            .iter()
+            .position(|package| package.id == package_id)?;
+        Some((index, shard))
+    }
+
+    fn attach_prints(&mut self, entries: Vec<(String, PrintSet)>) -> Result<(), CollectionError> {
+        let mut sets = Vec::new();
+        let mut slots = Vec::new();
+        for (id, set) in entries {
+            let Some((package, shard)) = self.filter_owner(&id) else {
+                continue;
+            };
+            let count = self.index.packages[package].shards.len();
+            let shards = match shard {
+                Some(shard) => shard..(shard + 1).min(count),
+                None => 0..count,
+            };
+            for shard in shards.clone().skip(1) {
+                sets.push((slots.len(), set.clone()));
+                slots.push((package, shard));
+            }
+            if let Some(first) = shards.clone().next() {
+                sets.push((slots.len(), set));
+                slots.push((package, first));
+            }
+        }
+        self.prints = Some(PrintIndex::new(sets).ok_or_else(|| {
+            CollectionError::Filters("the file names too many shards".to_string())
+        })?);
+        self.printed = slots.iter().copied().collect();
+        self.print_slots = slots;
+        Ok(())
+    }
+
+    fn print_hits(&self, keys: &ProgramKeys) -> Option<PrintHits> {
+        let prints = self.prints.as_ref()?;
+        let mut hits = PrintHits::default();
+        for &(loose, exact) in &keys.pairs {
+            prints.slots(pair_key(loose, exact), |slot| {
+                hits.entry(self.print_slots[slot])
+                    .or_default()
+                    .insert(loose);
+            });
+        }
+        Some(hits)
+    }
+
     fn bloom_of(&self, package: usize, shard: usize) -> Option<&Bloom> {
         self.shard_blooms[package][shard]
             .as_ref()
@@ -388,14 +457,16 @@ impl Collection {
     }
 
     pub fn has_filters(&self) -> bool {
-        self.blooms
-            .iter()
-            .chain(self.shard_blooms.iter().flatten())
-            .any(Option::is_some)
+        self.prints.is_some()
+            || self
+                .blooms
+                .iter()
+                .chain(self.shard_blooms.iter().flatten())
+                .any(Option::is_some)
     }
 
     pub fn has_exact_filters(&self) -> bool {
-        self.exact_blooms.iter().flatten().any(Option::is_some)
+        self.prints.is_some() || self.exact_blooms.iter().flatten().any(Option::is_some)
     }
 
     pub fn shard_count(&self) -> usize {
@@ -431,7 +502,41 @@ impl Collection {
             .any(|&(loose, exact)| bloom.contains(loose) && pairs.contains_pair(loose, exact))
     }
 
-    fn shard_hits(&self, package: usize, shard: usize, keys: &ProgramKeys) -> Hits {
+    fn confirmed_hits(&self, package: usize, shard: usize, keys: &ProgramKeys) -> Option<Hits> {
+        let bloom = self.bloom_of(package, shard)?;
+        let pairs = self.exact_blooms[package][shard].as_ref()?;
+        if keys.pairs.is_empty() {
+            return None;
+        }
+        let mut confirmed: FxHashSet<u32> = FxHashSet::default();
+        for &(loose, exact) in &keys.pairs {
+            if !confirmed.contains(&loose)
+                && bloom.contains(loose)
+                && pairs.contains_pair(loose, exact)
+            {
+                confirmed.insert(loose);
+            }
+        }
+        Some(Hits::of(&confirmed, keys))
+    }
+
+    fn shard_hits(
+        &self,
+        (package, shard): (usize, usize),
+        keys: &ProgramKeys,
+        printed: Option<&PrintHits>,
+    ) -> Hits {
+        if let Some(found) = printed.filter(|_| self.printed.contains(&(package, shard))) {
+            return Hits::of(
+                found
+                    .get(&(package, shard))
+                    .unwrap_or(&FxHashSet::default()),
+                keys,
+            );
+        }
+        if let Some(hits) = self.confirmed_hits(package, shard, keys) {
+            return hits;
+        }
         let Some(bloom) = self.bloom_of(package, shard) else {
             let any = usize::from(!keys.loose.is_empty());
             return Hits {
@@ -454,10 +559,11 @@ impl Collection {
     }
 
     pub fn shards_wanted(&self, keys: &ProgramKeys) -> Vec<(usize, usize)> {
+        let printed = self.print_hits(keys);
         let mut wanted = Vec::new();
         for (package, entry) in self.index.packages.iter().enumerate() {
             let hits: Vec<Hits> = (0..entry.shards.len())
-                .map(|shard| self.shard_hits(package, shard, keys))
+                .map(|shard| self.shard_hits((package, shard), keys, printed.as_ref()))
                 .collect();
             let total: usize = hits.iter().map(|hit| hit.all).sum();
             let strong: usize = hits.iter().map(|hit| hit.strong).sum();

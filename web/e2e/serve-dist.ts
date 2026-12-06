@@ -22,6 +22,7 @@ const TYPES: Readonly<Record<string, string>> = {
   '.txt': 'text/plain; charset=utf-8',
   '.utl': 'application/octet-stream',
   '.bloom': 'application/octet-stream',
+  '.prints': 'application/octet-stream',
 };
 
 export function parseHeaders(text: string): Rule[] {
