@@ -2,7 +2,10 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 87] = [
+const KEPT: [(&str, &str); 90] = [
+    ("kept-scrambler-global-write.js", "__p_scramble("),
+    ("patched-masked-length-read.js", "...__p_mask"),
+    ("patched-masked-prototype-element.js", "...__p_mask"),
     ("kept-lifted-dispatcher-early-call.js", "fns["),
     ("kept-lifted-dispatcher-input-read.js", "fns["),
     ("kept-lifted-dispatcher-reassigned.js", "fns["),
@@ -112,7 +115,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 110);
+    assert_eq!(fixtures.len(), 115);
     fixtures
 }
 
@@ -171,6 +174,30 @@ fn an_unminified_moved_prelude_with_split_assignments_decodes_under_unsafe() {
     let code = unsafe_lane(&named(&fixtures(), "moved-plain-prelude.js"));
     assert!(code.contains("\"hello, \""), "{code}");
     assert!(!code.contains("TextDecoder"), "{code}");
+}
+
+#[test]
+fn masked_functions_that_are_only_called_get_their_parameters_back_in_both_lanes() {
+    let source = named(&fixtures(), "masked-called.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("__p_mask"), "{code}");
+        assert!(!code.contains("__p_twice"), "{code}");
+    }
+}
+
+#[test]
+fn the_unsafe_lane_unmasks_functions_passed_as_values() {
+    let code = unsafe_lane(&named(&fixtures(), "patched-masked-length-read.js"));
+    assert!(!code.contains("__p_pick"), "{code}");
+    assert!(!code.contains("__p_mask"), "{code}");
+}
+
+#[test]
+fn scrambler_calls_become_their_arguments_in_both_lanes() {
+    let source = named(&fixtures(), "scrambler-calls.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("__p_scramble"), "{code}");
+    }
 }
 
 #[test]
