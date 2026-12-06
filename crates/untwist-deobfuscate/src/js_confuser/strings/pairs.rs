@@ -8,6 +8,7 @@ use oxc_syntax::symbol::SymbolId;
 
 use super::super::names::Names;
 use super::super::templates::{matches_decoder, matches_getter, matches_moved_getter};
+use super::lifted::{lifted_rest, Lift};
 
 const TABLE_LEN: usize = 91;
 const DECODER_MARKS: [&str; 3] = ["91", "0x5b", "0X5B"];
@@ -45,6 +46,8 @@ pub(super) struct PairScan<'s> {
     pub(super) depth: usize,
     pub(super) block: Span,
     pub(super) params: Option<(Option<SymbolId>, Span, Vec<SymbolId>)>,
+    pub(super) lift: Option<Lift>,
+    pub(super) rest: Option<SymbolId>,
 }
 
 pub(super) fn function_symbol<'k, 'a>(
@@ -237,6 +240,10 @@ impl PairScan<'_> {
     }
 
     fn scan(&mut self, statements: &[Statement<'_>]) {
+        let rest = self.rest.take();
+        if let Some(lift) = self.lift.as_mut() {
+            lift.list(statements, self.depth == 0, rest, self.scoping);
+        }
         for window in statements.windows(2) {
             let (Some((decoder, decoder_fn)), Some((getter, getter_fn))) =
                 (function_symbol(&window[0]), function_symbol(&window[1]))
@@ -321,6 +328,10 @@ impl<'p> VisitJs<'p> for PairScan<'_> {
 
     fn visit_function(&mut self, it: &Function<'p>, flags: ScopeFlags) {
         let saved = self.params.take();
+        let rest = self.rest.take();
+        if self.lift.is_some() {
+            self.rest = lifted_rest(it);
+        }
         self.params = param_symbols(it).map(|params| {
             let symbol = it
                 .id
@@ -331,6 +342,7 @@ impl<'p> VisitJs<'p> for PairScan<'_> {
         });
         walk_js::walk_function(self, it, flags);
         self.params = saved;
+        self.rest = rest;
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'p>) {

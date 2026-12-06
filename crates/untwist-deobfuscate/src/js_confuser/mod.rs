@@ -11,6 +11,7 @@ mod names;
 mod refs;
 mod resolution;
 mod strings;
+mod tamper;
 mod templates;
 mod tokens;
 

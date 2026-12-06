@@ -2,7 +2,7 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 81] = [
+const KEPT: [(&str, &str); 84] = [
     ("kept-pair-dispatcher-this.js", "_dispatcher_0("),
     ("kept-moved-getter-passed.js", "TextDecoder"),
     ("patched-cff-array.js", "_cff_sum"),
@@ -84,6 +84,9 @@ const KEPT: [(&str, &str); 81] = [
     ("kept-cff-nested-read-changes.js", "_cff_sum"),
     ("kept-cff-block-function-shared.js", "_cff_sum"),
     ("kept-cff-nested-unflagged-return.js", "_cff_sum"),
+    ("kept-tamper-check-called.js", "nativeFunctionCheck"),
+    ("kept-lifted-getter-value.js", "TextDecoder"),
+    ("kept-lifted-decoder-key.js", "TextDecoder"),
 ];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -106,7 +109,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 100);
+    assert_eq!(fixtures.len(), 104);
     fixtures
 }
 
@@ -375,5 +378,61 @@ fn a_packed_flattened_program_is_undone_in_the_default_lane() {
     for name in ["cff+pack--greeting-1.js", "cff+pack--functions-1.js"] {
         let code = default_lane(&named(&matrix, name));
         assert!(!code.contains("_cff_"), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn a_tamper_probe_in_sloppy_code_and_its_unused_check_go_in_both_lanes() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in ["lock-tamper--greeting-1.js", "lock-tamper--classes-1.js"] {
+        let source = named(&matrix, name);
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert!(!code.contains("nativeFunctionCheck"), "{name}:\n{code}");
+            assert!(!code.contains("delete"), "{name}:\n{code}");
+        }
+    }
+}
+
+#[test]
+fn a_called_native_check_is_kept_while_its_probe_goes() {
+    let source = named(&fixtures(), "kept-tamper-check-called.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("nativeFunctionCheck"), "{code}");
+        assert!(!code.contains("delete"), "{code}");
+    }
+}
+
+#[test]
+fn string_machinery_moved_by_flattening_decodes_under_unsafe_only() {
+    let source = named(&fixtures(), "lifted-strings.js");
+    let code = unsafe_lane(&source);
+    assert!(code.contains("\"hello, \""), "{code}");
+    assert!(!code.contains("TextDecoder"), "{code}");
+    assert!(!code.contains("getGlobal"), "{code}");
+    assert!(default_lane(&source).contains("TextDecoder"));
+}
+
+#[test]
+fn moved_string_machinery_with_a_getter_read_as_a_value_or_another_decoder_key_is_kept_under_unsafe(
+) {
+    let fixtures = fixtures();
+    for name in ["kept-lifted-getter-value.js", "kept-lifted-decoder-key.js"] {
+        let code = unsafe_lane(&named(&fixtures, name));
+        assert!(code.contains("TextDecoder"), "{name}:\n{code}");
+    }
+}
+
+#[test]
+fn flattening_with_string_concealing_or_a_tamper_lock_is_undone_under_unsafe() {
+    let matrix = js_files_in("fixtures/js-confuser");
+    for name in [
+        "cff+string-concealing--greeting-1.js",
+        "cff+string-concealing--objects-1.js",
+        "cff+lock-tamper--functions-1.js",
+    ] {
+        let code = unsafe_lane(&named(&matrix, name));
+        assert!(!code.contains("_cff_"), "{name}:\n{code}");
+        assert!(!code.contains("TextDecoder"), "{name}:\n{code}");
+        assert!(!code.contains("nativeFunctionCheck"), "{name}:\n{code}");
     }
 }

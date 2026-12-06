@@ -1,0 +1,298 @@
+use oxc_ast::ast::*;
+use oxc_semantic::Scoping;
+use oxc_span::{GetSpan, Span};
+use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
+use oxc_syntax::symbol::SymbolId;
+use untwist_core::pass::Cx;
+use untwist_core::semantic::builtins::Reliance;
+
+use super::refs::{judge_replaced, names_observed, shared_elsewhere, Refs};
+
+pub(super) const NATIVE_MARK: &str = "{ [native code] }";
+
+static NOTHING: Reliance = Reliance {
+    roots: &[],
+    members: &[],
+};
+
+pub(super) struct Probe {
+    pub(super) statement: Span,
+    target: SymbolId,
+}
+
+fn resolved(expr: &Expression<'_>, scoping: &Scoping) -> Option<SymbolId> {
+    match expr.without_parentheses() {
+        Expression::Identifier(id) => scoping.get_reference(id.reference_id.get()?).symbol_id(),
+        _ => None,
+    }
+}
+
+fn boolean(statement: &Statement<'_>, value: bool) -> bool {
+    matches!(statement, Statement::ReturnStatement(ret)
+        if matches!(&ret.argument, Some(Expression::BooleanLiteral(b)) if b.value == value))
+}
+
+fn plain(function: &Function<'_>) -> bool {
+    !function.r#async
+        && !function.generator
+        && function.params.items.is_empty()
+        && function.params.rest.is_none()
+        && function
+            .body
+            .as_ref()
+            .is_some_and(|b| b.directives.is_empty())
+}
+
+fn fresh_array(statement: &Statement<'_>) -> Option<SymbolId> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return None;
+    };
+    let [declarator] = declaration.declarations.as_slice() else {
+        return None;
+    };
+    let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+        return None;
+    };
+    match &declarator.init {
+        Some(Expression::ArrayExpression(array)) if array.elements.is_empty() => id.symbol_id.get(),
+        _ => None,
+    }
+}
+
+fn deletes_length(statement: &Statement<'_>, array: SymbolId, scoping: &Scoping) -> bool {
+    let Statement::ExpressionStatement(expression) = statement else {
+        return false;
+    };
+    let Expression::UnaryExpression(unary) = &expression.expression else {
+        return false;
+    };
+    if unary.operator != UnaryOperator::Delete {
+        return false;
+    }
+    match unary.argument.without_parentheses() {
+        Expression::StaticMemberExpression(member) => {
+            member.property.name == "length" && resolved(&member.object, scoping) == Some(array)
+        }
+        Expression::ComputedMemberExpression(member) => {
+            matches!(&member.expression, Expression::StringLiteral(key) if key.value == "length")
+                && resolved(&member.object, scoping) == Some(array)
+        }
+        _ => false,
+    }
+}
+
+fn strict_test(statement: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
+    let Statement::FunctionDeclaration(function) = statement else {
+        return None;
+    };
+    if !plain(function) {
+        return None;
+    }
+    let [Statement::TryStatement(attempt), last] = function.body.as_ref()?.statements.as_slice()
+    else {
+        return None;
+    };
+    let [declared, deleted] = attempt.block.body.as_slice() else {
+        return None;
+    };
+    let array = fresh_array(declared)?;
+    let handler = attempt.handler.as_ref()?;
+    let caught = matches!(handler.body.body.as_slice(), [only] if boolean(only, true));
+    let shaped = attempt.finalizer.is_none()
+        && caught
+        && boolean(last, false)
+        && deletes_length(deleted, array, scoping);
+    shaped
+        .then(|| function.id.as_ref()?.symbol_id.get())
+        .flatten()
+}
+
+fn hangs_then_clears(statement: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
+    let Statement::BlockStatement(block) = statement else {
+        return None;
+    };
+    let [Statement::WhileStatement(looped), Statement::ExpressionStatement(cleared)] =
+        block.body.as_slice()
+    else {
+        return None;
+    };
+    let forever = matches!(&looped.test, Expression::BooleanLiteral(b) if b.value)
+        && matches!(&looped.body, Statement::BlockStatement(b) if b.body.is_empty());
+    let Expression::AssignmentExpression(assign) = &cleared.expression else {
+        return None;
+    };
+    let undefined = matches!(&assign.right, Expression::Identifier(id) if id.name == "undefined");
+    if !forever || !undefined || assign.operator != AssignmentOperator::Assign {
+        return None;
+    }
+    match &assign.left {
+        AssignmentTarget::AssignmentTargetIdentifier(id) => {
+            scoping.get_reference(id.reference_id.get()?).symbol_id()
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn probe(statement: &ExpressionStatement<'_>, scoping: &Scoping) -> Option<Probe> {
+    let Expression::CallExpression(call) = statement.expression.without_parentheses() else {
+        return None;
+    };
+    let Expression::FunctionExpression(outer) = call.callee.without_parentheses() else {
+        return None;
+    };
+    let sloppy = !scoping.scope_flags(outer.scope_id.get()?).is_strict_mode();
+    if !sloppy || !call.arguments.is_empty() || !plain(outer) {
+        return None;
+    }
+    let [declared, Statement::IfStatement(branch)] = outer.body.as_ref()?.statements.as_slice()
+    else {
+        return None;
+    };
+    let tester = strict_test(declared, scoping)?;
+    let Expression::CallExpression(test) = &branch.test else {
+        return None;
+    };
+    if branch.alternate.is_some()
+        || !test.arguments.is_empty()
+        || resolved(&test.callee, scoping) != Some(tester)
+    {
+        return None;
+    }
+    let target = hangs_then_clears(&branch.consequent, scoping)?;
+    Some(Probe {
+        statement: statement.span,
+        target,
+    })
+}
+
+fn checker_statement(program: &Program<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<Span> {
+    let root = scoping.root_scope_id();
+    if scoping.symbol_scope_id(symbol) != root {
+        return None;
+    }
+    let text = |span: Span| {
+        program
+            .source_text
+            .get(span.start as usize..span.end as usize)
+            .unwrap_or("")
+    };
+    program.body.iter().find_map(|statement| {
+        let function = match statement {
+            Statement::FunctionDeclaration(function) => {
+                (function.id.as_ref()?.symbol_id.get()? == symbol).then_some(&**function)?
+            }
+            Statement::VariableDeclaration(declaration) => {
+                let [declarator] = declaration.declarations.as_slice() else {
+                    return None;
+                };
+                let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                    return None;
+                };
+                match (&declarator.init, id.symbol_id.get()? == symbol) {
+                    (Some(Expression::FunctionExpression(function)), true) => &**function,
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        text(function.span)
+            .contains(NATIVE_MARK)
+            .then(|| statement.span())
+    })
+}
+
+fn unused_checker(
+    program: &Program<'_>,
+    (refs, scoping): (&Refs<'_>, &Scoping),
+    probes: &[Probe],
+) -> Vec<(SymbolId, Span)> {
+    let mut found: Vec<(SymbolId, Span)> = Vec::new();
+    for symbol in probes.iter().map(|p| p.target) {
+        if found.iter().any(|(s, _)| *s == symbol) {
+            continue;
+        }
+        let Some(statement) = checker_statement(program, symbol, scoping) else {
+            continue;
+        };
+        let cleared = probes.iter().filter(|p| p.target == symbol).count();
+        let uses = scoping.get_resolved_reference_ids(symbol).len();
+        if uses == cleared && refs.declared_once(symbol, scoping) {
+            found.push((symbol, statement));
+        }
+    }
+    found
+}
+
+pub(super) fn removals<'a>(
+    program: &Program<'a>,
+    cx: &Cx<'a, '_>,
+    refs: &Refs<'_>,
+    probes: &[Probe],
+) -> (Vec<Span>, usize) {
+    let scoping = cx.scoping();
+    let mut spans: Vec<Span> = probes.iter().map(|p| p.statement).collect();
+    let checkers = unused_checker(program, (refs, scoping), probes);
+    if checkers.is_empty() {
+        return (spans, 0);
+    }
+    let symbols: Vec<SymbolId> = checkers.iter().map(|(s, _)| *s).collect();
+    if shared_elsewhere(program, scoping, cx.opts.nested_root, &symbols) {
+        return (spans, 0);
+    }
+    if cx.opts.unsafe_transforms {
+        spans.extend(checkers.iter().map(|(_, s)| *s));
+        return (spans, checkers.len());
+    }
+    let stripped: Vec<Span> = spans
+        .iter()
+        .copied()
+        .chain(checkers.iter().map(|(_, s)| *s))
+        .collect();
+    let Some(judged) = judge_replaced(program, cx, Vec::new(), (&NOTHING, &stripped), &symbols)
+    else {
+        return (spans, 0);
+    };
+    let reached = judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some();
+    if reached || names_observed(&judged.reach) {
+        return (spans, 0);
+    }
+    spans.extend(checkers.iter().map(|(_, s)| *s));
+    (spans, checkers.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use untwist_core::parse::parse_program;
+    use untwist_core::semantic::build_scoping;
+
+    const PROBE: &str = "var check = function(){};(function(){function isStrictMode(){try{var arr=[];delete arr[\"length\"]}catch(e){return true}return false}if(isStrictMode()){while(true){}check=undefined}})();";
+
+    fn probes(source: &str) -> usize {
+        let alloc = oxc_allocator::Allocator::default();
+        let parsed = parse_program(&alloc, source);
+        let scoping = build_scoping(&parsed.program).scoping;
+        parsed
+            .program
+            .body
+            .iter()
+            .filter(|statement| match statement {
+                Statement::ExpressionStatement(it) => probe(it, &scoping).is_some(),
+                _ => false,
+            })
+            .count()
+    }
+
+    #[test]
+    fn a_probe_is_found_only_in_sloppy_code() {
+        assert_eq!(probes(PROBE), 1);
+        assert_eq!(probes(&format!("\"use strict\";{PROBE}")), 0);
+    }
+
+    #[test]
+    fn a_probe_that_deletes_another_key_or_returns_otherwise_is_not_found() {
+        assert_eq!(probes(&PROBE.replace("\"length\"", "\"other\"")), 0);
+        assert_eq!(probes(&PROBE.replace("return false", "return true")), 0);
+        assert_eq!(probes(&PROBE.replace("while(true){}", "")), 0);
+    }
+}

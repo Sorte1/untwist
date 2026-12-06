@@ -185,10 +185,10 @@ fn judge(
     if !cx.opts.unsafe_transforms && !intact(trial) && !intact(variant) {
         return Err(Kept::Final("the program may replace a standard built-in the machine uses (Array, String, Symbol, Object)"));
     }
-    let watched = match cx.opts.unsafe_transforms {
-        true => removed.to_vec(),
-        false => watched_names(cx.scoping(), analysis, removed),
-    };
+    if cx.opts.unsafe_transforms {
+        return Ok(());
+    }
+    let watched = watched_names(cx.scoping(), analysis, removed);
     let reach = |(p, sc): Judged<'_, '_>| reached(p, sc, &watched);
     let packed = analysis.root.1;
     if !packed && !watched.is_empty() && reach(trial) && reach(variant) {

@@ -129,6 +129,24 @@ pub(super) fn scan<'p>(program: &Program<'p>, scoping: &Scoping) -> Refs<'p> {
     refs
 }
 
+pub(super) fn scan_function<'p>(function: &Function<'p>, scoping: &Scoping) -> Refs<'p> {
+    let mut scan = RefScan {
+        scoping,
+        refs: Refs::default(),
+    };
+    scan.visit_function(function, oxc_syntax::scope::ScopeFlags::Function);
+    scan.refs
+}
+
+pub(super) fn scan_expression<'p>(expression: &Expression<'p>, scoping: &Scoping) -> Refs<'p> {
+    let mut scan = RefScan {
+        scoping,
+        refs: Refs::default(),
+    };
+    scan.visit_expression(expression);
+    scan.refs
+}
+
 impl<'p> VisitJs<'p> for RefScan<'_, 'p> {
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'p>) {
         let Some(id) = it.reference_id.get() else {
