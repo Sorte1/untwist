@@ -1,6 +1,7 @@
 mod common;
 
 use untwist_deobfuscate::control_flow_object;
+use untwist_testing::work::{fewest, Work};
 use untwist_testing::Allocator;
 
 const UNRESOLVED: &str = "function hi() {\n  var obj = { aokfw: function (a, b) { return a || b; } };\n  console.log(obj.aokfw(p, q));\n}";
@@ -200,16 +201,11 @@ fn refused_forwarders(count: usize) -> String {
     )
 }
 
-fn fastest_run(source: &str) -> std::time::Duration {
-    (0..3)
-        .map(|_| {
-            let alloc = Allocator::default();
-            let started = std::time::Instant::now();
-            common::default_run(&alloc, source, control_flow_object::boxed);
-            started.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
+fn fastest_run(source: &str) -> Work {
+    fewest(3, || {
+        let alloc = Allocator::default();
+        common::default_run(&alloc, source, control_flow_object::boxed);
+    })
 }
 
 #[test]
@@ -219,9 +215,10 @@ fn refusing_many_distinct_logical_forwarders_takes_time_in_proportion_to_their_n
     let alloc = Allocator::default();
     let code = common::default_run(&alloc, &small, control_flow_object::boxed);
     assert!(code.contains("o.aaaaa(x(), y())"), "{code}");
-    let ratio = fastest_run(&large).as_secs_f64() / fastest_run(&small).as_secs_f64();
+    let (small, large) = (fastest_run(&small), fastest_run(&large));
+    let ratio = large.ratio_to(small);
     assert!(
         ratio < 8.0,
-        "four times the forwarders took {ratio:.1} times as long"
+        "four times the forwarders took {large} against {small}: x{ratio:.1}"
     );
 }

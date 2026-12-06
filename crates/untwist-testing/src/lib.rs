@@ -11,6 +11,7 @@ pub mod depth_soup;
 pub mod node;
 pub mod node_rows;
 pub mod notes;
+pub mod work;
 
 use untwist_core::parse::{parse_program, parse_with, Parsed, SourceType};
 use untwist_core::pass::{run_to_fixpoint, PassCtor, PassGroup, PassOptions, RunReport};

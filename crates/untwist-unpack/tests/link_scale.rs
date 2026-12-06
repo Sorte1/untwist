@@ -1,8 +1,11 @@
 mod common;
 
-use common::cpu_or_wall;
+use std::time::Duration;
+
+use common::{measured, Work};
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
+use untwist_testing::work::allowance;
 use untwist_unpack::unpack;
 
 const BUNDLERS: &str = "../../fixtures";
@@ -11,7 +14,7 @@ const PARCEL_FIRST_REGISTER: &str = "parcelRegister(\"d4t4A\"";
 const METRO: &str = "unpack-bundlers/metro/metro.js";
 const SMALL: usize = 4_000;
 const LARGE: usize = 32_000;
-const LINEAR_FACTOR: u32 = 3;
+const LINEAR_FACTOR: u64 = 3;
 const SLACK_MS: u64 = 100;
 
 fn fixture(name: &str) -> String {
@@ -59,13 +62,12 @@ fn metro_prelude(count: usize) -> String {
     source
 }
 
-fn unpack_time(source: &str, modules: usize) -> std::time::Duration {
+fn unpack_time(source: &str, modules: usize) -> Work {
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, source);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    let (found, spent) = cpu_or_wall(|| {
-        unpack(&alloc, &parsed.program, &[]).map(|result| result.bundle.modules.len())
-    });
+    let (found, spent) =
+        measured(|| unpack(&alloc, &parsed.program, &[]).map(|result| result.bundle.modules.len()));
     assert!(
         found.is_some_and(|found| found > modules),
         "{modules} modules: {found:?}"
@@ -77,11 +79,8 @@ fn grows_linearly(bundle: fn(usize) -> String) {
     let small = unpack_time(&bundle(SMALL), SMALL);
     let large = unpack_time(&bundle(LARGE), LARGE);
     let bound =
-        small * (LARGE / SMALL) as u32 * LINEAR_FACTOR + std::time::Duration::from_millis(SLACK_MS);
-    assert!(
-        large < bound,
-        "{LARGE} took {large:?}, {SMALL} took {small:?}"
-    );
+        small * (LARGE / SMALL) as u64 * LINEAR_FACTOR + allowance(Duration::from_millis(SLACK_MS));
+    assert!(large < bound, "{LARGE} took {large}, {SMALL} took {small}");
 }
 
 #[test]

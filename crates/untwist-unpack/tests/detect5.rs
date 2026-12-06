@@ -1,7 +1,7 @@
 mod common;
 
 use common::PrintedModule;
-use common::{cpu_or_wall, fixture, module_summary, parse, prepared};
+use common::{fixture, measured, module_summary, parse, prepared};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use untwist_unpack::model::{Bundle, BundleKind};
@@ -126,18 +126,18 @@ fn an_empty_container_is_never_the_modules_container() {
 }
 
 const HOSTILE_DECLARATIONS: usize = 100_000;
-const LINEAR_FACTOR: u32 = 5;
+const LINEAR_FACTOR: u64 = 5;
 
 fn scanned_in_linear_time(source: &str) {
     let alloc = Allocator::default();
-    let (parsed, parse) = cpu_or_wall(|| untwist_core::parse::parse_program(&alloc, source));
-    let (_, scope) = cpu_or_wall(|| untwist_core::semantic::build_scoping(&parsed.program));
-    let (found, spent) = cpu_or_wall(|| is_webpack5(&parsed.program.body));
+    let (parsed, parse) = measured(|| untwist_core::parse::parse_program(&alloc, source));
+    let (_, scope) = measured(|| untwist_core::semantic::build_scoping(&parsed.program));
+    let (found, spent) = measured(|| is_webpack5(&parsed.program.body));
     assert!(!found);
     let bound = (parse + scope) * LINEAR_FACTOR;
     assert!(
         spent < bound,
-        "{HOSTILE_DECLARATIONS} declarations took {spent:?}, over {LINEAR_FACTOR} x parse {parse:?} + scoping {scope:?}"
+        "{HOSTILE_DECLARATIONS} declarations took {spent}, over {LINEAR_FACTOR} x parse {parse} + scoping {scope}"
     );
 }
 
@@ -165,14 +165,14 @@ fn a_hostile_file_of_container_shaped_declarations_is_not_a_bundle() {
         .map(|index| format!("var a{index}=[function(){{}}];\n"))
         .collect();
     let alloc = Allocator::default();
-    let (parsed, parse) = cpu_or_wall(|| untwist_core::parse::parse_program(&alloc, &source));
-    let (_, scope) = cpu_or_wall(|| untwist_core::semantic::build_scoping(&parsed.program));
+    let (parsed, parse) = measured(|| untwist_core::parse::parse_program(&alloc, &source));
+    let (_, scope) = measured(|| untwist_core::semantic::build_scoping(&parsed.program));
     let (bundle, spent) =
-        cpu_or_wall(|| untwist_unpack::unpack(&alloc, &parsed.program, &[]).is_some());
+        measured(|| untwist_unpack::unpack(&alloc, &parsed.program, &[]).is_some());
     assert!(!bundle);
     let bound = (parse + scope) * LINEAR_FACTOR;
     assert!(
         spent < bound,
-        "{HOSTILE_DECLARATIONS} declarations took {spent:?}, over {LINEAR_FACTOR} x parse {parse:?} + scoping {scope:?}"
+        "{HOSTILE_DECLARATIONS} declarations took {spent}, over {LINEAR_FACTOR} x parse {parse} + scoping {scope}"
     );
 }

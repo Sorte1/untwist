@@ -3,6 +3,7 @@ use untwist_core::parse::parse_program;
 use untwist_core::semantic::build_scoping;
 use untwist_rename::library::table::{exact_key, loose_key, Role, RowData, Table};
 use untwist_rename::library::{match_with, unit_records, UnitRecord};
+use untwist_testing::work::fewest;
 
 fn records(source: &str) -> Vec<UnitRecord> {
     let alloc = Allocator::default();
@@ -984,19 +985,17 @@ fn matching_grows_linearly_with_the_number_of_matched_copies() {
         let alloc = Allocator::default();
         let parsed = parse_program(&alloc, source);
         let sem = build_scoping(&parsed.program);
-        (0..3)
-            .map(|_| {
-                let started = std::time::Instant::now();
-                let found = match_with(&table, &parsed.program, &sem.scoping);
-                assert!(!found.hits.is_empty());
-                started.elapsed()
-            })
-            .min()
-            .expect("three runs")
+        fewest(3, || {
+            let found = match_with(&table, &parsed.program, &sem.scoping);
+            assert!(!found.hits.is_empty());
+        })
     };
-    let (small, large) = (copies(500), copies(4000));
-    let ratio = time(&large).as_secs_f64() / time(&small).as_secs_f64().max(1e-6);
-    assert!(ratio < 24.0, "8x the copies took {ratio:.1}x the time");
+    let (small, large) = (time(&copies(500)), time(&copies(4000)));
+    let ratio = large.ratio_to(small);
+    assert!(
+        ratio < 12.0,
+        "8x the copies took {large} against {small}: x{ratio:.1}"
+    );
 }
 
 #[test]

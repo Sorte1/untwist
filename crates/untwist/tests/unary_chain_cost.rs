@@ -1,11 +1,10 @@
-use std::time::{Duration, Instant};
-
 use untwist::{Options, Pipeline};
+use untwist_testing::work::{fewest, Work};
 
 const SHORT: usize = 4_000;
 const LONG: usize = 4 * SHORT;
 const RUNS: usize = 3;
-const QUADRATIC_RATIO: u32 = 8;
+const QUADRATIC_RATIO: u64 = 8;
 
 fn typeof_chain(length: usize) -> String {
     format!("var y = 1;\nconsole.log({}y);\n", "typeof ".repeat(length))
@@ -20,21 +19,16 @@ fn not_chain_in_a_decoder(length: usize) -> String {
     )
 }
 
-fn fastest_run(source: &str) -> Duration {
+fn fastest_run(source: &str) -> Work {
     let options = Options {
         unpack: false,
         jsx: false,
         ..Options::default()
     };
-    (0..RUNS)
-        .map(|_| {
-            let started = Instant::now();
-            let output = Pipeline::new(options.clone()).run(source);
-            assert!(output.panicked.is_empty());
-            started.elapsed()
-        })
-        .min()
-        .unwrap_or_default()
+    fewest(RUNS, || {
+        let output = Pipeline::new(options.clone()).run(source);
+        assert!(output.panicked.is_empty());
+    })
 }
 
 fn assert_linear(shape: fn(usize) -> String) {
@@ -42,7 +36,7 @@ fn assert_linear(shape: fn(usize) -> String) {
     let long = fastest_run(&shape(LONG));
     assert!(
         long < short * QUADRATIC_RATIO,
-        "a chain four times as long took {long:?} against {short:?}"
+        "a chain four times as long took {long} against {short}"
     );
 }
 

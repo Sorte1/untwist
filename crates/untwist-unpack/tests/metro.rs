@@ -1,8 +1,11 @@
 mod common;
 
-use common::{parse, print_module};
+use std::time::Duration;
+
+use common::{measured, parse, print_module, Work};
 use oxc_allocator::Allocator;
 use untwist_core::print::pretty_codegen;
+use untwist_testing::work::allowance;
 use untwist_unpack::{unpack, unpack_program_with, unpack_taking, UnpackOptions};
 
 const PARAMS: &str =
@@ -565,28 +568,23 @@ fn prelude_bundle(count: usize) -> String {
     source
 }
 
-fn unpack_time(source: &str) -> std::time::Duration {
+fn unpack_time(source: &str) -> Work {
     let alloc = Allocator::default();
     let program = parse(&alloc, source);
-    let started = std::time::Instant::now();
-    let _ = unpack(&alloc, &program, &[]);
-    started.elapsed()
+    measured(|| unpack(&alloc, &program, &[])).1
 }
 
 #[test]
 fn detection_time_grows_linearly_with_prefixes_and_prelude_vars() {
     const SMALL: usize = 5_000;
     const LARGE: usize = 40_000;
-    const LINEAR_FACTOR: u32 = 3;
+    const LINEAR_FACTOR: u64 = 3;
     for bundle in [prefixes_bundle, prelude_bundle] {
         let small = unpack_time(&bundle(SMALL));
         let large = unpack_time(&bundle(LARGE));
         let bound =
-            small * (LARGE / SMALL) as u32 * LINEAR_FACTOR + std::time::Duration::from_millis(50);
-        assert!(
-            large < bound,
-            "{LARGE} took {large:?}, {SMALL} took {small:?}"
-        );
+            small * (LARGE / SMALL) as u64 * LINEAR_FACTOR + allowance(Duration::from_millis(50));
+        assert!(large < bound, "{LARGE} took {large}, {SMALL} took {small}");
     }
 }
 

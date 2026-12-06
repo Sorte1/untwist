@@ -1,12 +1,12 @@
 mod common;
 
-use common::cpu_or_wall;
+use common::{measured, Work};
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
 
 const SMALL: usize = 10_000;
 const LARGE: usize = 40_000;
-const GROWTH_BOUND: u32 = 8;
+const GROWTH_BOUND: u64 = 8;
 
 fn bundle_with_helpers(count: usize) -> String {
     let helpers: String = (0..count)
@@ -32,11 +32,11 @@ fn bundle_with_helpers(count: usize) -> String {
     )
 }
 
-fn unpack_time(count: usize) -> std::time::Duration {
+fn unpack_time(count: usize) -> Work {
     let source = bundle_with_helpers(count);
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, &source);
-    let (unpacked, spent) = cpu_or_wall(|| {
+    let (unpacked, spent) = measured(|| {
         let mut programs = vec![parsed.program];
         untwist_unpack::unpack_inputs(&alloc, &mut programs, &[], Default::default())
             .0
@@ -50,9 +50,9 @@ fn unpack_time(count: usize) -> std::time::Duration {
 fn helper_routing_grows_linearly_with_the_number_of_helpers() {
     let small = unpack_time(SMALL);
     let large = unpack_time(LARGE);
-    let ratio = (LARGE / SMALL) as u32;
+    let ratio = (LARGE / SMALL) as u64;
     assert!(
-        large < small * ratio * GROWTH_BOUND / 4,
-        "{SMALL} helpers took {small:?}, {LARGE} took {large:?}"
+        large * 4 < small * ratio * GROWTH_BOUND,
+        "{SMALL} helpers took {small}, {LARGE} took {large}"
     );
 }

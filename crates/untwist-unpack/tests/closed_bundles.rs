@@ -1,6 +1,6 @@
 mod common;
 
-use common::cpu_or_wall;
+use common::measured;
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
 use untwist_core::print::pretty_codegen;
@@ -11,7 +11,7 @@ const BESIDE: &str = "the program runs code beside the bundle";
 const BUNDLE_STATEMENT: &str = "the bundle sits inside a top-level statement";
 const NOT_BROWSERIFY: &str = "is not proven to be browserify's output; no bundle is written";
 const REFUSED_SHAPES: usize = 20_000;
-const LINEAR_FACTOR: u32 = 5;
+const LINEAR_FACTOR: u64 = 5;
 
 const WEBPACK_4: &str = r#"
 var greeting = "hello";
@@ -259,15 +259,15 @@ fn a_file_of_refused_bundles_is_checked_in_linear_time() {
         .collect();
     let source = format!("var greeting = \"hello\";\n{shapes}");
     let alloc = Allocator::default();
-    let (parsed, parse) = cpu_or_wall(|| parse_program(&alloc, &source));
-    let (_, scope) = cpu_or_wall(|| untwist_core::semantic::build_scoping(&parsed.program));
+    let (parsed, parse) = measured(|| parse_program(&alloc, &source));
+    let (_, scope) = measured(|| untwist_core::semantic::build_scoping(&parsed.program));
     let (bundle, spent) =
-        cpu_or_wall(|| untwist_unpack::unpack(&alloc, &parsed.program, &[]).is_some());
+        measured(|| untwist_unpack::unpack(&alloc, &parsed.program, &[]).is_some());
     assert!(!bundle);
     let bound = (parse + scope) * LINEAR_FACTOR;
     assert!(
         spent < bound,
-        "{REFUSED_SHAPES} refused bundles took {spent:?}, over {LINEAR_FACTOR} x parse {parse:?} + scoping {scope:?}"
+        "{REFUSED_SHAPES} refused bundles took {spent}, over {LINEAR_FACTOR} x parse {parse} + scoping {scope}"
     );
 }
 
