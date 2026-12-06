@@ -76,7 +76,7 @@ pub fn respelled_as(code: String, how: Respelling) -> String {
     match how {
         Respelling::Plain => code,
         Respelling::Parse => visible_literals(code),
-        Respelling::Text if code.contains(['\r', '\u{2028}', '\u{2029}']) => visible_literals(code),
+        Respelling::Text if judge::breaks_lines(&code) => visible_literals(code),
         Respelling::Text => respelled(&code, Spelling::String),
     }
 }
