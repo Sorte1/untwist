@@ -288,6 +288,7 @@ fn resolve_output(err: &mut dyn Write, args: &Args, result: &Output) -> Result<R
             files: report.files,
             unwritten_modules: report.unwritten_modules,
             view_split: None,
+            library_candidates: Vec::new(),
         },
         failed,
     })
@@ -443,6 +444,9 @@ fn run_on(args: &Args, session: &mut Session<'_>, sources: &[String]) -> Result<
         ResolvedOutput::None => (output::Written::default(), false),
     };
     let view_failed = view_split::emit(err, args, &result, &mut written)?;
+    if matches!(report, Some(ReportFormat::Json)) {
+        written.library_candidates = output::library_candidates(sources, &result);
+    }
 
     print_stdout(session.out, (report, args.limits()), &result, &written)?;
     let err = &mut *session.err;

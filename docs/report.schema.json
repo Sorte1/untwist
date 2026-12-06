@@ -16,6 +16,7 @@
     "notes": { "type": "array", "items": { "type": "string" } },
     "libraries": { "type": "array", "items": { "$ref": "#/$defs/library" } },
     "collection": { "$ref": "#/$defs/collection" },
+    "library_candidates": { "type": "array", "items": { "type": "string" } },
     "library_imports": { "$ref": "#/$defs/library_imports" },
     "types": { "$ref": "#/$defs/types" },
     "parse_diagnostics": { "type": "array", "items": { "type": "string" } },

@@ -40,3 +40,12 @@ on their own.
 
 Builds with the `test-hooks` feature also write `refusal_span` and a per-stage `work` list; release
 builds never do.
+
+## Library candidates
+
+`library_candidates` lists the npm package names the inputs mention that no reported library
+matched: `node_modules/<name>/` paths (webpack module ids, esbuild comments, source map paths)
+and `/*! name v1.2.3` license banners. It is computed locally from the input text and only
+printed; nothing is sent anywhere. A name here is a package the collection may not hold yet, or
+one whose version or build the collection does not match. Paste the list into an issue to
+suggest a package.

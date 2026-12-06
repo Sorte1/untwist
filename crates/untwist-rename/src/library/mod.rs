@@ -3,6 +3,7 @@ pub mod cache;
 pub mod collection;
 mod guard;
 pub mod hash;
+pub mod hints;
 mod inlined;
 pub mod pass;
 pub mod prints;

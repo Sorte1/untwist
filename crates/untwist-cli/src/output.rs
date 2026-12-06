@@ -26,6 +26,8 @@ struct OutputJson<'a> {
     libraries: Vec<LibraryJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     collection: Option<CollectionJson>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    library_candidates: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
     library_imports: Option<&'a untwist::ImportsReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -81,6 +83,19 @@ struct CollectionJson {
     epoch: u32,
     packages: usize,
     shards_loaded: Vec<String>,
+}
+
+pub fn library_candidates(sources: &[String], output: &Output) -> Vec<String> {
+    let matched: std::collections::BTreeSet<String> = output
+        .libraries()
+        .into_iter()
+        .map(|summary| summary.library)
+        .collect();
+    let mut hinted = std::collections::BTreeSet::new();
+    for source in sources {
+        hinted.extend(untwist::libraries::package_hints(source));
+    }
+    hinted.difference(&matched).cloned().collect()
 }
 
 fn collection_json() -> Option<CollectionJson> {
@@ -145,6 +160,7 @@ pub struct Written {
     pub files: Vec<String>,
     pub unwritten_modules: Vec<usize>,
     pub view_split: Option<untwist::ViewSplit>,
+    pub library_candidates: Vec<String>,
 }
 
 pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json::Result<String> {
@@ -172,6 +188,7 @@ pub fn to_json(output: &Output, written: &Written, limits: Limits) -> serde_json
         notes,
         libraries: libraries_json(output),
         collection: collection_json(),
+        library_candidates: &written.library_candidates,
         library_imports: output.library_imports.as_ref(),
         types: output.types.as_ref(),
         parse_diagnostics: &output.parse_diagnostics,
