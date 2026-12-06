@@ -7,6 +7,7 @@ mod flatten;
 mod folds;
 mod globals;
 mod integrity;
+mod literals;
 mod locks;
 mod masking;
 mod names;

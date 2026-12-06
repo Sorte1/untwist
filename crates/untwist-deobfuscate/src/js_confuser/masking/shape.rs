@@ -25,6 +25,7 @@ pub(super) struct Masked {
 
 struct Uses<'c, 's> {
     cx: &'c Ctx<'s>,
+    literals: Option<(SymbolId, &'c [Const])>,
     keys: SlotKeys,
     rest: SymbolId,
     slots: Vec<(Span, u32, bool)>,
@@ -33,8 +34,37 @@ struct Uses<'c, 's> {
     bad: bool,
 }
 
-fn count(expr: &Expression<'_>) -> Option<u32> {
-    match literal_value(expr)? {
+type Lens<'c, 's> = (&'c Ctx<'s>, Option<(SymbolId, &'c [Const])>);
+
+pub(super) fn resolved(expr: &Expression<'_>, (cx, literals): Lens<'_, '_>) -> Option<Const> {
+    if let Some(value) = literal_value(expr) {
+        return Some(value);
+    }
+    match expr.without_parentheses() {
+        Expression::UnaryExpression(u)
+            if u.operator == oxc_syntax::operator::UnaryOperator::UnaryNegation =>
+        {
+            match resolved(&u.argument, (cx, literals))? {
+                Const::Num(n) => Some(Const::Num(-n)),
+                _ => None,
+            }
+        }
+        Expression::ComputedMemberExpression(m) if !m.optional => {
+            let (array, values) = literals?;
+            if !cx.is(&m.object, array) {
+                return None;
+            }
+            match literal_value(&m.expression)? {
+                Const::Num(n) if n.fract() == 0.0 && n >= 0.0 => values.get(n as usize).cloned(),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn count(expr: &Expression<'_>, lens: Lens<'_, '_>) -> Option<u32> {
+    match resolved(expr, lens)? {
         Const::Num(n) if n.fract() == 0.0 && (0.0..=MAX_SLOT).contains(&n) => Some(n as u32),
         _ => None,
     }
@@ -67,7 +97,7 @@ impl<'a> VisitJs<'a> for Uses<'_, '_> {
             walk_js::walk_computed_member_expression(self, it);
             return;
         }
-        let value = literal_value(&it.expression);
+        let value = resolved(&it.expression, (self.cx, self.literals));
         self.member(it.span, value, it.optional);
     }
 
@@ -109,7 +139,11 @@ fn rest_symbol(params: &FormalParameters<'_>) -> Option<SymbolId> {
     }
 }
 
-fn length_statement(body: &FunctionBody<'_>, lengths: &[Span]) -> Option<(Span, u32)> {
+fn length_statement(
+    body: &FunctionBody<'_>,
+    lengths: &[Span],
+    lens: Lens<'_, '_>,
+) -> Option<(Span, u32)> {
     let Some(Statement::ExpressionStatement(first)) = body.statements.first() else {
         return None;
     };
@@ -117,7 +151,7 @@ fn length_statement(body: &FunctionBody<'_>, lengths: &[Span]) -> Option<(Span, 
         return None;
     };
     let target = assign.left.as_member_expression()?.span();
-    let count = count(&assign.right)?;
+    let count = count(&assign.right, lens)?;
     (assign.operator == AssignmentOperator::Assign && lengths == [target])
         .then_some((first.span, count))
 }
@@ -147,7 +181,7 @@ fn local_without_length(body: &FunctionBody<'_>, slots: &[(Span, u32, bool)], in
 }
 
 pub(super) fn masked(
-    cx: &Ctx<'_>,
+    (cx, literals): Lens<'_, '_>,
     (params, body): (&FormalParameters<'_>, &FunctionBody<'_>),
     span: Span,
 ) -> Option<Masked> {
@@ -157,6 +191,7 @@ pub(super) fn masked(
     }
     let mut uses = Uses {
         cx,
+        literals,
         keys: SlotKeys::default(),
         rest,
         slots: Vec::new(),
@@ -172,28 +207,29 @@ pub(super) fn masked(
     let mut indices: Vec<u32> = uses.slots.iter().map(|s| s.1).collect();
     indices.sort_unstable();
     indices.dedup();
-    let (length_statement, params, locals) = match length_statement(body, &uses.lengths) {
-        Some((statement, count)) => (
-            Some(statement),
-            count,
-            indices.iter().copied().filter(|i| *i >= count).collect(),
-        ),
-        None if uses.lengths.is_empty() => {
-            let locals: Vec<u32> = indices
-                .iter()
-                .copied()
-                .filter(|i| *i >= NAMED || local_without_length(body, &uses.slots, *i))
-                .collect();
-            let params = indices
-                .iter()
-                .filter(|i| !locals.contains(i))
-                .max()
-                .map_or(0, |max| max + 1);
-            let locals = locals.into_iter().filter(|i| *i >= params).collect();
-            (None, params, locals)
-        }
-        None => return None,
-    };
+    let (length_statement, params, locals) =
+        match length_statement(body, &uses.lengths, (cx, literals)) {
+            Some((statement, count)) => (
+                Some(statement),
+                count,
+                indices.iter().copied().filter(|i| *i >= count).collect(),
+            ),
+            None if uses.lengths.is_empty() => {
+                let locals: Vec<u32> = indices
+                    .iter()
+                    .copied()
+                    .filter(|i| *i >= NAMED || local_without_length(body, &uses.slots, *i))
+                    .collect();
+                let params = indices
+                    .iter()
+                    .filter(|i| !locals.contains(i))
+                    .max()
+                    .map_or(0, |max| max + 1);
+                let locals = locals.into_iter().filter(|i| *i >= params).collect();
+                (None, params, locals)
+            }
+            None => return None,
+        };
     Some(Masked {
         span,
         length_statement,
