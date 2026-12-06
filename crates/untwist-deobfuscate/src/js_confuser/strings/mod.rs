@@ -17,8 +17,6 @@ mod sandbox;
 
 pub const PASS: &str = "decode-js-confuser-strings";
 
-const LIFTED_MARKS: [&str; 1] = ["return globalThis"];
-
 static RELIED_ON: Reliance = Reliance {
     roots: &[
         "globalThis",
@@ -117,13 +115,6 @@ fn apply<'a>(
     true
 }
 
-fn lifted_marks(program: &Program<'_>, cx: &Cx<'_, '_>) -> bool {
-    cx.opts.unsafe_transforms
-        && LIFTED_MARKS
-            .iter()
-            .all(|mark| program.source_text.contains(mark))
-}
-
 fn lifted_decode<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> bool {
     use oxc_allocator::CloneIn;
     let scoping = cx.scoping();
@@ -205,17 +196,18 @@ impl<'a> Pass<'a> for DecodeStrings {
                     && plan.top_removals.is_empty() =>
             {
                 self.settled = true;
-                self.retry = lifted_marks(program, cx) && !lifted_decode(program, cx);
+                self.retry =
+                    plan.marked && cx.opts.unsafe_transforms && !lifted_decode(program, cx);
                 return;
             }
             Ok(plan) => plan,
-            Err(_) if lifted_marks(program, cx) && lifted_decode(program, cx) => {
+            Err(_) if cx.opts.unsafe_transforms && lifted_decode(program, cx) => {
                 self.settled = true;
                 return;
             }
             Err(reason) => {
                 self.settled = true;
-                self.retry = lifted_marks(program, cx);
+                self.retry = cx.opts.unsafe_transforms;
                 if !self.retry {
                     cx.note(
                         format!("js-confuser string concealing kept: {reason}"),

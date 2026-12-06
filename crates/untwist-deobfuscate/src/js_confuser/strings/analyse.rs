@@ -33,6 +33,7 @@ pub(super) struct Plan {
     pub(super) evaluated: bool,
     pub(super) dead_vars: Vec<SymbolId>,
     pub(super) array_reads: Vec<(Span, Const)>,
+    pub(super) marked: bool,
 }
 
 struct Prelude {
@@ -439,11 +440,12 @@ pub(super) fn analyse(
     scoping: &Scoping,
     nested_root: bool,
 ) -> Result<Plan, &'static str> {
-    if !PROGRAM_MARKS
-        .iter()
-        .all(|m| program.source_text.contains(m))
-    {
-        return Ok(Plan::default());
+    let marked = program.source_text.contains(PROGRAM_MARKS[0]);
+    if !marked || !program.source_text.contains(PROGRAM_MARKS[1]) {
+        return Ok(Plan {
+            marked,
+            ..Plan::default()
+        });
     }
     let refs = scan(program, scoping);
     let array = literal_array(program, &refs, scoping);
@@ -465,7 +467,10 @@ pub(super) fn analyse(
     scanner.visit_program(program);
     let pairs = scanner.pairs;
     if pairs.is_empty() {
-        return Ok(Plan::default());
+        return Ok(Plan {
+            marked,
+            ..Plan::default()
+        });
     }
     if has_module_syntax(program) {
         return Err("the input is a module");
@@ -661,5 +666,6 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
         evaluated: any_evaluated,
         dead_vars,
         array_reads,
+        marked: true,
     })
 }

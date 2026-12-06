@@ -27,6 +27,7 @@ static SOURCE_TEXT: Reliance = Reliance {
 #[derive(Default)]
 pub struct RemoveSelfDefending {
     settled: bool,
+    seen: Option<(usize, usize, bool)>,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -161,6 +162,20 @@ fn remove_tamper<'a>(
     }
 }
 
+impl RemoveSelfDefending {
+    fn marked(&mut self, text: &str) -> bool {
+        let at = (text.as_ptr() as usize, text.len());
+        match self.seen {
+            Some((ptr, len, marked)) if (ptr, len) == at => marked,
+            _ => {
+                let marked = text.contains(MARK) || text.contains(NATIVE_MARK);
+                self.seen = Some((at.0, at.1, marked));
+                marked
+            }
+        }
+    }
+}
+
 impl<'a> Pass<'a> for RemoveSelfDefending {
     fn name(&self) -> &'static str {
         PASS
@@ -172,7 +187,7 @@ impl<'a> Pass<'a> for RemoveSelfDefending {
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         let text = program.source_text;
-        if self.settled || !(text.contains(MARK) || text.contains(NATIVE_MARK)) {
+        if self.settled || !self.marked(text) {
             return;
         }
         let found = find(program, cx.scoping());
