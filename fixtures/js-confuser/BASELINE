@@ -72,7 +72,7 @@ pair-rename+scrambler	9	9/9	9/9	-	0	-
 pair-scrambler+dispatcher	9	8/9	9/9	-	0	jsc-dispatcher (1)
 pair-scrambler+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 pair-strings+dispatcher	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-pair-strings+globals	9	0/9	0/9	-	0	jsc-builtin-patched (9), jsc-string-concealing (9)
+pair-strings+globals	9	0/9	9/9	-	0	jsc-builtin-patched (9)
 pair-strings+minify	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 pair-strings+rename	9	7/9	9/9	-	0	jsc-builtin-patched (2)
 pair-strings+scrambler	9	7/9	9/9	-	0	jsc-builtin-patched (2)
@@ -96,9 +96,9 @@ jsc-lock-kept	5	12	20	0	js-confuser's self-defending lock is kept when another o
 jsc-dispatcher	5	6	7	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
 jsc-opaque-predicates	3	8	8	0	opaquePredicates' "key" in emptyFunction tests are not folded
 jsc-anti-debug	2	17	30	0	lock.antiDebug's debugger statements are kept
-jsc-string-concealing	2	14	18	0	stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 jsc-variable-masking	2	12	21	0	variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 jsc-duplicate-literals	2	6	6	0	duplicateLiteralsRemoval's literal array read by constant index is not inlined
 jsc-flatten	2	2	3	0	flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
 jsc-cff-integrity	1	9	15	0	lock.integrity's hash check is kept when controlFlowFlattening hides it from the integrity pass
+jsc-string-concealing	1	5	9	0	stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 jsc-cff-calculator	1	1	2	0	calculator's operator function is kept when controlFlowFlattening hides its calls from the helpers pass
