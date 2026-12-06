@@ -88,7 +88,8 @@ jobs:
           shared-key: ci-profile
           save-if: false
       - run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
-      - run: cargo run -q --profile ci -p xtask -- stage-work --write target/stage-work.tsv
+      - run: cargo build -q --profile ci --workspace --bin xtask --example stage_work
+      - run: target/ci/xtask stage-work --runner target/ci/examples/stage_work --write target/stage-work.tsv
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
