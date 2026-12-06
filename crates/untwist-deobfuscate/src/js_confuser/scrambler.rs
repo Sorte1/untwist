@@ -142,15 +142,27 @@ fn analyse(
     {
         return skip("js-confuser scrambler calls kept: code may reach the no-op function through the global object or code text");
     }
+    let inner: Vec<(Span, SymbolId, Span)> = calls
+        .found
+        .iter()
+        .filter(|(span, _, _)| {
+            !calls.found.iter().any(|(other, _, _)| {
+                other != span && span.start <= other.start && other.end <= span.end
+            })
+        })
+        .copied()
+        .collect();
+    let complete = inner.len() == calls.found.len();
     let declarations = symbols
         .iter()
+        .filter(|_| complete)
         .filter_map(|symbol| {
             let declaration = *calls.declarations.get(symbol)?;
             only_called(*symbol, scoping, &calls.found).then_some(declaration)
         })
         .collect();
     Some(Plan {
-        calls: calls.found.iter().map(|(span, _, _)| *span).collect(),
+        calls: inner.iter().map(|(span, _, _)| *span).collect(),
         declarations,
         note: None,
     })
@@ -217,18 +229,25 @@ fn apply<'a>(plan: &Plan, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> usi
     applied
 }
 
+const ROUNDS: usize = 16;
+
 pub(in crate::js_confuser) fn unscramble<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-    let Some(plan) = analyse(
-        program,
-        cx.scoping(),
-        (cx.opts.unsafe_transforms, cx.opts.nested_root),
-    ) else {
-        return;
-    };
-    if let Some(note) = plan.note {
-        cx.note(note.to_string(), None);
-        return;
+    for _ in 0..ROUNDS {
+        let Some(plan) = analyse(
+            program,
+            cx.scoping(),
+            (cx.opts.unsafe_transforms, cx.opts.nested_root),
+        ) else {
+            return;
+        };
+        if let Some(note) = plan.note {
+            cx.note(note.to_string(), None);
+            return;
+        }
+        let applied = apply(&plan, program, cx);
+        cx.changed_by(applied);
+        if applied == 0 || !plan.declarations.is_empty() {
+            return;
+        }
     }
-    let applied = apply(&plan, program, cx);
-    cx.changed_by(applied);
 }
