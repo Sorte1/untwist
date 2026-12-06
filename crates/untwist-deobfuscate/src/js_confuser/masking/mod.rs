@@ -172,6 +172,20 @@ fn reached(program: &Program<'_>, scoping: &Scoping, named: &[SymbolId]) -> bool
     reach.reach.is_some() || reach.reach_by_code.is_some() || names_observed(&reach)
 }
 
+fn rest_function_hint(source: &str) -> bool {
+    source.match_indices(HINT).any(|(at, _)| {
+        let rest = &source[at + HINT.len()..];
+        let name = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(rest.len());
+        let after = rest[name..].trim_start();
+        name > 0
+            && after
+                .strip_prefix(')')
+                .is_some_and(|tail| tail.trim_start().starts_with('{'))
+    })
+}
+
 fn analyse(
     program: &Program<'_>,
     scoping: &Scoping,
@@ -183,7 +197,7 @@ fn analyse(
     };
     if has_module_syntax(program)
         || may_call_eval(scoping)
-        || !untwist_core::text::contains(program.source_text, HINT)
+        || !rest_function_hint(program.source_text)
     {
         return plan;
     }
@@ -243,4 +257,18 @@ pub(in crate::js_confuser) fn unmask<'a>(program: &mut Program<'a>, cx: &mut Cx<
         format!("{applied} js-confuser masked function(s) given back their parameters and locals"),
         None,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rest_function_hint;
+
+    #[test]
+    fn only_a_rest_parameter_list_before_a_body_hints_at_masking() {
+        assert!(rest_function_hint("function f(...a){a.length=1}"));
+        assert!(rest_function_hint("function f(...$_b ) {\n}"));
+        assert!(!rest_function_hint("f(...a);g(...b)"));
+        assert!(!rest_function_hint("[(...a)]"));
+        assert!(!rest_function_hint("x(...)"));
+    }
 }
