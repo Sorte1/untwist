@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use super::hash::mix;
+use super::lists::{number, Lists};
 
 pub const HEADER: &str = "#untwist-library-table";
 pub const FORMAT: &str = "v2";
@@ -136,7 +137,7 @@ impl Interner {
 #[derive(Clone, Default)]
 pub struct Table {
     strings: Vec<String>,
-    lists: Vec<Vec<u32>>,
+    lists: Lists,
     pub rows: Vec<Row>,
     pub order: Vec<Row>,
     loose: rustc_hash::FxHashSet<u32>,
@@ -164,10 +165,10 @@ impl Table {
                 collection: false,
             })
             .collect();
-        Self::assemble(interner.strings, interner.lists, compact)
+        Self::assemble(interner.strings, Lists::owned(&interner.lists), compact)
     }
 
-    fn assemble(strings: Vec<String>, lists: Vec<Vec<u32>>, rows: Vec<Row>) -> Self {
+    fn assemble(strings: Vec<String>, lists: Lists, rows: Vec<Row>) -> Self {
         let (mut order, mut rows): (Vec<Row>, Vec<Row>) =
             rows.into_iter().partition(|row| row.role == Role::Order);
         rows.sort_by_key(|row| row.exact);
@@ -209,18 +210,13 @@ impl Table {
 
     pub fn merge(tables: Vec<Table>) -> Self {
         let mut strings: Vec<String> = Vec::new();
-        let mut lists: Vec<Vec<u32>> = Vec::new();
+        let mut lists = Lists::default();
         let mut rows: Vec<Row> = Vec::new();
         for table in tables {
             let string_base = u32::try_from(strings.len()).unwrap_or(u32::MAX);
             let list_base = u32::try_from(lists.len()).unwrap_or(u32::MAX);
             strings.extend(table.strings);
-            lists.extend(
-                table
-                    .lists
-                    .into_iter()
-                    .map(|list| list.into_iter().map(|id| id + string_base).collect()),
-            );
+            lists.append(table.lists, string_base);
             rows.extend(table.rows.into_iter().chain(table.order).map(|row| Row {
                 label: row.label + string_base,
                 versions: row.versions + string_base,
@@ -302,8 +298,8 @@ impl Table {
 
     fn names(&self, list: u32) -> Vec<Option<&str>> {
         self.lists
-            .get(list as usize)
-            .map(|ids| ids.iter().map(|&id| self.name(id)).collect())
+            .get(list)
+            .map(|ids| ids.into_iter().map(|id| self.name(id)).collect())
             .unwrap_or_default()
     }
 
@@ -350,7 +346,7 @@ impl Table {
             text.push('\n');
         }
         text.push_str(&format!("#lists\t{}\n", self.lists.len()));
-        for list in &self.lists {
+        for list in (0..self.lists.len()).filter_map(|list| self.lists.get(list as u32)) {
             let ids: Vec<String> = list.iter().map(u32::to_string).collect();
             text.push_str(&ids.join(" "));
             text.push('\n');
@@ -375,7 +371,7 @@ impl Table {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
+        let mut lines = TextLines { rest: text };
         let mut header = lines.next()?.split('\t');
         if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
             return None;
@@ -392,11 +388,8 @@ impl Table {
             .map(str::to_string)
             .collect();
         let lists_count = count(lines.next(), "#lists")?;
-        let lists: Vec<Vec<u32>> = lines
-            .by_ref()
-            .take(lists_count)
-            .map(|line| line.split(' ').filter_map(|id| id.parse().ok()).collect())
-            .collect();
+        let list_lines: Vec<&str> = lines.by_ref().take(lists_count).collect();
+        let lists = Lists::from_lines(&list_lines);
         let rows_count = count(lines.next(), "#rows")?;
         let mut rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
         for line in lines.take(rows_count) {
@@ -410,6 +403,26 @@ impl Table {
             });
         }
         Some(Self::assemble(strings, lists, rows))
+    }
+}
+
+struct TextLines<'t> {
+    rest: &'t str,
+}
+
+impl<'t> Iterator for TextLines<'t> {
+    type Item = &'t str;
+
+    fn next(&mut self) -> Option<&'t str> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let Some(at) = memchr::memchr(b'\n', self.rest.as_bytes()) else {
+            return Some(std::mem::take(&mut self.rest));
+        };
+        let line = &self.rest[..at];
+        self.rest = &self.rest[at + 1..];
+        Some(line.strip_suffix('\r').unwrap_or(line))
     }
 }
 
@@ -432,7 +445,6 @@ fn row_fields(line: &str) -> Option<[&str; ROW_FIELDS]> {
 fn parse_row(line: &str) -> Option<Row> {
     let [loose, exact, label, versions, module, role, own, inner, outer, specific] =
         row_fields(line)?;
-    let number = |text: &str| -> Option<u32> { text.parse().ok() };
     Some(Row {
         loose: u32::from_str_radix(loose, 16).ok()?,
         exact: u64::from_str_radix(exact, 16).ok()?,
@@ -534,6 +546,25 @@ mod tests {
             inner: Vec::new(),
             outer: Vec::new(),
             specific: 3,
+        }
+    }
+
+    #[test]
+    fn table_lines_split_like_str_lines() {
+        for text in [
+            "",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\r\nb\r\n",
+            "\n\n",
+            "a\r",
+            "\r\n",
+            "x\n\ny\r\r\n",
+        ] {
+            let fast: Vec<&str> = TextLines { rest: text }.collect();
+            let slow: Vec<&str> = text.lines().collect();
+            assert_eq!(fast, slow, "{text:?}");
         }
     }
 

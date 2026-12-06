@@ -2655,6 +2655,7 @@ dependencies = [
 name = "untwist-rename"
 version = "0.8.1"
 dependencies = [
+ "memchr",
  "miniz_oxide",
  "oxc_allocator",
  "oxc_ast",
