@@ -9,6 +9,7 @@ use untwist_core::semantic::build_scoping;
 
 use super::super::refs::{names_observed, unpatched_outside};
 use super::super::resolution::{holds, Expected};
+use super::super::tamper::strip_unused_lock;
 use super::build::{Context, Lifted};
 use super::install::Installer;
 use super::{Analysis, RELIED_ON};
@@ -80,7 +81,7 @@ fn unresolved_leftovers(scoping: &Scoping, names: &[String]) -> bool {
 }
 
 fn installer<'b, 'a>(
-    cx: &'b Cx<'a, '_>,
+    (cx, scoping): (&'b Cx<'a, '_>, &'b Scoping),
     analysis: &'b Analysis,
     remove: bool,
     plain: Option<&'b FxHashSet<Span>>,
@@ -89,7 +90,7 @@ fn installer<'b, 'a>(
     Some(Installer {
         builder: cx.ast(),
         alloc: cx.allocator(),
-        scoping: cx.scoping(),
+        scoping,
         spans: &analysis.spans,
         plans: &analysis.plans,
         strings: &helpers.strings,
@@ -111,13 +112,14 @@ fn installer<'b, 'a>(
 }
 
 fn install<'a>(
-    program: &Program<'a>,
+    (program, source): Judged<'_, 'a>,
     cx: &Cx<'a, '_>,
     analysis: &Analysis,
     remove: bool,
 ) -> Result<Installed<'a>, Kept> {
     let mut trial = program.clone_in(cx.allocator());
-    let mut installer = installer(cx, analysis, remove, None).ok_or(Kept::Final(NOT_PLACED))?;
+    let mut installer =
+        installer((cx, source), analysis, remove, None).ok_or(Kept::Final(NOT_PLACED))?;
     installer.visit_program(&mut trial);
     if installer.failed || installer.applied != analysis.plans.len() {
         return Err(Kept::Final(NOT_PLACED));
@@ -133,7 +135,7 @@ fn install<'a>(
             "a name in the recovered code would bind differently",
         ));
     }
-    let removed = removed_names(cx.scoping(), analysis, gone);
+    let removed = removed_names(source, analysis, gone);
     if unresolved_leftovers(&scoping, &removed) {
         return Err(Kept::Retry(
             "code outside the machine still names its helpers",
@@ -152,14 +154,14 @@ pub(super) fn attempt<'a>(
     analysis: &Analysis,
     remove: bool,
 ) -> Result<(Program<'a>, Scoping), Kept> {
-    let installed = install(program, cx, analysis, remove)?;
+    let installed = install((program, cx.scoping()), cx, analysis, remove)?;
     let wrappers: FxHashSet<Span> = analysis
         .plans
         .iter()
         .flat_map(|p| p.wrappers.keys().copied())
         .collect();
     let mut variant = installed.program.clone_in(cx.allocator());
-    if let Some(mut plain) = installer(cx, analysis, false, Some(&wrappers)) {
+    if let Some(mut plain) = installer((cx, cx.scoping()), analysis, false, Some(&wrappers)) {
         plain.visit_program(&mut variant);
     }
     let variant_scoping = build_scoping(&variant).scoping;
@@ -197,4 +199,68 @@ fn judge(
         ));
     }
     Ok(())
+}
+
+const NESTED_LEVELS: usize = 8;
+
+fn next_level<'a>(
+    cx: &Cx<'a, '_>,
+    level: &Installed<'a>,
+    watched: &mut Vec<String>,
+) -> Option<Option<(Installed<'a>, usize)>> {
+    let analysis = super::analyse(&level.program, &level.scoping, cx.opts.nested_root);
+    if analysis.plans.is_empty() || analysis.helpers.is_none() || analysis.root.1 {
+        return Some(None);
+    }
+    let judged = (&level.program, &level.scoping);
+    let installed = match install(judged, cx, &analysis, analysis.remove_helpers) {
+        Err(Kept::Retry(_)) if analysis.remove_helpers => install(judged, cx, &analysis, false),
+        other => other,
+    }
+    .ok()?;
+    watched.extend(watched_names(&level.scoping, &analysis, &installed.removed));
+    Some(Some((installed, analysis.plans.len())))
+}
+
+pub(super) struct Nested<'a> {
+    pub(super) program: Program<'a>,
+    pub(super) scoping: Scoping,
+    pub(super) undone: usize,
+    pub(super) stripped: usize,
+}
+
+pub(super) fn nested<'a>(
+    program: &Program<'a>,
+    cx: &Cx<'a, '_>,
+    analysis: &Analysis,
+) -> Option<Nested<'a>> {
+    if analysis.root.1 {
+        return None;
+    }
+    let mut level = install((program, cx.scoping()), cx, analysis, false).ok()?;
+    let mut watched = watched_names(cx.scoping(), analysis, &level.removed);
+    let mut undone = analysis.plans.len();
+    for _ in 0..NESTED_LEVELS {
+        let Some((next, plans)) = next_level(cx, &level, &mut watched)? else {
+            break;
+        };
+        undone += plans;
+        level = next;
+    }
+    let mut program = level.program;
+    let (stripped, checkers) =
+        strip_unused_lock(&mut program, &level.scoping, cx.opts.nested_root)?;
+    let scoping = match stripped == 0 {
+        true => level.scoping,
+        false => build_scoping(&program).scoping,
+    };
+    watched.extend(checkers);
+    let intact = unpatched_outside(&program, &scoping, &RELIED_ON, &[]);
+    let reach = !watched.is_empty() && reached(&program, &scoping, &watched);
+    (intact && !reach).then_some(Nested {
+        program,
+        scoping,
+        undone,
+        stripped,
+    })
 }

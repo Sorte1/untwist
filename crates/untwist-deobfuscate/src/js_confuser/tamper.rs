@@ -6,7 +6,10 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::builtins::Reliance;
 
-use super::refs::{judge_replaced, names_observed, shared_elsewhere, Refs};
+use oxc_allocator::Vec as ArenaVec;
+use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+
+use super::refs::{judge_replaced, names_observed, scan, shared_elsewhere, Refs};
 
 pub(super) const NATIVE_MARK: &str = "{ [native code] }";
 
@@ -260,6 +263,86 @@ pub(super) fn removals<'a>(
     (spans, checkers.len())
 }
 
+struct Probes<'s> {
+    scoping: &'s Scoping,
+    found: Vec<Probe>,
+}
+
+impl<'a> VisitJs<'a> for Probes<'_> {
+    fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
+        match probe(it, self.scoping) {
+            Some(found) => self.found.push(found),
+            None => walk_js::walk_expression_statement(self, it),
+        }
+    }
+}
+
+struct Strip<'s> {
+    scoping: &'s Scoping,
+    checkers: &'s [SymbolId],
+    removed: usize,
+}
+
+impl Strip<'_> {
+    fn stripped(&self, statement: &Statement<'_>) -> bool {
+        match statement {
+            Statement::ExpressionStatement(it) => probe(it, self.scoping).is_some(),
+            Statement::FunctionDeclaration(it) => it
+                .id
+                .as_ref()
+                .and_then(|id| id.symbol_id.get())
+                .is_some_and(|s| self.checkers.contains(&s)),
+            Statement::VariableDeclaration(it) => match it.declarations.as_slice() {
+                [declarator] => matches!(&declarator.id, BindingPattern::BindingIdentifier(id)
+                    if id.symbol_id.get().is_some_and(|s| self.checkers.contains(&s))),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+}
+
+impl<'a> VisitMut<'a> for Strip<'_> {
+    fn visit_statements(&mut self, it: &mut ArenaVec<'a, Statement<'a>>) {
+        let before = it.len();
+        it.retain(|statement| !self.stripped(statement));
+        self.removed += before - it.len();
+        walk_mut::walk_statements(self, it);
+    }
+}
+
+pub(super) fn strip_unused_lock(
+    program: &mut Program<'_>,
+    scoping: &Scoping,
+    nested_root: bool,
+) -> Option<(usize, Vec<String>)> {
+    let mut probes = Probes {
+        scoping,
+        found: Vec::new(),
+    };
+    probes.visit_program(program);
+    if probes.found.is_empty() {
+        return Some((0, Vec::new()));
+    }
+    let refs = scan(program, scoping);
+    let mut checkers: Vec<SymbolId> = unused_checker(program, (&refs, scoping), &probes.found)
+        .into_iter()
+        .map(|(symbol, _)| symbol)
+        .collect();
+    if shared_elsewhere(program, scoping, nested_root, &checkers) {
+        checkers.clear();
+    }
+    let mut strip = Strip {
+        scoping,
+        checkers: &checkers,
+        removed: 0,
+    };
+    strip.visit_program(program);
+    let names = checkers.iter().map(|s| scoping.symbol_name(*s).to_string());
+    let removed = strip.removed;
+    (removed == probes.found.len() + checkers.len()).then(|| (removed, names.collect()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -294,5 +377,43 @@ mod tests {
         assert_eq!(probes(&PROBE.replace("\"length\"", "\"other\"")), 0);
         assert_eq!(probes(&PROBE.replace("return false", "return true")), 0);
         assert_eq!(probes(&PROBE.replace("while(true){}", "")), 0);
+    }
+
+    const LOCK: &str = "var check = function(){return \"{ [native code] }\"};(function(){function isStrictMode(){try{var arr=[];delete arr[\"length\"]}catch(e){return true}return false}if(isStrictMode()){while(true){}check=undefined}})();";
+
+    fn stripped(source: &str) -> Option<(usize, Vec<String>, String)> {
+        let alloc = oxc_allocator::Allocator::default();
+        let mut parsed = parse_program(&alloc, source);
+        let scoping = build_scoping(&parsed.program).scoping;
+        let (removed, names) = strip_unused_lock(&mut parsed.program, &scoping, false)?;
+        let code = untwist_core::print::pretty_codegen(&parsed.program);
+        Some((removed, names, code))
+    }
+
+    #[test]
+    fn an_unused_check_goes_with_its_probe() {
+        let (removed, names, code) = stripped(&format!("{LOCK}console.log(1);")).unwrap();
+        assert_eq!((removed, names), (2, vec!["check".to_string()]));
+        assert!(
+            !code.contains("check") && !code.contains("delete"),
+            "{code}"
+        );
+    }
+
+    #[test]
+    fn a_called_check_stays_while_its_probe_goes() {
+        let (removed, names, code) = stripped(&format!("{LOCK}check(Math.max);")).unwrap();
+        assert_eq!((removed, names.len()), (1, 0));
+        assert!(
+            code.contains("native code") && !code.contains("delete"),
+            "{code}"
+        );
+    }
+
+    #[test]
+    fn strict_code_keeps_its_lock() {
+        let (removed, _, code) = stripped(&format!("\"use strict\";{LOCK}")).unwrap();
+        assert_eq!(removed, 0);
+        assert!(code.contains("delete"), "{code}");
     }
 }
