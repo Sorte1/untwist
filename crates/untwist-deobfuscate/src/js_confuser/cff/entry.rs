@@ -392,9 +392,14 @@ where
 }
 
 fn global_undefined(expr: &Expression<'_>, scoping: &Scoping) -> bool {
-    matches!(expr.without_parentheses(), Expression::Identifier(id)
-        if id.name == "undefined"
-            && id.reference_id.get().is_some_and(|r| scoping.get_reference(r).symbol_id().is_none()))
+    let void_0 = matches!(
+        super::super::refs::literal_value(expr),
+        Some(untwist_eval::fold::Const::Undefined)
+    );
+    void_0
+        || matches!(expr.without_parentheses(), Expression::Identifier(id)
+            if id.name == "undefined"
+                && id.reference_id.get().is_some_and(|r| scoping.get_reference(r).symbol_id().is_none()))
 }
 
 fn moved_entry(

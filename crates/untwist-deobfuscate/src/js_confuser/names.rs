@@ -26,6 +26,10 @@ impl<'s> Names<'s> {
         }
     }
 
+    pub(super) fn is_noop(&self, symbol: SymbolId) -> bool {
+        self.noops.contains(&symbol)
+    }
+
     pub(super) fn noops(&self) -> FxHashSet<SymbolId> {
         self.noops.clone()
     }

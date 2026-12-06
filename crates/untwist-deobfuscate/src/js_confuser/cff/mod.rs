@@ -23,9 +23,11 @@ use self::attempt::{attempt, nested, Kept};
 use self::build::{Context, Plan};
 use self::entry::Finder;
 use self::shape::{helpers, root, Helpers};
+use super::masking::unmask;
 use super::names::names;
 use super::refs::{scan, shared_elsewhere, Refs};
 use super::resolution::Spans;
+use super::scrambler::unscramble;
 
 pub const PASS: &str = "undo-js-confuser-cff";
 
@@ -40,6 +42,7 @@ static RELIED_ON: Reliance = Reliance {
 pub struct UndoCff {
     settled: bool,
     inert: bool,
+    normalised: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -205,6 +208,11 @@ impl<'a> Pass<'a> for UndoCff {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        if !self.normalised {
+            self.normalised = true;
+            unscramble(program, cx);
+            unmask(program, cx);
+        }
         if self.settled {
             return;
         }
@@ -260,7 +268,6 @@ impl<'a> Pass<'a> for UndoCff {
     }
 }
 
-#[cfg(test)]
 pub(super) fn root_body<'k, 'a>(program: &'k Program<'a>) -> &'k [Statement<'a>] {
     root(program).body
 }

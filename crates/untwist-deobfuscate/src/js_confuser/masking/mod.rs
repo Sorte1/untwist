@@ -15,6 +15,9 @@ use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
 use self::rewrite::{fresh_names, Unmasker};
 use self::shape::{masked, Masked};
 use super::ast::Ctx;
+use super::cff::root_body;
+use super::literals::root_literals;
+use super::refs::scan;
 use super::refs::{names_observed, shared_elsewhere, unpatched_outside};
 use crate::calls::agnostic::{global_reach, ReachWatch};
 
@@ -31,6 +34,7 @@ const KEPT_REACHED: &str = "js-confuser variable masking kept: code may reach a 
 
 struct Collect<'s> {
     cx: Ctx<'s>,
+    literals: Option<(SymbolId, &'s [untwist_eval::fold::Const])>,
     found: Vec<Masked>,
     callees: FxHashMap<SymbolId, usize>,
     bound: FxHashMap<Span, SymbolId>,
@@ -77,7 +81,7 @@ impl<'a> VisitJs<'a> for Collect<'_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if !it.r#async && !it.generator {
             if let Some(body) = &it.body {
-                let mut found = masked(&self.cx, (&it.params, body), it.span);
+                let mut found = masked((&self.cx, self.literals), (&it.params, body), it.span);
                 if let Some(found) = found.as_mut() {
                     found.name = it
                         .id
@@ -94,8 +98,11 @@ impl<'a> VisitJs<'a> for Collect<'_> {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         if !it.r#async {
             if let ArrowFunctionBody::FunctionBody(body) = &it.body {
-                self.found
-                    .extend(masked(&self.cx, (&it.params, body), it.span));
+                self.found.extend(masked(
+                    (&self.cx, self.literals),
+                    (&it.params, body),
+                    it.span,
+                ));
             }
         }
         walk_js::walk_arrow_function_expression(self, it);
@@ -132,8 +139,11 @@ struct Plan {
 }
 
 fn collect(program: &Program<'_>, scoping: &Scoping) -> Vec<Masked> {
+    let refs = scan(program, scoping);
+    let literals = root_literals(root_body(program), &refs, scoping);
     let mut collect = Collect {
         cx: Ctx { scoping },
+        literals: literals.as_ref().map(|(s, v)| (*s, v.as_slice())),
         found: Vec::new(),
         callees: FxHashMap::default(),
         bound: FxHashMap::default(),
@@ -184,7 +194,12 @@ fn analyse(
     if found.is_empty() {
         return plan;
     }
-    let named: Vec<SymbolId> = found.iter().filter_map(|m| m.name).collect();
+    let root = scoping.root_scope_id();
+    let named: Vec<SymbolId> = found
+        .iter()
+        .filter_map(|m| m.name)
+        .filter(|s| scoping.symbol_scope_id(*s) == root)
+        .collect();
     if shared_elsewhere(program, scoping, nested_root, &named) {
         return plan;
     }
@@ -209,7 +224,7 @@ pub(in crate::js_confuser) fn unmask<'a>(program: &mut Program<'a>, cx: &mut Cx<
         (cx.opts.unsafe_transforms, cx.opts.nested_root),
     );
     if let Some(note) = plan.note {
-        cx.note(note.to_string(), None);
+        cx.progress(note.to_string(), None);
     }
     if plan.masked.is_empty() {
         return;
@@ -224,7 +239,7 @@ pub(in crate::js_confuser) fn unmask<'a>(program: &mut Program<'a>, cx: &mut Cx<
     *cx.scoping_mut() = build_scoping(program).scoping;
     cx.binding_moved();
     cx.changed_by(applied);
-    cx.note(
+    cx.progress(
         format!("{applied} js-confuser masked function(s) given back their parameters and locals"),
         None,
     );

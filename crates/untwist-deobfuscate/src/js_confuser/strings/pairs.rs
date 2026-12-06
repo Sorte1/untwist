@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::print::function_text;
 
 use super::super::names::Names;
 use super::super::templates::{at_span, matches_decoder, matches_getter, matches_moved_getter};
@@ -210,13 +211,13 @@ impl PairScan<'_> {
         match (table, moved) {
             (Some(table), _) => Some(Decoding::Base91(table)),
             (None, None) if one_plain_param(function) => {
-                Some(Decoding::Evaluated(text.to_string()))
+                Some(Decoding::Evaluated(function_text(function, false)))
             }
             (None, Some(symbol)) if one_plain_param(function) => {
                 Some(Decoding::Evaluated(format!(
                     "var {} = {};",
                     self.scoping.symbol_name(symbol),
-                    text_of(self.source, function.span)
+                    function_text(function, false)
                 )))
             }
             _ => None,
