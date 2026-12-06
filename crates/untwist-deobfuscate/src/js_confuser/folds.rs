@@ -531,7 +531,6 @@ impl<'a> Pass<'a> for FoldHelpers {
         }
         self.settled = true;
         unscramble(program, cx);
-        unmask(program, cx);
         let plan = analyse(
             program,
             cx.scoping(),
@@ -541,5 +540,6 @@ impl<'a> Pass<'a> for FoldHelpers {
             cx.note(note.clone(), None);
         }
         apply(plan, program, cx);
+        unmask(program, cx);
     }
 }

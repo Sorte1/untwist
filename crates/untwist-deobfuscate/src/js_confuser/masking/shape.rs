@@ -5,7 +5,11 @@ use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 
+use untwist_eval::fold::Const;
+
 use super::super::ast::Ctx;
+use super::super::refs::literal_value;
+use super::super::slots::{SlotKeys, NAMED};
 
 const MAX_SLOT: f64 = 255.0;
 
@@ -21,6 +25,7 @@ pub(super) struct Masked {
 
 struct Uses<'c, 's> {
     cx: &'c Ctx<'s>,
+    keys: SlotKeys,
     rest: SymbolId,
     slots: Vec<(Span, u32, bool)>,
     lengths: Vec<Span>,
@@ -28,19 +33,32 @@ struct Uses<'c, 's> {
     bad: bool,
 }
 
-fn slot_index(expr: &Expression<'_>) -> Option<u32> {
-    match expr.without_parentheses() {
-        Expression::NumericLiteral(n)
-            if n.value.fract() == 0.0 && (0.0..=MAX_SLOT).contains(&n.value) =>
-        {
-            Some(n.value as u32)
-        }
+fn count(expr: &Expression<'_>) -> Option<u32> {
+    match literal_value(expr)? {
+        Const::Num(n) if n.fract() == 0.0 && (0.0..=MAX_SLOT).contains(&n) => Some(n as u32),
         _ => None,
     }
 }
 
-fn length_key(expr: &Expression<'_>) -> bool {
-    matches!(expr.without_parentheses(), Expression::StringLiteral(s) if s.value == "length")
+fn length_key(value: &Option<Const>) -> bool {
+    matches!(value, Some(Const::Str(s)) if s == "length")
+}
+
+impl Uses<'_, '_> {
+    fn member(&mut self, span: Span, value: Option<Const>, optional: bool) {
+        if optional {
+            self.bad = true;
+            return;
+        }
+        if length_key(&value) {
+            self.lengths.push(span);
+            return;
+        }
+        match value.as_ref().and_then(|v| self.keys.key(v)) {
+            Some(key) => self.slots.push((span, key, self.declared_depth > 0)),
+            None => self.bad = true,
+        }
+    }
 }
 
 impl<'a> VisitJs<'a> for Uses<'_, '_> {
@@ -49,13 +67,8 @@ impl<'a> VisitJs<'a> for Uses<'_, '_> {
             walk_js::walk_computed_member_expression(self, it);
             return;
         }
-        match (slot_index(&it.expression), length_key(&it.expression)) {
-            (Some(index), _) if !it.optional => {
-                self.slots.push((it.span, index, self.declared_depth > 0));
-            }
-            (None, true) if !it.optional => self.lengths.push(it.span),
-            _ => self.bad = true,
-        }
+        let value = literal_value(&it.expression);
+        self.member(it.span, value, it.optional);
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
@@ -63,10 +76,11 @@ impl<'a> VisitJs<'a> for Uses<'_, '_> {
             walk_js::walk_static_member_expression(self, it);
             return;
         }
-        match it.property.name == "length" && !it.optional {
-            true => self.lengths.push(it.span),
-            false => self.bad = true,
-        }
+        self.member(
+            it.span,
+            Some(Const::Str(it.property.name.to_string())),
+            it.optional,
+        );
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -103,7 +117,7 @@ fn length_statement(body: &FunctionBody<'_>, lengths: &[Span]) -> Option<(Span, 
         return None;
     };
     let target = assign.left.as_member_expression()?.span();
-    let count = slot_index(&assign.right)?;
+    let count = count(&assign.right)?;
     (assign.operator == AssignmentOperator::Assign && lengths == [target])
         .then_some((first.span, count))
 }
@@ -143,6 +157,7 @@ pub(super) fn masked(
     }
     let mut uses = Uses {
         cx,
+        keys: SlotKeys::default(),
         rest,
         slots: Vec::new(),
         lengths: Vec::new(),
@@ -167,7 +182,7 @@ pub(super) fn masked(
             let locals: Vec<u32> = indices
                 .iter()
                 .copied()
-                .filter(|i| local_without_length(body, &uses.slots, *i))
+                .filter(|i| *i >= NAMED || local_without_length(body, &uses.slots, *i))
                 .collect();
             let params = indices
                 .iter()

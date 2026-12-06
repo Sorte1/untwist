@@ -34,22 +34,91 @@ impl Canon<'_> {
     }
 
     pub(super) fn effect(&mut self, expr: &Expression<'_>) {
+        self.effect_at(expr, false);
+    }
+
+    fn local_var(&self, symbol: SymbolId) -> bool {
+        let Some(frame) = self.frames.last() else {
+            return false;
+        };
+        let scoping = self.lens.scoping;
+        let declared = scoping.symbol_span(symbol);
+        !frame.hoists
+            && frame.scope == Some(scoping.symbol_scope_id(symbol))
+            && scoping
+                .symbol_flags(symbol)
+                .contains(oxc_syntax::symbol::SymbolFlags::FunctionScopedVariable)
+            && frame.body.start <= declared.start
+            && declared.end <= frame.body.end
+    }
+
+    fn unseen(&self, id: Id) -> bool {
+        let start = self.frames.last().map_or(0, |f| f.start);
+        !self.out[start..]
+            .iter()
+            .any(|piece| matches!(piece, Piece::Id(seen) if *seen == id))
+    }
+
+    fn local_slot(&mut self, object: &Expression<'_>, key: Option<Const>) -> Option<Id> {
+        let symbol = self.symbol_of(object)?;
+        let params = self.masks.get(&symbol)?.params;
+        let key = self.slot_keys.key(&key?)?;
+        (key >= params && !self.frames.last().is_some_and(|f| f.hoists))
+            .then_some(Id::Slot(symbol, key))
+    }
+
+    fn undefined_local(&mut self, target: &AssignmentTarget<'_>) -> Option<Id> {
+        match target {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => {
+                let symbol = self
+                    .lens
+                    .scoping
+                    .get_reference(id.reference_id.get()?)
+                    .symbol_id()?;
+                self.local_var(symbol).then_some(Id::Symbol(symbol))
+            }
+            AssignmentTarget::ComputedMemberExpression(m) if !m.optional => {
+                let key = self.value_of(&m.expression);
+                self.local_slot(&m.object, key)
+            }
+            AssignmentTarget::StaticMemberExpression(m) if !m.optional => {
+                self.local_slot(&m.object, Some(Const::Str(m.property.name.to_string())))
+            }
+            _ => None,
+        }
+    }
+
+    fn redundant(&mut self, expr: &Expression<'_>) -> bool {
+        let Expression::AssignmentExpression(assign) = expr.without_parentheses() else {
+            return false;
+        };
+        if assign.operator != AssignmentOperator::Assign
+            || !matches!(self.value_of(&assign.right), Some(Const::Undefined))
+        {
+            return false;
+        }
+        self.undefined_local(&assign.left)
+            .is_some_and(|id| self.unseen(id))
+    }
+
+    fn effect_at(&mut self, expr: &Expression<'_>, top: bool) {
         if self.skip.contains(&address(expr)) {
             return;
         }
         match expr.without_parentheses() {
             Expression::SequenceExpression(seq) => {
                 for item in &seq.expressions {
-                    self.effect(item);
+                    self.effect_at(item, top);
                 }
             }
             Expression::CallExpression(call) if self.noop_call(call) => {
                 for argument in &call.arguments {
                     if let Some(argument) = argument.as_expression() {
-                        self.effect(argument);
+                        self.effect_at(argument, top);
                     }
                 }
             }
+            _ if top && self.redundant(expr) => {}
             Expression::ConditionalExpression(choice) => {
                 self.branch(&choice.test, false);
                 self.braced(|c| c.effect(&choice.consequent));
@@ -181,7 +250,12 @@ impl Canon<'_> {
         }
     }
 
-    fn callable(&mut self, params: &FormalParameters<'_>, body: &FunctionBody<'_>, arrow: bool) {
+    fn callable(
+        &mut self,
+        params: &FormalParameters<'_>,
+        body: &FunctionBody<'_>,
+        (arrow, scope): (bool, Option<oxc_syntax::scope::ScopeId>),
+    ) {
         let masked = self.masked(params, &body.statements);
         self.vars.push(Vec::new());
         self.punct("(");
@@ -215,9 +289,21 @@ impl Canon<'_> {
             )));
             self.punct(";");
         }
+        self.frames.push(super::Frame {
+            start: self.out.len(),
+            scope,
+            body: body.span,
+            hoists: body
+                .statements
+                .iter()
+                .any(|s| matches!(s, Statement::FunctionDeclaration(_))),
+        });
         for statement in &body.statements {
+            self.top = true;
             self.statement(statement);
         }
+        self.top = false;
+        self.frames.pop();
         if let Some(m) = masked {
             self.skip.pop();
             if let Some(mask) = self.masks.remove(&m.symbol) {
@@ -245,7 +331,7 @@ impl Canon<'_> {
 
     pub(super) fn function_rest(&mut self, function: &Function<'_>) {
         match &function.body {
-            Some(body) => self.callable(&function.params, body, false),
+            Some(body) => self.callable(&function.params, body, (false, function.scope_id.get())),
             None => self.fail(),
         }
     }
@@ -256,7 +342,9 @@ impl Canon<'_> {
             return;
         }
         match &arrow.body {
-            ArrowFunctionBody::FunctionBody(body) => self.callable(&arrow.params, body, true),
+            ArrowFunctionBody::FunctionBody(body) => {
+                self.callable(&arrow.params, body, (true, arrow.scope_id.get()))
+            }
             other => match other.as_expression() {
                 Some(expr) => self.expression_arrow(&arrow.params, expr),
                 None => self.fail(),
@@ -300,7 +388,7 @@ impl Canon<'_> {
         self.punct("}");
     }
 
-    fn declaration(&mut self, declaration: &VariableDeclaration<'_>) {
+    fn declaration(&mut self, declaration: &VariableDeclaration<'_>, top: bool) {
         for declarator in &declaration.declarations {
             let Some(id) = self.binding_id(&declarator.id) else {
                 self.fail();
@@ -308,6 +396,17 @@ impl Canon<'_> {
             };
             if declaration.kind == VariableDeclarationKind::Var {
                 self.declare_var(id);
+                let undefined = declarator
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| matches!(self.value_of(init), Some(Const::Undefined)));
+                let local = match id {
+                    Id::Symbol(symbol) => self.local_var(symbol),
+                    _ => false,
+                };
+                if top && undefined && local && self.unseen(id) {
+                    continue;
+                }
                 if let Some(init) = &declarator.init {
                     self.punct("(");
                     self.id(id);
@@ -345,7 +444,7 @@ impl Canon<'_> {
             Some(ForStatementInit::VariableDeclaration(d))
                 if d.kind == VariableDeclarationKind::Var =>
             {
-                self.declaration(d);
+                self.declaration(d, false);
             }
             Some(ForStatementInit::VariableDeclaration(d)) => head = Some(d),
             Some(other) => match other.as_expression() {
@@ -411,6 +510,7 @@ impl Canon<'_> {
         if self.failed {
             return;
         }
+        let top = std::mem::take(&mut self.top);
         match statement {
             Statement::BlockStatement(block) if lexical(&block.body) => self.block(&block.body),
             Statement::BlockStatement(block) => {
@@ -419,8 +519,8 @@ impl Canon<'_> {
                 }
             }
             Statement::EmptyStatement(_) => {}
-            Statement::ExpressionStatement(e) => self.effect(&e.expression),
-            Statement::VariableDeclaration(d) => self.declaration(d),
+            Statement::ExpressionStatement(e) => self.effect_at(&e.expression, top),
+            Statement::VariableDeclaration(d) => self.declaration(d, top),
             Statement::FunctionDeclaration(f) => self.function(f),
             Statement::ReturnStatement(r) => match &r.argument {
                 Some(argument) => self.returned(argument),

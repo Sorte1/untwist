@@ -13,6 +13,7 @@ mod names;
 mod refs;
 mod resolution;
 mod scrambler;
+mod slots;
 mod strings;
 mod tamper;
 mod templates;
