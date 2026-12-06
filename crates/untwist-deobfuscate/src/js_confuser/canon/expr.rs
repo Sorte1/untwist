@@ -34,6 +34,14 @@ impl Canon<'_> {
                 .is_some_and(|r| self.lens.scoping.get_reference(r).symbol_id().is_none());
             return (free && id.name == "undefined").then_some(Const::Undefined);
         }
+        if let Expression::UnaryExpression(unary) = expr.without_parentheses() {
+            if unary.operator == oxc_syntax::operator::UnaryOperator::UnaryNegation {
+                if let Some(Const::Num(n)) = self.value_of(&unary.argument) {
+                    return Some(Const::Num(-n));
+                }
+            }
+            return None;
+        }
         let Expression::ComputedMemberExpression(member) = expr.without_parentheses() else {
             return None;
         };
@@ -144,15 +152,22 @@ impl Canon<'_> {
                 c.punct(")");
             }),
             Expression::StaticMemberExpression(member) if !member.optional => {
-                self.expr(&member.object);
-                self.punct(".");
-                self.name(&member.property.name);
+                self.dotted(&member.object, &member.property.name);
             }
             Expression::ComputedMemberExpression(member) if !member.optional => {
                 self.computed(&member.object, &member.expression);
             }
             _ => self.fail(),
         }
+    }
+
+    fn dotted(&mut self, object: &Expression<'_>, name: &str) {
+        if self.masked_slot(object, Some(Const::Str(name.to_string()))) {
+            return;
+        }
+        self.expr(object);
+        self.punct(".");
+        self.name(name);
     }
 
     fn update(&mut self, update: &UpdateExpression<'_>) {
@@ -167,14 +182,14 @@ impl Canon<'_> {
         });
     }
 
-    fn masked_slot(&mut self, object: &Expression<'_>, key: &Expression<'_>) -> bool {
+    fn masked_slot(&mut self, object: &Expression<'_>, key: Option<Const>) -> bool {
         let Some(symbol) = self.symbol_of(object) else {
             return false;
         };
         if !self.masks.contains_key(&symbol) {
             return false;
         }
-        match self.value_of(key).as_ref().and_then(index_of) {
+        match key.as_ref().and_then(|k| self.slot_keys.key(k)) {
             Some(index) => {
                 if let Some(mask) = self.masks.get_mut(&symbol) {
                     if index >= mask.params && !mask.locals.contains(&index) {
@@ -189,7 +204,7 @@ impl Canon<'_> {
     }
 
     fn computed(&mut self, object: &Expression<'_>, key: &Expression<'_>) {
-        if self.masked_slot(object, key) {
+        if self.masked_slot(object, self.value_of(key)) {
             return;
         }
         self.expr(object);
@@ -210,9 +225,7 @@ impl Canon<'_> {
         match target {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => self.reference(id),
             SimpleAssignmentTarget::StaticMemberExpression(member) if !member.optional => {
-                self.expr(&member.object);
-                self.punct(".");
-                self.name(&member.property.name);
+                self.dotted(&member.object, &member.property.name);
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) if !member.optional => {
                 self.computed(&member.object, &member.expression);

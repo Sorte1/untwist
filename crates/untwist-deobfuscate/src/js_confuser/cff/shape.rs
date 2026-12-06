@@ -77,15 +77,27 @@ fn numbers(init: &Expression<'_>) -> Option<Vec<f64>> {
         .collect()
 }
 
-fn outside_symbol(refs: &Refs<'_>, scoping: &Scoping, region: Span) -> Option<SymbolId> {
+fn outside_symbol(
+    (refs, scoping, names): (&Refs<'_>, &Scoping, &Names),
+    region: Span,
+) -> Option<SymbolId> {
     let mut outside = refs
         .all
         .iter()
         .filter(|(r, _)| inside(region, r.span))
         .filter_map(|(r, _)| r.symbol)
-        .filter(|symbol| !inside(region, scoping.symbol_span(*symbol)));
+        .filter(|symbol| !inside(region, scoping.symbol_span(*symbol)) && !names.is_noop(*symbol));
     let first = outside.next()?;
     outside.all(|other| other == first).then_some(first)
+}
+
+fn declares_only(statement: &Statement<'_>) -> bool {
+    matches!(statement, Statement::VariableDeclaration(d)
+    if d.kind == VariableDeclarationKind::Var
+        && d.declarations.iter().all(|declarator| {
+            declarator.init.is_none()
+                && matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+        }))
 }
 
 fn runs_first(body: &[Statement<'_>], helpers: &[Span], declared: Span) -> bool {
@@ -93,6 +105,7 @@ fn runs_first(body: &[Statement<'_>], helpers: &[Span], declared: Span) -> bool 
         .take_while(|statement| statement.span().end <= declared.start)
         .all(|statement| {
             matches!(statement, Statement::FunctionDeclaration(_))
+                || declares_only(statement)
                 || helpers.contains(&statement.span())
         })
 }
@@ -156,7 +169,7 @@ pub(super) fn helpers(
         if !refs.stable(symbol, scoping) {
             return None;
         }
-        let read = outside_symbol(refs, scoping, statement.span());
+        let read = outside_symbol((refs, scoping, names), statement.span());
         match kind {
             CffHelper::Sum => sum = Some(symbol),
             CffHelper::Slice => slice = Some((symbol, read?, statement.span())),

@@ -1,0 +1,274 @@
+mod rewrite;
+mod shape;
+
+use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_semantic::Scoping;
+use oxc_span::Span;
+use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::symbol::SymbolId;
+use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::pass::Cx;
+use untwist_core::semantic::builtins::Reliance;
+use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
+
+use self::rewrite::{fresh_names, Unmasker};
+use self::shape::{masked, Masked};
+use super::ast::Ctx;
+use super::cff::root_body;
+use super::literals::root_literals;
+use super::refs::scan;
+use super::refs::{names_observed, shared_elsewhere, unpatched_outside};
+use crate::calls::agnostic::{global_reach, ReachWatch};
+
+const HINT: &str = "(...";
+
+static RELIED_ON: Reliance = Reliance {
+    roots: &["Array", "Object"],
+    members: &[],
+};
+
+const KEPT_PATCHED: &str = "js-confuser variable masking kept: the program may give Array.prototype or Object.prototype an element that a masked parameter or local reads";
+
+const KEPT_REACHED: &str = "js-confuser variable masking kept: code may reach a masked function through the global object or code text, and read its length";
+
+struct Collect<'s> {
+    cx: Ctx<'s>,
+    literals: Option<(SymbolId, &'s [untwist_eval::fold::Const])>,
+    found: Vec<Masked>,
+    callees: FxHashMap<SymbolId, usize>,
+    bound: FxHashMap<Span, SymbolId>,
+    invoked: FxHashSet<Span>,
+}
+
+impl Collect<'_> {
+    fn callee(&mut self, callee: &Expression<'_>) {
+        match callee.without_parentheses() {
+            Expression::FunctionExpression(f) => {
+                self.invoked.insert(f.span);
+            }
+            Expression::ArrowFunctionExpression(f) => {
+                self.invoked.insert(f.span);
+            }
+            other => {
+                if let Some(symbol) = self.cx.symbol(other) {
+                    *self.callees.entry(symbol).or_default() += 1;
+                }
+            }
+        }
+    }
+
+    fn length_unread(&self, masked: &Masked) -> bool {
+        if self.invoked.contains(&masked.span) {
+            return true;
+        }
+        let Some(symbol) = masked.name else {
+            return false;
+        };
+        let scoping = self.cx.scoping;
+        let ids = scoping.get_resolved_reference_ids(symbol);
+        let writes = ids
+            .iter()
+            .filter(|id| scoping.get_reference(**id).is_write())
+            .count();
+        writes == 0
+            && scoping.symbol_redeclarations(symbol).is_empty()
+            && ids.len() == self.callees.get(&symbol).copied().unwrap_or(0)
+    }
+}
+
+impl<'a> VisitJs<'a> for Collect<'_> {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if !it.r#async && !it.generator {
+            if let Some(body) = &it.body {
+                let mut found = masked((&self.cx, self.literals), (&it.params, body), it.span);
+                if let Some(found) = found.as_mut() {
+                    found.name = it
+                        .id
+                        .as_ref()
+                        .filter(|_| it.is_declaration())
+                        .and_then(|id| id.symbol_id.get());
+                }
+                self.found.extend(found);
+            }
+        }
+        walk_js::walk_function(self, it, flags);
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if !it.r#async {
+            if let ArrowFunctionBody::FunctionBody(body) = &it.body {
+                self.found.extend(masked(
+                    (&self.cx, self.literals),
+                    (&it.params, body),
+                    it.span,
+                ));
+            }
+        }
+        walk_js::walk_arrow_function_expression(self, it);
+    }
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            let span = match init.without_parentheses() {
+                Expression::FunctionExpression(f) => Some(f.span),
+                Expression::ArrowFunctionExpression(f) => Some(f.span),
+                _ => None,
+            };
+            if let (Some(span), Some(symbol)) = (span, id.symbol_id.get()) {
+                self.bound.insert(span, symbol);
+            }
+        }
+        walk_js::walk_variable_declarator(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.callee(&it.callee);
+        walk_js::walk_call_expression(self, it);
+    }
+
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        self.callee(&it.callee);
+        walk_js::walk_new_expression(self, it);
+    }
+}
+
+struct Plan {
+    masked: Vec<Masked>,
+    note: Option<&'static str>,
+}
+
+fn collect(program: &Program<'_>, scoping: &Scoping) -> Vec<Masked> {
+    let refs = scan(program, scoping);
+    let literals = root_literals(root_body(program), &refs, scoping);
+    let mut collect = Collect {
+        cx: Ctx { scoping },
+        literals: literals.as_ref().map(|(s, v)| (*s, v.as_slice())),
+        found: Vec::new(),
+        callees: FxHashMap::default(),
+        bound: FxHashMap::default(),
+        invoked: FxHashSet::default(),
+    };
+    collect.visit_program(program);
+    let mut found = std::mem::take(&mut collect.found);
+    for masked in &mut found {
+        if masked.name.is_none() {
+            masked.name = collect.bound.get(&masked.span).copied();
+        }
+        masked.length_unread = collect.length_unread(masked);
+    }
+    found
+}
+
+fn reached(program: &Program<'_>, scoping: &Scoping, named: &[SymbolId]) -> bool {
+    let watched: Vec<&str> = named.iter().map(|s| scoping.symbol_name(*s)).collect();
+    let watch = ReachWatch {
+        names: &watched,
+        props: &watched,
+        fns: named,
+        observe: true,
+    };
+    let reach = global_reach(program, scoping, (None, &[]), watch);
+    reach.reach.is_some() || reach.reach_by_code.is_some() || names_observed(&reach)
+}
+
+fn rest_function_hint(source: &str) -> bool {
+    untwist_core::text::positions(source, HINT).any(|at| {
+        let rest = &source[at + HINT.len()..];
+        let name = rest
+            .find(|c: char| !(c.is_alphanumeric() || c == '_' || c == '$'))
+            .unwrap_or(rest.len());
+        let after = rest[name..].trim_start();
+        name > 0
+            && after
+                .strip_prefix(')')
+                .is_some_and(|tail| tail.trim_start().starts_with('{'))
+    })
+}
+
+fn analyse(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    (unsafe_lane, nested_root): (bool, bool),
+) -> Plan {
+    let mut plan = Plan {
+        masked: Vec::new(),
+        note: None,
+    };
+    if has_module_syntax(program)
+        || may_call_eval(scoping)
+        || !rest_function_hint(program.source_text)
+    {
+        return plan;
+    }
+    let mut found = collect(program, scoping);
+    if !unsafe_lane {
+        found.retain(|m| m.length_unread);
+    }
+    if found.is_empty() {
+        return plan;
+    }
+    let root = scoping.root_scope_id();
+    let named: Vec<SymbolId> = found
+        .iter()
+        .filter_map(|m| m.name)
+        .filter(|s| scoping.symbol_scope_id(*s) == root)
+        .collect();
+    if shared_elsewhere(program, scoping, nested_root, &named) {
+        return plan;
+    }
+    if !unsafe_lane {
+        if !unpatched_outside(program, scoping, &RELIED_ON, &[]) {
+            plan.note = Some(KEPT_PATCHED);
+            return plan;
+        }
+        if !named.is_empty() && reached(program, scoping, &named) {
+            plan.note = Some(KEPT_REACHED);
+            return plan;
+        }
+    }
+    plan.masked = found;
+    plan
+}
+
+pub(in crate::js_confuser) fn unmask<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+    let plan = analyse(
+        program,
+        cx.scoping(),
+        (cx.opts.unsafe_transforms, cx.opts.nested_root),
+    );
+    if let Some(note) = plan.note {
+        cx.progress(note.to_string(), None);
+    }
+    if plan.masked.is_empty() {
+        return;
+    }
+    let names = fresh_names(cx.scoping(), &plan.masked);
+    let mut unmasker = Unmasker::new(&plan.masked, &names, cx.ast());
+    oxc_ast_visit::VisitMut::visit_program(&mut unmasker, program);
+    let applied = unmasker.applied();
+    if applied == 0 {
+        return;
+    }
+    *cx.scoping_mut() = build_scoping(program).scoping;
+    cx.binding_moved();
+    cx.changed_by(applied);
+    cx.progress(
+        format!("{applied} js-confuser masked function(s) given back their parameters and locals"),
+        None,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rest_function_hint;
+
+    #[test]
+    fn only_a_rest_parameter_list_before_a_body_hints_at_masking() {
+        assert!(rest_function_hint("function f(...a){a.length=1}"));
+        assert!(rest_function_hint("function f(...$_b ) {\n}"));
+        assert!(!rest_function_hint("f(...a);g(...b)"));
+        assert!(!rest_function_hint("[(...a)]"));
+        assert!(!rest_function_hint("x(...)"));
+    }
+}

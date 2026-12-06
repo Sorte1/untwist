@@ -320,6 +320,11 @@ No code reads the `name` of an anonymous function or class, so the unsafe lane d
 `(0, function () {})` forms the safe lane writes, and such a function may take the name of the
 binding or property it is assigned to (a js-confuser control-flow scope member lifted to a `let`
 gains that member's name).
+No code reads the `length` of a function whose parameters js-confuser's variable masking turned into
+one rest array (`function f(...a) { a.length = 2; return a[0] + a[1] }`), so the unsafe lane gives
+every such function named parameters and locals back, which changes its `length` from 0; the
+default lane does so only for a function that is never used other than called, and only when no
+code may give `Array.prototype` an element the rest array would read through a hole.
 Under `--unsafe`, js-confuser's concealed strings are also decoded when control flow flattening moved
 their getters, decoders and `bufferToString` into functions bound to `let` names: the lane's
 premises that the obfuscator's machinery is not observed through the global object and that the

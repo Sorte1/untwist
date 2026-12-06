@@ -1,3 +1,4 @@
+use super::masking::unmask;
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
@@ -537,5 +538,6 @@ impl<'a> Pass<'a> for FoldHelpers {
             cx.note(note.clone(), None);
         }
         apply(plan, program, cx);
+        unmask(program, cx);
     }
 }

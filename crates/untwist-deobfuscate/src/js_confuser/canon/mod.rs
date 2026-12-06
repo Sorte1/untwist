@@ -7,6 +7,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::fold::Const;
 
+use super::slots::SlotKeys;
 use super::tokens::{render, Token};
 
 pub(super) const TABLE: &str = "%TABLE%";
@@ -38,12 +39,22 @@ struct Mask {
     locals: Vec<u32>,
 }
 
+struct Frame {
+    start: usize,
+    scope: Option<oxc_syntax::scope::ScopeId>,
+    body: oxc_span::Span,
+    hoists: bool,
+}
+
 struct Canon<'s> {
     lens: Lens<'s>,
     out: Vec<Piece>,
     masks: FxHashMap<SymbolId, Mask>,
     vars: Vec<Vec<Id>>,
     skip: Vec<usize>,
+    slot_keys: SlotKeys,
+    frames: Vec<Frame>,
+    top: bool,
     failed: bool,
 }
 
@@ -102,6 +113,9 @@ impl<'s> Canon<'s> {
             masks: FxHashMap::default(),
             vars: Vec::new(),
             skip: Vec::new(),
+            slot_keys: SlotKeys::default(),
+            frames: Vec::new(),
+            top: false,
             failed: false,
         }
     }
@@ -377,6 +391,38 @@ mod tests {
         differ(
             "function f(o, undefined){ o.a = undefined }",
             "function f(o, undefined){ o.a = void 0 }",
+        );
+    }
+
+    #[test]
+    fn masked_locals_may_be_named_or_negative_keys() {
+        same(
+            "function f(...r){ r.length = 1; r.a = r[0]; r[-4] = r.a + 1; return r[-4] }",
+            "function f(p){ var a, b; a = p; b = a + 1; return b }",
+        );
+        assert_eq!(
+            canonical("function f(...r){ r.length = 1; r.push(r[0]); return r }"),
+            None
+        );
+    }
+
+    #[test]
+    fn an_undefined_store_to_an_untouched_local_at_the_top_is_dropped() {
+        same(
+            "function f(){ var a, b; a = void 0; b = 2; return a }",
+            "function f(){ var a, b; b = 2; return a }",
+        );
+        differ(
+            "function f(){ var a = 1; a = void 0; return a }",
+            "function f(){ var a = 1; return a }",
+        );
+        differ(
+            "function f(){ var a; g(); a = void 0; return a; function g(){ a = 1 } }",
+            "function f(){ var a; g(); return a; function g(){ a = 1 } }",
+        );
+        differ(
+            "function f(p){ p = void 0; return p }",
+            "function f(p){ return p }",
         );
     }
 }

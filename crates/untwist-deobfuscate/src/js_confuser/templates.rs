@@ -10,10 +10,7 @@ use super::canon::{self, Lens, TABLE};
 use super::names::Names;
 use super::tokens::{render, Token};
 
-const PRELUDES: [(usize, &str); 2] = [
-    (9, include_str!("templates/prelude-9.txt")),
-    (3, include_str!("templates/prelude-3.txt")),
-];
+const PRELUDES: [&str; 1] = [include_str!("templates/prelude.txt")];
 
 const DECODERS: [&str; 1] = [include_str!("templates/decoder.txt")];
 
@@ -22,8 +19,6 @@ const GETTERS: [&str; 1] = [include_str!("templates/getter.txt")];
 const MOVED_GETTERS: [&str; 1] = [include_str!("templates/getter-moved.txt")];
 
 const BUFFER_TO_STRING: [&str; 1] = [include_str!("templates/buffer-to-string.txt")];
-
-const MOVED_GET_GLOBALS: [&str; 1] = [include_str!("templates/getglobal-moved.txt")];
 
 const MOVED_ASSIGNMENTS: [&str; 1] = [include_str!("templates/assignments-moved.txt")];
 
@@ -108,13 +103,11 @@ fn compile_with(source: &str, skip: usize, table: bool) -> Option<String> {
 
 fn all_templates() -> impl Iterator<Item = &'static str> {
     PRELUDES
-        .iter()
-        .map(|(_, t)| *t)
+        .into_iter()
         .chain(DECODERS)
         .chain(GETTERS)
         .chain(MOVED_GETTERS)
         .chain(BUFFER_TO_STRING)
-        .chain(MOVED_GET_GLOBALS)
         .chain(MOVED_ASSIGNMENTS)
         .chain(GET_GLOBALS)
         .chain(SELF_DEFENDING)
@@ -163,8 +156,7 @@ impl<'a> oxc_ast_visit::Visit<'a> for GetGlobalAt<'_, '_> {
         }
         if it.span == self.span {
             let found = canon::rendered_function(it, self.names.lens());
-            self.found =
-                Some(listed(&GET_GLOBALS, found.clone()) || listed(&MOVED_GET_GLOBALS, found));
+            self.found = Some(listed(&GET_GLOBALS, found));
             return;
         }
         oxc_ast_visit::walk::walk_function(self, it, flags);
@@ -195,11 +187,11 @@ fn one(statement: &Statement<'_>, names: &Names) -> Option<String> {
 }
 
 pub fn matches_prelude(run: &[Statement<'_>], names: &Names) -> bool {
-    listed(&PRELUDES.map(|(_, t)| t), text_of(run, names))
+    listed(&PRELUDES, text_of(run, names))
 }
 
 pub fn matches_get_global(statement: &Statement<'_>, names: &Names) -> bool {
-    listed(&GET_GLOBALS, one(statement, names)) || listed(&MOVED_GET_GLOBALS, one(statement, names))
+    listed(&GET_GLOBALS, one(statement, names))
 }
 
 pub fn matches_self_defending(statement: &ExpressionStatement<'_>, names: &Names) -> bool {
@@ -234,7 +226,7 @@ pub fn matches_buffer_to_string(statement: &Statement<'_>, names: &Names) -> boo
 }
 
 pub fn matches_moved_get_global(statement: &Statement<'_>, names: &Names) -> bool {
-    listed(&MOVED_GET_GLOBALS, one(statement, names)) || listed(&GET_GLOBALS, one(statement, names))
+    listed(&GET_GLOBALS, one(statement, names))
 }
 
 pub fn matches_moved_assignments(run: &[Statement<'_>], names: &Names) -> bool {
@@ -315,8 +307,37 @@ mod tests {
         let parsed = parse_program(&alloc, &source);
         let program = &parsed.program;
         let sem = build_scoping(program);
-        let names = super::super::names::names(program, &sem.scoping);
         let root = super::super::cff::root_body(program);
+        let array = root.iter().find_map(|statement| {
+            let Statement::VariableDeclaration(d) = statement else {
+                return None;
+            };
+            let [declarator] = d.declarations.as_slice() else {
+                return None;
+            };
+            let (
+                oxc_ast::ast::BindingPattern::BindingIdentifier(id),
+                Some(oxc_ast::ast::Expression::ArrayExpression(a)),
+            ) = (&declarator.id, &declarator.init)
+            else {
+                return None;
+            };
+            let values: Option<Vec<untwist_eval::fold::Const>> = a
+                .elements
+                .iter()
+                .map(|e| {
+                    e.as_expression()
+                        .and_then(super::super::refs::literal_value)
+                })
+                .collect();
+            Some((id.symbol_id.get()?, values?))
+        });
+        let names = match array {
+            Some((symbol, values)) => {
+                super::super::names::names(program, &sem.scoping).with_literals(symbol, &values)
+            }
+            None => super::super::names::names(program, &sem.scoping),
+        };
         for template in all_templates() {
             println!("TEMPLATE {}", compiled(template).unwrap_or_default());
         }

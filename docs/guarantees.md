@@ -98,6 +98,9 @@ README lists them in full; in short:
   globals or loads other code;
 - no code reads the `name` of an anonymous function or class, so one may take the name of the
   binding or property it is assigned to;
+- no code reads the `length` of a function whose parameters js-confuser's variable masking turned
+  into one rest array, so such a function gets named parameters back even when it is passed
+  around as a value;
 - the heuristic passes run: `template-literals`, `jsx` and `jsx-new`, and `fold-pure-calls` on a
   pure helper passed around as a value.
 
