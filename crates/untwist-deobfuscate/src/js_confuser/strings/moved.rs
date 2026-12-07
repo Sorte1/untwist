@@ -8,7 +8,8 @@ use untwist_eval::fold::Const;
 
 use super::super::ast::{member, Key};
 use super::super::names::Names;
-use super::super::refs::{inside, literal_value, Refs};
+use super::super::refs::{declared_inside, inside, literal_value, Refs};
+use super::super::root;
 use super::super::templates::{
     at_span, matches_buffer_to_string, matches_moved_assignments, matches_moved_get_global,
 };
@@ -43,7 +44,7 @@ pub(super) fn literal_array(
     refs: &Refs<'_>,
     scoping: &Scoping,
 ) -> Option<LiteralArray> {
-    for statement in &program.body {
+    for statement in root::body(program) {
         let Statement::VariableDeclaration(declaration) = statement else {
             if runs_no_code(statement) {
                 continue;
@@ -84,8 +85,11 @@ pub(super) fn literal_array(
     None
 }
 
-pub(super) fn written_once(symbol: SymbolId, refs: &Refs<'_>, scoping: &Scoping) -> Option<Span> {
-    let root = scoping.root_scope_id();
+pub(super) fn written_once(
+    symbol: SymbolId,
+    (refs, scoping): (&Refs<'_>, &Scoping),
+    root: oxc_syntax::scope::ScopeId,
+) -> Option<Span> {
     let flags = scoping.symbol_flags(symbol);
     if scoping.symbol_scope_id(symbol) != root
         || !flags.contains(SymbolFlags::FunctionScopedVariable)
@@ -244,7 +248,7 @@ fn decoded_through_ok(
 }
 
 pub(super) fn declared_bare(program: &Program<'_>, symbol: SymbolId) -> bool {
-    program.body.iter().any(|statement| {
+    root::body(program).iter().any(|statement| {
         let Statement::VariableDeclaration(declaration) = statement else {
             return false;
         };
@@ -270,7 +274,7 @@ fn closed_to(
                 super::super::tokens::FIXED.contains(name)
                     && !untwist_core::semantic::is_foreign_global(name)
             }
-            Some(symbol) => inside(region, scoping.symbol_span(symbol)) || allowed(symbol),
+            Some(symbol) => declared_inside((refs, scoping), region, symbol) || allowed(symbol),
         })
 }
 
@@ -299,7 +303,7 @@ pub(super) fn find_moved_prelude(
     (refs, scoping, names): (&Refs<'_>, &Scoping, &Names),
     sandbox: &Sandbox<'_>,
 ) -> Option<Moved> {
-    let body = &program.body;
+    let body = root::body(program);
     for index in 0..body.len().saturating_sub(2) {
         let Some((getter, _)) = function_symbol(&body[index]) else {
             continue;
@@ -329,7 +333,9 @@ pub(super) fn find_moved_prelude(
             let symbol = scoping
                 .get_reference(target.reference_id.get()?)
                 .symbol_id()?;
-            if written_once(symbol, refs, scoping) != Some(target.span) {
+            if written_once(symbol, (refs, scoping), root::scope(program, scoping))
+                != Some(target.span)
+            {
                 return None;
             }
             if assigned.insert(symbol, &part.right).is_some() {
@@ -366,7 +372,7 @@ fn proven(
     prelude: &Prelude<'_, '_>,
     (index, end): (usize, usize),
 ) -> Option<Moved> {
-    let body = &program.body;
+    let body = root::body(program);
     let span = Span::new(body[index].span().start, body[end].span().end);
     let vars: Vec<SymbolId> = prelude.assigned.keys().copied().collect();
     let array = sandbox.array.map(|(symbol, _)| symbol);
@@ -389,8 +395,8 @@ fn proven(
     let reads_only = outside
         .iter()
         .all(|s| Some(*s) == array || sandbox.helpers.contains(s));
-    let template =
-        at_span(&program.body, getter_span).is_some_and(|s| matches_moved_get_global(s, names));
+    let template = at_span(root::body(program), getter_span)
+        .is_some_and(|s| matches_moved_get_global(s, names));
     if !reads_only || !template {
         return None;
     }

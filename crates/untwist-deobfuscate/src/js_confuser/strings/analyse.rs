@@ -10,7 +10,8 @@ use untwist_eval::fold::Const;
 
 use super::super::base91;
 use super::super::names::{names, Names};
-use super::super::refs::{inside, no_op_helpers, scan, shared_elsewhere, Refs};
+use super::super::refs::{declared_inside, inside, no_op_helpers, scan, shared_elsewhere, Refs};
+use super::super::root;
 use super::super::templates::{matches_prelude, PRELUDE_LENGTHS};
 use super::super::tokens::FIXED;
 use super::moved::{declared_bare, find_moved_prelude, literal_array, written_once, LiteralArray};
@@ -45,7 +46,7 @@ struct Prelude {
 }
 
 fn find_prelude(program: &Program<'_>, names: &Names) -> Option<Prelude> {
-    let body = &program.body;
+    let body = root::body(program);
     for (index, statement) in body.iter().enumerate() {
         let Statement::FunctionDeclaration(_) = statement else {
             continue;
@@ -87,12 +88,11 @@ fn assigned_string(
     symbol: SymbolId,
     (refs, scoping): (&Refs<'_>, &Scoping),
 ) -> Option<Packed> {
-    let write = written_once(symbol, refs, scoping)?;
+    let write = written_once(symbol, (refs, scoping), root::scope(program, scoping))?;
     if !declared_bare(program, symbol) {
         return None;
     }
-    program
-        .body
+    root::body(program)
         .iter()
         .enumerate()
         .find_map(|(index, statement)| {
@@ -126,7 +126,7 @@ fn packed_string(
     symbol: SymbolId,
     (refs, scoping): (&Refs<'_>, &Scoping),
 ) -> Option<Packed> {
-    for (index, statement) in program.body.iter().enumerate() {
+    for (index, statement) in root::body(program).iter().enumerate() {
         let Statement::VariableDeclaration(declaration) = statement else {
             continue;
         };
@@ -167,12 +167,15 @@ fn closed(
         .filter(|(r, _)| inside(region, r.span))
         .all(|(r, name)| match r.symbol {
             None => free && FIXED.contains(name) && !is_foreign_global(name),
-            Some(symbol) => inside(region, scoping.symbol_span(symbol)) || allowed(symbol),
+            Some(symbol) => declared_inside((refs, scoping), region, symbol) || allowed(symbol),
         })
 }
 
-fn top_level_symbols(spans: &[Span], scoping: &Scoping) -> Vec<SymbolId> {
-    let root = scoping.root_scope_id();
+fn top_level_symbols(
+    spans: &[Span],
+    scoping: &Scoping,
+    root: oxc_syntax::scope::ScopeId,
+) -> Vec<SymbolId> {
     scoping
         .symbol_ids()
         .filter(|symbol| scoping.symbol_scope_id(*symbol) == root)
@@ -184,7 +187,7 @@ fn top_level_symbols(spans: &[Span], scoping: &Scoping) -> Vec<SymbolId> {
 }
 
 fn ordered_before(program: &Program<'_>, upto: usize, machinery: &[Span]) -> bool {
-    program.body[..upto].iter().all(|statement| {
+    root::body(program)[..upto].iter().all(|statement| {
         let span = statement.span();
         if machinery.iter().any(|m| inside(*m, span)) {
             return true;
@@ -220,6 +223,7 @@ struct Env<'k, 'p> {
     array: Option<&'k LiteralArray>,
     prelude: &'k Prelude,
     strict: bool,
+    unsafe_lane: bool,
 }
 
 impl Env<'_, '_> {
@@ -244,13 +248,16 @@ impl Env<'_, '_> {
     }
 
     fn moved_fits(&self, moved: &Moved) -> bool {
-        let Some(function) = moved.function else {
+        if text_of(self.program.source_text, moved.span).contains("arguments") {
             return false;
+        }
+        let Some(function) = moved.function else {
+            return self.unsafe_lane;
         };
         let calls = self.refs.calls_of(function);
-        !text_of(self.program.source_text, moved.span).contains("arguments")
-            && self.refs.stable(function, self.scoping)
-            && self.refs.of(function).len() == calls.len()
+        let only_called = self.refs.of(function).len() == calls.len();
+        self.refs.stable(function, self.scoping)
+            && (only_called || self.unsafe_lane)
             && calls
                 .iter()
                 .all(|call| !call.spread && call.args.len() <= moved.first_param)
@@ -438,7 +445,7 @@ fn locate_prelude(
 pub(super) fn analyse(
     program: &Program<'_>,
     scoping: &Scoping,
-    nested_root: bool,
+    (nested_root, unsafe_lane): (bool, bool),
 ) -> Result<Plan, &'static str> {
     let marked = untwist_core::text::contains(program.source_text, PROGRAM_MARKS[0]);
     if !marked || !untwist_core::text::contains(program.source_text, PROGRAM_MARKS[1]) {
@@ -458,7 +465,7 @@ pub(super) fn analyse(
         scoping,
         names: &names,
         pairs: Vec::new(),
-        depth: 0,
+        root: super::super::root::span(program),
         block: program.span,
         params: None,
         lift: None,
@@ -478,7 +485,7 @@ pub(super) fn analyse(
     if refs.has_with || may_call_eval(scoping) {
         return Err("the program has a with statement or may call eval, which can rebind the machinery's names");
     }
-    let helpers = no_op_helpers(&program.body, &refs, scoping);
+    let helpers = no_op_helpers(root::body(program), &refs, scoping);
     let Some(prelude) = locate_prelude(program, (&refs, scoping, &names), &helpers, array.as_ref())
     else {
         return Err("its getGlobal and bufferToString prelude is not the js-confuser template");
@@ -497,6 +504,7 @@ pub(super) fn analyse(
         array: array.as_ref(),
         prelude: &prelude,
         strict: program.has_use_strict_directive(),
+        unsafe_lane,
     };
     plan(&env, &pairs, nested_root)
 }
@@ -515,7 +523,8 @@ fn prelude_closed(env: &Env<'_, '_>, prelude_symbols: &[SymbolId]) -> bool {
 
 fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'static str> {
     let (program, refs, scoping, prelude) = (env.program, env.refs, env.scoping, env.prelude);
-    let prelude_symbols = top_level_symbols(&prelude.statements, scoping);
+    let prelude_symbols =
+        top_level_symbols(&prelude.statements, scoping, root::scope(program, scoping));
     if !prelude_closed(env, &prelude_symbols) {
         return Err(
             "a name of its prelude is written elsewhere or its prelude reads a name from outside",
@@ -601,7 +610,7 @@ fn plan(env: &Env<'_, '_>, pairs: &[Pair], nested_root: bool) -> Result<Plan, &'
     if shared_elsewhere(program, scoping, nested_root, &named) {
         return Err("another input names the machinery");
     }
-    let is_top = |span: &Span| program.body.iter().any(|s| s.span() == *span);
+    let is_top = |span: &Span| root::body(program).iter().any(|s| s.span() == *span);
     let block_removals: Vec<Span> = removals.iter().copied().filter(|s| !is_top(s)).collect();
     let mut top_removals: Vec<Span> = removals.iter().copied().filter(is_top).collect();
     let removed_spans: Vec<Span> = removals

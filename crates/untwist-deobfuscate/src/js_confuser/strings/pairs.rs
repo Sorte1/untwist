@@ -14,6 +14,7 @@ use super::lifted::{lifted_rest, Lift};
 const TABLE_LEN: usize = 91;
 const DECODER_MARKS: [&str; 3] = ["91", "0x5b", "0X5B"];
 const MAX_DECODER_TEXT: usize = 4096;
+const MAX_REWRITTEN_TEXT: usize = 32768;
 
 pub(super) struct Moved {
     pub(super) function: Option<SymbolId>,
@@ -44,7 +45,7 @@ pub(super) struct PairScan<'s> {
     pub(super) scoping: &'s Scoping,
     pub(super) names: &'s Names<'s>,
     pub(super) pairs: Vec<Pair>,
-    pub(super) depth: usize,
+    pub(super) root: Span,
     pub(super) block: Span,
     pub(super) params: Option<(Option<SymbolId>, Span, Vec<Option<SymbolId>>)>,
     pub(super) lift: Option<Lift>,
@@ -95,6 +96,13 @@ impl<'a> VisitJs<'a> for Returns {
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
+}
+
+fn getter_sized(function: &Function<'_>) -> bool {
+    function
+        .body
+        .as_ref()
+        .is_some_and(|body| matches!(body.statements.as_slice(), [Statement::ReturnStatement(_)]))
 }
 
 fn single_return(function: &Function<'_>) -> bool {
@@ -189,16 +197,25 @@ struct Candidate<'k, 'a> {
 }
 
 impl PairScan<'_> {
+    fn decoder_text(&self, function: &Function<'_>, node: &Statement<'_>) -> Option<String> {
+        let text = text_of(self.source, node.span());
+        if text.len() <= MAX_DECODER_TEXT {
+            return Some(text.to_string());
+        }
+        if text.len() > MAX_REWRITTEN_TEXT {
+            return None;
+        }
+        let printed = function_text(function, true);
+        (printed.len() <= MAX_DECODER_TEXT).then_some(printed)
+    }
+
     fn decoding(
         &self,
         function: &Function<'_>,
         node: &Statement<'_>,
         moved: Option<SymbolId>,
     ) -> Option<Decoding> {
-        let text = text_of(self.source, node.span());
-        if text.len() > MAX_DECODER_TEXT {
-            return None;
-        }
+        let text = self.decoder_text(function, node)?;
         let table = match moved {
             Some(_) => None,
             None => DECODER_MARKS
@@ -234,7 +251,7 @@ impl PairScan<'_> {
             slices,
             statements: [found.decoder.2, found.getter.2],
             block: self.block,
-            top_level: self.depth == 0,
+            top_level: self.block == self.root,
             decoding: found.decoding,
             moved,
         });
@@ -243,7 +260,7 @@ impl PairScan<'_> {
     fn scan(&mut self, statements: &[Statement<'_>]) {
         let rest = self.rest.take();
         if let Some(lift) = self.lift.as_mut() {
-            lift.list(statements, self.depth == 0, rest, self.scoping);
+            lift.list(statements, self.block == self.root, rest, self.scoping);
         }
         for window in statements.windows(2) {
             let (Some((decoder, decoder_fn)), Some((getter, getter_fn))) =
@@ -251,6 +268,9 @@ impl PairScan<'_> {
             else {
                 continue;
             };
+            if !getter_sized(getter_fn) {
+                continue;
+            }
             let Some(decoding) = self.decoding(decoder_fn, &window[0], None) else {
                 continue;
             };
@@ -361,24 +381,20 @@ impl<'p> VisitJs<'p> for PairScan<'_> {
     fn visit_function_body(&mut self, it: &FunctionBody<'p>) {
         let saved = self.block;
         let params = self.params.take();
-        self.depth += 1;
         self.block = it.span;
         self.scan(&it.statements);
         self.params = params;
         self.scan_moved(&it.statements);
         self.params = None;
         walk_js::walk_function_body(self, it);
-        self.depth -= 1;
         self.block = saved;
     }
 
     fn visit_block_statement(&mut self, it: &BlockStatement<'p>) {
         let saved = self.block;
-        self.depth += 1;
         self.block = it.span;
         self.scan(&it.body);
         walk_js::walk_block_statement(self, it);
-        self.depth -= 1;
         self.block = saved;
     }
 }

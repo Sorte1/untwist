@@ -291,6 +291,18 @@ pub(super) fn inside(outer: Span, inner: Span) -> bool {
     outer.start <= inner.start && inner.end <= outer.end
 }
 
+pub(super) fn declared_inside(
+    (refs, scoping): (&Refs<'_>, &Scoping),
+    region: Span,
+    symbol: SymbolId,
+) -> bool {
+    let declared = scoping.symbol_span(symbol);
+    if !declared.is_empty() && declared.start < untwist_core::ast_util::respan::SYNTHETIC_BASE {
+        return inside(region, declared);
+    }
+    refs.of(symbol).iter().all(|r| inside(region, r.span))
+}
+
 pub(super) fn unpatched_outside(
     program: &Program<'_>,
     scoping: &Scoping,

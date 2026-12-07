@@ -325,6 +325,10 @@ one rest array (`function f(...a) { a.length = 2; return a[0] + a[1] }`), so the
 every such function named parameters and locals back, which changes its `length` from 0; the
 default lane does so only for a function that is never used other than called, and only when no
 code may give `Array.prototype` an element the rest array would read through a hole.
+No call the scan cannot see passes a value into a parameter that js-confuser's string concealing
+took for a getter or decoder (`function f(a, g) { if (!g) { g = function (i, n) { ... } } }`), so
+the unsafe lane decodes that getter's calls also when `f` is a method or is passed around as a value;
+the default lane does so only when `f` is never used other than called without those arguments.
 Under `--unsafe`, js-confuser's concealed strings are also decoded when control flow flattening moved
 their getters, decoders and `bufferToString` into functions bound to `let` names: the lane's
 premises that the obfuscator's machinery is not observed through the global object and that the

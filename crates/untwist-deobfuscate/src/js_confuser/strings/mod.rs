@@ -58,8 +58,15 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 }
 
 fn drop_declarators(program: &mut Program<'_>, dead: &[oxc_syntax::symbol::SymbolId]) -> usize {
+    super::root::with_body_mut(program, |body| drop_dead(body, dead))
+}
+
+fn drop_dead<'a>(
+    body: &mut oxc_allocator::Vec<'a, Statement<'a>>,
+    dead: &[oxc_syntax::symbol::SymbolId],
+) -> usize {
     let mut dropped = 0;
-    for statement in program.body.iter_mut() {
+    for statement in body.iter_mut() {
         let Statement::VariableDeclaration(declaration) = statement else {
             continue;
         };
@@ -70,9 +77,7 @@ fn drop_declarators(program: &mut Program<'_>, dead: &[oxc_syntax::symbol::Symbo
         });
         dropped += before - declaration.declarations.len();
     }
-    program
-        .body
-        .retain(|s| !matches!(s, Statement::VariableDeclaration(d) if d.declarations.is_empty()));
+    body.retain(|s| !matches!(s, Statement::VariableDeclaration(d) if d.declarations.is_empty()));
     dropped
 }
 
@@ -189,7 +194,8 @@ impl<'a> Pass<'a> for DecodeStrings {
             return;
         }
         self.retry = false;
-        let plan = match analyse(program, cx.scoping(), cx.opts.nested_root) {
+        let lanes = (cx.opts.nested_root, cx.opts.unsafe_transforms);
+        let plan = match analyse(program, cx.scoping(), lanes) {
             Ok(plan)
                 if plan.folds.is_empty()
                     && plan.block_removals.is_empty()

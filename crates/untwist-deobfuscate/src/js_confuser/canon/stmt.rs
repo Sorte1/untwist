@@ -52,6 +52,14 @@ impl Canon<'_> {
             && declared.end <= frame.body.end
     }
 
+    fn leading_let(&self, kind: VariableDeclarationKind, id: Id) -> bool {
+        let Id::Symbol(symbol) = id else {
+            return false;
+        };
+        kind == VariableDeclarationKind::Let
+            && self.frames.last().is_some_and(|f| f.lets.contains(&symbol))
+    }
+
     fn unseen(&self, id: Id) -> bool {
         let start = self.frames.last().map_or(0, |f| f.start);
         !self.out[start..]
@@ -289,14 +297,20 @@ impl Canon<'_> {
             )));
             self.punct(";");
         }
+        let hoists = body
+            .statements
+            .iter()
+            .any(|s| matches!(s, Statement::FunctionDeclaration(_)));
+        let lets = match hoists {
+            true => Default::default(),
+            false => super::lets::leading_lets(&body.statements, self.lens.scoping),
+        };
         self.frames.push(super::Frame {
             start: self.out.len(),
             scope,
             body: body.span,
-            hoists: body
-                .statements
-                .iter()
-                .any(|s| matches!(s, Statement::FunctionDeclaration(_))),
+            hoists,
+            lets,
         });
         for statement in &body.statements {
             self.top = true;
@@ -394,14 +408,14 @@ impl Canon<'_> {
                 self.fail();
                 return;
             };
-            if declaration.kind == VariableDeclarationKind::Var {
+            let leading_let = top && self.leading_let(declaration.kind, id);
+            if declaration.kind == VariableDeclarationKind::Var || leading_let {
                 self.declare_var(id);
-                let undefined = declarator
-                    .init
-                    .as_ref()
-                    .is_some_and(|init| matches!(self.value_of(init), Some(Const::Undefined)));
+                let undefined = declarator.init.as_ref().map_or(leading_let, |init| {
+                    matches!(self.value_of(init), Some(Const::Undefined))
+                });
                 let local = match id {
-                    Id::Symbol(symbol) => self.local_var(symbol),
+                    Id::Symbol(symbol) => leading_let || self.local_var(symbol),
                     _ => false,
                 };
                 if top && undefined && local && self.unseen(id) {
