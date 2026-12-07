@@ -52,6 +52,19 @@ fn the_instruction_count_repeats_exactly_enough_to_compare() {
 }
 
 #[test]
+fn the_cpu_clock_resolves_a_tenth_of_a_millisecond() {
+    if unit() != Unit::CpuNanos {
+        return;
+    }
+    let readings: Vec<Work> = (0..20).map(|_| spent(|| linear(200_000)).1).collect();
+    let resolved = readings
+        .iter()
+        .filter(|work| (1_000..5_000_000).contains(&work.amount()))
+        .count();
+    assert!(resolved >= 15, "{readings:?}");
+}
+
+#[test]
 fn work_round_trips_through_its_text() {
     let work = Work::new(1_234, unit());
     assert_eq!(Work::parse(&work.encode()), Some(work));
