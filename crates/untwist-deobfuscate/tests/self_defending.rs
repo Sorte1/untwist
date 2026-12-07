@@ -342,3 +342,55 @@ fn under_unsafe_a_prologue_the_protection_displaced_becomes_a_directive_again() 
         "function hi() {\n  \"use strict\";\n  console.log(\"x\");\n}"
     );
 }
+
+const BOOTSTRAP: &str = "(() => {\n  var t = { 1: (m, e) => { e.ready = 1; } };\n  var c = {};\n  function r(i) {\n    var x = c[i];\n    if (x !== undefined) return x.exports;\n    var m = c[i] = { exports: {} };\n    t[i](m, m.exports, r);\n    return m.exports;\n  }\n  r(1);\n})();\n";
+
+fn beside_a_bootstrap(bootstrap: &str) -> String {
+    let callback = source_check("sd");
+    format!("{CONTROLLER}var sd = e(this, {callback});\nsd();\n{bootstrap}")
+}
+
+#[test]
+fn a_block_beside_a_proven_webpack_bootstrap_is_removed() {
+    let alloc = Allocator::default();
+    let source = beside_a_bootstrap(BOOTSTRAP);
+    let out =
+        common::run_ctors_default_lane(&alloc, &source, &untwist_deobfuscate::protections_ctors());
+    assert!(!out.contains("var sd"), "{out}");
+    assert!(out.contains("t[i](m, m.exports, r)"), "{out}");
+}
+
+#[test]
+fn a_block_beside_an_unproven_webpack_bootstrap_is_kept() {
+    let variants = [
+        (
+            "table written",
+            BOOTSTRAP.replace("  r(1);", "  t[1] = function () {};\n  r(1);"),
+        ),
+        (
+            "require escapes",
+            BOOTSTRAP.replace("  r(1);", "  globalThis.r = r;\n  r(1);"),
+        ),
+        (
+            "unknown module id",
+            BOOTSTRAP.replace("  r(1);", "  r(globalThis.id);"),
+        ),
+        (
+            "named module key",
+            BOOTSTRAP
+                .replace("var t = { 1:", "var t = { constructor:")
+                .replace("r(1)", "r(\"constructor\")"),
+        ),
+    ];
+    for (label, bootstrap) in variants {
+        assert_ne!(bootstrap, BOOTSTRAP, "{label}");
+        let alloc = Allocator::default();
+        let source = beside_a_bootstrap(&bootstrap);
+        let out = common::run_ctors_default_lane(
+            &alloc,
+            &source,
+            &untwist_deobfuscate::protections_ctors(),
+        );
+        assert!(out.contains("var sd"), "{label} drops the block:\n{out}");
+    }
+}
