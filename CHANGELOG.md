@@ -22,7 +22,7 @@ All notable changes to this project are documented in this file. The format is b
   rollup-plugin-obfuscator 1.1.0, vite-plugin-javascript-obfuscator 3.1.0 and
   gulp-javascript-obfuscator 1.1.6), judged by `obf-options` in the nightly run. Every bundle runs
   like its source; `--unsafe` decodes all 108 and leaves 3 with transformObjectKeys sequences
-  unmerged, the default lane is perfect on 78.
+  unmerged, the default lane is perfect on 93.
 - javascript-obfuscator 5.11.0 is pinned in `tools/obfuscated` and covered by the version matrix
   (`fixtures/obfuscator-versions`, 78 new fixtures; the older cells are unchanged). `sweep.mjs
   --obfuscator javascript-obfuscator-5.11` runs the option sweep on it.
@@ -92,6 +92,16 @@ All notable changes to this project are documented in this file. The format is b
   the 45 cases of the wrapper matrix (was 0), and `require` behind function wrappers decodes.
   `obf-options` gains 16 default-lane passes (10 in `fixtures/obfuscator-io`, 6 in
   `fixtures/obfuscator-versions`), whose `EXPECT` lines are removed.
+- The default lane decodes webpack-obfuscator bundles built with control-flow flattening and
+  numbers turned into expressions, and removes the self-defending block beside a webpack 5
+  bootstrap. A global-reach refusal on the bootstrap's own dispatch (`table[id](module,
+  module.exports, require)` inside the require function) is now decoded speculatively even when
+  its decoder calls already have values, since the bootstrap is only provable once the
+  control-flow proxies around it are inlined. The self-defending built-in scan, when it refuses,
+  proves the bootstrap and reads `table[id]` and `cache[id]` as plain keys when every module id is
+  an integer or a path; a written table, an escaping require or an outside module id keeps the
+  block. In `fixtures/obfuscator-plugins` the default lane goes from 0 to 8 of 9 on
+  webpack-prod-heavy and from 0 to 7 of 9 on webpack-prod-self-defending (78 to 93 of 108).
 - Faster semantic refresh after each fixpoint round: the patch walk remembers, per function
   context, whether a reference still resolves to its binding, and filters scope bindings by a
   256-bit name set instead of 64 bits. The refresh costs 8% fewer instructions on Krunker 10.0.7
