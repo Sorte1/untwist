@@ -102,41 +102,119 @@ struct Latent<'s> {
     decoding: &'s FxHashSet<SymbolId>,
     names: FxHashSet<&'s str>,
     calls: &'s FxHashSet<Span>,
-    hidden: Hidden,
+    owners: Vec<Option<(SymbolId, Vec<SymbolId>)>>,
     inside: bool,
-    found: bool,
+    unresolved: bool,
+    resolved: bool,
+    dispatch: bool,
 }
 
 impl Latent<'_> {
-    fn hides_a_value(&self, call: &CallExpression<'_>) -> bool {
+    fn note_decoding(&mut self, call: &CallExpression<'_>) {
         if self.calls.contains(&call.span) {
-            return self.hidden == Hidden::AnyDecoding;
+            self.resolved = true;
+            return;
         }
         let Expression::Identifier(id) = call.callee.without_parentheses() else {
-            return false;
+            return;
         };
-        match resolved(self.scoping, id) {
+        self.unresolved |= match resolved(self.scoping, id) {
             Some(symbol) => self.decoding.contains(&symbol),
             None => self.names.contains(id.name.as_str()),
-        }
+        };
     }
 
     fn encloses(&self, span: Span) -> bool {
         !span.is_empty() && self.within.start <= span.start && span.end <= self.within.end
     }
+
+    fn names(&self, expr: &Expression<'_>, symbol: SymbolId) -> bool {
+        matches!(expr.without_parentheses(), Expression::Identifier(id) if resolved(self.scoping, id) == Some(symbol))
+    }
+
+    fn table_key<'e>(callee: &'e Expression<'e>) -> Option<&'e Expression<'e>> {
+        let element = match callee.without_parentheses() {
+            Expression::StaticMemberExpression(member) if member.property.name == "call" => {
+                member.object.without_parentheses()
+            }
+            other => other,
+        };
+        match element {
+            Expression::ComputedMemberExpression(element) => Some(&element.expression),
+            _ => None,
+        }
+    }
+
+    fn dispatches(&self, call: &CallExpression<'_>) -> bool {
+        let Some(Some((owner, params))) = self.owners.last() else {
+            return false;
+        };
+        let keyed = Self::table_key(&call.callee)
+            .is_some_and(|key| params.iter().any(|param| self.names(key, *param)));
+        keyed
+            && call
+                .arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .any(|argument| self.names(argument, *owner))
+    }
+
+    fn settled(&self) -> bool {
+        self.unresolved || (self.resolved && self.dispatch)
+    }
+}
+
+fn param_symbols(params: &FormalParameters<'_>) -> Vec<SymbolId> {
+    params
+        .items
+        .iter()
+        .filter_map(|param| match &param.pattern {
+            BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+            _ => None,
+        })
+        .collect()
 }
 
 impl<'a> VisitJs<'a> for Latent<'_> {
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if self.found {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if self.settled() {
             return;
         }
-        self.found |= self.inside && self.hides_a_value(it);
+        let owner = it
+            .id
+            .as_ref()
+            .and_then(|id| id.symbol_id.get())
+            .filter(|_| it.span.contains_inclusive(self.within))
+            .map(|symbol| (symbol, param_symbols(&it.params)));
+        self.owners.push(owner);
+        walk_js::walk_function(self, it, flags);
+        self.owners.pop();
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if self.settled() {
+            return;
+        }
+        self.owners.push(None);
+        walk_js::walk_arrow_function_expression(self, it);
+        self.owners.pop();
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if self.settled() {
+            return;
+        }
+        if it.span == self.within {
+            self.dispatch = self.dispatches(it);
+        }
+        if self.inside {
+            self.note_decoding(it);
+        }
         walk_js::walk_call_expression(self, it);
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if self.found {
+        if self.settled() {
             return;
         }
         let outer = self.inside;
@@ -165,128 +243,15 @@ pub(super) fn hides_decoded_keys(
             .map(|symbol| scoping.symbol_name(*symbol))
             .collect(),
         calls: &calls,
-        hidden,
+        owners: Vec::new(),
         inside: false,
-        found: false,
+        unresolved: false,
+        resolved: false,
+        dispatch: false,
     };
     latent.visit_program(program);
-    latent.found
-}
-
-struct DispatchSite<'s> {
-    scoping: &'s Scoping,
-    at: Span,
-    owners: Vec<Option<(SymbolId, Vec<SymbolId>)>>,
-    found: bool,
-}
-
-impl DispatchSite<'_> {
-    fn names(&self, expr: &Expression<'_>, symbol: SymbolId) -> bool {
-        matches!(expr.without_parentheses(), Expression::Identifier(id) if resolved(self.scoping, id) == Some(symbol))
-    }
-
-    fn keyed_table<'e>(&self, callee: &'e Expression<'e>) -> Option<&'e Expression<'e>> {
-        match callee.without_parentheses() {
-            Expression::ComputedMemberExpression(element) => Some(&element.expression),
-            Expression::StaticMemberExpression(member) if member.property.name == "call" => {
-                match member.object.without_parentheses() {
-                    Expression::ComputedMemberExpression(element) => Some(&element.expression),
-                    _ => None,
-                }
-            }
-            _ => None,
-        }
-    }
-
-    fn dispatches(&self, call: &CallExpression<'_>) -> bool {
-        let Some(Some((owner, params))) = self.owners.last() else {
-            return false;
-        };
-        let Some(key) = self.keyed_table(&call.callee) else {
-            return false;
-        };
-        let keyed_by_param = params.iter().any(|param| self.names(key, *param));
-        let passes_itself = call
-            .arguments
-            .iter()
-            .filter_map(Argument::as_expression)
-            .any(|argument| self.names(argument, *owner));
-        keyed_by_param && passes_itself
-    }
-}
-
-fn param_symbols(params: &FormalParameters<'_>) -> Vec<SymbolId> {
-    params
-        .items
-        .iter()
-        .filter_map(|param| match &param.pattern {
-            BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
-            _ => None,
-        })
-        .collect()
-}
-
-impl<'a> VisitJs<'a> for DispatchSite<'_> {
-    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        if self.found || !it.span.contains_inclusive(self.at) {
-            return;
-        }
-        let owner = it
-            .id
-            .as_ref()
-            .and_then(|id| id.symbol_id.get())
-            .map(|symbol| (symbol, param_symbols(&it.params)));
-        self.owners.push(owner);
-        walk_js::walk_function(self, it, flags);
-        self.owners.pop();
-    }
-
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        if self.found || !it.span.contains_inclusive(self.at) {
-            return;
-        }
-        self.owners.push(None);
-        walk_js::walk_arrow_function_expression(self, it);
-        self.owners.pop();
-    }
-
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if self.found || !it.span.contains_inclusive(self.at) {
-            return;
-        }
-        if it.span == self.at {
-            self.found = self.dispatches(it);
-            return;
-        }
-        walk_js::walk_call_expression(self, it);
-    }
-
-    fn visit_statement(&mut self, it: &Statement<'a>) {
-        if !self.found && it.span().contains_inclusive(self.at) {
-            walk_js::walk_statement(self, it);
-        }
-    }
-
-    fn visit_expression(&mut self, it: &Expression<'a>) {
-        if !self.found && it.span().contains_inclusive(self.at) {
-            walk_js::walk_expression(self, it);
-        }
-    }
-}
-
-pub(super) fn hidden_at(program: &Program<'_>, scoping: &Scoping, reach: Span) -> Hidden {
-    if reach.is_empty() {
-        return Hidden::Unresolved;
-    }
-    let mut site = DispatchSite {
-        scoping,
-        at: reach,
-        owners: Vec::new(),
-        found: false,
-    };
-    site.visit_program(program);
-    match site.found {
-        true => Hidden::AnyDecoding,
-        false => Hidden::Unresolved,
+    match hidden {
+        Hidden::AnyDecoding => latent.unresolved || latent.resolved,
+        Hidden::Unresolved => latent.settled(),
     }
 }
