@@ -905,7 +905,7 @@ fn judge_runs<'p>(
                 layered::speculate_reached(
                     (program, scoping),
                     run.request,
-                    Some((span, latent_keys::Hidden::Unresolved)),
+                    Some((span, latent_keys::hidden_at(program, scoping, span))),
                 )
             });
         if let Some((note, span)) = refusal.filter(|_| speculated.is_none()) {
