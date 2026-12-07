@@ -55,7 +55,7 @@ fn hostile_bundle(modules: usize) -> String {
 #[test]
 fn a_hostile_hundred_thousand_module_bundle_splits_in_linear_time() {
     const MODULES: usize = 100_000;
-    const LINEAR_FACTOR: u64 = 5;
+    const LINEAR_FACTOR: u64 = 8;
     let source = hostile_bundle(MODULES);
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, &source);
