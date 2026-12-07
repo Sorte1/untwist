@@ -7,7 +7,8 @@ use untwist_core::pass::{InputRoom, Note, NoteKind};
 use untwist_core::source_map::OwnedSourceMap;
 use untwist_eval::stack::room;
 use untwist_eval::stack_reserve::{
-    StackReservation, StackReserve, DECODED_TEXT_STACK_BYTES, STACK_RESERVE_BYTES,
+    StackReservation, StackReserve, DECODED_TEXT_STACK_BYTES, LAYER_STACK_FLOOR_BYTES,
+    STACK_RESERVE_BYTES,
 };
 
 use super::boundary::Boundary;
@@ -142,7 +143,7 @@ fn pipeline_refusal(message: &'static str) -> Note {
 fn stack_request(nesting: u32) -> u64 {
     let unit = u64::try_from(UNIT_STACK_BYTES).unwrap_or(u64::MAX);
     unit.saturating_mul(u64::from(nesting))
-        .max(MIB)
+        .max(LAYER_STACK_FLOOR_BYTES)
         .saturating_add(DECODED_TEXT_STACK_BYTES)
         .min(STACK_RESERVE_BYTES)
 }
@@ -386,9 +387,11 @@ fn nests_past_the_guaranteed_budget(_source: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{refusal_note, stack_request, MIB};
+    use super::{refusal_note, stack_request};
     use untwist_core::depth::{DepthRefusal, UNIT_STACK_BYTES};
-    use untwist_eval::stack_reserve::{DECODED_TEXT_STACK_BYTES, STACK_RESERVE_BYTES};
+    use untwist_eval::stack_reserve::{
+        DECODED_TEXT_STACK_BYTES, LAYER_STACK_FLOOR_BYTES, STACK_RESERVE_BYTES,
+    };
 
     #[test]
     fn every_scan_refusal_has_its_own_note() {
@@ -407,10 +410,10 @@ mod tests {
     #[test]
     fn a_stack_request_holds_the_decoded_text_headroom_and_at_most_the_reserve() {
         let headroom = DECODED_TEXT_STACK_BYTES;
-        assert_eq!(stack_request(0), MIB + headroom);
+        assert_eq!(stack_request(0), LAYER_STACK_FLOOR_BYTES + headroom);
         assert_eq!(
             stack_request(505),
-            MIB.max(505 * UNIT_STACK_BYTES as u64) + headroom
+            LAYER_STACK_FLOOR_BYTES.max(505 * UNIT_STACK_BYTES as u64) + headroom
         );
         assert_eq!(
             stack_request(100_000),

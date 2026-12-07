@@ -85,12 +85,14 @@ Beyond what the pipeline holds for an input of the same length:
 - oxc's speculative re-parse ≤ 2 × 372 B × the pairs limit (the module parse, then the script
   parse into the same arena);
 - **across inputs**, with `-j N`, the touched stack of every input being parsed at once is at most
-  1 GiB in total: each admitted input reserves `UNIT_STACK_BYTES` × its nesting (at least 1 MiB),
+  1 GiB in total: each admitted input reserves `UNIT_STACK_BYTES` × its nesting (at least 2 MiB),
   plus 8 MiB for the texts it decodes, from one process-wide reserve before it is parsed, in input
-  order. A decoded text is parsed inside that reservation, so it may nest at most 512 units (256
-  in a debug build; a quarter of the 8 MiB, since decoded texts nest up to four deep); a deeper
-  one leaves its unit encoded. Whether a unit decodes never depends on `-j` or on the other
-  inputs. Heap and print budgets stay
+  order. A layer it peels is parsed inside the first part, so it may nest as deep as the input or
+  512 units (256 in a debug build), whichever is more; a deeper one is kept with
+  `LAYER_TOO_DEEP`. A text decoded while a program is checked is parsed inside the 8 MiB, so it
+  may nest at most 512 units (256 in a debug build; a quarter of the 8 MiB, since decoded texts
+  nest up to four deep); a deeper one leaves its unit encoded. Whether a unit decodes never
+  depends on `-j` or on the other inputs. Heap and print budgets stay
   per input, so with `-j N` up to N inputs hold theirs at once.
 
 - the evaluator's live values during decoding ≤ the heap budget, `max(64 MiB, 16 × input bytes)`

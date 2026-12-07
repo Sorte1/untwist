@@ -5,6 +5,8 @@ pub const STACK_RESERVE_BYTES: u64 = 1 << 30;
 
 pub const DECODED_TEXT_STACK_BYTES: u64 = 8 << 20;
 
+pub const LAYER_STACK_FLOOR_BYTES: u64 = 2 << 20;
+
 pub struct BytePool {
     budget: u64,
     used: Mutex<u64>,
