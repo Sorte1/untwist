@@ -205,7 +205,7 @@ struct Scan<'s> {
     first_only: bool,
     statics: bool,
     skipped: Option<&'s FxHashSet<Span>>,
-    plain_keys: Option<&'s FxHashSet<Span>>,
+    plain_keys: Option<&'s FxHashSet<SymbolId>>,
     module: bool,
     local_top: bool,
     frames: Vec<Frame>,
@@ -300,7 +300,7 @@ pub fn scan_outside_with_regexp_statics(
     scoping: &Scoping,
     module: bool,
     reliance: &Reliance,
-    (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<Span>>),
+    (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<SymbolId>>),
 ) -> Builtins {
     outside(
         program,
@@ -315,7 +315,7 @@ fn outside(
     program: &Program<'_>,
     scoping: &Scoping,
     (module, reliance): (bool, &Reliance),
-    (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<Span>>),
+    (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<SymbolId>>),
     statics: bool,
 ) -> Builtins {
     let mut scan = Scan::new(program, scoping, module, reliance);
@@ -394,8 +394,16 @@ impl Scan<'_> {
     }
 
     fn plain_key(&self, key: &Expression<'_>) -> bool {
-        self.plain_keys
-            .is_some_and(|keys| keys.contains(&key.without_parentheses().span()))
+        let Some(keys) = self.plain_keys else {
+            return false;
+        };
+        let Expression::Identifier(id) = key.without_parentheses() else {
+            return false;
+        };
+        id.reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+            .is_some_and(|symbol| keys.contains(&symbol))
     }
 
     pub(super) fn sharpen<'k>(&self, key: Key<'k>) -> Key<'k> {

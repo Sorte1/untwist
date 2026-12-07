@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
@@ -49,7 +49,7 @@ pub(super) struct Proven<'a> {
     pub(super) getter_reads: Vec<Span>,
     pub(super) builtins: Vec<(Span, Builtin)>,
     pub(super) external_loads: Vec<Span>,
-    pub(super) id_keys: Vec<Span>,
+    pub(super) id_param: Option<SymbolId>,
 }
 
 fn is_function(expr: &Expression<'_>) -> bool {
@@ -358,66 +358,37 @@ fn shape<'a>(
     })
 }
 
-struct IdKeys<'s> {
-    scoping: &'s Scoping,
-    param: SymbolId,
-    found: Vec<Span>,
-}
-
-impl<'a> VisitJs<'a> for IdKeys<'_> {
-    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-        if names(self.scoping, &it.expression, self.param) {
-            self.found.push(it.expression.span());
-        }
-        walk_js::walk_computed_member_expression(self, it);
-    }
-}
-
 fn plain_module_id(key: &str) -> bool {
     key.parse::<u32>().is_ok_and(|id| id.to_string() == key) || key.contains('/')
 }
 
-fn id_keys(scoping: &Scoping, shape: &Shape<'_>, keys: &[String]) -> Vec<Span> {
-    let Some(param) = shape.param else {
-        return Vec::new();
+fn top_level_call<'a>(statement: &'a Statement<'a>) -> Option<&'a CallExpression<'a>> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
     };
-    if !keys.iter().all(|key| plain_module_id(key)) {
-        return Vec::new();
-    }
-    let mut scan = IdKeys {
-        scoping,
-        param,
-        found: Vec::new(),
-    };
-    scan.visit_function_body(shape.body);
-    scan.found
-}
-
-struct Candidates<'a> {
-    found: Vec<&'a CallExpression<'a>>,
-}
-
-impl<'a> VisitJs<'a> for Candidates<'a> {
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if !it.optional && (table_candidate(it) || declared_candidate(it)) {
-            let call = self.alloc(it);
-            self.found.push(call);
-        }
-        walk_js::walk_call_expression(self, it);
+    let mut expr = statement.expression.without_parentheses();
+    loop {
+        expr = match expr {
+            Expression::UnaryExpression(unary) => unary.argument.without_parentheses(),
+            Expression::SequenceExpression(sequence) => {
+                sequence.expressions.last()?.without_parentheses()
+            }
+            Expression::CallExpression(call) => return Some(call),
+            _ => return None,
+        };
     }
 }
 
-pub(crate) fn proven_module_id_keys<'a>(
+pub(crate) fn proven_module_id_params<'a>(
     program: &'a Program<'a>,
     scoping: &Scoping,
-) -> FxHashSet<Span> {
-    let mut candidates = Candidates { found: Vec::new() };
-    candidates.visit_program(program);
-    candidates
-        .found
-        .into_iter()
-        .filter_map(|call| prove(program, scoping, None, call).ok())
-        .flat_map(|proven| proven.id_keys)
+) -> FxHashSet<SymbolId> {
+    program
+        .body
+        .iter()
+        .filter_map(top_level_call)
+        .filter(|call| !call.optional && (table_candidate(call) || declared_candidate(call)))
+        .filter_map(|call| prove(program, scoping, None, call).ok()?.id_param)
         .collect()
 }
 
@@ -853,7 +824,9 @@ pub(super) fn prove<'a>(
         module_calls,
     );
     let mut proven = Proven {
-        id_keys: id_keys(scoping, &shape, &table.keys),
+        id_param: shape
+            .param
+            .filter(|_| table.keys.iter().all(|key| plain_module_id(key))),
         builtins,
         external_loads,
         table: Some(shape.table),

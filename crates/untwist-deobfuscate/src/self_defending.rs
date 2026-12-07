@@ -1631,7 +1631,7 @@ fn callback_built_ins_intact<'a>(program: &Program<'a>, spans: &[Span], cx: &Cx<
     let module = has_module_syntax(program);
     let mut skipped: FxHashSet<Span> = spans.iter().copied().collect();
     skipped.extend(crate::debug_protection::planned_removal(program, spans, cx));
-    let scan = |plain_keys: Option<&FxHashSet<Span>>| {
+    let scan = |plain_keys: Option<&FxHashSet<SymbolId>>| {
         scan_outside_with_regexp_statics(
             program,
             cx.scoping(),
@@ -1643,8 +1643,8 @@ fn callback_built_ins_intact<'a>(program: &Program<'a>, spans: &[Span], cx: &Cx<
     if scan(None) {
         return true;
     }
-    let id_keys = crate::calls::agnostic::proven_module_id_keys(program, cx.scoping());
-    !id_keys.is_empty() && scan(Some(&id_keys))
+    let ids = crate::calls::agnostic::proven_module_id_params(program, cx.scoping());
+    !ids.is_empty() && scan(Some(&ids))
 }
 
 #[derive(Default)]
