@@ -1,6 +1,7 @@
 use rustc_hash::FxHashMap;
 
 use super::hash::mix;
+use super::lists::{number, Lists};
 
 pub const HEADER: &str = "#untwist-library-table";
 pub const FORMAT: &str = "v2";
@@ -136,7 +137,7 @@ impl Interner {
 #[derive(Clone, Default)]
 pub struct Table {
     strings: Vec<String>,
-    lists: Vec<Vec<u32>>,
+    lists: Lists,
     pub rows: Vec<Row>,
     pub order: Vec<Row>,
     loose: rustc_hash::FxHashSet<u32>,
@@ -164,10 +165,10 @@ impl Table {
                 collection: false,
             })
             .collect();
-        Self::assemble(interner.strings, interner.lists, compact)
+        Self::assemble(interner.strings, Lists::owned(&interner.lists), compact)
     }
 
-    fn assemble(strings: Vec<String>, lists: Vec<Vec<u32>>, rows: Vec<Row>) -> Self {
+    fn assemble(strings: Vec<String>, lists: Lists, rows: Vec<Row>) -> Self {
         let (mut order, mut rows): (Vec<Row>, Vec<Row>) =
             rows.into_iter().partition(|row| row.role == Role::Order);
         rows.sort_by_key(|row| row.exact);
@@ -209,18 +210,13 @@ impl Table {
 
     pub fn merge(tables: Vec<Table>) -> Self {
         let mut strings: Vec<String> = Vec::new();
-        let mut lists: Vec<Vec<u32>> = Vec::new();
+        let mut lists = Lists::default();
         let mut rows: Vec<Row> = Vec::new();
         for table in tables {
             let string_base = u32::try_from(strings.len()).unwrap_or(u32::MAX);
             let list_base = u32::try_from(lists.len()).unwrap_or(u32::MAX);
             strings.extend(table.strings);
-            lists.extend(
-                table
-                    .lists
-                    .into_iter()
-                    .map(|list| list.into_iter().map(|id| id + string_base).collect()),
-            );
+            lists.append(table.lists, string_base);
             rows.extend(table.rows.into_iter().chain(table.order).map(|row| Row {
                 label: row.label + string_base,
                 versions: row.versions + string_base,
@@ -302,8 +298,8 @@ impl Table {
 
     fn names(&self, list: u32) -> Vec<Option<&str>> {
         self.lists
-            .get(list as usize)
-            .map(|ids| ids.iter().map(|&id| self.name(id)).collect())
+            .get(list)
+            .map(|ids| ids.into_iter().map(|id| self.name(id)).collect())
             .unwrap_or_default()
     }
 
@@ -337,6 +333,63 @@ impl Table {
     }
 
     pub fn write(&self, id: &str) -> String {
+        let lists: Vec<u32> = (0..self.lists.len() as u32).collect();
+        self.write_ordered(id, self.rows.iter().chain(&self.order).copied(), &lists)
+    }
+
+    pub fn write_grouped(&self, id: &str) -> String {
+        let rows = self.grouped_rows();
+        let lists = list_order(rows.iter().chain(&self.order), self.lists.len());
+        let mut renumbered = vec![0u32; lists.len()];
+        for (new, &old) in lists.iter().enumerate() {
+            renumbered[old as usize] = new as u32;
+        }
+        let renumber = |row: &Row| Row {
+            inner: renumbered
+                .get(row.inner as usize)
+                .copied()
+                .unwrap_or(row.inner),
+            outer: renumbered
+                .get(row.outer as usize)
+                .copied()
+                .unwrap_or(row.outer),
+            ..*row
+        };
+        let ordered = rows.iter().chain(&self.order).map(renumber);
+        self.write_ordered(id, ordered, &lists)
+    }
+
+    fn grouped_rows(&self) -> Vec<Row> {
+        let mut order: Vec<usize> = (0..self.rows.len()).collect();
+        order.sort_by(|&a, &b| {
+            let key = |row: &Row| {
+                (
+                    self.module(row),
+                    self.text(row.own),
+                    row.role,
+                    self.versions(row),
+                )
+            };
+            key(&self.rows[a]).cmp(&key(&self.rows[b]))
+        });
+        let mut taken: FxHashMap<u64, u32> = FxHashMap::default();
+        order
+            .into_iter()
+            .map(|index| {
+                let exact = self.rows[index].exact;
+                let first = self
+                    .exact
+                    .get(&exact)
+                    .map_or(index as u32, |(first, _)| *first);
+                let next = taken.entry(exact).or_default();
+                let row = self.rows[(first + *next) as usize];
+                *next += 1;
+                row
+            })
+            .collect()
+    }
+
+    fn write_ordered(&self, id: &str, rows: impl Iterator<Item = Row>, lists: &[u32]) -> String {
         let checked = match self.rows.iter().any(|row| row.role == Role::Complete) {
             true => format!("\t{COMPLETE_CHECKED}"),
             false => String::new(),
@@ -349,14 +402,14 @@ impl Table {
             text.push_str(string);
             text.push('\n');
         }
-        text.push_str(&format!("#lists\t{}\n", self.lists.len()));
-        for list in &self.lists {
+        text.push_str(&format!("#lists\t{}\n", lists.len()));
+        for list in lists.iter().filter_map(|&list| self.lists.get(list)) {
             let ids: Vec<String> = list.iter().map(u32::to_string).collect();
             text.push_str(&ids.join(" "));
             text.push('\n');
         }
         text.push_str(&format!("#rows\t{}\n", self.rows.len() + self.order.len()));
-        for row in self.rows.iter().chain(&self.order) {
+        for row in rows {
             text.push_str(&format!(
                 "{:08x}\t{:016x}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
                 row.loose,
@@ -375,7 +428,7 @@ impl Table {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
-        let mut lines = text.lines();
+        let mut lines = TextLines { rest: text };
         let mut header = lines.next()?.split('\t');
         if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
             return None;
@@ -392,11 +445,8 @@ impl Table {
             .map(str::to_string)
             .collect();
         let lists_count = count(lines.next(), "#lists")?;
-        let lists: Vec<Vec<u32>> = lines
-            .by_ref()
-            .take(lists_count)
-            .map(|line| line.split(' ').filter_map(|id| id.parse().ok()).collect())
-            .collect();
+        let list_lines: Vec<&str> = lines.by_ref().take(lists_count).collect();
+        let lists = Lists::from_lines(&list_lines);
         let rows_count = count(lines.next(), "#rows")?;
         let mut rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
         for line in lines.take(rows_count) {
@@ -410,6 +460,39 @@ impl Table {
             });
         }
         Some(Self::assemble(strings, lists, rows))
+    }
+}
+
+fn list_order<'r>(rows: impl Iterator<Item = &'r Row>, count: usize) -> Vec<u32> {
+    let mut seen = vec![false; count];
+    let mut order = Vec::with_capacity(count);
+    for list in rows.flat_map(|row| [row.inner, row.outer]) {
+        if let Some(slot) = seen.get_mut(list as usize).filter(|slot| !**slot) {
+            *slot = true;
+            order.push(list);
+        }
+    }
+    order.extend((0..count as u32).filter(|&list| !seen[list as usize]));
+    order
+}
+
+struct TextLines<'t> {
+    rest: &'t str,
+}
+
+impl<'t> Iterator for TextLines<'t> {
+    type Item = &'t str;
+
+    fn next(&mut self) -> Option<&'t str> {
+        if self.rest.is_empty() {
+            return None;
+        }
+        let Some(at) = memchr::memchr(b'\n', self.rest.as_bytes()) else {
+            return Some(std::mem::take(&mut self.rest));
+        };
+        let line = &self.rest[..at];
+        self.rest = &self.rest[at + 1..];
+        Some(line.strip_suffix('\r').unwrap_or(line))
     }
 }
 
@@ -432,7 +515,6 @@ fn row_fields(line: &str) -> Option<[&str; ROW_FIELDS]> {
 fn parse_row(line: &str) -> Option<Row> {
     let [loose, exact, label, versions, module, role, own, inner, outer, specific] =
         row_fields(line)?;
-    let number = |text: &str| -> Option<u32> { text.parse().ok() };
     Some(Row {
         loose: u32::from_str_radix(loose, 16).ok()?,
         exact: u64::from_str_radix(exact, 16).ok()?,
@@ -535,6 +617,67 @@ mod tests {
             outer: Vec::new(),
             specific: 3,
         }
+    }
+
+    #[test]
+    fn table_lines_split_like_str_lines() {
+        for text in [
+            "",
+            "a",
+            "a\n",
+            "a\nb",
+            "a\r\nb\r\n",
+            "\n\n",
+            "a\r",
+            "\r\n",
+            "x\n\ny\r\r\n",
+        ] {
+            let fast: Vec<&str> = TextLines { rest: text }.collect();
+            let slow: Vec<&str> = text.lines().collect();
+            assert_eq!(fast, slow, "{text:?}");
+        }
+    }
+
+    fn grouped_row(exact: u64, module: &str, own: &str, inner: &[&str], role: Role) -> RowData {
+        RowData {
+            loose: exact as u32 % 3,
+            exact,
+            label: "pkg".to_string(),
+            versions: format!("1.{}.0", exact % 4),
+            module: module.to_string(),
+            role,
+            own: Some(own.to_string()),
+            inner: inner.iter().map(|name| Some(name.to_string())).collect(),
+            outer: vec![None, Some(format!("o{exact}"))],
+            specific: 2,
+        }
+    }
+
+    fn read_back(table: &Table) -> Vec<RowData> {
+        table
+            .rows
+            .iter()
+            .chain(&table.order)
+            .map(|row| table.data(row))
+            .collect()
+    }
+
+    #[test]
+    fn a_grouped_table_reads_back_to_the_same_rows_in_the_same_order() {
+        let rows = vec![
+            grouped_row(5, "b.js", "same", &["x", "y"], Role::Function),
+            grouped_row(5, "a.js", "Same", &["y"], Role::Function),
+            grouped_row(1, "b.js", "f", &["x", "y"], Role::Function),
+            grouped_row(9, "a.js", "g", &[], Role::Wrapper),
+            grouped_row(5, "a.js", "s_ame", &["z"], Role::Function),
+            grouped_row(3, "c.js", "h", &["q"], Role::Order),
+            grouped_row(2, "a.js", "i", &["x", "y"], Role::Function),
+        ];
+        let table = Table::from_rows(&rows);
+        let grouped = table.write_grouped("pkg");
+        assert_ne!(grouped, table.write("pkg"));
+        let back = Table::parse(&grouped).expect("the grouped table parses");
+        assert_eq!(read_back(&back), read_back(&table));
     }
 
     #[test]

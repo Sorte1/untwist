@@ -93,6 +93,7 @@ struct Loaded {
     base: Arc<Table>,
     table: Arc<Table>,
     attached: Option<Attached>,
+    stale: bool,
 }
 
 impl Loaded {
@@ -103,7 +104,15 @@ impl Loaded {
             table: Arc::clone(&base),
             base,
             attached: None,
+            stale: false,
         }
+    }
+
+    fn table(&mut self) -> Arc<Table> {
+        if self.stale {
+            self.rebuild();
+        }
+        Arc::clone(&self.table)
     }
 
     fn adopt(&mut self, id: String, tables: Vec<Table>) {
@@ -121,6 +130,7 @@ impl Loaded {
     }
 
     fn rebuild(&mut self) {
+        self.stale = false;
         let shards: Vec<Table> = self
             .attached
             .iter()
@@ -168,10 +178,14 @@ fn with_loaded<T>(change: impl FnOnce(&mut Loaded) -> T) -> T {
 }
 
 pub fn current() -> Arc<Table> {
-    if let Some(table) = read().as_ref().map(|loaded| Arc::clone(&loaded.table)) {
-        return table;
+    let fresh = read()
+        .as_ref()
+        .filter(|loaded| !loaded.stale)
+        .map(|loaded| Arc::clone(&loaded.table));
+    match fresh {
+        Some(table) => table,
+        None => with_loaded(Loaded::table),
     }
-    with_loaded(|loaded| Arc::clone(&loaded.table))
 }
 
 pub fn use_builtin(enabled: bool) {
@@ -236,7 +250,7 @@ pub fn pending() -> bool {
 pub fn wanting(keys: &ProgramKeys) -> Arc<Table> {
     with_loaded(|loaded| {
         let Some(attached) = loaded.attached.as_mut() else {
-            return Arc::clone(&loaded.table);
+            return loaded.table();
         };
         let wanted: Vec<(usize, usize)> = attached
             .collection
@@ -245,7 +259,7 @@ pub fn wanting(keys: &ProgramKeys) -> Arc<Table> {
             .filter(|slot| !attached.tried.contains(slot))
             .collect();
         if wanted.is_empty() {
-            return Arc::clone(&loaded.table);
+            return loaded.table();
         }
         let before = attached.loaded.len();
         let mut adopted = Vec::new();
@@ -262,7 +276,7 @@ pub fn wanting(keys: &ProgramKeys) -> Arc<Table> {
         if changed {
             loaded.rebuild();
         }
-        Arc::clone(&loaded.table)
+        loaded.table()
     })
 }
 
@@ -320,9 +334,8 @@ pub fn load_shard(bytes: &[u8]) -> Result<String, CollectionError> {
             loaded.rebuild();
             return Ok(id);
         }
-        let fresh = attached.loaded.insert((package, index), table).is_none();
-        if fresh {
-            loaded.rebuild();
+        if attached.loaded.insert((package, index), table).is_none() {
+            loaded.stale = true;
         }
         Ok(id)
     })

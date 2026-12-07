@@ -5,6 +5,7 @@ mod guard;
 pub mod hash;
 pub mod hints;
 mod inlined;
+mod lists;
 pub mod pass;
 pub mod prints;
 pub mod registry;

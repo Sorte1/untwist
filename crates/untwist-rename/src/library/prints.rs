@@ -63,31 +63,60 @@ impl BitWriter {
     }
 }
 
+const WORD_BITS: usize = 57;
+
 struct BitReader<'b> {
     bytes: &'b [u8],
     at: usize,
 }
 
 impl BitReader<'_> {
-    fn bit(&mut self) -> Option<bool> {
-        let byte = self.bytes.get(self.at / 8)?;
-        let on = byte >> (self.at % 8) & 1 == 1;
-        self.at += 1;
-        Some(on)
+    fn total(&self) -> usize {
+        self.bytes.len() * 8
+    }
+
+    fn word(&self) -> u64 {
+        let start = self.at / 8;
+        let word = match self.bytes.get(start..start + 8) {
+            Some(eight) => u64::from_le_bytes(eight.try_into().unwrap_or_default()),
+            None => {
+                let mut buffer = [0u8; 8];
+                let tail = self.bytes.get(start..).unwrap_or_default();
+                buffer[..tail.len()].copy_from_slice(tail);
+                u64::from_le_bytes(buffer)
+            }
+        };
+        word >> (self.at % 8)
     }
 
     fn value(&mut self, bits: u8) -> Option<u64> {
-        (0..bits).try_fold(0u64, |value, bit| {
-            Some(value | u64::from(self.bit()?) << bit)
-        })
+        let bits = usize::from(bits);
+        if self.at + bits > self.total() {
+            return None;
+        }
+        let value = match bits {
+            0 => 0,
+            _ => self.word() & (u64::MAX >> (64 - bits)),
+        };
+        self.at += bits;
+        Some(value)
     }
 
     fn unary(&mut self) -> Option<u64> {
         let mut count = 0u64;
-        while self.bit()? {
-            count += 1;
+        loop {
+            let valid = self.total().checked_sub(self.at)?.min(WORD_BITS);
+            if valid == 0 {
+                return None;
+            }
+            let ones = (!self.word()).trailing_zeros() as usize;
+            if ones < valid {
+                self.at += ones + 1;
+                return Some(count + ones as u64);
+            }
+            count += valid as u64;
+            self.at += valid;
         }
-        Some(count)
     }
 }
 
@@ -188,6 +217,31 @@ pub fn parse_print_file(bytes: &[u8]) -> Option<Vec<(String, PrintSet)>> {
     reader.bytes.is_empty().then_some(out)
 }
 
+const BUCKET_BITS: u32 = 16;
+
+fn sorted_entries(entries: Vec<u64>, bits: u8) -> Vec<u64> {
+    let shift = (u32::from(bits) + SLOT_BITS).saturating_sub(BUCKET_BITS);
+    let bucket = |entry: u64| (entry >> shift) as usize & ((1 << BUCKET_BITS) - 1);
+    let mut starts = vec![0usize; (1 << BUCKET_BITS) + 1];
+    for &entry in &entries {
+        starts[bucket(entry) + 1] += 1;
+    }
+    for index in 1..starts.len() {
+        starts[index] += starts[index - 1];
+    }
+    let mut next = starts.clone();
+    let mut sorted = vec![0u64; entries.len()];
+    for &entry in &entries {
+        let slot = &mut next[bucket(entry)];
+        sorted[*slot] = entry;
+        *slot += 1;
+    }
+    for window in starts.windows(2) {
+        sorted[window[0]..window[1]].sort_unstable();
+    }
+    sorted
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PrintIndex {
     classes: Vec<(u8, Vec<u64>)>,
@@ -209,10 +263,7 @@ impl PrintIndex {
         }
         let classes = classes
             .into_iter()
-            .map(|(bits, mut entries)| {
-                entries.sort_unstable();
-                (bits, entries)
-            })
+            .map(|(bits, entries)| (bits, sorted_entries(entries, bits)))
             .collect();
         Some(Self { classes })
     }
@@ -299,6 +350,80 @@ mod tests {
         }
         assert_eq!(decode(&[0xff; 4], 8, 2, 1), None);
         assert_eq!(decode(&[], 60, 2, 0), None);
+    }
+
+    fn bit_by_bit(bytes: &[u8], bits: u8, rice: u8, count: usize) -> Option<Vec<u64>> {
+        if bits > MAX_BITS || rice > bits || count > bytes.len() * 8 {
+            return None;
+        }
+        let bit = |at: usize| Some(bytes.get(at / 8)? >> (at % 8) & 1 == 1);
+        let mut at = 0;
+        let mut prints = Vec::new();
+        let mut previous = 0u64;
+        for index in 0..count {
+            let mut ones = 0u64;
+            while bit(at)? {
+                ones += 1;
+                at += 1;
+            }
+            at += 1;
+            let mut value = 0u64;
+            for shift in 0..rice {
+                value |= u64::from(bit(at)?) << shift;
+                at += 1;
+            }
+            let delta = ones.checked_mul(1 << rice)? | value;
+            if index > 0 && delta == 0 {
+                return None;
+            }
+            previous = previous
+                .checked_add(delta)
+                .filter(|&print| print < (1u64 << bits))?;
+            prints.push(previous);
+        }
+        (at.div_ceil(8) == bytes.len()).then_some(prints)
+    }
+
+    #[test]
+    fn decoding_reads_every_body_like_a_bit_by_bit_reader() {
+        for (seed, count) in [(8u64, 1u64), (9, 7), (10, 300), (11, 20_000)] {
+            let set = PrintSet::with_hashes(hashes(count, seed).into_iter());
+            let body = encode(&set);
+            let rice = set.rice();
+            let found = decode(&body, set.bits, rice, set.prints.len());
+            assert_eq!(found.as_ref(), Some(&set.prints));
+            for at in (0..body.len()).step_by(body.len() / 50 + 1) {
+                let mut broken = body.clone();
+                broken[at] ^= 0x5a;
+                for (bits, rice) in [(set.bits, rice), (set.bits, 0), (48, 48), (20, 3)] {
+                    for count in [set.prints.len(), set.prints.len() / 2] {
+                        assert_eq!(
+                            decode(&broken, bits, rice, count),
+                            bit_by_bit(&broken, bits, rice, count)
+                        );
+                    }
+                }
+            }
+        }
+        for body in [vec![0xff; 16], vec![0u8; 16], vec![0x80; 9], vec![]] {
+            for rice in [0, 1, 7, 9, 40] {
+                assert_eq!(decode(&body, 48, rice, 3), bit_by_bit(&body, 48, rice, 3));
+            }
+        }
+    }
+
+    #[test]
+    fn bucketed_entries_sort_like_a_full_sort() {
+        for bits in [16u8, 17, 29, 48] {
+            let entries: Vec<u64> = hashes(50_000, u64::from(bits))
+                .into_iter()
+                .map(|hash| prefix(hash, bits) << SLOT_BITS | hash & 0xff)
+                .chain([0, 0, 5])
+                .collect();
+            let mut expected = entries.clone();
+            expected.sort_unstable();
+            assert_eq!(sorted_entries(entries, bits), expected);
+        }
     }
 
     #[test]
