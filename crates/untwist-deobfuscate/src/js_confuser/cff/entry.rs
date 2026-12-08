@@ -402,26 +402,41 @@ fn global_undefined(expr: &Expression<'_>, scoping: &Scoping) -> bool {
                 && id.reference_id.get().is_some_and(|r| scoping.get_reference(r).symbol_id().is_none()))
 }
 
+fn bare_pair(heads: &[Statement<'_>]) -> Option<Vec<SymbolId>> {
+    let mut names = Vec::new();
+    for head in heads {
+        for (symbol, init) in declarators(head)? {
+            if init.is_some() {
+                return None;
+            }
+            names.push(symbol);
+        }
+    }
+    (names.len() == 2).then_some(names)
+}
+
 fn moved_entry(
     statements: &[Statement<'_>],
+    index: usize,
     main: SymbolId,
-    helpers: &Helpers,
-    scoping: &Scoping,
+    (helpers, scoping): (&Helpers, &Scoping),
 ) -> Option<Entry> {
-    let [head, _, reset, call, Statement::IfStatement(check)] = statements else {
+    let (heads, rest) = statements.split_at(index);
+    let [_, reset, call, Statement::IfStatement(check)] = rest else {
         return None;
     };
-    let declared = declarators(head)?;
+    let declared = bare_pair(heads)?;
     let (flag, cleared) = assigned(reset, scoping)?;
     let (result, init) = assigned(call, scoping)?;
-    let declares_both =
-        matches!(declared.as_slice(), [(a, None), (b, None)] if *a == flag && *b == result);
-    if !declares_both || !global_undefined(cleared, scoping) {
+    if declared != [flag, result] || !global_undefined(cleared, scoping) {
         return None;
     }
     let entry = entry_from(flag, result, init, check, (main, helpers, scoping))?;
+    let spans = heads.iter().map(GetSpan::span);
     Some(Entry {
-        spans: vec![head.span(), reset.span(), call.span(), check.span],
+        spans: spans
+            .chain([reset.span(), call.span(), check.span])
+            .collect(),
         ..entry
     })
 }
@@ -486,7 +501,9 @@ impl Finder<'_> {
             (true, true) => self.lifted_entry(rest, found),
             (false, true) => None,
             (true, false) if index == 0 => function_entry(rest, symbol, helpers, scoping),
-            (true, false) if index == 1 => moved_entry(statements, symbol, helpers, scoping),
+            (true, false) if index <= 2 => {
+                moved_entry(statements, index, symbol, (helpers, scoping))
+            }
             (true, false) => None,
             (false, false) => program_entry(rest, symbol, helpers, scoping),
         }
