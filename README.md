@@ -333,6 +333,11 @@ Under `--unsafe`, js-confuser's concealed strings are also decoded when control 
 their getters, decoders and `bufferToString` into functions bound to `let` names: the lane's
 premises that the obfuscator's machinery is not observed through the global object and that the
 built-ins are not patched let the getGlobal result stand for the global object and its `TextDecoder`.
+A Closure Compiler class (a constructor joined to its parent by `$jscomp.inherits`) is only
+constructed, its constructor and methods are called with an object as `this` and none of their
+writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a
+value the scan does not see, so the unsafe lane writes it as a `class`; a call without `new`, a
+`for...in` loop or a constructor or method that strict code would run differently keeps it.
 `dead-code`, which deletes branches behind constant comparisons, runs in both lanes.
 `fold-pure-calls` also folds calls to a pure helper that is passed around as a value or that the
 program could rebind through a key it cannot resolve.
