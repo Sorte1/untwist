@@ -1,0 +1,10 @@
+# afterpack option matrix baseline, written by cargo xtask obf-options --baseline
+# safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
+# cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
+extreme	8	0/8	0/8	-	0	afterpack-medium (16)
+hard	8	0/8	0/8	-	0	afterpack-medium (16)
+light	8	0/8	0/8	-	0	afterpack-light (16)
+medium	8	0/8	0/8	-	0	afterpack-medium (16)
+# cause	cells	fixtures	lane-runs	parity-gap-cells	reason
+afterpack-medium	3	24	48	0	on top of light, control-flow flattening, MBA, opaque predicates, counter steps and the integer bytecode interpreter are not undone
+afterpack-light	1	8	16	0	the coercion-character IIFE arguments ({}+"")[12] and the seed-shifted printable-ASCII string decoder are not undone
