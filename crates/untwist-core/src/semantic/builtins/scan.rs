@@ -205,6 +205,7 @@ struct Scan<'s> {
     first_only: bool,
     statics: bool,
     skipped: Option<&'s FxHashSet<Span>>,
+    plain_keys: Option<&'s FxHashSet<SymbolId>>,
     module: bool,
     local_top: bool,
     frames: Vec<Frame>,
@@ -291,7 +292,7 @@ pub fn scan_outside(
     reliance: &Reliance,
     skipped: &FxHashSet<Span>,
 ) -> Builtins {
-    outside(program, scoping, module, reliance, skipped, false)
+    outside(program, scoping, (module, reliance), (skipped, None), false)
 }
 
 pub fn scan_outside_with_regexp_statics(
@@ -299,21 +300,27 @@ pub fn scan_outside_with_regexp_statics(
     scoping: &Scoping,
     module: bool,
     reliance: &Reliance,
-    skipped: &FxHashSet<Span>,
+    (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<SymbolId>>),
 ) -> Builtins {
-    outside(program, scoping, module, reliance, skipped, true)
+    outside(
+        program,
+        scoping,
+        (module, reliance),
+        (skipped, plain_keys),
+        true,
+    )
 }
 
 fn outside(
     program: &Program<'_>,
     scoping: &Scoping,
-    module: bool,
-    reliance: &Reliance,
-    skipped: &FxHashSet<Span>,
+    (module, reliance): (bool, &Reliance),
+    (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<SymbolId>>),
     statics: bool,
 ) -> Builtins {
     let mut scan = Scan::new(program, scoping, module, reliance);
     scan.skipped = Some(skipped);
+    scan.plain_keys = plain_keys;
     scan.statics = statics;
     scan.visit_program(program);
     scan.settle_window_flows();
@@ -352,6 +359,7 @@ impl<'s> Scan<'s> {
             first_only: false,
             statics: false,
             skipped: None,
+            plain_keys: None,
             module,
             local_top,
             frames: vec![Frame::of_program(program, module, local_top)],
@@ -385,9 +393,26 @@ impl Scan<'_> {
         numeric::is_harmless_key(key, self.scoping, numeric)
     }
 
+    fn plain_key(&self, key: &Expression<'_>) -> bool {
+        let Some(keys) = self.plain_keys else {
+            return false;
+        };
+        let Expression::Identifier(id) = key.without_parentheses() else {
+            return false;
+        };
+        id.reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+            .is_some_and(|symbol| keys.contains(&symbol))
+    }
+
     pub(super) fn sharpen<'k>(&self, key: Key<'k>) -> Key<'k> {
         match key {
-            Key::Unknown(expression) if self.numeric_key(expression) => Key::Other,
+            Key::Unknown(expression)
+                if self.plain_key(expression) || self.numeric_key(expression) =>
+            {
+                Key::Other
+            }
             other => other,
         }
     }

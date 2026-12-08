@@ -49,6 +49,7 @@ pub(super) struct Proven<'a> {
     pub(super) getter_reads: Vec<Span>,
     pub(super) builtins: Vec<(Span, Builtin)>,
     pub(super) external_loads: Vec<Span>,
+    pub(super) id_param: Option<SymbolId>,
 }
 
 fn is_function(expr: &Expression<'_>) -> bool {
@@ -355,6 +356,40 @@ fn shape<'a>(
         body: require.body.as_ref().ok_or(DISPATCH_SHAPE)?,
         param: sole_param(scoping, require),
     })
+}
+
+fn plain_module_id(key: &str) -> bool {
+    key.parse::<u32>().is_ok_and(|id| id.to_string() == key) || key.contains('/')
+}
+
+fn top_level_call<'a>(statement: &'a Statement<'a>) -> Option<&'a CallExpression<'a>> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let mut expr = statement.expression.without_parentheses();
+    loop {
+        expr = match expr {
+            Expression::UnaryExpression(unary) => unary.argument.without_parentheses(),
+            Expression::SequenceExpression(sequence) => {
+                sequence.expressions.last()?.without_parentheses()
+            }
+            Expression::CallExpression(call) => return Some(call),
+            _ => return None,
+        };
+    }
+}
+
+pub(crate) fn proven_module_id_params<'a>(
+    program: &'a Program<'a>,
+    scoping: &Scoping,
+) -> FxHashSet<SymbolId> {
+    program
+        .body
+        .iter()
+        .filter_map(top_level_call)
+        .filter(|call| !call.optional && (table_candidate(call) || declared_candidate(call)))
+        .filter_map(|call| prove(program, scoping, None, call).ok()?.id_param)
+        .collect()
 }
 
 fn sole_param(scoping: &Scoping, require: &Function<'_>) -> Option<SymbolId> {
@@ -789,6 +824,9 @@ pub(super) fn prove<'a>(
         module_calls,
     );
     let mut proven = Proven {
+        id_param: shape
+            .param
+            .filter(|_| table.keys.iter().all(|key| plain_module_id(key))),
         builtins,
         external_loads,
         table: Some(shape.table),

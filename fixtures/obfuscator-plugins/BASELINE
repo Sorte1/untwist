@@ -10,9 +10,11 @@ vite-heavy	9	6/9	8/9	-	0	object-keys-not-merged (3), safe-global-key-reach (1)
 vite-strings	9	8/9	9/9	-	0	safe-global-key-reach (1)
 webpack-dev-strings	9	9/9	9/9	-	0	-
 webpack-prod-default	9	9/9	9/9	-	0	-
-webpack-prod-heavy	9	0/9	9/9	-	0	safe-global-key-reach (9)
-webpack-prod-self-defending	9	0/9	9/9	-	0	safe-global-key-reach (9)
+webpack-prod-heavy	9	8/9	9/9	-	0	safe-global-key-reach (1)
+webpack-prod-self-defending	9	7/9	9/9	-	0	builtin-alias-patched (1), sd-this-value (1)
 webpack-prod-strings	9	9/9	9/9	-	0	-
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-safe-global-key-reach	4	20	20	0	safe lane, premise 2: the program may hold the global object and reaches keys the check cannot resolve, so the unit's call sites are left alone
 object-keys-not-merged	3	6	9	0	transformObjectKeys' var o = {}; o[k] = v; x = o sequence is not merged back into one literal when a key is computed (o[tag] = ...) or a value may throw or run code (a member read, arithmetic on a binding)
+safe-global-key-reach	3	3	3	0	safe lane, premise 2: the program may hold the global object and reaches keys the check cannot resolve, so the unit's call sites are left alone
+builtin-alias-patched	1	1	1	0	safe lane: a write through a variable, parameter, this or computed object that may hold a standard built-in (an alias of a prototype, constructor or the global object) could replace a built-in the decoders or rotator use, so the unit is left undecoded
+sd-this-value	1	1	1	0	safe lane: a method returns this, so the built-in scan cannot prove that nothing replaces a built-in the self-defending callback calls; the default lane keeps that protection, and the machinery it can see stays with it

@@ -54,6 +54,7 @@ use crate::proof::{PatchKey, ProtoRoot, ProtoWrite};
 use settle::settle;
 use untwist_eval::value::JsString;
 
+pub(crate) use bootstrap::proven_module_id_params;
 pub use quiet::{QUIET_INTRINSICS, QUIET_MODULES};
 #[cfg(feature = "test-hooks")]
 pub use reach_text::comparing_text_scopings;
