@@ -3,7 +3,7 @@ use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
-use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::print::function_text;
 
@@ -24,6 +24,7 @@ pub(super) struct Moved {
 
 pub(super) struct Pair {
     pub(super) decoder: SymbolId,
+    pub(super) decoder_scope: Option<ScopeId>,
     pub(super) getter: SymbolId,
     pub(super) returns_through: Option<SymbolId>,
     pub(super) calls_decoder: Option<SymbolId>,
@@ -245,6 +246,7 @@ impl PairScan<'_> {
         let (calls_decoder, slices) = getter_links(found.getter.1, self.scoping);
         self.pairs.push(Pair {
             decoder: found.decoder.0,
+            decoder_scope: found.decoder.1.scope_id.get(),
             getter: found.getter.0,
             returns_through: returned_callee(found.decoder.1, self.scoping),
             calls_decoder,

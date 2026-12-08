@@ -378,10 +378,14 @@ fn decode_calls(
     let sandbox = env.sandbox(bytes, pair.decoder);
     let name = env.scoping.symbol_name(pair.decoder);
     let outside: Vec<SymbolId> = match &pair.decoding {
-        Decoding::Evaluated(_) => outside_symbols(env.refs, env.scoping, pair.statements[0])
-            .into_iter()
-            .filter(|s| *s != pair.decoder)
-            .collect(),
+        Decoding::Evaluated(_) => outside_symbols(
+            env.refs,
+            env.scoping,
+            (pair.statements[0], pair.decoder_scope),
+        )
+        .into_iter()
+        .filter(|s| *s != pair.decoder)
+        .collect(),
         Decoding::Base91(_) => Vec::new(),
     };
     let array = env.array.map(|a| (a.symbol, a.values.as_slice()));

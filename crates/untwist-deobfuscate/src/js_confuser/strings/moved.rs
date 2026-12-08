@@ -391,7 +391,7 @@ fn proven(
         return None;
     }
     let (_, getter_span) = prelude.getter;
-    let outside = outside_symbols(refs, scoping, getter_span);
+    let outside = outside_symbols(refs, scoping, (getter_span, None));
     let reads_only = outside
         .iter()
         .all(|s| Some(*s) == array || sandbox.helpers.contains(s));

@@ -213,6 +213,17 @@ fn a_medium_preset_whose_prelude_cff_moved_decodes_its_strings_and_globals_under
 }
 
 #[test]
+fn a_decoder_whose_locals_were_given_back_decodes_inside_the_global_getter_under_unsafe() {
+    let presets = js_files_in("fixtures/js-confuser");
+    let code = unsafe_lane(&named(&presets, "preset-medium--greeting-1.js"));
+    assert_eq!(
+        code.matches("\"\".__proto__.constructor.name").count(),
+        2,
+        "{code}"
+    );
+}
+
+#[test]
 fn masked_functions_that_are_only_called_get_their_parameters_back_in_both_lanes() {
     let source = named(&fixtures(), "masked-called.js");
     for code in [default_lane(&source), unsafe_lane(&source)] {
