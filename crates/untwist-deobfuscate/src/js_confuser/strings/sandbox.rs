@@ -1,5 +1,6 @@
 use oxc_semantic::Scoping;
 use oxc_span::Span;
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_eval::fold::Const;
@@ -47,13 +48,27 @@ fn text_of(source: &str, span: Span) -> &str {
         .unwrap_or("")
 }
 
-pub(super) fn outside_symbols(refs: &Refs<'_>, scoping: &Scoping, region: Span) -> Vec<SymbolId> {
+fn declared_within(scoping: &Scoping, symbol: SymbolId, scope: Option<ScopeId>) -> bool {
+    scope.is_some_and(|scope| {
+        scoping
+            .scope_ancestors(scoping.symbol_scope_id(symbol))
+            .any(|ancestor| ancestor == scope)
+    })
+}
+
+pub(super) fn outside_symbols(
+    refs: &Refs<'_>,
+    scoping: &Scoping,
+    (region, scope): (Span, Option<ScopeId>),
+) -> Vec<SymbolId> {
     let mut found: Vec<SymbolId> = Vec::new();
     for (r, _) in refs.all.iter().filter(|(r, _)| inside(region, r.span)) {
         let Some(symbol) = r.symbol else {
             continue;
         };
-        if !inside(region, scoping.symbol_span(symbol)) && !found.contains(&symbol) {
+        let local =
+            inside(region, scoping.symbol_span(symbol)) || declared_within(scoping, symbol, scope);
+        if !local && !found.contains(&symbol) {
             found.push(symbol);
         }
     }

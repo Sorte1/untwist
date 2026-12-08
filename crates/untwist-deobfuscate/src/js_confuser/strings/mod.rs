@@ -11,7 +11,7 @@ use analyse::{analyse, Plan};
 
 mod analyse;
 pub(in crate::js_confuser) mod lifted;
-mod moved;
+pub(in crate::js_confuser) mod moved;
 mod pairs;
 mod sandbox;
 
@@ -57,7 +57,10 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(DecodeStrings::default())
 }
 
-fn drop_declarators(program: &mut Program<'_>, dead: &[oxc_syntax::symbol::SymbolId]) -> usize {
+pub(in crate::js_confuser) fn drop_declarators(
+    program: &mut Program<'_>,
+    dead: &[oxc_syntax::symbol::SymbolId],
+) -> usize {
     super::root::with_body_mut(program, |body| drop_dead(body, dead))
 }
 

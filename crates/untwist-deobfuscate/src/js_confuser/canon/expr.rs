@@ -1,4 +1,5 @@
 use oxc_ast::ast::*;
+use oxc_syntax::operator::AssignmentOperator;
 use untwist_eval::fold::Const;
 
 use super::super::refs::literal_value;
@@ -11,6 +12,63 @@ fn identifier_name(text: &str) -> bool {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+}
+
+fn plain_operand(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::Identifier(_) | Expression::StringLiteral(_) | Expression::NumericLiteral(_)
+    )
+}
+
+fn plain_target(target: &SimpleAssignmentTarget<'_>) -> bool {
+    match target {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(_) => true,
+        SimpleAssignmentTarget::StaticMemberExpression(member) => {
+            !member.optional
+                && matches!(
+                    member.object.without_parentheses(),
+                    Expression::Identifier(_)
+                )
+        }
+        SimpleAssignmentTarget::ComputedMemberExpression(member) => {
+            !member.optional
+                && matches!(
+                    member.object.without_parentheses(),
+                    Expression::Identifier(_)
+                )
+                && plain_operand(&member.expression)
+        }
+        _ => false,
+    }
+}
+
+const JOINED_PARTS: usize = 32;
+
+fn literal_text(expr: &Expression<'_>) -> Option<String> {
+    match literal_value(expr)? {
+        Const::Str(text) => Some(text),
+        _ => None,
+    }
+}
+
+pub(in crate::js_confuser) fn string_constant(expr: &Expression<'_>) -> Option<String> {
+    match expr.without_parentheses() {
+        Expression::BinaryExpression(binary) => joined(binary, JOINED_PARTS),
+        other => literal_text(other),
+    }
+}
+
+fn joined(binary: &BinaryExpression<'_>, parts: usize) -> Option<String> {
+    if parts == 0 || binary.operator != oxc_syntax::operator::BinaryOperator::Addition {
+        return None;
+    }
+    let right = literal_text(&binary.right)?;
+    let left = match binary.left.without_parentheses() {
+        Expression::BinaryExpression(inner) => joined(inner, parts - 1)?,
+        other => literal_text(other)?,
+    };
+    Some(left + &right)
 }
 
 fn index_of(value: &Const) -> Option<u32> {
@@ -33,6 +91,9 @@ impl Canon<'_> {
                 .get()
                 .is_some_and(|r| self.lens.scoping.get_reference(r).symbol_id().is_none());
             return (free && id.name == "undefined").then_some(Const::Undefined);
+        }
+        if let Expression::BinaryExpression(binary) = expr.without_parentheses() {
+            return joined(binary, JOINED_PARTS).map(Const::Str);
         }
         if let Expression::UnaryExpression(unary) = expr.without_parentheses() {
             if unary.operator == oxc_syntax::operator::UnaryOperator::UnaryNegation {
@@ -123,6 +184,7 @@ impl Canon<'_> {
                 c.punct(logical.operator.as_str());
                 c.expr(&logical.right);
             }),
+            Expression::AssignmentExpression(assign) if self.logical_assignment(assign) => {}
             Expression::AssignmentExpression(assign) => self.parenthesized(|c| {
                 c.target(&assign.left);
                 c.punct(assign.operator.as_str());
@@ -168,6 +230,32 @@ impl Canon<'_> {
         self.expr(object);
         self.punct(".");
         self.name(name);
+    }
+
+    fn logical_assignment(&mut self, assign: &AssignmentExpression<'_>) -> bool {
+        let operator = match assign.operator {
+            AssignmentOperator::LogicalOr => "||",
+            AssignmentOperator::LogicalAnd => "&&",
+            AssignmentOperator::LogicalNullish => "??",
+            _ => return false,
+        };
+        let Some(target) = assign
+            .left
+            .as_simple_assignment_target()
+            .filter(|target| plain_target(target))
+        else {
+            return false;
+        };
+        self.parenthesized(|c| {
+            c.simple_target(target);
+            c.punct(operator);
+            c.parenthesized(|c| {
+                c.simple_target(target);
+                c.punct("=");
+                c.expr(&assign.right);
+            });
+        });
+        true
     }
 
     fn update(&mut self, update: &UpdateExpression<'_>) {
