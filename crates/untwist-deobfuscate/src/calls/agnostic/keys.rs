@@ -88,6 +88,11 @@ impl<'s, 'a> Sites<'s, 'a> {
             Expression::TemplateLiteral(template) if template.expressions.is_empty() => {
                 template_key(template)
             }
+            Expression::ComputedMemberExpression(member)
+                if self.resolved(member.span).is_some() =>
+            {
+                self.resolved(member.span).unwrap_or(AKey::Unknown)
+            }
             Expression::ComputedMemberExpression(_) if self.watched_text(inner).is_some() => self
                 .watched_text(inner)
                 .map_or(AKey::Unknown, |text| AKey::Named(Cow::Borrowed(text))),
@@ -265,6 +270,11 @@ impl<'s, 'a> Sites<'s, 'a> {
                     return None;
                 }
                 self.str_value(self.fresh.literal_init(id)?, next)
+            }
+            Expression::ComputedMemberExpression(member)
+                if self.resolved(member.span).is_some() =>
+            {
+                self.resolve?.get(&member.span)?.as_string()
             }
             Expression::StaticMemberExpression(_) | Expression::ComputedMemberExpression(_) => {
                 self.str_value(self.sealed_str_read(expr, next)?, next)

@@ -1,0 +1,20 @@
+dec-base-split|var arr = ['ab', 'split', '']; console.log(arr[0][arr[1]](arr[2]));
+dec-base-length|var arr = ['abc', 'length']; console.log(arr[0][arr[1]]);
+dec-base-write|var arr = ['abc', 'x']; arr[0][arr[1]] = 1; console.log(arr[0][arr[1]]);
+dec-base-strict-write|'use strict'; var arr = ['abc', 'x']; try { arr[0][arr[1]] = 1; } catch (e) { console.log(e.message); }
+dec-spread-string|var arr = ['abc']; console.log([...arr[0]].length);
+dec-for-of-string|var arr = ['ab']; for (var c of arr[0]) console.log(c);
+dec-key-resolved|var arr = ['x', 'log', 'length']; var b = [1]; console[arr[1]](b[arr[2]]);
+dec-reverse-chain|var arr = [' ,olleh', 'split', '', 'reverse', 'join']; function f(n) { return arr[0][arr[1]](arr[2])[arr[3]]()[arr[4]](arr[2]) + n; } console.log(f('x'));
+dec-numeric-wrapper-index|var arr = ['ab', 'log', 'length']; var b = ['x', 'y']; function f(n) { return 'q' + n; } for (var i = function (s, h) { return s ^ h; }(5, 5); i < b[arr[2]]; i++) { console[arr[1]](f(b[i])); }
+keep-callee|var arr = ['x']; try { arr[0](); } catch (e) { console.log(e.message); }
+keep-number-base|var arr = [5, 'toFixed']; console.log(arr[0][arr[1]](1));
+keep-global-key|var arr = ['arr', 'log']; this[arr[0]][0] = 'Z'; console[arr[1]](arr[0]);
+keep-global-key-concat|var arr = ['ar', 'r', 'log']; this[arr[0] + arr[1]][0] = 'Z'; console[arr[2]](arr[0]);
+keep-global-key-wrapper|var arr = ['arr', 'log']; var k = function (s, h) { return s + h; }(arr[0], ''); this[k][0] = 'Q'; console[arr[1]](arr[0]);
+keep-global-key-junk|var arr = ['x', 'log']; var k = function () { return 'arr'; }(); this[k][0] = 'Q'; console[arr[1]](arr[0]);
+keep-base-missing-method|var arr = ['abc', 'x']; try { arr[0][arr[1]](); } catch (e) { console.log(e.message); }
+keep-base-deep-call|var arr = ['abc']; try { arr[0].length.foo(); } catch (e) { console.log(e.message); }
+keep-base-deleted-method|delete String.prototype.split; var arr = ['ab', 'split', '']; try { arr[0][arr[1]](arr[2]); } catch (e) { console.log(e.message); }
+keep-base-new|var arr = ['ab']; try { new arr[0].split(); } catch (e) { console.log(e.message); }
+keep-base-tag|var arr = ['ab']; try { arr[0].split`x`; } catch (e) { console.log(e.message); }

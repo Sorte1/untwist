@@ -224,6 +224,9 @@ impl<'a> Scan<'_, '_, 'a> {
             Expression::CallExpression(call) => {
                 self.resolve?.get(&call.span)?.as_string().map(Cow::Owned)
             }
+            Expression::ComputedMemberExpression(member) => {
+                self.resolve?.get(&member.span)?.as_string().map(Cow::Owned)
+            }
             _ => None,
         }
     }

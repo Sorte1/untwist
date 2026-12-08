@@ -47,6 +47,7 @@ pub struct ArrayShape {
 }
 
 mod aliases;
+mod bases;
 mod checksum;
 mod cookie;
 mod cookie_minified;
@@ -592,20 +593,49 @@ fn eligible_at_first_scan(candidates: &mut Vec<SimpleArray>, seen: &mut Option<F
 
 type Checked<'k> = Vec<(&'k SimpleArray, Vec<(Span, usize)>)>;
 
-fn keep_value_reads(program: &Program<'_>, checked: &mut Checked<'_>, cx: &mut Cx<'_, '_>) {
+fn consumed_elements<'p>(
+    program: &'p Program<'p>,
+    checked: &Checked<'_>,
+    consumed: &FxHashSet<Span>,
+) -> FxHashMap<Span, &'p bases::Elements<'p>> {
+    let wanted: Vec<Span> = checked
+        .iter()
+        .filter(|(_, indices)| indices.iter().any(|(span, _)| consumed.contains(span)))
+        .map(|(candidate, _)| candidate.statement)
+        .collect();
+    wanted
+        .iter()
+        .zip(statements_at(program, &wanted))
+        .filter_map(|(span, statement)| Some((*span, array_elements(statement?)?)))
+        .collect()
+}
+
+fn keep_value_reads<'p>(program: &'p Program<'p>, checked: &mut Checked<'_>, cx: &mut Cx<'_, '_>) {
     let reads: Vec<Span> = checked
         .iter()
         .flat_map(|(_, indices)| indices.iter().map(|(span, _)| *span))
         .collect();
-    let consumed = positions::reads_not_values(program, &reads);
-    if consumed.is_empty() {
+    let consumed = positions::consumed_reads(program, &reads);
+    if consumed.any.is_empty() {
         return;
     }
-    checked.retain(|(_, indices)| {
-        let Some((span, _)) = indices.iter().find(|(span, _)| consumed.contains(span)) else {
+    let elements = consumed_elements(program, checked, &consumed.any);
+    let reads: Vec<(Span, &[(Span, usize)])> = checked
+        .iter()
+        .map(|(candidate, indices)| (candidate.statement, indices.as_slice()))
+        .collect();
+    let keys = bases::key_texts(&reads, &consumed, &elements);
+    let mut bases = bases::Bases {
+        program,
+        consumed: &consumed,
+        elements,
+        intact: None,
+    };
+    checked.retain(|(candidate, indices)| {
+        let Some(span) = bases.kept_read((candidate.statement, indices), (&keys, &*cx)) else {
             return true;
         };
-        cx.note(notes::SIMPLE_ARRAY_READ_NOT_A_VALUE, Some(*span));
+        cx.note(notes::SIMPLE_ARRAY_READ_NOT_A_VALUE, Some(span));
         false
     });
 }
@@ -615,9 +645,13 @@ fn keep_unreached(
     checked: &mut Checked<'_>,
     cx: &mut Cx<'_, '_>,
 ) -> FxHashSet<SymbolId> {
-    let candidates: Vec<(SymbolId, Span)> = checked
+    let candidates: Vec<reach::Candidate<'_>> = checked
         .iter()
-        .map(|(candidate, _)| (candidate.symbol, candidate.statement))
+        .map(|(candidate, reads)| reach::Candidate {
+            symbol: candidate.symbol,
+            statement: candidate.statement,
+            reads,
+        })
         .collect();
     let kept = reach::reached(program, cx, &candidates);
     checked.retain(|(candidate, _)| !kept.symbols.contains(&candidate.symbol));
