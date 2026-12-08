@@ -1,5 +1,6 @@
 # fixture-glob	lane-glob (safe|unsafe)	check (runs|machinery|simplified|node)	xfail|allow	cause-key: reason
 # An xfail that passes fails the run: remove its line when the cause is fixed. cargo xtask obf-options --dir fixtures/javascript-obfuscator-lite --baseline fixtures/javascript-obfuscator-lite/BASELINE ranks the cause keys.
+string-array--mixed-1.js	safe	machinery	xfail	lite-string-method: safe lane: a string-array read is the base of a method call ('2026-11-03'.match(...)) and the built-in scan cannot show String.prototype unpatched, so a missing method could print the read's text in its error and the array is not inlined
 defaults--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
 defaults--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
 defaults+eval--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined

@@ -1,23 +1,83 @@
 use super::*;
 
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum CalleeKey {
+    Name(String),
+    Read(Span),
+    Unknown,
+}
+
+#[derive(Clone)]
+enum Use {
+    Value,
+    Called,
+    MethodBase(CalleeKey),
+}
+
 struct Positions<'t> {
     targets: &'t [Span],
     found: FxHashSet<Span>,
     called: FxHashSet<Span>,
-    calling: bool,
+    method_bases: FxHashMap<Span, CalleeKey>,
+    using: Use,
 }
 
 #[derive(Default)]
 pub(super) struct Consumed {
     pub(super) any: FxHashSet<Span>,
     pub(super) called: FxHashSet<Span>,
+    pub(super) method_bases: FxHashMap<Span, CalleeKey>,
+}
+
+fn member_of<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k MemberExpression<'a>> {
+    expr.without_parentheses().as_member_expression()
+}
+
+fn callee_key(member: &MemberExpression<'_>) -> CalleeKey {
+    match member {
+        MemberExpression::StaticMemberExpression(member) => {
+            CalleeKey::Name(member.property.name.to_string())
+        }
+        MemberExpression::ComputedMemberExpression(member) => {
+            match member.expression.without_parentheses() {
+                Expression::StringLiteral(text) => text
+                    .value
+                    .as_str()
+                    .map_or(CalleeKey::Unknown, |name| CalleeKey::Name(name.to_string())),
+                other => CalleeKey::Read(other.span()),
+            }
+        }
+        MemberExpression::PrivateFieldExpression(_) => CalleeKey::Unknown,
+    }
 }
 
 impl Positions<'_> {
-    fn consumes_called(&mut self, expr: &Expression<'_>) {
-        self.calling = true;
+    fn consumes_as(&mut self, using: Use, expr: &Expression<'_>) {
+        let before = std::mem::replace(&mut self.using, using);
         self.consumes(expr);
-        self.calling = false;
+        self.using = before;
+    }
+
+    fn consumes_called(&mut self, expr: &Expression<'_>) {
+        self.consumes_as(Use::Called, expr);
+        let mut next = expr;
+        while let Some(member) = member_of(next) {
+            self.consumes_as(Use::Called, member.object());
+            next = member.object();
+        }
+    }
+
+    fn consumes_method_call(&mut self, callee: &Expression<'_>) {
+        self.consumes_as(Use::Called, callee);
+        let Some(member) = member_of(callee) else {
+            return;
+        };
+        self.consumes_as(Use::MethodBase(callee_key(member)), member.object());
+        let mut next = member.object();
+        while let Some(inner) = member_of(next) {
+            self.consumes_as(Use::Called, inner.object());
+            next = inner.object();
+        }
     }
 
     fn covers(&self, span: Span) -> bool {
@@ -55,8 +115,14 @@ impl Positions<'_> {
                     .is_ok();
                 if known {
                     self.found.insert(span);
-                    if self.calling {
-                        self.called.insert(span);
+                    match &self.using {
+                        Use::Value => {}
+                        Use::Called => {
+                            self.called.insert(span);
+                        }
+                        Use::MethodBase(key) => {
+                            self.method_bases.insert(span, key.clone());
+                        }
                     }
                 }
             }
@@ -92,7 +158,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        self.consumes_called(&it.callee);
+        self.consumes_method_call(&it.callee);
         untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
@@ -162,11 +228,13 @@ pub(super) fn consumed_reads(program: &Program<'_>, reads: &[Span]) -> Consumed 
         targets: &targets,
         found: FxHashSet::default(),
         called: FxHashSet::default(),
-        calling: false,
+        method_bases: FxHashMap::default(),
+        using: Use::Value,
     };
     untwist_core::visit_js::VisitJs::visit_program(&mut positions, program);
     Consumed {
         any: positions.found,
         called: positions.called,
+        method_bases: positions.method_bases,
     }
 }

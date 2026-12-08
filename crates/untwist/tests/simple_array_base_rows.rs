@@ -3,7 +3,11 @@ use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const ROWS: &str = include_str!("data/simple_array_base_rows.txt");
 const PREFIXES: [&str; 2] = ["dec-", "keep-"];
-const GLOBAL_OBJECT_WITNESSES: [&str; 2] = ["keep-global-key-junk", "keep-global-key-wrapper"];
+const UNSAFE_WITNESSES: [&str; 3] = [
+    "keep-base-deleted-method",
+    "keep-global-key-junk",
+    "keep-global-key-wrapper",
+];
 
 fn rows() -> Vec<(String, String)> {
     ROWS.lines()
@@ -63,9 +67,8 @@ fn each_row_runs_like_node_in_both_lanes() {
     let run_unsafe = |source: &str| transformed(&unsafe_transforms, source);
     let modes: [Mode<'_>; 2] = [("default", &run_safe), ("unsafe", &run_unsafe)];
     let wrong = node_rows::mismatches(&node, &programs, &modes);
-    let (wrong, mut witnesses) =
-        node_rows::listed_unsafe_witnesses(wrong, &GLOBAL_OBJECT_WITNESSES);
+    let (wrong, mut witnesses) = node_rows::listed_unsafe_witnesses(wrong, &UNSAFE_WITNESSES);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     witnesses.sort();
-    assert_eq!(witnesses, GLOBAL_OBJECT_WITNESSES);
+    assert_eq!(witnesses, UNSAFE_WITNESSES);
 }

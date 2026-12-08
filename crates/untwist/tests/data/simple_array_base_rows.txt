@@ -13,3 +13,8 @@ keep-global-key|var arr = ['arr', 'log']; this[arr[0]][0] = 'Z'; console[arr[1]]
 keep-global-key-concat|var arr = ['ar', 'r', 'log']; this[arr[0] + arr[1]][0] = 'Z'; console[arr[2]](arr[0]);
 keep-global-key-wrapper|var arr = ['arr', 'log']; var k = function (s, h) { return s + h; }(arr[0], ''); this[k][0] = 'Q'; console[arr[1]](arr[0]);
 keep-global-key-junk|var arr = ['x', 'log']; var k = function () { return 'arr'; }(); this[k][0] = 'Q'; console[arr[1]](arr[0]);
+keep-base-missing-method|var arr = ['abc', 'x']; try { arr[0][arr[1]](); } catch (e) { console.log(e.message); }
+keep-base-deep-call|var arr = ['abc']; try { arr[0].length.foo(); } catch (e) { console.log(e.message); }
+keep-base-deleted-method|delete String.prototype.split; var arr = ['ab', 'split', '']; try { arr[0][arr[1]](arr[2]); } catch (e) { console.log(e.message); }
+keep-base-new|var arr = ['ab']; try { new arr[0].split(); } catch (e) { console.log(e.message); }
+keep-base-tag|var arr = ['ab']; try { arr[0].split`x`; } catch (e) { console.log(e.message); }

@@ -47,6 +47,7 @@ pub struct ArrayShape {
 }
 
 mod aliases;
+mod bases;
 mod checksum;
 mod cookie;
 mod cookie_minified;
@@ -592,21 +593,11 @@ fn eligible_at_first_scan(candidates: &mut Vec<SimpleArray>, seen: &mut Option<F
 
 type Checked<'k> = Vec<(&'k SimpleArray, Vec<(Span, usize)>)>;
 
-fn is_string_element(
-    elements: Option<&&oxc_allocator::Vec<'_, ArrayExpressionElement<'_>>>,
-    index: usize,
-) -> bool {
-    matches!(
-        elements.and_then(|elements| elements.get(index)),
-        Some(ArrayExpressionElement::StringLiteral(_))
-    )
-}
-
 fn consumed_elements<'p>(
     program: &'p Program<'p>,
     checked: &Checked<'_>,
     consumed: &FxHashSet<Span>,
-) -> FxHashMap<Span, &'p oxc_allocator::Vec<'p, ArrayExpressionElement<'p>>> {
+) -> FxHashMap<Span, &'p bases::Elements<'p>> {
     let wanted: Vec<Span> = checked
         .iter()
         .filter(|(_, indices)| indices.iter().any(|(span, _)| consumed.contains(span)))
@@ -629,15 +620,22 @@ fn keep_value_reads<'p>(program: &'p Program<'p>, checked: &mut Checked<'_>, cx:
         return;
     }
     let elements = consumed_elements(program, checked, &consumed.any);
+    let reads: Vec<(Span, &[(Span, usize)])> = checked
+        .iter()
+        .map(|(candidate, indices)| (candidate.statement, indices.as_slice()))
+        .collect();
+    let keys = bases::key_texts(&reads, &consumed, &elements);
+    let mut bases = bases::Bases {
+        program,
+        consumed: &consumed,
+        elements,
+        intact: None,
+    };
     checked.retain(|(candidate, indices)| {
-        let strings = elements.get(&candidate.statement);
-        let Some((span, _)) = indices.iter().find(|(span, index)| {
-            consumed.any.contains(span)
-                && (consumed.called.contains(span) || !is_string_element(strings, *index))
-        }) else {
+        let Some(span) = bases.kept_read((candidate.statement, indices), (&keys, &*cx)) else {
             return true;
         };
-        cx.note(notes::SIMPLE_ARRAY_READ_NOT_A_VALUE, Some(*span));
+        cx.note(notes::SIMPLE_ARRAY_READ_NOT_A_VALUE, Some(span));
         false
     });
 }

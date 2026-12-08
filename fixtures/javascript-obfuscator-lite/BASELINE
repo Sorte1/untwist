@@ -13,7 +13,7 @@ member-expression	8	8/8	8/8	-	0	-
 numeric-literal	8	8/8	8/8	-	0	-
 rename-globals	8	8/8	8/8	-	0	-
 rename-locals	8	8/8	8/8	-	0	-
-string-array	8	8/8	8/8	-	0	-
+string-array	8	7/8	8/8	-	0	lite-string-method (1)
 string-reverse	8	8/8	8/8	-	0	-
 string-unicode	8	8/8	8/8	-	0	-
 zombie-code	8	0/8	0/8	-	0	lite-zombie (16)
@@ -24,3 +24,4 @@ lite-eval	1	4	4	0	safe lane: an eval(String.fromCharCode(...)) expression layer 
 lite-assignment-junk	1	3	6	0	assignmentJunk's function () { return LITERAL; }() is not folded
 lite-cff	1	2	4	0	controlFlow's while (!![]) switch (+order[i++]) dispatcher is not undone
 lite-binary-wrapper	1	1	2	0	binaryExpression's function (s, h) { return s OP h; }(a, b) is not inlined when an argument is not a constant
+lite-string-method	1	1	1	0	safe lane: a string-array read is the base of a method call ('2026-11-03'.match(...)) and the built-in scan cannot show String.prototype unpatched, so a missing method could print the read's text in its error and the array is not inlined
