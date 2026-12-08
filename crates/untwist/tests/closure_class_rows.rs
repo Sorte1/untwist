@@ -1,0 +1,187 @@
+use std::path::{Path, PathBuf};
+
+use untwist::{Options, Pipeline};
+
+fn fixture(name: &str) -> String {
+    let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/closure")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+}
+
+fn transformed(unsafe_transforms: bool, text: &str) -> String {
+    let options = Options {
+        unsafe_transforms,
+        unpack: false,
+        jsx: false,
+        ..Options::default()
+    };
+    Pipeline::new(options).run(text).code().to_string()
+}
+
+fn tampered(name: &str, from: &str, to: &str) -> String {
+    let text = fixture(name);
+    assert!(text.contains(from), "{name} does not hold {from}");
+    text.replacen(from, to, 1)
+}
+
+const EXTENDS: &str = "simple-es5--class-extends-1.js";
+const BUILTINS: &str = "simple-es5--class-builtins-1.js";
+const IDENTITY: &str = "simple-es5--class-identity-1.js";
+const ANIMAL_FUNCTION: &str = "var Animal = function";
+const DOG_CLASS: &str = "var Dog = class extends Animal";
+
+#[test]
+fn closure_classes_become_classes_under_unsafe() {
+    let code = transformed(true, &fixture(EXTENDS));
+    assert!(code.contains("var Animal = class {"), "{code}");
+    assert!(code.contains(DOG_CLASS), "{code}");
+    assert!(code.contains("var Puppy = class extends Dog {}"), "{code}");
+    assert!(code.contains("super(a);"), "{code}");
+    assert!(code.contains("super.speak()"), "{code}");
+    assert!(code.contains("super.kind"), "{code}");
+    assert!(code.contains("get kind()"), "{code}");
+    assert!(code.contains("static create(a)"), "{code}");
+    assert!(!code.contains("$jscomp"), "{code}");
+}
+
+#[test]
+fn the_default_lane_keeps_closure_classes() {
+    let code = transformed(false, &fixture(EXTENDS));
+    assert!(code.contains("$jscomp.inherits(Dog, Animal)"), "{code}");
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn builtin_parents_take_the_default_constructor_and_the_error_copy_becomes_super() {
+    let code = transformed(true, &fixture(BUILTINS));
+    assert!(
+        code.contains("var Stack = class extends Array {\n  peek()"),
+        "{code}"
+    );
+    assert!(
+        code.contains("var Registry = class extends Map {"),
+        "{code}"
+    );
+    assert!(
+        code.contains("var AppError = class extends Error {"),
+        "{code}"
+    );
+    assert!(code.contains("super(a);"), "{code}");
+    assert!(!code.contains("$jscomp"), "{code}");
+}
+
+#[test]
+fn a_class_called_without_new_stays_a_function() {
+    let text = format!(
+        "{}\ntry {{ Animal(\"x\"); }} catch (e) {{}}\n",
+        fixture(EXTENDS)
+    );
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+    assert!(code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn a_parent_called_through_call_outside_a_super_call_stays_a_function() {
+    let text = format!(
+        "{}\nvar o = {{}};\nAnimal.call(o, \"x\");\n",
+        fixture(EXTENDS)
+    );
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+}
+
+#[test]
+fn a_for_in_loop_keeps_every_class() {
+    let text = format!("{}\nfor (var k in d) console.log(k);\n", fixture(EXTENDS));
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn a_written_prototype_keeps_the_class() {
+    let text = format!("{}\nAnimal.prototype = {{}};\n", fixture(EXTENDS));
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+}
+
+#[test]
+fn listing_a_prototype_keeps_the_class() {
+    let text = format!(
+        "{}\nconsole.log(Object.keys(Dog.prototype).join());\n",
+        fixture(EXTENDS)
+    );
+    let code = transformed(true, &text);
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn a_super_class_read_keeps_every_class() {
+    let text = format!(
+        "{}\nconsole.log(Dog.superClass_ === Animal.prototype);\n",
+        fixture(EXTENDS)
+    );
+    let code = transformed(true, &text);
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn a_method_that_reads_arguments_callee_keeps_its_class() {
+    let text = tampered(
+        EXTENDS,
+        "return this.name+\" makes a sound\"",
+        "return arguments.callee&&this.name+\" makes a sound\"",
+    );
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+}
+
+#[test]
+fn a_this_inside_a_nested_function_keeps_its_class() {
+    let text = tampered(
+        EXTENDS,
+        "this.breed=b",
+        "this.breed=function(){return this}()?b:b",
+    );
+    let code = transformed(true, &text);
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn a_write_to_an_undeclared_name_keeps_its_class() {
+    let text = tampered(EXTENDS, "this.breed=b", "leaked=1;this.breed=b");
+    let code = transformed(true, &text);
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}
+
+#[test]
+fn a_function_declaration_used_before_its_definition_stays_hoisted() {
+    let text = tampered(
+        EXTENDS,
+        "function Legacy(a)",
+        "console.log(typeof Legacy);function Legacy(a)",
+    );
+    let code = transformed(true, &text);
+    assert!(code.contains("function Legacy(a)"), "{code}");
+    assert!(code.contains("var Modern = class extends Legacy"), "{code}");
+}
+
+#[test]
+fn classes_called_without_new_and_listed_keep_their_constructors() {
+    let code = transformed(true, &fixture(IDENTITY));
+    assert!(code.contains("var Shape = function"), "{code}");
+}
+
+#[test]
+fn an_unrecognised_polyfill_keeps_every_class() {
+    let text = tampered(
+        EXTENDS,
+        "function(a){return a?a:{}}",
+        "function(a){return {}}",
+    );
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}

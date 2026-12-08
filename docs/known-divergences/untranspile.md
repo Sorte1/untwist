@@ -148,7 +148,53 @@ unminify pass, on the program as the deobfuscate stage left it.
 - **Removing the runtime (`--unsafe` only).** Trusted definitions nothing reads any more, and
   the `$jscomp` namespace once nothing uses it, are removed: they are script-level bindings, so
   this is the unsafe lane's premise that nothing reads them through the global object.
-- **Not restored yet.** `$jscomp.inherits` classes, `$jscomp.generator` state machines,
+- **Classes (`--unsafe` only).** Closure compiles a class to a constructor function, method
+  assignments to its `prototype` or to the function itself, accessors defined with
+  `$jscomp.global.Object.defineProperties` (both `configurable` and `enumerable` true), and for a
+  subclass a call of the trusted `$jscomp.inherits(Child, Parent)`. Every constructor that is the
+  child or the parent of such a call, written as a top-level `var C = function (…) {…}` or
+  `function C(…) {…}`, becomes `var C = class [extends P] {…}` together with the run of member
+  statements and the `inherits` call that directly follow it. A subclass constructor's
+  `P.call(this, …)` becomes `super(…)`, `P.apply(this, arguments)` becomes `super(...arguments)`,
+  `return $jscomp.construct(P, arguments, this.constructor)` (a built-in parent) becomes the
+  default constructor, and Closure's `a = Error.call(this, …); this.message = a.message; "stack"
+  in a && (this.stack = a.stack);` becomes `super(…)`. Inside a converted subclass,
+  `P.prototype.k.call(this, …)` (or `P.k.call(this, …)` in a static method) becomes `super.k(…)`
+  and `Reflect.get(P.prototype, "k", this)` becomes `super.k`. A class is kept, with one note,
+  when its binding is written or redeclared; when it is called without `new` (`C(…)`, a tagged
+  template) or through `call`/`apply`/`bind` anywhere but the super call of a converted
+  subclass; when its `prototype` is written, deleted or written under a computed key; when it or
+  its `prototype` is passed to an `Object.*` or `Reflect.*` function other than
+  `getPrototypeOf`, `defineProperties` and `Reflect.get`, or spread; when it is a function
+  declaration read before its definition or from a function declaration that stays hoisted; when
+  the super call is not a top-level statement of the constructor, comes after a use of `this`, or
+  the constructor returns a value; when a parent called with `P.call(this, …)` returns a value or
+  is defined after the child; or when the constructor or a method could behave differently as
+  strict code (class bodies are strict): `with`, direct `eval`, `delete name`, a write to an
+  undeclared name, `arguments` read in a function that writes a parameter, `arguments.callee`,
+  `this` in a nested function, a nested function declaration in a block, a legacy octal literal
+  or escape, a strict-mode reserved word, or duplicate parameters. A program with a `for…in`
+  loop, one that reads `superClass_` from a class or a `.constructor`, or one with a
+  `$jscomp.polyfill` call whose factory is not recognised (it may replace `Reflect` or `Object`,
+  which `inherits` and `construct` read when they run) keeps every class. The
+  rewrite assumes, beyond the unsafe lane's premises:
+  - **Methods and accessors are never constructed, and their `prototype` and `name` are never
+    read**, as for Babel's classes above.
+  - **A class is only ever constructed** where the program does not show a call, and **its
+    `prototype` keeps `constructor` pointing at the class** (`$jscomp.construct` uses
+    `this.constructor` as `new.target`).
+  - **No code lists or inspects the class, its `prototype` or an instance's own keys through an
+    alias** (`console.log` of the class or the prototype included): Closure's methods, statics,
+    accessors and an Error subclass's `message` are enumerable, a class's are not.
+  - **A constructor and its methods are called with an object as `this`, and none of their writes
+    fails silently**, so strict code runs them the same.
+  - **No code reads `superClass_`** through a value the scan does not see, and an Error subclass
+    is never constructed with an undefined message (`this.message = a.message` then makes an own
+    `undefined`, `super` leaves the inherited `""`).
+  `fixtures/closure/simple-es5--class-identity-1.js` calls its classes without `new` and lists
+  their keys with `for…in`; it keeps its classes.
+- **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
+  there is no super call to restore), `$jscomp.generator` state machines,
   `$jscomp.asyncExecutePromiseGeneratorFunction`, `$jscomp.getRestArguments` and template
   objects keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.

@@ -8,6 +8,8 @@ pub enum Role {
     MakeIterator,
     ArrayFromIterable,
     IteratorClose,
+    Inherits,
+    Construct,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
