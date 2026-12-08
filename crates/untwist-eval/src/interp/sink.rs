@@ -112,6 +112,7 @@ pub(crate) struct SinkState<'a> {
     keying: bool,
     intl: Option<ObjRef<'a>>,
     intl_readers: FxHashSet<NativeId>,
+    date: Option<ObjRef<'a>>,
 }
 
 pub fn function_text(texts: &[String]) -> String {
@@ -240,6 +241,7 @@ impl<'a> SinkState<'a> {
         let function = global("Function");
         let eval = global("eval");
         let boolean = global("Boolean");
+        let date = global("Date");
         let constructors = LINKED_CONSTRUCTORS.map(|name| global(name).map(Value::Object));
         let regexp = constructors[REGEXP_AT].clone();
         interp.realm.link_sink_constructors(constructors);
@@ -265,6 +267,7 @@ impl<'a> SinkState<'a> {
             keying: false,
             intl,
             intl_readers,
+            date,
         }
     }
 
@@ -380,6 +383,13 @@ impl<'a> Interp<'a> {
             return is_intl_key(key);
         }
         matches!(obj.borrow().kind, ObjKind::Native(_, _))
+    }
+
+    pub(crate) fn sink_date(&self, value: &Value<'a>) -> bool {
+        let Some(date) = self.sink.as_ref().and_then(|state| state.date.as_ref()) else {
+            return false;
+        };
+        value.as_object().is_some_and(|obj| Rc::ptr_eq(date, obj))
     }
 
     pub(crate) fn sink_tag(&self, obj: &ObjRef<'a>) -> Option<&'static str> {
