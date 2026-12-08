@@ -7,7 +7,7 @@ jjencode-word	9	0/9	9/9	-	0	enc-prefix (9)
 jscrewit	9	7/9	8/9	-	0	enc-eval-lexical (1), enc-express (2)
 jscrewit-eval	9	8/9	9/9	-	0	enc-eval-lexical (1)
 jscrewit-node	9	0/9	0/9	-	0	enc-array-iterator (18)
-jsfuck	9	4/9	4/9	-	0	enc-date (2), enc-global-text (8)
+jsfuck	9	5/9	5/9	-	0	enc-global-text (8)
 loader-reverse	9	6/9	9/9	-	0	enc-prefix (3)
 loader-xor	9	8/9	9/9	-	0	enc-eval-lexical (1)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
@@ -15,5 +15,4 @@ enc-prefix	4	30	30	0	the default lane keeps the encoder's setup statements, whos
 enc-eval-lexical	3	3	3	0	the eval text declares let, const or class at top level, which become script bindings when it is peeled, so only --unsafe peels it
 enc-array-iterator	1	9	18	0	JScrewIt's NODE_22 output reads the text of an array iterator ([].entries() + ""), which the evaluator does not model
 enc-global-text	1	4	8	0	JSFuck 0.4.0 reads [ from the text of the global object (Function("return this")() + ""), which depends on the host
-enc-date	1	1	2	0	JSFuck 0.4.0 builds G, M or T from the text of new Date(), which depends on the clock and the host's time zone, so the evaluator does not model it
 enc-express	1	1	2	0	JScrewIt calls console through Function("return console")() instead of handing a text to a code runner, so there is no layer to peel
