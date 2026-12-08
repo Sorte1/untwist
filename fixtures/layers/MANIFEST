@@ -16,7 +16,7 @@ eval/indirect-comma.js	W-eval	hand	refuse:LAYER_SCOPE	2e3247791f334fe64160f0fde2
 eval/indirect-globalthis.js	W-eval	hand	peel	2b1380760c657e7fb0d5833bcc5bcd01c3df93521dc74bcccae39b02e9bf5f5c
 eval/indirect-this.js	W-eval	hand	refuse:LAYER_SCOPE	b197f208d86fba730e7b865c1fbdaad47c4e1e07311c249583a81068b9cfb1f0
 eval/join.js	W-eval	hand	peel	d76d88fc570b716853320ace295dadd87c31fbf814b006cf5a2f93ffac951f12
-eval/limit-k3-deep.js	W-eval	gen.mjs	refuse:LAYER_TOO_DEEP	9486f4fbc81662115ebf5cf8964154782ca585d8b07fd6e7429021bec0e991e9
+eval/limit-k3-deep.js	W-eval	gen.mjs	refuse:LAYER_TOO_DEEP	aa1690e8a1eb047ead2d2a130440ede59324bed5da55c3f4b0b771dd4fc4bcb1
 eval/limit-k8-fuel.js	W-eval	hand	refuse:LAYER_FUEL	50968307a28cc92fa40391282c4ff5f53fe86b25d0437733db5f7477db52061d
 eval/literal.js	W-eval	hand	peel	10f257e1d3deab3bc9af2224665b992503784ea6f1bc971666a73cc9df0b4847
 eval/neg-bail.js	W-eval	hand	refuse:LAYER_BAILED	023bc088c046ba2e4ae720145cf0af2eedee29c61a21a30ac8b38c735c260780

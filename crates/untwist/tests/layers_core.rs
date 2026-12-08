@@ -118,9 +118,9 @@ fn a_two_text_cycle_stops_with_the_cycle_note() {
 #[test]
 fn a_layer_deeper_than_the_inputs_reservation_is_refused() {
     let (deep, fits) = if cfg!(debug_assertions) {
-        (150, 120)
-    } else {
         (300, 240)
+    } else {
+        (600, 480)
     };
     let refused = Pipeline::new(options(IDENTITY)).run(&wrap(&nested_arrays(deep), 1));
     assert_eq!(peels(&refused), 0);

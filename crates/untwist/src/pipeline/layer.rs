@@ -16,13 +16,11 @@ use untwist_deobfuscate::layers::{
 };
 use untwist_eval::budget::{heap_budget, STEP_BUDGET, STRING_LEN_CAP};
 use untwist_eval::stack::room;
-use untwist_eval::stack_reserve::DECODED_TEXT_STACK_BYTES;
+use untwist_eval::stack_reserve::{DECODED_TEXT_STACK_BYTES, LAYER_STACK_FLOOR_BYTES};
 
 use super::stages::{round_of, StageCx};
 use super::Pipeline;
 use crate::report::StageReport;
-
-const MIB: u64 = 1 << 20;
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct RoomSeed {
@@ -73,7 +71,7 @@ pub(super) fn reserved_units(reserved_bytes: u64) -> u32 {
     let unit = u64::try_from(UNIT_STACK_BYTES).unwrap_or(u64::MAX);
     let held = reserved_bytes
         .saturating_sub(DECODED_TEXT_STACK_BYTES)
-        .max(MIB);
+        .max(LAYER_STACK_FLOOR_BYTES);
     u32::try_from(held / unit).unwrap_or(u32::MAX)
 }
 
@@ -480,21 +478,22 @@ fn stub_decode(table: &[(&str, &str)], probe: Probe<'_, '_>) -> Decoded {
 
 #[cfg(test)]
 mod tests {
-    use super::{reserved_units, Layering, MIB};
+    use super::{reserved_units, Layering};
     use untwist_core::depth::UNIT_STACK_BYTES;
-    use untwist_eval::stack_reserve::DECODED_TEXT_STACK_BYTES;
+    use untwist_eval::stack_reserve::{DECODED_TEXT_STACK_BYTES, LAYER_STACK_FLOOR_BYTES};
 
     const UNIT: u64 = UNIT_STACK_BYTES as u64;
+    const MIB: u64 = 1 << 20;
 
     #[test]
     fn the_reserved_units_are_the_admitted_stack_less_the_decoded_text_headroom() {
         let headroom = DECODED_TEXT_STACK_BYTES;
-        let floor = u32::try_from(MIB / UNIT).unwrap_or(u32::MAX);
+        let floor = u32::try_from(LAYER_STACK_FLOOR_BYTES / UNIT).unwrap_or(u32::MAX);
         assert_eq!(reserved_units(MIB + headroom), floor);
         assert_eq!(reserved_units(MIB), floor);
         assert_eq!(reserved_units(0), floor);
         assert_eq!(reserved_units(600 * UNIT + headroom), 600);
-        assert_eq!(floor, if cfg!(debug_assertions) { 128 } else { 256 });
+        assert_eq!(floor, if cfg!(debug_assertions) { 256 } else { 512 });
     }
 
     #[test]
@@ -502,7 +501,7 @@ mod tests {
         let layering = Layering::new(10, MIB + DECODED_TEXT_STACK_BYTES, 100, 4_000);
         assert!(layering.readmit(&"a".repeat(1_000)).is_ok());
         assert!(layering.readmit(&"a".repeat(1_001)).is_err());
-        let units = reserved_units(MIB);
+        let units = reserved_units(LAYER_STACK_FLOOR_BYTES);
         let fits = format!(
             "{}0{}",
             "[".repeat(units as usize / 2 - 4),
@@ -513,7 +512,7 @@ mod tests {
             "[".repeat(units as usize / 2 + 1),
             "]".repeat(units as usize / 2 + 1)
         );
-        let roomy = Layering::new(10, MIB, 100, u64::MAX);
+        let roomy = Layering::new(10, LAYER_STACK_FLOOR_BYTES, 100, u64::MAX);
         let verdicts = std::thread::Builder::new()
             .stack_size(64 << 20)
             .spawn(move || (roomy.readmit(&fits).is_ok(), roomy.readmit(&deep).is_err()))

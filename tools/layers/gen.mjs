@@ -54,7 +54,7 @@ function generatedEval() {
     "eval/nested-17.js": nestAtob(17, say("nested 17")),
     "eval/cycle-quine.js": quine(),
     "eval/cycle-two.js": pingPong(),
-    "eval/limit-k3-deep.js": `eval(${JSON.stringify(`console.log("k3 deep", ${brackets(300)}.length)`)});`,
+    "eval/limit-k3-deep.js": `eval(${JSON.stringify(`console.log("k3 deep", ${brackets(700)}.length)`)});`,
     "inline/refuse-gen5.js": `function site() {\n  ${nestInline(5, "console.log('generation 5', typeof site)")};\n}\nsite();\n`,
     "inline/refuse-deep.js": `console.log("k4 deep", eval(${JSON.stringify(brackets(600))}).length);\n`,
   };
