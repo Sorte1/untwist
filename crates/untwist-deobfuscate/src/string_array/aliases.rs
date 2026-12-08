@@ -423,9 +423,13 @@ fn keep_unreached_aliases(
     if plans.is_empty() {
         return;
     }
-    let candidates: Vec<(SymbolId, Span)> = plans
+    let candidates: Vec<super::reach::Candidate<'_>> = plans
         .iter()
-        .map(|plan| (plan.alias.symbol, plan.alias.statement))
+        .map(|plan| super::reach::Candidate {
+            symbol: plan.alias.symbol,
+            statement: plan.alias.statement,
+            reads: &[],
+        })
         .collect();
     let kept = super::reach::reached(program, cx, &candidates);
     plans.retain(|plan| {

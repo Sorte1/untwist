@@ -83,7 +83,11 @@ impl<'s, 'a> Walker<'s, 'a> {
             Expression::Identifier(id) => self
                 .symbol(id)
                 .is_some_and(|symbol| self.numeric_symbol(symbol, next)),
-            Expression::CallExpression(call) => self.fresh_symbol(call),
+            Expression::CallExpression(call) => {
+                self.fresh_symbol(call)
+                    || super::super::fresh::wrapper_return(call)
+                        .is_some_and(|value| self.numeric_key(value, next))
+            }
             _ => false,
         }
     }

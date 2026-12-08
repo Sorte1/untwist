@@ -252,6 +252,7 @@ fn str_const(expr: &Expression<'_>, resolve: Resolve<'_>, depth: u8) -> Option<S
             str_const(&b.right, resolve, next)?
         )),
         Expression::CallExpression(call) => resolve?.get(&call.span)?.as_string(),
+        Expression::ComputedMemberExpression(member) => resolve?.get(&member.span)?.as_string(),
         _ => None,
     }
 }

@@ -240,10 +240,12 @@ fn member_key<'k>(member: &'k MemberExpression<'_>, resolve: Resolve<'_>) -> Opt
     let MemberExpression::ComputedMemberExpression(computed) = member else {
         return None;
     };
-    let Expression::CallExpression(call) = computed.expression.without_parentheses() else {
-        return None;
+    let span = match computed.expression.without_parentheses() {
+        Expression::CallExpression(call) => call.span,
+        Expression::ComputedMemberExpression(member) => member.span,
+        _ => return None,
     };
-    resolve?.get(&call.span)?.as_string().map(Cow::Owned)
+    resolve?.get(&span)?.as_string().map(Cow::Owned)
 }
 
 fn own_function<'k, 'a>(value: &'k Expression<'a>) -> Option<&'k Function<'a>> {

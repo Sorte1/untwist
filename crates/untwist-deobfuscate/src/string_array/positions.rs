@@ -3,9 +3,23 @@ use super::*;
 struct Positions<'t> {
     targets: &'t [Span],
     found: FxHashSet<Span>,
+    called: FxHashSet<Span>,
+    calling: bool,
+}
+
+#[derive(Default)]
+pub(super) struct Consumed {
+    pub(super) any: FxHashSet<Span>,
+    pub(super) called: FxHashSet<Span>,
 }
 
 impl Positions<'_> {
+    fn consumes_called(&mut self, expr: &Expression<'_>) {
+        self.calling = true;
+        self.consumes(expr);
+        self.calling = false;
+    }
+
     fn covers(&self, span: Span) -> bool {
         let at = self
             .targets
@@ -41,6 +55,9 @@ impl Positions<'_> {
                     .is_ok();
                 if known {
                     self.found.insert(span);
+                    if self.calling {
+                        self.called.insert(span);
+                    }
                 }
             }
         }
@@ -75,17 +92,17 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        self.consumes(&it.callee);
+        self.consumes_called(&it.callee);
         untwist_core::visit_js::walk_js::walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        self.consumes(&it.callee);
+        self.consumes_called(&it.callee);
         untwist_core::visit_js::walk_js::walk_new_expression(self, it);
     }
 
     fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
-        self.consumes(&it.tag);
+        self.consumes_called(&it.tag);
         untwist_core::visit_js::walk_js::walk_tagged_template_expression(self, it);
     }
 
@@ -132,15 +149,24 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
 }
 
 pub(super) fn reads_not_values(program: &Program<'_>, reads: &[Span]) -> FxHashSet<Span> {
+    consumed_reads(program, reads).any
+}
+
+pub(super) fn consumed_reads(program: &Program<'_>, reads: &[Span]) -> Consumed {
     if reads.is_empty() {
-        return FxHashSet::default();
+        return Consumed::default();
     }
     let mut targets = reads.to_vec();
     targets.sort_unstable_by_key(|span| (span.start, span.end));
     let mut positions = Positions {
         targets: &targets,
         found: FxHashSet::default(),
+        called: FxHashSet::default(),
+        calling: false,
     };
     untwist_core::visit_js::VisitJs::visit_program(&mut positions, program);
-    positions.found
+    Consumed {
+        any: positions.found,
+        called: positions.called,
+    }
 }

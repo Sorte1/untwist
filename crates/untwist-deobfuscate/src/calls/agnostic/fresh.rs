@@ -501,6 +501,9 @@ impl<'s, 'a> Fresh<'s, 'a> {
                 Some(js_text(cooked).into_owned())
             }
             Expression::CallExpression(call) => self.resolve?.get(&call.span)?.as_string(),
+            Expression::ComputedMemberExpression(member) => {
+                self.resolve?.get(&member.span)?.as_string()
+            }
             Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
                 Some(self.key_text(&binary.left, next)? + &self.key_text(&binary.right, next)?)
             }
@@ -536,8 +539,18 @@ impl<'s, 'a> Fresh<'s, 'a> {
                 operator => operator.is_arithmetic() || operator.is_bitwise(),
             },
             Expression::Identifier(id) => self.numeric_binding(id, next, assumed),
+            Expression::CallExpression(call) => self.numeric_wrapper(call, next, assumed),
             _ => false,
         }
+    }
+
+    fn numeric_wrapper(
+        &self,
+        call: &CallExpression<'_>,
+        depth: u8,
+        assumed: Option<&Assumed<'_>>,
+    ) -> bool {
+        wrapper_return(call).is_some_and(|value| self.numeric_at(value, depth, assumed))
     }
 
     fn numeric_binding(
@@ -666,4 +679,17 @@ fn is_sequence_literal(expr: &Expression<'_>) -> bool {
             | Expression::StringLiteral(_)
             | Expression::TemplateLiteral(_)
     )
+}
+
+pub(super) fn wrapper_return<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k Expression<'a>> {
+    let Expression::FunctionExpression(function) = call.callee.without_parentheses() else {
+        return None;
+    };
+    if function.generator || function.r#async {
+        return None;
+    }
+    match function.body.as_ref()?.statements.as_slice() {
+        [Statement::ReturnStatement(ret)] => ret.argument.as_ref(),
+        _ => None,
+    }
 }

@@ -1,10 +1,11 @@
 # fixture-glob	lane-glob (safe|unsafe)	check (runs|machinery|simplified|node)	xfail|allow	cause-key: reason
 # An xfail that passes fails the run: remove its line when the cause is fixed. cargo xtask obf-options --dir fixtures/javascript-obfuscator-lite --baseline fixtures/javascript-obfuscator-lite/BASELINE ranks the cause keys.
-string-array--strings-1.js	*	machinery	xfail	lite-string-array: the top-level string array has a read used as a base or callee (_0[0][_0[1]](...)), so it is not inlined
-string-array--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array has a read used as a base or callee (_0[0][_0[1]](...)), so it is not inlined
-defaults--*	*	machinery	xfail	lite-string-array: the top-level string array has a read used as a base or callee (_0[0][_0[1]](...)), so it is not inlined
-defaults+eval--*	*	machinery	xfail	lite-string-array: the top-level string array has a read used as a base or callee (_0[0][_0[1]](...)), so it is not inlined
-compact--*	*	machinery	xfail	lite-string-array: the top-level string array has a read used as a base or callee (_0[0][_0[1]](...)), so it is not inlined
+defaults--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
+defaults--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
+defaults+eval--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
+defaults+eval--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
+compact--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
+compact--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
 binary-expression--numbers-1.js	*	machinery	xfail	lite-binary-wrapper: binaryExpression's function (s, h) { return s OP h; }(a, b) is not inlined when an argument is not a constant
 assignment-junk--functions-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded
 assignment-junk--classes-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded

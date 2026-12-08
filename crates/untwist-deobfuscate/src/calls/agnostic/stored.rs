@@ -144,6 +144,9 @@ impl<'a> Facts<'_, 'a> {
         match expr.without_parentheses() {
             Expression::StringLiteral(literal) => Some(js_text(literal.value).into_owned()),
             Expression::CallExpression(call) => self.resolve?.get(&call.span)?.as_string(),
+            Expression::ComputedMemberExpression(member) => {
+                self.resolve?.get(&member.span)?.as_string()
+            }
             Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
                 let left = self.text(&binary.left, depth + 1)?;
                 let right = self.text(&binary.right, depth + 1)?;

@@ -105,6 +105,10 @@ pub(super) fn key_text<'a>(expr: &Expression<'a>, resolve: Resolve<'_>) -> Optio
             .and_then(|map| map.get(&call.span))
             .and_then(|text| text.as_string())
             .map(Cow::Owned),
+        Expression::ComputedMemberExpression(member) => resolve
+            .and_then(|map| map.get(&member.span))
+            .and_then(|text| text.as_string())
+            .map(Cow::Owned),
         Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::Addition => {
             let left = key_text(&binary.left, resolve)?;
             let right = key_text(&binary.right, resolve)?;
