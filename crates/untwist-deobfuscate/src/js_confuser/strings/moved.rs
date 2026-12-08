@@ -85,7 +85,7 @@ pub(super) fn literal_array(
     None
 }
 
-pub(super) fn written_once(
+pub(in crate::js_confuser) fn written_once(
     symbol: SymbolId,
     (refs, scoping): (&Refs<'_>, &Scoping),
     root: oxc_syntax::scope::ScopeId,
@@ -247,7 +247,7 @@ fn decoded_through_ok(
     is(decoder, "TextDecoder") && is(bytes, "Uint8Array")
 }
 
-pub(super) fn declared_bare(program: &Program<'_>, symbol: SymbolId) -> bool {
+pub(in crate::js_confuser) fn declared_bare(program: &Program<'_>, symbol: SymbolId) -> bool {
     root::body(program).iter().any(|statement| {
         let Statement::VariableDeclaration(declaration) = statement else {
             return false;

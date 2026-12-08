@@ -2,6 +2,7 @@ use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
+use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
@@ -10,10 +11,13 @@ use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{has_module_syntax, is_foreign_global, may_call_eval};
 use untwist_eval::fold::Const;
 
+use super::canon::string_constant;
 use super::names::{names, Names};
 use super::refs::{
     inside, judge_replaced, names_observed, no_op_helpers, scan, shared_elsewhere, Refs,
 };
+use super::strings::drop_declarators;
+use super::strings::moved::{declared_bare, written_once};
 use super::templates::matches_get_global;
 use super::tokens::FIXED;
 use crate::pure_calls::literal_data;
@@ -135,6 +139,7 @@ struct Holder {
     symbol: SymbolId,
     statement: Span,
     index: usize,
+    moved: bool,
 }
 
 fn holder(
@@ -150,7 +155,7 @@ fn holder(
     if refs.of(getter.symbol).len() != 1 || !call.args.is_empty() {
         return None;
     }
-    super::root::body(program)
+    let declared = super::root::body(program)
         .iter()
         .enumerate()
         .find_map(|(index, statement)| {
@@ -174,6 +179,47 @@ fn holder(
                 symbol,
                 statement: statement.span(),
                 index,
+                moved: false,
+            })
+        });
+    declared.or_else(|| moved_holder(program, call.span, (refs, scoping)))
+}
+
+fn moved_holder(
+    program: &Program<'_>,
+    call: Span,
+    (refs, scoping): (&Refs<'_>, &Scoping),
+) -> Option<Holder> {
+    let root = super::root::scope(program, scoping);
+    super::root::body(program)
+        .iter()
+        .enumerate()
+        .find_map(|(index, statement)| {
+            let Statement::ExpressionStatement(expression) = statement else {
+                return None;
+            };
+            let Expression::AssignmentExpression(assign) = &expression.expression else {
+                return None;
+            };
+            let (
+                AssignmentTarget::AssignmentTargetIdentifier(target),
+                Expression::CallExpression(init),
+            ) = (&assign.left, &assign.right)
+            else {
+                return None;
+            };
+            if init.span != call || assign.operator != AssignmentOperator::Assign {
+                return None;
+            }
+            let symbol = scoping
+                .get_reference(target.reference_id.get()?)
+                .symbol_id()?;
+            let once = written_once(symbol, (refs, scoping), root) == Some(target.span);
+            (once && declared_bare(program, symbol)).then_some(Holder {
+                symbol,
+                statement: statement.span(),
+                index,
+                moved: true,
             })
         })
 }
@@ -212,26 +258,20 @@ fn mapper_cases(
         .cases
         .iter()
         .map(|case| {
-            let Some(Expression::StringLiteral(key)) = &case.test else {
-                return None;
-            };
+            let key = string_constant(case.test.as_ref()?)?;
             let [Statement::ReturnStatement(ret)] = case.consequent.as_slice() else {
                 return None;
             };
             let (object, name) = match ret.argument.as_ref()? {
-                Expression::ComputedMemberExpression(member) => match &member.expression {
-                    Expression::StringLiteral(name) => {
-                        (&member.object, name.value.as_str()?.to_string())
-                    }
-                    _ => return None,
-                },
+                Expression::ComputedMemberExpression(member) => {
+                    (&member.object, string_constant(&member.expression)?)
+                }
                 Expression::StaticMemberExpression(member) => {
                     (&member.object, member.property.name.to_string())
                 }
                 _ => return None,
             };
-            (symbol_of(object, scoping) == Some(holder))
-                .then(|| Some((key.value.as_str()?.to_string(), name)))?
+            (symbol_of(object, scoping) == Some(holder)).then_some((key, name))
         })
         .collect()
 }
@@ -270,6 +310,7 @@ fn runs_no_code(statement: &Statement<'_>) -> bool {
 struct Plan {
     folds: Vec<(Span, String)>,
     removals: Vec<Span>,
+    dead_var: Option<SymbolId>,
     note: Option<&'static str>,
     checked: Vec<Span>,
     symbols: Vec<SymbolId>,
@@ -299,6 +340,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
         Some(Plan {
             folds: Vec::new(),
             removals: Vec::new(),
+            dead_var: None,
             note: Some(note),
             checked: Vec::new(),
             symbols: Vec::new(),
@@ -356,6 +398,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
     let holder_uses = refs
         .of(holder.symbol)
         .iter()
+        .filter(|r| !inside(holder.statement, r.span))
         .all(|r| mappers.iter().any(|m| inside(m.statement, r.span)));
     let removals = if complete && holder_uses {
         skipped.clone()
@@ -364,9 +407,11 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Optio
     };
     let note = (!folds.is_empty() && removals.is_empty())
         .then_some("its getter, holder or mapper is still used, so they are kept");
+    let dead_var = (holder.moved && !removals.is_empty()).then_some(holder.symbol);
     Some(Plan {
         folds,
         removals,
+        dead_var,
         note,
         checked: skipped,
         symbols: machinery,
@@ -399,6 +444,15 @@ fn apply<'a>(plan: Plan, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
     }
     let removed = removals.apply(program, cx.allocator(), cx.scoping_mut());
     cx.changed_by(removed);
+    let complete = !plan.removals.is_empty() && removed == plan.removals.len();
+    let Some(dead) = plan.dead_var.filter(|_| complete) else {
+        return;
+    };
+    if drop_declarators(program, &[dead]) > 0 {
+        *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
+        cx.binding_moved();
+        cx.changed_by(1);
+    }
 }
 
 impl<'a> Pass<'a> for InlineGlobals {

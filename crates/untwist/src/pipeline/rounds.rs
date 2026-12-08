@@ -9,6 +9,7 @@ use untwist_core::pass::{Note, NoteKind, RoundCapUndo};
 use untwist_core::print::pretty_codegen;
 use untwist_core::semantic::{build_scoping, forget_failures, Semantics};
 use untwist_core::source_map::origins::{self, Origins};
+use untwist_deobfuscate::js_confuser;
 use untwist_deobfuscate::notes::{DECODE_BAILED, ROUND_CAP};
 
 use super::input::Staged;
@@ -43,6 +44,12 @@ const REMOVING_PASSES: [&str; 5] = [
 ];
 
 const UNBLOCKED_PASSES: [&str; 2] = ["control-flow-object", "dead-code"];
+
+const RESHAPING_PASSES: [&str; 3] = [
+    js_confuser::CFF_PASS,
+    js_confuser::HELPERS_PASS,
+    js_confuser::DISPATCHER_PASS,
+];
 
 const LAYER_PASSES: [&str; 3] = [
     "remove-decoder-machinery",
@@ -101,7 +108,8 @@ impl Pipeline {
             let due = worth_another(site, round)
                 || cleanup_due(site, round)
                 || controller_due(site, round)
-                || bail_due(site, round);
+                || bail_due(site, round)
+                || reshaped_due(site, round);
             if !due || untwist_core::budget::check().is_err() {
                 break;
             }
@@ -225,6 +233,7 @@ impl Pipeline {
     ) -> (Semantics, bool) {
         let opened = site.stages.len();
         let (sem, prepared) = self.prepare_stage(site, sem);
+        let reshaped = reshaped_decoded(&site.stages[opened..]);
         let sem = self.plugin_stage(Stage::AfterPrepare, site, sem);
         let before = match changes(&site.stages[opened..]) {
             0 => None,
@@ -236,12 +245,16 @@ impl Pipeline {
             return (sem, true);
         }
         let stages = &site.stages[opened..];
-        if removals(stages, &REMOVING_PASSES) == 0 && settled_rewrites(stages) == 0 {
+        if !reshaped && removals(stages, &REMOVING_PASSES) == 0 && settled_rewrites(stages) == 0 {
             return (self.plugin_stage(Stage::AfterDeobfuscate, site, sem), false);
         }
         let (sem, _) = self.machinery_settled(site, sem, false);
         let after = pretty_codegen(site.program);
-        let decoded = after != before.as_deref().unwrap_or(printed);
+        let baseline = match reshaped {
+            true => printed,
+            false => before.as_deref().unwrap_or(printed),
+        };
+        let decoded = after != baseline;
         (
             self.plugin_stage(Stage::AfterDeobfuscate, site, sem),
             decoded,
@@ -366,6 +379,25 @@ fn bail_due(site: &StageCx<'_, '_>, round: Round) -> bool {
                 && note.pass == "inline-decoded-strings"
                 && note.message.starts_with(DECODE_BAILED)
         })
+}
+
+fn prepared(stages: &[StageReport], passes: &[&str]) -> u32 {
+    stages
+        .iter()
+        .filter(|stage| stage.stage == "prepare")
+        .flat_map(|stage| stage.per_pass.iter())
+        .filter(|(pass, _)| passes.contains(pass))
+        .map(|(_, count)| *count)
+        .fold(0, u32::saturating_add)
+}
+
+fn reshaped_decoded(stages: &[StageReport]) -> bool {
+    prepared(stages, &[js_confuser::STRINGS_PASS]) > 0
+}
+
+fn reshaped_due(site: &StageCx<'_, '_>, round: Round) -> bool {
+    let stages = &site.stages[round.stages..];
+    prepared(stages, &RESHAPING_PASSES) > 0 && !reshaped_decoded(stages)
 }
 
 fn worth_another(site: &StageCx<'_, '_>, round: Round) -> bool {

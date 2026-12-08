@@ -1,4 +1,6 @@
 mod expr;
+
+pub(super) use expr::string_constant;
 mod lets;
 mod stmt;
 
@@ -421,6 +423,42 @@ mod tests {
         differ(
             "function f(a){ g(); let n = a.length; return n }",
             "function f(a){ g(); n = a.length; return n; var n }",
+        );
+    }
+
+    #[test]
+    fn strings_split_into_a_sum_read_as_the_joined_string() {
+        same(
+            "function f(o){ return typeof o[\"constr\" + \"uctor\"] === \"undefi\" + \"ned\" }",
+            "function f(o){ return typeof o.constructor === \"undefined\" }",
+        );
+        differ(
+            "function f(o){ return o[\"a\" + 1] }",
+            "function f(o){ return o.a1 }",
+        );
+    }
+
+    #[test]
+    fn a_logical_assignment_to_a_plain_target_reads_as_its_logical_form() {
+        same(
+            "function f(o, k, g){ return o[k] ||= g(k) }",
+            "function f(o, k, g){ return o[k] || (o[k] = g(k)) }",
+        );
+        same(
+            "function f(a, g){ return a &&= g() }",
+            "function f(a, g){ return a && (a = g()) }",
+        );
+        same(
+            "function f(o, g){ return o.a ??= g() }",
+            "function f(o, g){ return o.a ?? (o.a = g()) }",
+        );
+        differ(
+            "function f(o, g){ return o[g()] ||= 1 }",
+            "function f(o, g){ return o[g()] || (o[g()] = 1) }",
+        );
+        differ(
+            "function f(o, g){ return g().a ||= 1 }",
+            "function f(o, g){ return g().a || (g().a = 1) }",
         );
     }
 
