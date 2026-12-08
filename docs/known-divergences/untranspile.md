@@ -193,8 +193,28 @@ unminify pass, on the program as the deobfuscate stage left it.
     `undefined`, `super` leaves the inherited `""`).
   `fixtures/closure/simple-es5--class-identity-1.js` calls its classes without `new` and lists
   their keys with `for…in`; it keeps its classes.
+- **Generators and async functions (`--unsafe` only).** A `SIMPLE` function whose body is
+  `var` declarations and then `return $jscomp.generator.createGenerator(f, function (ctx) { … })`,
+  where `f` is the function's own name and is never written, becomes `function* f`, and one that
+  returns `(0, $jscomp.asyncExecutePromiseGeneratorProgram)(function (ctx) { … })` becomes an
+  `async` function with each yield turned into `await`. The program is read once per address:
+  its `ctx.getNextAddressJsc()` tests, `switch` and `&&`/`?:`/comma chains are decided for that
+  address, `ctx.yield(v, n)` and `ctx.yieldAll(v, n)` become `yield v` and `yield* v` (the next
+  address's `ctx.getYieldResultJsc()` is the received value), `ctx.jumpTo(n)` an edge,
+  `ctx.return(v)` a `return`, and `setCatchFinallyBlocks`, `setFinallyBlock`,
+  `enterCatchBlock`, `enterFinallyBlock`, `leaveTryBlock` and `leaveFinallyBlock` a `try`
+  statement. Every address must reach the same catch and finally addresses as the restored
+  `try` gives it, and a jump may leave a `try` with a `finally` only through that `finally`;
+  otherwise the function keeps its state machine. So does a program that reads `this`,
+  `arguments` or `ctx` other than through these calls, that calls `jumpThroughFinallyBlocks` or
+  `forIn`, or nests finally contexts (`for await` loops), a getter or setter, and every
+  function when any `$jscomp.generator` or `$jscomp.asyncExecutePromiseGenerator` definition is
+  not recognised. The rewrite rests on the generator and async assumptions above: Closure's
+  generator object has its own `next`, `throw` and `return` and a native one does not, and
+  `asyncExecutePromiseGenerator` adopts each awaited value with `Promise.resolve(v).then(…)`.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
-  there is no super call to restore), `$jscomp.generator` state machines,
+  there is no super call to restore), `ADVANCED` generators and async functions (the runtime is
+  renamed), async generators (`$jscomp.AsyncGeneratorWrapper`),
   `$jscomp.asyncExecutePromiseGeneratorFunction`, `$jscomp.getRestArguments` and template
   objects keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.

@@ -104,6 +104,10 @@ README lists them in full; in short:
 - a Closure Compiler class is only constructed, its constructor and methods are called with an
   object as `this`, and no code lists its keys or reads `superClass_` through an alias, so it
   becomes a `class` ([untranspile](known-divergences/untranspile.md));
+- a Closure Compiler generator object is not inspected and an async function's code does not
+  depend on how many microtask ticks an `await` takes, so `$jscomp.generator` state machines and
+  `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions
+  ([untranspile](known-divergences/untranspile.md));
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;
@@ -476,6 +480,7 @@ a bug: the code it names is kept as written, and an issue with the input is welc
 - `UNTRANSPILE_HELPER_UNTRUSTED`: the helper binding may hold something else when a call runs.
 - `UNTRANSPILE_CLOSURE_KEPT`: a Closure Compiler polyfill registration was kept: the built-in scan could not show that nothing the program ran before it wrote a built-in, or a kept registration may replace one node has.
 - `UNTRANSPILE_CLOSURE_CLASS_KEPT`: a Closure Compiler class stays a constructor function: it is called without `new`, its `prototype` is written or listed, it is used before its definition, or its code may behave differently as strict code.
+- `UNTRANSPILE_CLOSURE_GENERATOR_KEPT`: a Closure Compiler generator or async state machine stays a state machine: its program reads `this`, `arguments` or its context other than through the runtime's calls, jumps past a `finally` block, nests finally contexts, or an address does not keep the handlers a restored `try` would give it.
 
 ### Unpack
 

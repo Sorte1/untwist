@@ -8,6 +8,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `--unsafe` turns Closure Compiler's `SIMPLE` generator and async state machines
+  (`$jscomp.generator.createGenerator`, `asyncExecutePromiseGeneratorProgram`) back into `function*`
+  and `async` functions: each address of the program is read on its own, and its
+  `setCatchFinallyBlocks`/`enterCatchBlock`/`enterFinallyBlock` calls become `try` statements when
+  every address keeps the handlers the restored `try` gives it. Closure matrix: unsafe 16 -> 17
+  of 42 (the other generator fixtures now keep only their destructuring and rest helpers).
 - Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
   runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
   fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill

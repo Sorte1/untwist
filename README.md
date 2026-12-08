@@ -46,7 +46,8 @@ between visits; untwist.dev runs the latest release.
   whose iterator has no `return` for an early exit to call. Google Closure Compiler's `$jscomp`
   runtime (`SIMPLE` and `ADVANCED` output) is recognised by fingerprint: `$jscomp.global` becomes
   `globalThis` and polyfill registrations that install nothing on node go; with `--unsafe` its
-  iterator loops become `for...of` and the runtime nothing reads any more is removed.
+  iterator loops become `for...of`, its classes `class`, its generator and async state machines
+  `function*` and `async` functions, and the runtime nothing reads any more is removed.
 - **Unpack.** Detects webpack 4/5 (including JSONP chunks), browserify, esbuild and Bun, rolldown
   (also Vite 8), SystemJS, AMD, UMD, Parcel, Metro, Turbopack and Closure bundles, extracts their modules and rewrites
   `require`/`import` specifiers to relative paths. Rollup and Vite scope-hoisted bundles can be
@@ -338,6 +339,10 @@ constructed, its constructor and methods are called with an object as `this` and
 writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a
 value the scan does not see, so the unsafe lane writes it as a `class`; a call without `new`, a
 `for...in` loop or a constructor or method that strict code would run differently keeps it.
+A Closure Compiler generator (`$jscomp.generator.createGenerator`) or async program
+(`asyncExecutePromiseGeneratorProgram`) becomes a `function*` or an `async` function under the
+same generator and async assumptions as the other compilers' helpers: no code inspects the
+generator object, and no code depends on how many microtask ticks an `await` takes.
 `dead-code`, which deletes branches behind constant comparisons, runs in both lanes.
 `fold-pure-calls` also folds calls to a pure helper that is passed around as a value or that the
 program could rebind through a key it cannot resolve.
