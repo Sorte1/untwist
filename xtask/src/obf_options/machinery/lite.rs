@@ -170,7 +170,10 @@ impl<'a> Visit<'a> for Scan {
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
         if it.operator == BinaryOperator::BitwiseXOR
             && matches!(it.left.without_parentheses(), Expression::NumericLiteral(_))
-            && matches!(it.right.without_parentheses(), Expression::NumericLiteral(_))
+            && matches!(
+                it.right.without_parentheses(),
+                Expression::NumericLiteral(_)
+            )
         {
             self.found.bump("lite_xor_numbers");
         }
