@@ -390,7 +390,7 @@ pub const CASES: &[Case] = &[
         mode: Match::Contains,
     },
     Case {
-        source: Source::Whole("var s = ['a', 'b'];\nconsole.log(s[0].length, s[1]);"),
+        source: Source::Whole("var s = ['a', 'b'];\ntry { s[0](); } catch (e) { console.log(s[1]); }"),
         expects: notes::SIMPLE_ARRAY_READ_NOT_A_VALUE,
         mode: Match::Contains,
     },
