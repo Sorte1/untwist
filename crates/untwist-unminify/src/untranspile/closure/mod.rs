@@ -9,6 +9,13 @@ use untwist_core::semantic::has_module_syntax;
 
 mod advanced;
 mod chain;
+mod class_build;
+mod class_facts;
+mod class_props;
+mod class_shape;
+mod class_strict;
+mod class_super;
+mod classes;
 mod global;
 mod iterate;
 mod loops;
@@ -303,6 +310,7 @@ impl ClosureRuntime {
         }
         changes += remove_calls(program, &spans, cx);
         if unsafe_transforms && verdict.allows_unsafe() {
+            changes += classes::convert(program, &runtime, cx);
             self.pending = iterate::prepare(program, &runtime, cx);
             let none = FxHashSet::default();
             let removed = self

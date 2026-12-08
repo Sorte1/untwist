@@ -451,6 +451,8 @@ pub fn role_of_path(path: &str) -> Option<Role> {
         "makeIterator" => Some(Role::MakeIterator),
         "arrayFromIterable" => Some(Role::ArrayFromIterable),
         "iteratorClose" => Some(Role::IteratorClose),
+        "inherits" => Some(Role::Inherits),
+        "construct" => Some(Role::Construct),
         _ => None,
     }
 }
