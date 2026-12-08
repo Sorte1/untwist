@@ -23,9 +23,9 @@ use crate::skip_state;
 use crate::stamp::{find_stamped, has_stamped_array, names_stamped_array, RefusedByDecode};
 use crate::{
     array_rotator, calls, control_flow_object, control_flow_switch, dead_assignment, dead_code,
-    debug_protection, decoded, decoder, evaluate_globals, fold_chains, merge_object_assignments,
-    object_props, pure_calls, removal, self_defending, string_array, unread_decoys, unstamp,
-    var_transformation, wrappers,
+    debug_protection, decoded, decoder, evaluate_globals, fold_chains, immediate_calls,
+    merge_object_assignments, object_props, pure_calls, removal, self_defending, string_array,
+    unread_decoys, unstamp, var_transformation, wrappers,
 };
 
 fn group_of<'a>(ctors: &[PassCtor<'a>], opts: PassOptions) -> PassGroup<'a> {
@@ -109,6 +109,7 @@ pub const CLEANUP_ORDER: &[&str] = &[
     "merge-object-assignments",
     "inline-object-props",
     "evaluate-globals",
+    "inline-immediate-calls",
     "fold-pure-calls",
     "var-transformation",
     "dead-assignment-elimination",
@@ -121,6 +122,7 @@ pub fn cleanup_ctors<'a>() -> Vec<PassCtor<'a>> {
         merge_object_assignments::boxed,
         object_props::boxed_superset,
         evaluate_globals::boxed,
+        immediate_calls::boxed,
         pure_calls::boxed,
         var_transformation::boxed,
         dead_assignment::boxed,

@@ -7,10 +7,6 @@ defaults+eval--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level str
 defaults+eval--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
 compact--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
 compact--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
-binary-expression--numbers-1.js	*	machinery	xfail	lite-binary-wrapper: binaryExpression's function (s, h) { return s OP h; }(a, b) is not inlined when an argument is not a constant
-assignment-junk--functions-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded
-assignment-junk--classes-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded
-assignment-junk--control-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded
 zombie-code--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
 eval--functions-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
 eval--classes-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover

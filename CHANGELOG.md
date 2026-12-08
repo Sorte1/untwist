@@ -14,6 +14,11 @@ All notable changes to this project are documented in this file. The format is b
   `setCatchFinallyBlocks`/`enterCatchBlock`/`enterFinallyBlock` calls become `try` statements when
   every address keeps the handlers the restored `try` gives it. Closure matrix: unsafe 16 -> 17
   of 42 (the other generator fixtures now keep only their destructuring and rest helpers).
+- A new cleanup pass, `inline-immediate-calls`, folds javascript-obfuscator-lite's assignment junk
+  `function () { return LITERAL; }()` to the literal and inlines its binary wrappers
+  `function (s, h) { return s OP h; }(a, b)` to `a OP b` in both lanes; the arguments are
+  evaluated in the same order either way. javascript-obfuscator-lite matrix: assignment-junk and
+  binary-expression 8/8 in both lanes.
 - Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
   runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
   fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill
