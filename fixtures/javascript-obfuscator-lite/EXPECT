@@ -12,8 +12,6 @@ assignment-junk--functions-1.js	*	machinery	xfail	lite-assignment-junk: assignme
 assignment-junk--classes-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded
 assignment-junk--control-1.js	*	machinery	xfail	lite-assignment-junk: assignmentJunk's function () { return LITERAL; }() is not folded
 zombie-code--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
-control-flow--functions-1.js	*	machinery	xfail	lite-cff: controlFlow's while (!![]) switch (+order[i++]) dispatcher is not undone
-control-flow--mixed-1.js	*	machinery	xfail	lite-cff: controlFlow's while (!![]) switch (+order[i++]) dispatcher is not undone
 eval--functions-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
 eval--classes-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
 eval--control-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover

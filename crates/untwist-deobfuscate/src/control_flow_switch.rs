@@ -3,7 +3,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{Span, SPAN};
 use oxc_str::Ident;
-use oxc_syntax::operator::UpdateOperator;
+use oxc_syntax::operator::{UnaryOperator, UpdateOperator};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -23,6 +23,8 @@ pub const PASS: &str = "control-flow-switch";
 const PRELUDE_REFERENCES: usize = 1;
 
 const PRELUDE_STATEMENTS: usize = 3;
+
+const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 fn is_digit_sequence(text: &str) -> bool {
     !text.is_empty()
@@ -90,7 +92,7 @@ fn dispatch_switch<'k, 'a>(
     if brk.label.is_some() {
         return None;
     }
-    let Expression::ComputedMemberExpression(member) = &switch.discriminant else {
+    let Expression::ComputedMemberExpression(member) = dispatched(&switch.discriminant) else {
         return None;
     };
     if member.optional || identifier_name(&member.object) != Some(sequence) {
@@ -235,22 +237,43 @@ fn declaration_named_in_eval_text(switch: &SwitchStatement<'_>, names: &[String]
         .map(|id| id.span)
 }
 
-fn case_label(case: &SwitchCase<'_>) -> Option<String> {
-    let Some(Expression::StringLiteral(literal)) = case.test.as_ref() else {
-        return None;
-    };
-    let text = literal.value.as_str()?;
-    if text.is_empty() || !text.chars().all(|ch| ch.is_ascii_digit()) {
-        return None;
+fn dispatched<'k, 'a>(discriminant: &'k Expression<'a>) -> &'k Expression<'a> {
+    match discriminant {
+        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryPlus => {
+            &unary.argument
+        }
+        other => other,
     }
-    Some(text.to_string())
+}
+
+fn numeric_dispatch(switch: &SwitchStatement<'_>) -> bool {
+    matches!(&switch.discriminant, Expression::UnaryExpression(unary)
+        if unary.operator == UnaryOperator::UnaryPlus)
+}
+
+fn integer_label(value: f64) -> Option<String> {
+    (value >= 0.0 && value.fract() == 0.0 && value < MAX_SAFE_INTEGER)
+        .then(|| format!("{}", value as u64))
+}
+
+fn case_label(case: &SwitchCase<'_>, numeric: bool) -> Option<String> {
+    match (case.test.as_ref()?, numeric) {
+        (Expression::NumericLiteral(number), true) => integer_label(number.value),
+        (Expression::StringLiteral(literal), false) => {
+            let text = literal.value.as_str()?;
+            (!text.is_empty() && text.chars().all(|ch| ch.is_ascii_digit()))
+                .then(|| text.to_string())
+        }
+        _ => None,
+    }
 }
 
 fn case_labels(switch: &SwitchStatement<'_>) -> Option<Vec<String>> {
+    let numeric = numeric_dispatch(switch);
     let mut seen = FxHashSet::default();
     let mut labels = Vec::with_capacity(switch.cases.len());
     for case in &switch.cases {
-        let label = case_label(case)?;
+        let label = case_label(case, numeric)?;
         if !seen.insert(label.clone()) {
             return None;
         }
@@ -383,7 +406,7 @@ fn falling_through_case<'k, 'a>(
         if switch.cases.get(index + 1).is_some() {
             return Some(case);
         }
-        let label = case_label(case)?;
+        let label = case_label(case, numeric_dispatch(switch))?;
         let Some(position) = sequence.iter().position(|value| *value == label) else {
             return Some(case);
         };
