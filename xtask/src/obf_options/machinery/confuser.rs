@@ -35,15 +35,15 @@ pub const CONFUSER: [&str; 16] = [
 ];
 
 #[derive(Default)]
-struct Declared {
+pub(super) struct Declared {
     empty_functions: BTreeSet<String>,
-    literal_arrays: BTreeSet<String>,
+    pub(super) literal_arrays: BTreeSet<String>,
     references: BTreeMap<String, usize>,
     indexed: BTreeMap<String, usize>,
 }
 
 impl Declared {
-    fn only_indexed(&self, name: &str) -> bool {
+    pub(super) fn only_indexed(&self, name: &str) -> bool {
         self.literal_arrays.contains(name)
             && self.indexed.get(name).copied().unwrap_or(0) > 0
             && self.indexed.get(name) == self.references.get(name)

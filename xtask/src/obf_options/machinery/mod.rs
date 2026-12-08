@@ -1,6 +1,7 @@
 mod closure;
 mod confuser;
 mod encoder;
+mod lite;
 mod names;
 mod scan;
 mod shapes;
@@ -53,6 +54,7 @@ pub const SIMPLIFY: [&str; 8] = [
 pub use closure::CLOSURE;
 pub use confuser::CONFUSER;
 pub use encoder::ENCODER;
+pub use lite::LITE;
 
 pub const CONFUSER_DIR: &str = "fixtures/js-confuser";
 
@@ -60,12 +62,15 @@ pub const ENCODER_DIR: &str = "fixtures/encoders";
 
 pub const CLOSURE_DIR: &str = "fixtures/closure";
 
+pub const LITE_DIR: &str = "fixtures/javascript-obfuscator-lite";
+
 pub fn all_machinery() -> Vec<&'static str> {
     MACHINERY
         .iter()
         .chain(CONFUSER.iter())
         .chain(ENCODER.iter())
         .chain(CLOSURE.iter())
+        .chain(LITE.iter())
         .copied()
         .collect()
 }
@@ -76,6 +81,7 @@ pub fn measure_in(dir: &str, source: &str) -> Found {
         CONFUSER_DIR => confuser::measure_into(source, &mut found),
         ENCODER_DIR => encoder::measure_into(source, &mut found),
         CLOSURE_DIR => closure::measure_into(source, &mut found),
+        LITE_DIR => lite::measure_into(source, &mut found),
         _ => {}
     }
     found

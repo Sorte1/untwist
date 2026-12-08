@@ -1,0 +1,9 @@
+{
+  "name": "untwist-javascript-obfuscator-lite-matrix",
+  "private": true,
+  "description": "Pinned javascript-obfuscator-lite for tools/javascript-obfuscator-lite/matrix.mjs, which writes fixtures/javascript-obfuscator-lite.",
+  "dependencies": {
+    "acorn": "8.15.0",
+    "javascript-obfuscator-lite": "1.0.4"
+  }
+}

@@ -1,0 +1,26 @@
+# javascript-obfuscator-lite option matrix baseline, written by cargo xtask obf-options --baseline
+# safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
+# cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
+assignment-junk	8	5/8	5/8	-	0	lite-assignment-junk (6)
+binary-expression	8	7/8	7/8	-	0	lite-binary-wrapper (2)
+boolean-literal	8	8/8	8/8	-	0	-
+compact	8	0/8	0/8	-	0	lite-string-array (16)
+control-flow	8	6/8	6/8	-	0	lite-cff (4)
+defaults	8	0/8	0/8	-	0	lite-string-array (16)
+defaults+eval	8	0/8	0/8	-	0	lite-string-array (16)
+eval	8	4/8	8/8	-	0	lite-eval (4)
+member-expression	8	8/8	8/8	-	0	-
+numeric-literal	8	8/8	8/8	-	0	-
+rename-globals	8	8/8	8/8	-	0	-
+rename-locals	8	8/8	8/8	-	0	-
+string-array	8	6/8	6/8	-	0	lite-string-array (4)
+string-reverse	8	8/8	8/8	-	0	-
+string-unicode	8	8/8	8/8	-	0	-
+zombie-code	8	0/8	0/8	-	0	lite-zombie (16)
+# cause	cells	fixtures	lane-runs	parity-gap-cells	reason
+lite-string-array	4	26	52	0	the top-level string array has a read used as a base or callee (_0[0][_0[1]](...)), so it is not inlined
+lite-zombie	1	8	16	0	zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
+lite-eval	1	4	4	0	safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
+lite-assignment-junk	1	3	6	0	assignmentJunk's function () { return LITERAL; }() is not folded
+lite-cff	1	2	4	0	controlFlow's while (!![]) switch (+order[i++]) dispatcher is not undone
+lite-binary-wrapper	1	1	2	0	binaryExpression's function (s, h) { return s OP h; }(a, b) is not inlined when an argument is not a constant
