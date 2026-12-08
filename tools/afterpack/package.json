@@ -1,0 +1,9 @@
+{
+  "name": "untwist-afterpack-matrix",
+  "private": true,
+  "description": "Pinned AfterPack CLI for tools/afterpack/matrix.mjs, which writes fixtures/afterpack. Install with npm ci --ignore-scripts; the engine runs only in bubblewrap without network and is never committed.",
+  "dependencies": {
+    "acorn": "8.15.0",
+    "afterpack": "1.2.2"
+  }
+}

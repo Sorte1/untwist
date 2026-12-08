@@ -1,3 +1,4 @@
+mod afterpack;
 mod closure;
 mod confuser;
 mod encoder;
@@ -51,6 +52,7 @@ pub const SIMPLIFY: [&str; 8] = [
     "quoted_keys",
 ];
 
+pub use afterpack::AFTERPACK;
 pub use closure::CLOSURE;
 pub use confuser::CONFUSER;
 pub use encoder::ENCODER;
@@ -64,6 +66,8 @@ pub const CLOSURE_DIR: &str = "fixtures/closure";
 
 pub const LITE_DIR: &str = "fixtures/javascript-obfuscator-lite";
 
+pub const AFTERPACK_DIR: &str = "fixtures/afterpack";
+
 pub fn all_machinery() -> Vec<&'static str> {
     MACHINERY
         .iter()
@@ -71,6 +75,7 @@ pub fn all_machinery() -> Vec<&'static str> {
         .chain(ENCODER.iter())
         .chain(CLOSURE.iter())
         .chain(LITE.iter())
+        .chain(AFTERPACK.iter())
         .copied()
         .collect()
 }
@@ -82,6 +87,7 @@ pub fn measure_in(dir: &str, source: &str) -> Found {
         ENCODER_DIR => encoder::measure_into(source, &mut found),
         CLOSURE_DIR => closure::measure_into(source, &mut found),
         LITE_DIR => lite::measure_into(source, &mut found),
+        AFTERPACK_DIR => afterpack::measure_into(source, &mut found),
         _ => {}
     }
     found

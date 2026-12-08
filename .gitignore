@@ -27,6 +27,7 @@ web/src/engine/pkg
 /tools/obfuscators/node_modules/
 /tools/js-confuser/node_modules
 /tools/javascript-obfuscator-lite/node_modules/
+/tools/afterpack/node_modules/
 /tools/encoders/node_modules/
 /tools/closure/node_modules/
 /tools/obfuscator-plugins/node_modules/
