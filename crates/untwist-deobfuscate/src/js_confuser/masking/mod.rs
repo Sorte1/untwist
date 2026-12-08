@@ -1,3 +1,4 @@
+mod copied;
 mod rewrite;
 mod shape;
 
@@ -12,6 +13,7 @@ use untwist_core::pass::Cx;
 use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
 
+use self::copied::uncopy_rests;
 use self::rewrite::{fresh_names, Unmasker};
 use self::shape::{masked, Masked};
 use super::ast::Ctx;
@@ -232,6 +234,9 @@ fn analyse(
 }
 
 pub(in crate::js_confuser) fn unmask<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+    if rest_function_hint(program.source_text) {
+        uncopy_rests(program, cx);
+    }
     let plan = analyse(
         program,
         cx.scoping(),

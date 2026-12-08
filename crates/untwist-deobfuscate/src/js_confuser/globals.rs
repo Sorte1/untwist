@@ -77,6 +77,7 @@ static GLOBAL_OBJECT: Reliance = Reliance {
 #[derive(Default)]
 pub struct InlineGlobals {
     settled: bool,
+    retry: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -123,9 +124,7 @@ fn getters(
                     .filter(|(r, _)| inside(function.span, r.span))
                     .all(|(r, name)| match r.symbol {
                         None => FIXED.contains(name) && !is_foreign_global(name),
-                        Some(s) => {
-                            inside(function.span, scoping.symbol_span(s)) || helpers.contains(&s)
-                        }
+                        Some(s) => declared_within(function, s, scoping) || helpers.contains(&s),
                     })
         })
         .map(|(symbol, function)| Getter {
@@ -133,6 +132,14 @@ fn getters(
             statement: function.span,
         })
         .collect()
+}
+
+fn declared_within(function: &Function<'_>, symbol: SymbolId, scoping: &Scoping) -> bool {
+    function.scope_id.get().is_some_and(|own| {
+        scoping
+            .scope_ancestors(scoping.symbol_scope_id(symbol))
+            .any(|scope| scope == own)
+    })
 }
 
 struct Holder {
@@ -230,12 +237,9 @@ struct Mapper {
     cases: Vec<(String, String)>,
 }
 
-fn mapper_cases(
-    function: &Function<'_>,
-    holder: SymbolId,
-    scoping: &Scoping,
-) -> Option<Vec<(String, String)>> {
-    if function.params.rest.is_some() {
+fn plain_param<'k, 'a>(function: &'k Function<'a>) -> Option<(SymbolId, &'k [Statement<'a>])> {
+    let body = function.body.as_ref()?;
+    if function.params.rest.is_some() || !body.directives.is_empty() {
         return None;
     }
     let [param] = function.params.items.as_slice() else {
@@ -245,13 +249,88 @@ fn mapper_cases(
     else {
         return None;
     };
+    Some((param.symbol_id.get()?, &body.statements))
+}
+
+fn computed_key(key: &Expression<'_>) -> Option<String> {
+    match key {
+        Expression::StringLiteral(s) => s.value.as_str().map(str::to_string),
+        Expression::NumericLiteral(n) => Some(n.value.to_string()),
+        _ => None,
+    }
+}
+
+fn is_rest_slot(expr: &Expression<'_>, rest: SymbolId, key: &str, scoping: &Scoping) -> bool {
+    let (object, found) = match expr.without_parentheses() {
+        Expression::ComputedMemberExpression(m) if !m.optional => {
+            (&m.object, computed_key(&m.expression))
+        }
+        Expression::StaticMemberExpression(m) if !m.optional => {
+            (&m.object, Some(m.property.name.to_string()))
+        }
+        _ => return false,
+    };
+    found.as_deref() == Some(key) && symbol_of(object, scoping) == Some(rest)
+}
+
+fn is_rest_length(target: &AssignmentTarget<'_>, rest: SymbolId, scoping: &Scoping) -> bool {
+    let (object, found) = match target {
+        AssignmentTarget::ComputedMemberExpression(m) => (&m.object, computed_key(&m.expression)),
+        AssignmentTarget::StaticMemberExpression(m) => {
+            (&m.object, Some(m.property.name.to_string()))
+        }
+        _ => return false,
+    };
+    found.as_deref() == Some("length") && symbol_of(object, scoping) == Some(rest)
+}
+
+fn masked_param<'k, 'a>(
+    function: &'k Function<'a>,
+    scoping: &Scoping,
+) -> Option<(SymbolId, &'k [Statement<'a>])> {
     let body = function.body.as_ref()?;
-    let [Statement::SwitchStatement(switch)] = body.statements.as_slice() else {
+    let rest = function.params.rest.as_ref()?;
+    let BindingPattern::BindingIdentifier(rest) = &rest.rest.argument else {
         return None;
     };
-    if !body.directives.is_empty()
-        || symbol_of(&switch.discriminant, scoping) != param.symbol_id.get()
-    {
+    if !function.params.items.is_empty() || !body.directives.is_empty() {
+        return None;
+    }
+    let rest = rest.symbol_id.get()?;
+    let [Statement::ExpressionStatement(length), switch @ Statement::SwitchStatement(_)] =
+        body.statements.as_slice()
+    else {
+        return None;
+    };
+    let Expression::AssignmentExpression(assign) = &length.expression else {
+        return None;
+    };
+    let one = matches!(&assign.right, Expression::NumericLiteral(n) if n.value == 1.0);
+    let target = is_rest_length(&assign.left, rest, scoping);
+    (assign.operator == AssignmentOperator::Assign && one && target)
+        .then(|| (rest, std::slice::from_ref(switch)))
+}
+
+fn mapper_cases(
+    function: &Function<'_>,
+    holder: SymbolId,
+    scoping: &Scoping,
+) -> Option<Vec<(String, String)>> {
+    let (param, masked, statements) = match plain_param(function) {
+        Some((param, statements)) => (param, false, statements),
+        None => {
+            let (rest, statements) = masked_param(function, scoping)?;
+            (rest, true, statements)
+        }
+    };
+    let [Statement::SwitchStatement(switch)] = statements else {
+        return None;
+    };
+    let reads_param = match masked {
+        false => symbol_of(&switch.discriminant, scoping) == Some(param),
+        true => is_rest_slot(&switch.discriminant, param, "0", scoping),
+    };
+    if !reads_param {
         return None;
     }
     switch
@@ -294,6 +373,14 @@ fn mappers(
             })
         })
         .collect()
+}
+
+fn reshaped_confuser(source: &str) -> bool {
+    untwist_core::text::contains(source, GETTER_MARK)
+        && (untwist_core::text::contains(source, "TextDecoder")
+            || super::cff::HINTS
+                .iter()
+                .any(|hint| untwist_core::text::contains(source, hint)))
 }
 
 fn runs_no_code(statement: &Statement<'_>) -> bool {
@@ -464,14 +551,20 @@ impl<'a> Pass<'a> for InlineGlobals {
         Interest::ENTER_PROGRAM
     }
 
+    fn reset(&mut self) {
+        self.settled &= !self.retry;
+    }
+
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         if self.settled {
             return;
         }
         self.settled = true;
         let Some(plan) = analyse(program, cx.scoping(), cx.opts.nested_root) else {
+            self.retry = !has_module_syntax(program) && reshaped_confuser(program.source_text);
             return;
         };
+        self.retry = false;
         if plan.folds.is_empty() {
             if let Some(note) = plan.note {
                 cx.note(format!("js-confuser global concealing kept: {note}"), None);
@@ -501,12 +594,13 @@ impl<'a> Pass<'a> for InlineGlobals {
             cx.note("js-confuser global concealing kept: the program may replace globalThis, Object or String, which its global getter reads", None);
             return;
         }
-        if judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some() {
+        let judges_reach = !cx.opts.unsafe_transforms;
+        if judges_reach && (judged.reach.reach.is_some() || judged.reach.reach_by_code.is_some()) {
             cx.note("js-confuser global concealing kept: code may reach its machinery through the global object or code text", None);
             return;
         }
         let mut plan = plan;
-        if !plan.removals.is_empty() && names_observed(&judged.reach) {
+        if judges_reach && !plan.removals.is_empty() && names_observed(&judged.reach) {
             plan.removals.clear();
             cx.note("js-confuser global concealing: code may observe the global object's names, so its machinery is kept", None);
         } else if !plan.removals.is_empty() && judged.reach.outside_premise.is_some() {

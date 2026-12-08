@@ -1,6 +1,7 @@
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
 use oxc_span::Span;
+use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
@@ -128,12 +129,20 @@ fn lifted_decode<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> bool {
     let scoping = cx.scoping();
     let refs = super::refs::scan(program, scoping);
     let module = untwist_core::semantic::has_module_syntax(program);
-    if module || refs.has_with || untwist_core::semantic::may_call_eval(scoping) {
+    if module
+        || refs.has_with
+        || untwist_core::semantic::may_call_eval(scoping)
+        || analyse::binds_prelude_key(scoping)
+    {
         return false;
     }
     let Some(found) = lifted::analyse(program, scoping, &refs) else {
         return false;
     };
+    let dead: Vec<SymbolId> = found.dead.iter().copied().collect();
+    if super::refs::shared_elsewhere(program, scoping, cx.opts.nested_root, &dead) {
+        return false;
+    }
     let mut trial = program.clone_in(cx.allocator());
     let mut folds = ExprEdits::new();
     for (span, text) in &found.folds {
