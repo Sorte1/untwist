@@ -115,7 +115,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 117);
+    assert_eq!(fixtures.len(), 118);
     fixtures
 }
 
@@ -353,6 +353,14 @@ fn a_flattened_control_flow_machine_is_undone_in_both_lanes() {
         assert!(!code.contains("_cff_sum"), "{code}");
         assert!(!code.contains("_main("), "{code}");
         assert!(code.contains("\"many \""), "{code}");
+    }
+}
+
+#[test]
+fn a_function_entry_whose_flag_and_result_are_declared_apart_is_undone_in_both_lanes() {
+    let source = named(&fixtures(), "cff-split-entry-head.js");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("_cff_sum"), "{code}");
     }
 }
 
