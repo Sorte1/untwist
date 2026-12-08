@@ -173,3 +173,15 @@ fn classes_called_without_new_and_listed_keep_their_constructors() {
     let code = transformed(true, &fixture(IDENTITY));
     assert!(code.contains("var Shape = function"), "{code}");
 }
+
+#[test]
+fn an_unrecognised_polyfill_keeps_every_class() {
+    let text = tampered(
+        EXTENDS,
+        "function(a){return a?a:{}}",
+        "function(a){return {}}",
+    );
+    let code = transformed(true, &text);
+    assert!(code.contains(ANIMAL_FUNCTION), "{code}");
+    assert!(!code.contains(DOG_CLASS), "{code}");
+}

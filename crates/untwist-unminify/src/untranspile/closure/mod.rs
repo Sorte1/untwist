@@ -310,7 +310,9 @@ impl ClosureRuntime {
         }
         changes += remove_calls(program, &spans, cx);
         if unsafe_transforms && verdict.allows_unsafe() {
-            changes += classes::convert(program, &runtime, cx);
+            if calls.iter().all(|call| call.factory != Factory::Opaque) {
+                changes += classes::convert(program, &runtime, cx);
+            }
             self.pending = iterate::prepare(program, &runtime, cx);
             let none = FxHashSet::default();
             let removed = self

@@ -174,7 +174,9 @@ unminify pass, on the program as the deobfuscate stage left it.
   undeclared name, `arguments` read in a function that writes a parameter, `arguments.callee`,
   `this` in a nested function, a nested function declaration in a block, a legacy octal literal
   or escape, a strict-mode reserved word, or duplicate parameters. A program with a `for…in`
-  loop, or one that reads `superClass_` from a class or a `.constructor`, keeps every class. The
+  loop, one that reads `superClass_` from a class or a `.constructor`, or one with a
+  `$jscomp.polyfill` call whose factory is not recognised (it may replace `Reflect` or `Object`,
+  which `inherits` and `construct` read when they run) keeps every class. The
   rewrite assumes, beyond the unsafe lane's premises:
   - **Methods and accessors are never constructed, and their `prototype` and `name` are never
     read**, as for Babel's classes above.
