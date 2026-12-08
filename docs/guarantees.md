@@ -54,6 +54,9 @@ The promise holds under these premises, which no rewrite checks:
     an input whose console disable silences the console part-way through prints more lines once it
     is gone. No note names this removal; the obfuscator gates check it by comparing the output with
     the source program, not with the obfuscated input.
+12. **The host clock reads a year from 0 to 9999.** node's `Date()` text then holds the same
+    separators and `GMT` at fixed positions in every time zone, and a JSFuck letter read from them
+    decodes ([layers](known-divergences/layers.md)).
 
 Inside those premises the default lane also keeps:
 

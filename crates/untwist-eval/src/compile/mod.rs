@@ -1,6 +1,7 @@
 mod assign;
 mod block;
 mod call;
+mod clock;
 mod declare;
 mod defaults;
 pub(crate) mod depth;

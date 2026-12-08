@@ -504,6 +504,11 @@ fn compile_member_value<'a>(
     if private(member) {
         return refused(&PRIVATE_FIELD);
     }
+    if let MemberExpression::ComputedMemberExpression(computed) = member {
+        if let Some(code) = super::clock::compile_clock_read(computed, scope, cx) {
+            return code;
+        }
+    }
     let optional = member.optional();
     let object = compile_expression(member.object(), scope, cx);
     let key = Key::of(member, scope, cx);
@@ -597,6 +602,9 @@ fn compile_computed_read_link<'a>(
 ) -> Link<'a> {
     #[cfg(feature = "test-hooks")]
     crate::test_hooks::note_compiled_node(node.span);
+    if let Some(code) = super::clock::compile_clock_read(node, scope, cx) {
+        return link(move |interp, frame, reach| code.run(interp, frame, reach).map(Some));
+    }
     let optional = node.optional;
     let base = compile_chain_base(&node.object, scope, cx);
     let key = compile_expression(&node.expression, scope, cx);

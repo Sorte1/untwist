@@ -432,7 +432,7 @@ const SESSION: &str =
 const NATIVE_LOOPS: &str =
     "native decoder loops: a compiled frame's slots, read before the loop and written back after it";
 
-const INVENTORY: [(&str, &str, usize, &str); 80] = [
+const INVENTORY: [(&str, &str, usize, &str); 81] = [
     ("builtins/charged.rs", "FrameRef<'", 3, HOLDER),
     ("builtins/mod.rs", "FrameRef<'", 7, REALM),
     ("builtins/mod.rs", "Frame<'", 1, REALM),
@@ -460,6 +460,7 @@ const INVENTORY: [(&str, &str, usize, &str); 80] = [
         1,
         COMPILED_ENTRIES_ROLE,
     ),
+    ("compile/clock.rs", "interp.call(", 1, COMPILED),
     ("compile/expr.rs", "FrameRef<'", 11, COMPILED),
     ("compile/expr.rs", "global_env(", 1, COMPILED_ROW),
     ("compile/expr.rs", "interp.call(", 1, COMPILED),
