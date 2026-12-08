@@ -353,10 +353,15 @@ impl<'a> Pass<'a> for UnreadDecoys {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if !is_commonjs(program) || scope_hazard(cx.scoping()).is_some() {
+        if scope_hazard(cx.scoping()).is_some() {
             return;
         }
-        let removals = planned_removals(program, cx);
+        let mut removals = if is_commonjs(program) {
+            planned_removals(program, cx)
+        } else {
+            Vec::new()
+        };
+        removals.extend(crate::zombie_vars::removals(program, cx));
         if removals.is_empty() {
             return;
         }

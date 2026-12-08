@@ -23,6 +23,11 @@ All notable changes to this project are documented in this file. The format is b
   `function (s, h) { return s OP h; }(a, b)` to `a OP b` in both lanes; the arguments are
   evaluated in the same order either way. javascript-obfuscator-lite matrix: assignment-junk and
   binary-expression 8/8 in both lanes.
+- `unread-decoys` removes a write-only `var`, declared once with a literal and then only assigned
+  literals in statements of their own (javascript-obfuscator-lite's zombie code), together with its
+  assignments: inside functions and at the top level of CommonJS and module inputs in both lanes,
+  and at the top level of a classic script under `--unsafe` when the program shows no way to
+  reach the global object by its name and no other input is given.
 - Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
   runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
   fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill

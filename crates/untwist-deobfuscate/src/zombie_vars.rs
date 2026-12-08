@@ -1,0 +1,199 @@
+use oxc_allocator::Vec as AVec;
+use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_semantic::Scoping;
+use oxc_span::{GetSpan, Span};
+use oxc_syntax::operator::AssignmentOperator;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
+use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::host_globals::{is_host_global, is_host_global_property};
+use untwist_core::pass::Cx;
+use untwist_core::semantic::{other_inputs_given, top_level_is_local};
+
+use crate::calls::agnostic::{global_reach, ReachWatch};
+use crate::immediate_calls::is_literal_tree;
+
+const UNWRITABLE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
+
+#[derive(Default)]
+struct Found {
+    declarations: FxHashMap<SymbolId, Vec<Span>>,
+    writes: FxHashMap<SymbolId, Vec<Span>>,
+    spans: FxHashMap<Span, usize>,
+}
+
+impl Found {
+    fn spans_of(&self, symbol: SymbolId) -> impl Iterator<Item = Span> + '_ {
+        let declarations = self.declarations.get(&symbol).into_iter().flatten();
+        let writes = self.writes.get(&symbol).into_iter().flatten();
+        declarations.chain(writes).copied()
+    }
+
+    fn removable(&self, symbol: SymbolId) -> bool {
+        self.spans_of(symbol)
+            .all(|span| span.start < span.end && self.spans.get(&span) == Some(&1))
+    }
+}
+
+struct Scan<'s> {
+    scoping: &'s Scoping,
+    found: Found,
+}
+
+fn declared(statement: &Statement<'_>) -> Option<SymbolId> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return None;
+    };
+    if declaration.kind != VariableDeclarationKind::Var || declaration.declare {
+        return None;
+    }
+    let [declarator] = declaration.declarations.as_slice() else {
+        return None;
+    };
+    let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+        return None;
+    };
+    let inert = declarator.init.as_ref().is_none_or(is_literal_tree);
+    inert.then(|| id.symbol_id.get()).flatten()
+}
+
+fn written(statement: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let Expression::AssignmentExpression(assignment) = statement.expression.without_parentheses()
+    else {
+        return None;
+    };
+    let AssignmentTarget::AssignmentTargetIdentifier(target) = &assignment.left else {
+        return None;
+    };
+    if assignment.operator != AssignmentOperator::Assign || !is_literal_tree(&assignment.right) {
+        return None;
+    }
+    scoping
+        .get_reference(target.reference_id.get()?)
+        .symbol_id()
+}
+
+impl<'a> VisitJs<'a> for Scan<'_> {
+    fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
+        for statement in it {
+            *self.found.spans.entry(statement.span()).or_default() += 1;
+            if let Some(symbol) = declared(statement) {
+                let spans = self.found.declarations.entry(symbol).or_default();
+                spans.push(statement.span());
+            } else if let Some(symbol) = written(statement, self.scoping) {
+                let spans = self.found.writes.entry(symbol).or_default();
+                spans.push(statement.span());
+            }
+        }
+        walk_js::walk_statements(self, it);
+    }
+}
+
+fn catch_names(scoping: &Scoping) -> FxHashSet<&str> {
+    scoping
+        .symbol_ids()
+        .filter(|symbol| scoping.symbol_flags(*symbol).is_catch_variable())
+        .map(|symbol| scoping.symbol_name(symbol))
+        .collect()
+}
+
+fn write_only(scoping: &Scoping, symbol: SymbolId, writes: usize) -> bool {
+    let flags = scoping.symbol_flags(symbol);
+    let only_var = flags & !SymbolFlags::FunctionScopedVariable == SymbolFlags::empty();
+    let mut references = scoping.get_resolved_references(symbol);
+    let count = scoping.get_resolved_reference_ids(symbol).len();
+    only_var
+        && scoping.symbol_redeclarations(symbol).is_empty()
+        && count == writes
+        && references.all(|reference| reference.is_write() && !reference.is_read())
+}
+
+struct Lane {
+    globals: bool,
+    unsafe_lane: bool,
+}
+
+impl Lane {
+    fn of(program: &Program<'_>, cx: &Cx<'_, '_>) -> Self {
+        Self {
+            globals: !cx.opts.nested_root && !top_level_is_local(program),
+            unsafe_lane: cx.opts.unsafe_transforms,
+        }
+    }
+
+    fn may_drop_global(&self, name: &str) -> bool {
+        self.unsafe_lane
+            && !other_inputs_given()
+            && !UNWRITABLE_GLOBALS.contains(&name)
+            && !is_host_global(name)
+            && !is_host_global_property(name)
+    }
+}
+
+fn candidates(found: &Found, scoping: &Scoping, lane: &Lane) -> (Vec<SymbolId>, Vec<SymbolId>) {
+    let catches = catch_names(scoping);
+    let root = scoping.root_scope_id();
+    let mut nested = Vec::new();
+    let mut globals = Vec::new();
+    for (symbol, declarations) in &found.declarations {
+        let writes = found.writes.get(symbol).map_or(0, Vec::len);
+        let name = scoping.symbol_name(*symbol);
+        let single = declarations.len() == 1 && writes > 0;
+        if !single || catches.contains(name) || !found.removable(*symbol) {
+            continue;
+        }
+        if !write_only(scoping, *symbol, writes) {
+            continue;
+        }
+        let global = lane.globals && scoping.symbol_scope_id(*symbol) == root;
+        match global {
+            false => nested.push(*symbol),
+            true if lane.may_drop_global(name) => globals.push(*symbol),
+            true => {}
+        }
+    }
+    (nested, globals)
+}
+
+fn unreached(program: &Program<'_>, scoping: &Scoping, globals: Vec<SymbolId>) -> Vec<SymbolId> {
+    if globals.is_empty() {
+        return globals;
+    }
+    let names: Vec<&str> = globals
+        .iter()
+        .map(|symbol| scoping.symbol_name(*symbol))
+        .collect();
+    let watch = ReachWatch {
+        names: &names,
+        props: &names,
+        fns: &[],
+        observe: true,
+    };
+    let found = global_reach(program, scoping, (None, &[]), watch);
+    if found.reach.is_some() || found.reach_by_code.is_some() || found.observed.is_some() {
+        return Vec::new();
+    }
+    globals
+}
+
+pub(crate) fn removals(program: &Program<'_>, cx: &Cx<'_, '_>) -> Vec<Span> {
+    let scoping = cx.scoping();
+    let mut scan = Scan {
+        scoping,
+        found: Found::default(),
+    };
+    scan.visit_program(program);
+    let found = scan.found;
+    let lane = Lane::of(program, cx);
+    let (mut symbols, globals) = candidates(&found, scoping, &lane);
+    symbols.extend(unreached(program, scoping, globals));
+    let mut spans = Vec::new();
+    for symbol in symbols {
+        spans.extend(found.spans_of(symbol));
+    }
+    spans.sort_unstable();
+    spans
+}

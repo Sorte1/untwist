@@ -86,7 +86,8 @@ README lists them in full; in short:
   whose `eval` may);
 - no code observes a classic script's top-level bindings, or the obfuscator's string array,
   decoders, decoder aliases and protections, through the global object, reflection or global code
-  text other than in the ways the scan sees, so they may be renamed or removed;
+  text other than in the ways the scan sees, so they may be renamed or removed (a top-level `var`
+  that is only ever assigned literal values is removed with its assignments);
 - a string-array rotator reaches its checksum, an obfuscator.io domain lock passes, and no block
   function or direct `eval` overwrites a decoder alias, wrapper or decoder argument through
   Annex B hoisting;

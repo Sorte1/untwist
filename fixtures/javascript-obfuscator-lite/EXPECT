@@ -2,12 +2,12 @@
 # An xfail that passes fails the run: remove its line when the cause is fixed. cargo xtask obf-options --dir fixtures/javascript-obfuscator-lite --baseline fixtures/javascript-obfuscator-lite/BASELINE ranks the cause keys.
 string-array--mixed-1.js	safe	machinery	xfail	lite-string-method: safe lane: a string-array read is the base of a method call ('2026-11-03'.match(...)) and the built-in scan cannot show String.prototype unpatched, so a missing method could print the read's text in its error and the array is not inlined
 defaults--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
-defaults--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
+defaults--*	safe	machinery	xfail	lite-zombie: safe lane: zombieCode's write-only top-level var _N = ...; _N = ...; pairs stay, a classic script's top-level var is a global property other scripts may read (removed under --unsafe and in functions)
 defaults+eval--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
-defaults+eval--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
+defaults+eval--*	safe	machinery	xfail	lite-zombie: safe lane: zombieCode's write-only top-level var _N = ...; _N = ...; pairs stay, a classic script's top-level var is a global property other scripts may read (removed under --unsafe and in functions)
 compact--mixed-1.js	*	machinery	xfail	lite-string-array: the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
-compact--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
-zombie-code--*	*	machinery	xfail	lite-zombie: zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
+compact--*	safe	machinery	xfail	lite-zombie: safe lane: zombieCode's write-only top-level var _N = ...; _N = ...; pairs stay, a classic script's top-level var is a global property other scripts may read (removed under --unsafe and in functions)
+zombie-code--*	safe	machinery	xfail	lite-zombie: safe lane: zombieCode's write-only top-level var _N = ...; _N = ...; pairs stay, a classic script's top-level var is a global property other scripts may read (removed under --unsafe and in functions)
 eval--functions-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
 eval--classes-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
 eval--control-1.js	safe	machinery	xfail	lite-eval: safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover

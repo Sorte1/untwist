@@ -393,7 +393,11 @@ An input is taken as an ES module, as node 22 takes it, when it is named `.mjs`,
 which node's CommonJS wrapper does not allow. A `.cjs` input is always CommonJS, as in node: its
 top-level names live in node's module wrapper, so they are neither properties of the global object
 nor shared with other inputs, and a top-level function or literal data declaration nothing reads
-is removed (`unread-decoys`); an input whose own level reads `arguments`, `new.target` or `eval`
+is removed (`unread-decoys`). The same pass removes a `var` that is declared once with a literal
+value and then only ever assigned literal values in statements of their own, with those
+assignments: inside a function in both lanes, at the top level of a CommonJS or module input in
+both lanes, and at the top level of a classic script only under `--unsafe`, when no other input is
+given and the program shows no way to reach the global object by that name; an input whose own level reads `arguments`, `new.target` or `eval`
 is treated as a script or CommonJS. `--source-type script|module|commonjs` picks the goal for
 every input instead of the extension. Any
 other `.js` input is a script or CommonJS, also one that parses only by calling a global named
