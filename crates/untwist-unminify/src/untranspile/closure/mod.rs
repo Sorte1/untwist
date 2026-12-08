@@ -16,6 +16,12 @@ mod class_shape;
 mod class_strict;
 mod class_super;
 mod classes;
+mod gen_canon;
+mod gen_graph;
+mod gen_layout;
+mod gen_spine;
+mod gen_trace;
+mod generators;
 mod global;
 mod iterate;
 mod loops;
@@ -311,6 +317,7 @@ impl ClosureRuntime {
         changes += remove_calls(program, &spans, cx);
         if unsafe_transforms && verdict.allows_unsafe() {
             if calls.iter().all(|call| call.factory != Factory::Opaque) {
+                changes += generators::convert(program, &runtime, cx);
                 changes += classes::convert(program, &runtime, cx);
             }
             self.pending = iterate::prepare(program, &runtime, cx);
