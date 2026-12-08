@@ -1,0 +1,99 @@
+use std::sync::OnceLock;
+
+use oxc_allocator::{Allocator, CloneIn};
+use oxc_ast::ast::*;
+use oxc_ast::builder::AstBuilder;
+use oxc_ast_visit::{walk, Visit};
+use oxc_semantic::Scoping;
+use oxc_span::Span;
+use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashMap;
+use untwist_core::semantic::build_scoping;
+use untwist_core::semantic::builtins::{unpatched_in_every_input, Reliance};
+use untwist_eval::fold::Const;
+
+use super::plan::Plan;
+use super::rewrite::{apply_edits, edits, unwrap};
+use crate::bindings::resolved_symbol;
+
+fn every_builtin() -> &'static Reliance {
+    static RELIANCE: OnceLock<Reliance> = OnceLock::new();
+    RELIANCE.get_or_init(|| Reliance {
+        roots: untwist_eval::builtins::all_root_names(),
+        members: &[],
+    })
+}
+
+struct Keys<'s> {
+    scoping: &'s Scoping,
+    decoded: FxHashMap<Span, &'s Const>,
+    constants: FxHashMap<SymbolId, &'s Const>,
+    reads: Vec<(Span, Const)>,
+}
+
+impl<'a> Visit<'a> for Keys<'_> {
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind == VariableDeclarationKind::Const {
+            for declarator in &it.declarations {
+                let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(call))) =
+                    (&declarator.id, &declarator.init)
+                else {
+                    continue;
+                };
+                if let (Some(symbol), Some(value)) =
+                    (id.symbol_id.get(), self.decoded.get(&call.span))
+                {
+                    self.constants.insert(symbol, value);
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, it);
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let value =
+            resolved_symbol(it, self.scoping).and_then(|symbol| self.constants.get(&symbol));
+        if let Some(value) = value {
+            self.reads.push((it.span, (*value).clone()));
+        }
+    }
+}
+
+fn constant_reads(program: &Program<'_>, scoping: &Scoping, plan: &Plan) -> Vec<(Span, Const)> {
+    let mut keys = Keys {
+        scoping,
+        decoded: plan
+            .decoded
+            .iter()
+            .map(|(span, value)| (*span, value))
+            .collect(),
+        constants: FxHashMap::default(),
+        reads: Vec::new(),
+    };
+    keys.visit_program(program);
+    keys.reads.clear();
+    keys.visit_program(program);
+    keys.reads
+}
+
+pub(super) fn intact_once_decoded(program: &Program<'_>, scoping: &Scoping, plan: &Plan) -> bool {
+    if !plan.unwrap {
+        return false;
+    }
+    let keys = constant_reads(program, scoping, plan);
+    let allocator = Allocator::default();
+    let builder = AstBuilder::new(&allocator);
+    let mut view = program.clone_in(&allocator);
+    let mut view_scoping = build_scoping(&view).scoping;
+    let Some(edits) = edits(plan, &keys, &builder) else {
+        return false;
+    };
+    if apply_edits(edits, &mut view, &allocator, &mut view_scoping).is_none() {
+        return false;
+    }
+    if !unwrap(plan, &mut view, &builder) {
+        return false;
+    }
+    let view_scoping = build_scoping(&view).scoping;
+    unpatched_in_every_input(&view, &view_scoping, every_builtin())
+}

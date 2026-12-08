@@ -1,0 +1,158 @@
+use untwist::{Options, Pipeline};
+use untwist_testing::js_files_in;
+use untwist_testing::node_rows::{self, node_or_skip, Mode};
+
+const UNSAFE_CLEAN: [&str; 7] = [
+    "greeting",
+    "functions",
+    "objects",
+    "classes",
+    "control",
+    "mixed",
+    "numbers",
+];
+const DEFAULT_CLEAN: [&str; 4] = ["greeting", "functions", "objects", "numbers"];
+const ENVELOPE: [&str; 3] = ["({} + \"\")", "% 95", "})(globalThis)"];
+
+fn lane(source: &str, unsafe_transforms: bool) -> String {
+    Pipeline::new(Options {
+        unsafe_transforms,
+        ..Options::default()
+    })
+    .run(source)
+    .code()
+    .to_string()
+}
+
+fn default_lane(source: &str) -> String {
+    lane(source, false)
+}
+
+fn unsafe_lane(source: &str) -> String {
+    lane(source, true)
+}
+
+fn fixtures() -> Vec<(String, String)> {
+    let fixtures = js_files_in("fixtures/afterpack");
+    assert_eq!(fixtures.len(), 32);
+    fixtures
+}
+
+fn preset(name: &str) -> Vec<(String, String)> {
+    fixtures()
+        .into_iter()
+        .filter(|(label, _)| {
+            label
+                .rsplit('/')
+                .next()
+                .is_some_and(|file| file.starts_with(&format!("{name}--")))
+        })
+        .collect()
+}
+
+fn light(program: &str) -> String {
+    preset("light")
+        .into_iter()
+        .find(|(label, _)| label.ends_with(&format!("light--{program}-1.js")))
+        .map(|(_, source)| source)
+        .unwrap_or_else(|| panic!("no light fixture for {program}"))
+}
+
+fn envelope_left(code: &str) -> Vec<&'static str> {
+    ENVELOPE
+        .iter()
+        .copied()
+        .filter(|mark| code.contains(mark))
+        .collect()
+}
+
+fn replaced(source: &str, from: &str, to: &str) -> String {
+    assert!(source.contains(from), "{from} not in the fixture");
+    source.replacen(from, to, 1)
+}
+
+#[test]
+fn every_afterpack_fixture_prints_what_node_prints_in_both_lanes() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let wrong = node_rows::mismatches(&node, &fixtures(), &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn light_strings_decode_and_the_envelope_goes_under_unsafe() {
+    for program in UNSAFE_CLEAN {
+        let code = unsafe_lane(&light(program));
+        assert!(envelope_left(&code).is_empty(), "{program}\n{code}");
+    }
+}
+
+#[test]
+fn light_strings_decode_and_the_envelope_goes_in_the_default_lane_when_no_built_in_is_aliased() {
+    for program in DEFAULT_CLEAN {
+        let code = default_lane(&light(program));
+        assert!(envelope_left(&code).is_empty(), "{program}\n{code}");
+    }
+    let code = default_lane(&light("greeting"));
+    assert!(code.contains("\"hello, \""), "{code}");
+}
+
+#[test]
+fn a_program_that_passes_built_ins_around_keeps_its_envelope_in_the_default_lane() {
+    let code = default_lane(&light("classes"));
+    assert!(code.contains("% 95"), "{code}");
+}
+
+#[test]
+fn ascii_strings_decode_beside_a_sorting_decoder_the_evaluator_cannot_run() {
+    let code = unsafe_lane(&light("strings"));
+    assert!(code.contains("\"lorem\""), "{code}");
+    assert!(code.contains("% 95"), "{code}");
+}
+
+#[test]
+fn a_body_that_patches_split_keeps_the_decoder_in_the_default_lane() {
+    let source = replaced(
+        &light("greeting"),
+        "greet=function(S)",
+        "String.prototype.split=function(){return[\"h\",\"i\"]};greet=function(S)",
+    );
+    let code = default_lane(&source);
+    assert!(code.contains("% 95"), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let rows = [("patched-split.js".to_string(), source)];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_shadowing_global_this_keeps_the_global_parameter() {
+    let source = replaced(
+        &light("greeting"),
+        "Q[O][N](greet(guests[i]));",
+        "(globalThis=>Q[O][N](greet(guests[i])))(0);",
+    );
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let rows = [("shadowed-global.js".to_string(), source)];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_early_statement_keeps_the_envelope() {
+    let source = format!(
+        "String.prototype.split = function () {{ return [\"h\", \"i\"]; }};\n{}",
+        light("greeting")
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("% 95"), "{code}");
+    }
+}

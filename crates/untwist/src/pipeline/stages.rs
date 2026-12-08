@@ -534,7 +534,7 @@ impl Pipeline {
             return (sem, PreparedSlot::default());
         }
         let started = self.begin("prepare");
-        let mut ctors: Vec<PassCtor<'a>> = untwist_deobfuscate::js_confuser::ctors();
+        let mut ctors: Vec<PassCtor<'a>> = untwist_deobfuscate::prepare_ctors();
         ctors.extend(prepare_ctors());
         let mut group = PassGroup::from_ctors(&ctors, site.pass_opts.clone());
         let (sem, report, last) =

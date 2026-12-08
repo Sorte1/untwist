@@ -1,0 +1,181 @@
+use oxc_ast::ast::*;
+use oxc_semantic::Scoping;
+use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
+use oxc_syntax::symbol::SymbolId;
+
+use crate::bindings::resolved_symbol;
+use crate::pure_calls::simple_params;
+
+const GLOBAL: &str = "globalThis";
+const GLOBAL_VALUES: [&str; 3] = ["Infinity", "NaN", "undefined"];
+const MAX_DEPTH: u32 = 64;
+
+pub(super) struct Envelope<'k, 'a> {
+    pub(super) statement: usize,
+    pub(super) outer: &'k CallExpression<'a>,
+    pub(super) outer_params: Vec<SymbolId>,
+    pub(super) decoders: &'k CallExpression<'a>,
+    pub(super) decoder_params: Vec<SymbolId>,
+    pub(super) global: &'k CallExpression<'a>,
+    pub(super) global_param: SymbolId,
+}
+
+fn sole_call<'k, 'a>(body: &'k ArrowFunctionBody<'a>) -> Option<&'k CallExpression<'a>> {
+    let ArrowFunctionBody::FunctionBody(body) = body else {
+        return None;
+    };
+    if !body.directives.is_empty() {
+        return None;
+    }
+    let [Statement::ExpressionStatement(statement)] = body.statements.as_slice() else {
+        return None;
+    };
+    match statement.expression.without_parentheses() {
+        Expression::CallExpression(call) => Some(call),
+        _ => None,
+    }
+}
+
+fn arrow_callee<'k, 'a>(
+    call: &'k CallExpression<'a>,
+) -> Option<(&'k ArrowFunctionExpression<'a>, Vec<SymbolId>)> {
+    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses() else {
+        return None;
+    };
+    if arrow.r#async || call.optional {
+        return None;
+    }
+    let params = simple_params(&arrow.params)?;
+    (params.len() == call.arguments.len()).then_some((arrow, params))
+}
+
+fn bare_declaration(statement: &Statement<'_>) -> bool {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return false;
+    };
+    declaration.kind != VariableDeclarationKind::Const
+        && declaration.declarations.iter().all(|declarator| {
+            declarator.init.is_none()
+                && matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+        })
+}
+
+fn unbound_global(expr: &Expression<'_>, scoping: &Scoping, names: &[&str]) -> bool {
+    matches!(expr.without_parentheses(), Expression::Identifier(id)
+        if names.contains(&id.name.as_str()) && resolved_symbol(id, scoping).is_none())
+}
+
+pub(super) fn coercion_text(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let next = depth + 1;
+    match expr.without_parentheses() {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_) => true,
+        Expression::Identifier(_) => unbound_global(expr, scoping, &GLOBAL_VALUES),
+        Expression::ObjectExpression(object) => object.properties.is_empty(),
+        Expression::ArrayExpression(array) => array.elements.is_empty(),
+        Expression::UnaryExpression(unary) => {
+            unary.operator == UnaryOperator::LogicalNot
+                && matches!(
+                    unary.argument.without_parentheses(),
+                    Expression::NumericLiteral(_)
+                )
+        }
+        Expression::BinaryExpression(binary) => match binary.operator {
+            BinaryOperator::Division => {
+                matches!(
+                    binary.left.without_parentheses(),
+                    Expression::NumericLiteral(_)
+                ) && matches!(
+                    binary.right.without_parentheses(),
+                    Expression::NumericLiteral(_)
+                )
+            }
+            BinaryOperator::Addition => {
+                coercion_text(&binary.left, scoping, next)
+                    && coercion_text(&binary.right, scoping, next)
+            }
+            _ => false,
+        },
+        Expression::ComputedMemberExpression(member) => {
+            !member.optional
+                && coercion_text(&member.object, scoping, next)
+                && coercion_text(&member.expression, scoping, next)
+        }
+        _ => false,
+    }
+}
+
+fn global_call<'k, 'a>(
+    call: &'k CallExpression<'a>,
+    scoping: &Scoping,
+) -> Option<(&'k CallExpression<'a>, SymbolId)> {
+    let (_, params) = arrow_callee(call)?;
+    let ([param], [argument]) = (params.as_slice(), call.arguments.as_slice()) else {
+        return None;
+    };
+    let global = argument
+        .as_expression()
+        .is_some_and(|expr| unbound_global(expr, scoping, &[GLOBAL]));
+    global.then_some((call, *param))
+}
+
+fn decoder_call<'k, 'a>(
+    call: &'k CallExpression<'a>,
+    scoping: &Scoping,
+) -> Option<(Vec<SymbolId>, &'k CallExpression<'a>, SymbolId)> {
+    let (arrow, params) = arrow_callee(call)?;
+    let decoders = call.arguments.iter().all(
+        |argument| matches!(argument, Argument::ArrowFunctionExpression(arrow) if !arrow.r#async),
+    );
+    if !decoders || params.is_empty() {
+        return None;
+    }
+    let (global, param) = global_call(sole_call(&arrow.body)?, scoping)?;
+    Some((params, global, param))
+}
+
+fn wrapped<'k, 'a>(
+    statement: &'k Statement<'a>,
+    scoping: &Scoping,
+) -> Option<(&'k CallExpression<'a>, Vec<SymbolId>)> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let Expression::CallExpression(outer) = statement.expression.without_parentheses() else {
+        return None;
+    };
+    let (_, params) = arrow_callee(outer)?;
+    let texts = outer.arguments.iter().all(|argument| {
+        argument
+            .as_expression()
+            .is_some_and(|expr| coercion_text(expr, scoping, 0))
+    });
+    texts.then_some((outer, params))
+}
+
+pub(super) fn find<'k, 'a>(
+    program: &'k Program<'a>,
+    scoping: &Scoping,
+) -> Option<Envelope<'k, 'a>> {
+    let (last, before) = program.body.split_last()?;
+    if !before.iter().all(bare_declaration) {
+        return None;
+    }
+    let (outer, outer_params) = wrapped(last, scoping)?;
+    let (arrow, _) = arrow_callee(outer)?;
+    let decoders = sole_call(&arrow.body)?;
+    let (decoder_params, global, global_param) = decoder_call(decoders, scoping)?;
+    Some(Envelope {
+        statement: before.len(),
+        outer,
+        outer_params,
+        decoders,
+        decoder_params,
+        global,
+        global_param,
+    })
+}

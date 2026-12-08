@@ -334,6 +334,14 @@ Under `--unsafe`, js-confuser's concealed strings are also decoded when control 
 their getters, decoders and `bufferToString` into functions bound to `let` names: the lane's
 premises that the obfuscator's machinery is not observed through the global object and that the
 built-ins are not patched let the getGlobal result stand for the global object and its `TextDecoder`.
+AfterPack's light preset wraps the program in arrow functions whose arguments spell
+`String.fromCharCode`, `split`, `map`, `join` and `charCodeAt` out of coercion characters
+(`({}+"")[12]`), and its string decoders read those built-ins each time they run. The default lane
+decodes them only when the built-in scan, run on the program as it reads once decoded, proves that
+nothing in it can replace a built-in, and only when no statement but bare declarations runs before
+the wrapper; the unsafe lane decodes them on its premise that the built-ins are not patched.
+Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
+binding named `globalThis` exists and nothing assigns it.
 A Closure Compiler class (a constructor joined to its parent by `$jscomp.inherits`) is only
 constructed, its constructor and methods are called with an object as `this` and none of their
 writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a
