@@ -60,11 +60,9 @@ impl<'a> Pass<'a> for DecodeAfterpack {
             cx.note(KEPT_SAFE, None);
             return;
         }
-        let Some(changes) = rewrite::rewrite(program, cx, &plan) else {
-            return;
-        };
-        cx.changed_by(changes);
-        if plan.unwrap {
+        let rewritten = rewrite::rewrite(program, cx, &plan);
+        cx.changed_by(rewritten.changes);
+        if rewritten.unwrapped {
             *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
             cx.binding_moved();
         }

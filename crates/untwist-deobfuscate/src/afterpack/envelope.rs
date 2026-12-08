@@ -65,6 +65,13 @@ fn unbound_global(expr: &Expression<'_>, scoping: &Scoping, names: &[&str]) -> b
         if names.contains(&id.name.as_str()) && resolved_symbol(id, scoping).is_none())
 }
 
+fn fresh_object(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+    )
+}
+
 pub(super) fn coercion_text(expr: &Expression<'_>, scoping: &Scoping, depth: u32) -> bool {
     if depth > MAX_DEPTH {
         return false;
@@ -152,7 +159,7 @@ fn wrapped<'k, 'a>(
     let texts = outer.arguments.iter().all(|argument| {
         argument
             .as_expression()
-            .is_some_and(|expr| coercion_text(expr, scoping, 0))
+            .is_some_and(|expr| !fresh_object(expr) && coercion_text(expr, scoping, 0))
     });
     texts.then_some((outer, params))
 }

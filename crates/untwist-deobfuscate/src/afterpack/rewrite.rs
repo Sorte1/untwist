@@ -87,16 +87,28 @@ pub(super) fn apply_edits<'a>(
     (applied == wanted).then_some(applied)
 }
 
+pub(super) struct Rewritten {
+    pub(super) changes: usize,
+    pub(super) unwrapped: bool,
+}
+
 pub(super) fn rewrite<'a>(
     program: &mut Program<'a>,
     cx: &mut Cx<'a, '_>,
     plan: &Plan,
-) -> Option<usize> {
-    let edits = edits(plan, &[], &*cx)?;
+) -> Rewritten {
+    let Some(edits) = edits(plan, &[], &*cx) else {
+        return Rewritten {
+            changes: 0,
+            unwrapped: false,
+        };
+    };
+    let wanted = edits.len();
     let allocator = cx.allocator();
-    let applied = apply_edits(edits, program, allocator, cx.scoping_mut())?;
-    if !plan.unwrap {
-        return Some(applied);
+    let applied = edits.apply(program, allocator, cx.scoping_mut());
+    let unwrapped = applied == wanted && plan.unwrap && unwrap(plan, program, &*cx);
+    Rewritten {
+        changes: applied + usize::from(unwrapped),
+        unwrapped,
     }
-    unwrap(plan, program, &*cx).then_some(applied + 1)
 }

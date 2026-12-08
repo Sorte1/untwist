@@ -137,6 +137,9 @@ fn a_shadowing_global_this_keeps_the_global_parameter() {
         "Q[O][N](greet(guests[i]));",
         "(globalThis=>Q[O][N](greet(guests[i])))(0);",
     );
+    let code = unsafe_lane(&source);
+    assert!(code.contains("})(globalThis)"), "{code}");
+    assert!(!code.contains("% 95"), "{code}");
     let Some(node) = node_or_skip() else {
         return;
     };
@@ -155,4 +158,38 @@ fn an_early_statement_keeps_the_envelope() {
     for code in [default_lane(&source), unsafe_lane(&source)] {
         assert!(code.contains("% 95"), "{code}");
     }
+}
+
+#[test]
+fn a_decoder_that_keeps_state_in_an_outer_argument_is_kept() {
+    let source = "var a;((P)=>{((D)=>{((G)=>{G.console.log(D(\"x\")+D(\"y\"))})(globalThis)})((s)=>(P.push(s),P.join(\"\")))})([]);";
+    for code in [default_lane(source), unsafe_lane(source)] {
+        assert!(code.contains("push"), "{code}");
+    }
+}
+
+#[test]
+fn a_decoder_that_writes_an_outer_parameter_is_kept() {
+    let source = "var a;((P)=>{((D)=>{((G)=>{G.console.log(D(\"x\")+D(\"y\"))})(globalThis)})((s)=>(P+=1,s+P))})(0);";
+    for code in [default_lane(source), unsafe_lane(source)] {
+        assert!(code.contains("+= 1"), "{code}");
+    }
+}
+
+#[test]
+fn a_deleted_global_parameter_is_not_written_as_global_this() {
+    let source = replaced(
+        &light("greeting"),
+        "greet=function(S)",
+        "Q[O][N](delete Q);greet=function(S)",
+    );
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("delete globalThis"), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 1] = [("unsafe", &unsafe_lane)];
+    let rows = [("deleted-global.js".to_string(), source)];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

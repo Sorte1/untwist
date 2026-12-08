@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
+use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::print::expression_text;
@@ -30,6 +31,7 @@ struct Uses<'s> {
     sites: Vec<(SymbolId, Span, String)>,
     outer_used: bool,
     globals: Vec<Span>,
+    global_deleted: bool,
 }
 
 fn call_text(callee: &str, call: &CallExpression<'_>) -> String {
@@ -65,6 +67,15 @@ impl<'a> Visit<'a> for Uses<'_> {
         walk::walk_call_expression(self, it);
     }
 
+    fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        if it.operator == UnaryOperator::Delete {
+            if let Expression::Identifier(id) = it.argument.without_parentheses() {
+                self.global_deleted |= resolved_symbol(id, self.scoping) == Some(self.global);
+            }
+        }
+        walk::walk_unary_expression(self, it);
+    }
+
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         let Some(symbol) = resolved_symbol(it, self.scoping) else {
             return;
@@ -97,6 +108,7 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
     if !envelope
         .decoder_params
         .iter()
+        .chain(&envelope.outer_params)
         .all(|symbol| every_reference_read(scoping, *symbol))
     {
         return None;
@@ -109,6 +121,7 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
         sites: Vec::new(),
         outer_used: false,
         globals: Vec::new(),
+        global_deleted: false,
     };
     uses.visit_call_expression(envelope.global);
     let sandbox = Sandbox::new(envelope, scoping, strict)?;
@@ -128,8 +141,9 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
             == scoping.get_resolved_reference_ids(*symbol).len()
     });
     let unwrap = every_use_decoded && !uses.outer_used;
-    let global_free =
-        every_reference_read(scoping, envelope.global_param) && global_name_free(scoping);
+    let global_free = !uses.global_deleted
+        && every_reference_read(scoping, envelope.global_param)
+        && global_name_free(scoping);
     let globals = if unwrap && global_free {
         uses.globals
     } else {
