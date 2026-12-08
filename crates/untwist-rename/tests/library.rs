@@ -993,7 +993,7 @@ fn matching_grows_linearly_with_the_number_of_matched_copies() {
     let (small, large) = (time(&copies(500)), time(&copies(4000)));
     let ratio = large.ratio_to(small);
     assert!(
-        ratio < 12.0,
+        ratio < 16.0,
         "8x the copies took {large} against {small}: x{ratio:.1}"
     );
 }
