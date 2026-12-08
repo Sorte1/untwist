@@ -56,6 +56,8 @@ const KEYED_DEFINERS: [&str; 3] = ["defineProperty", "set", "deleteProperty"];
 
 const LEGACY_DEFINERS: [&str; 2] = ["__defineGetter__", "__defineSetter__"];
 
+const PRIMITIVE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
+
 const PROMISE: &str = "Promise";
 
 const REFLECT: &str = "Reflect";
@@ -192,6 +194,7 @@ impl Frame {
 struct Scan<'s> {
     program: &'s Program<'s>,
     consts: OnceCell<keys::ConstKeys>,
+    symbols: OnceCell<keys::SymbolKeys>,
     functions: OnceCell<functions::FunctionBindings>,
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
@@ -346,6 +349,7 @@ impl<'s> Scan<'s> {
         Self {
             program,
             consts: OnceCell::new(),
+            symbols: OnceCell::new(),
             functions: OnceCell::new(),
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
@@ -381,6 +385,19 @@ impl Scan<'_> {
             .cloned()
     }
 
+    fn symbol_key(&self, key: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = key.without_parentheses() else {
+            return false;
+        };
+        let symbols = self
+            .symbols
+            .get_or_init(|| keys::symbol_keys(self.program, self.scoping));
+        id.reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+            .is_some_and(|symbol| symbols.contains(&symbol))
+    }
+
     pub(super) fn numeric_key(&self, key: &Expression<'_>) -> bool {
         let numeric = self.numeric.get_or_init(|| {
             numeric::key_bindings(
@@ -409,7 +426,9 @@ impl Scan<'_> {
     pub(super) fn sharpen<'k>(&self, key: Key<'k>) -> Key<'k> {
         match key {
             Key::Unknown(expression)
-                if self.plain_key(expression) || self.numeric_key(expression) =>
+                if self.plain_key(expression)
+                    || self.symbol_key(expression)
+                    || self.numeric_key(expression) =>
             {
                 Key::Other
             }
@@ -506,6 +525,10 @@ impl Scan<'_> {
             .get()
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id());
         symbol.is_none_or(|symbol| self.is_script_global(symbol))
+    }
+
+    fn is_primitive_global(&self, expression: &Expression<'_>) -> bool {
+        matches!(expression, Expression::Identifier(id) if self.global_named(id, &PRIMITIVE_GLOBALS))
     }
 
     fn is_script_global(&self, symbol: SymbolId) -> bool {
@@ -1032,7 +1055,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if self.settled() {
+        if self.settled() || self.is_primitive_global(it) {
             return;
         }
         if !self.writes_only && self.timer_member(it).is_some() && !self.is_root(it) {
