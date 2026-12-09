@@ -236,9 +236,7 @@ fn param_names<'k>(arrow: &'k ArrowFunctionExpression<'_>) -> Vec<&'k str> {
 
 fn is_loop_helper(arrow: &ArrowFunctionExpression) -> bool {
     let names = param_names(arrow);
-    LOOP_HELPER_PARAMS
-        .iter()
-        .any(|row| *row == names.as_slice())
+    LOOP_HELPER_PARAMS.contains(&names.as_slice())
 }
 
 fn is_self_application(call: &CallExpression) -> bool {
