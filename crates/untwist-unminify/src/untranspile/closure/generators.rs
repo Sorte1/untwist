@@ -24,6 +24,7 @@ use super::chain::{callee_path, resolves_to};
 use super::destructure::{self, Gate};
 use super::gen_canon::{self, Closure, CtxReads};
 use super::gen_spine::{self, Ctx};
+use super::object_spread::{self, SpreadGate};
 use super::rest::{self, RestGate};
 use super::runtime::{Definition, Key, Role, Runtime, Trust};
 use super::template::{self, Strings, TemplateGate};
@@ -252,12 +253,13 @@ struct Sites<'c, 'a, 'x, 'r> {
     trusted: Trusted,
     destructure: Option<Gate<'r>>,
     rest: Option<RestGate<'r>>,
+    spread: Option<SpreadGate<'r>>,
     templates: FxHashMap<SymbolId, Strings>,
     tags: Option<FxHashSet<SymbolId>>,
     tagged: Vec<SymbolId>,
     accessors: FxHashSet<Span>,
     lift_params: bool,
-    root_temps: bool,
+    unsafe_lane: bool,
     changes: usize,
     kept: usize,
 }
@@ -365,6 +367,11 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
+        if let Some(gate) = &self.spread {
+            if object_spread::rewrite(it, gate, self.cx).is_some() {
+                self.changes += 1;
+            }
+        }
         if self.templates.is_empty() {
             return;
         }
@@ -385,7 +392,7 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         if let Some(gate) = &self.destructure {
             self.changes += destructure::rewrite_list(it, gate, self.cx);
         }
-        self.changes += object_pattern::rewrite_list(it, self.root_temps, self.cx);
+        self.changes += object_pattern::rewrite_list(it, self.unsafe_lane, self.cx);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
@@ -434,6 +441,13 @@ pub fn convert<'a>(
         runtime,
         key: key.clone(),
     });
+    let spread = runtime
+        .usable(Role::Assign)
+        .filter(|_| !lane.literal_only)
+        .map(|key| SpreadGate {
+            runtime,
+            key: key.clone(),
+        });
     let template_gate = TemplateGate {
         runtime,
         first: runtime.usable(Role::TemplateFirst).cloned(),
@@ -448,12 +462,13 @@ pub fn convert<'a>(
         trusted,
         destructure,
         rest,
+        spread,
         templates,
         tags,
         tagged: Vec::new(),
         accessors: FxHashSet::default(),
         lift_params: !lane.literal_only,
-        root_temps: !lane.literal_only,
+        unsafe_lane: !lane.literal_only,
         changes: 0,
         kept: 0,
     };

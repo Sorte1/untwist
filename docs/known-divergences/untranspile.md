@@ -182,6 +182,20 @@ unminify pass, on the program as the deobfuscate stage left it.
   member read throws, with another engine message, and an anonymous function default stays
   unnamed in the default lane (`f = (0, function () {})`). The default lane keeps a top-level
   temporary, which is a script binding, and its reads.
+- **Object spread and rest (`--unsafe` only).** `$jscomp.assign({}, a, b, {c: 1})` becomes
+  `{...a, ...b, c: 1}` when every operand after the first is one a getter of an earlier operand
+  cannot change: a literal, a function, an array or object literal of those, or a binding that
+  is never written. An object literal operand with only plain `key: value` properties (no
+  `__proto__`, no accessor or method) is written into the new object. A rest element comes back
+  from Closure's copy and deletes: an object pattern (or the member reads it came from) followed
+  by `var c = $jscomp.assign({}, src)`, one `delete c.key` per key the pattern reads, in its
+  order, and `var rest = c` becomes `var {a, b, ...rest} = src`, when `c` is read nowhere else.
+  `$jscomp.assign` is `Object.assign` on node. Assumptions: **no object spread through it has an
+  own `__proto__` key** (`Object.assign` sets the new object's prototype with it, a spread
+  defines a property), and **an object Closure destructures with a rest element has no getter
+  among the keys the pattern names** (the copy calls such a getter a second time, the rest
+  element skips it). Computed keys held in a temporary (`[sym]: picked, ...rest`) keep the copy
+  and its deletes.
 - **Rest parameters.** A function with plain parameters whose first statement declares `var r =
   $jscomp.getRestArguments.apply(n, arguments)` with `n` its parameter count, or whose first
   statement makes that call once, unconditionally, becomes `function f(…, ...r)` (or

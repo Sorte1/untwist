@@ -9,11 +9,12 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
 
 use super::chain::resolves_to;
+use super::object_rest::{member_key, tail, Tail};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Pos {
-    at: usize,
-    index: usize,
+pub struct Pos {
+    pub at: usize,
+    pub index: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -33,6 +34,7 @@ struct Plan {
     symbol: SymbolId,
     whole: bool,
     picks: Vec<Pick>,
+    tail: Option<Tail>,
 }
 
 fn chains(statements: &[Statement<'_>]) -> Vec<Vec<Pos>> {
@@ -53,7 +55,10 @@ fn chains(statements: &[Statement<'_>]) -> Vec<Vec<Pos>> {
     out
 }
 
-fn decl<'k, 'a>(statements: &'k [Statement<'a>], pos: Pos) -> Option<&'k VariableDeclarator<'a>> {
+pub fn decl<'k, 'a>(
+    statements: &'k [Statement<'a>],
+    pos: Pos,
+) -> Option<&'k VariableDeclarator<'a>> {
     match statements.get(pos.at)? {
         Statement::VariableDeclaration(declaration) => declaration.declarations.get(pos.index),
         _ => None,
@@ -97,7 +102,7 @@ fn last_leaf_mut<'k, 'a>(
     }
 }
 
-fn stable(symbol: SymbolId, scoping: &Scoping) -> bool {
+pub fn stable(symbol: SymbolId, scoping: &Scoping) -> bool {
     scoping.symbol_redeclarations(symbol).is_empty()
         && scoping
             .get_resolved_references(symbol)
@@ -151,12 +156,12 @@ fn defaults(init: Option<&Expression<'_>>, temp: SymbolId, scoping: &Scoping) ->
 struct Matcher<'k, 'a, 's> {
     statements: &'k [Statement<'a>],
     scoping: &'s Scoping,
-    root_temps: bool,
+    unsafe_lane: bool,
 }
 
 impl Matcher<'_, '_, '_> {
     fn removable(&self, symbol: SymbolId) -> bool {
-        self.root_temps || self.scoping.symbol_scope_id(symbol) != self.scoping.root_scope_id()
+        self.unsafe_lane || self.scoping.symbol_scope_id(symbol) != self.scoping.root_scope_id()
     }
 
     fn temp_of(&self, read: Pos, next: Option<Pos>) -> Option<Pos> {
@@ -189,6 +194,50 @@ impl Matcher<'_, '_, '_> {
         out
     }
 
+    fn source(&self, found: &VariableDeclarator<'_>) -> Option<(SymbolId, bool)> {
+        let symbol = last_leaf(&found.id)?.symbol_id.get()?;
+        if !stable(symbol, self.scoping) {
+            return None;
+        }
+        let alias = match (&found.id, found.init.as_ref()) {
+            (BindingPattern::BindingIdentifier(_), Some(Expression::Identifier(id)))
+                if self.scoping.get_resolved_reference_ids(symbol).is_empty()
+                    && self.removable(symbol) =>
+            {
+                self.scoping
+                    .get_reference(id.reference_id.get()?)
+                    .symbol_id()
+                    .filter(|aliased| stable(*aliased, self.scoping))
+            }
+            _ => None,
+        };
+        Some(alias.map_or((symbol, false), |aliased| (aliased, true)))
+    }
+
+    fn tail_of(&self, chain: &[Pos], source: SymbolId, picks: &[Pick]) -> Option<Tail> {
+        if !self.unsafe_lane {
+            return None;
+        }
+        let keys = picks
+            .iter()
+            .map(|pick| {
+                let read = decl(self.statements, pick.read)?.init.as_ref()?;
+                member_key(read, self.scoping)
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let used: usize = picks
+            .iter()
+            .map(|pick| if pick.defaulted() { 2 } else { 1 })
+            .sum();
+        tail(
+            self.statements,
+            self.scoping,
+            chain.get(used..)?,
+            source,
+            &keys,
+        )
+    }
+
     fn plan_at(&self, chain: &[Pos], start: usize) -> Option<Plan> {
         let holder = *chain.get(start)?;
         let found = decl(self.statements, holder)?;
@@ -196,30 +245,32 @@ impl Matcher<'_, '_, '_> {
         if direct && found.init.is_none() {
             return None;
         }
-        let symbol = last_leaf(&found.id)?.symbol_id.get()?;
-        if !stable(symbol, self.scoping) {
-            return None;
-        }
-        let picks = self.picks(chain.get(start + 1..)?, symbol);
+        let (symbol, alias) = self.source(found)?;
+        let after = chain.get(start + 1..)?;
+        let picks = self.picks(after, symbol);
         if picks.is_empty() {
             return None;
         }
-        let whole = self.scoping.get_resolved_reference_ids(symbol).len() == picks.len()
-            && self.removable(symbol);
+        let tail = self.tail_of(after, symbol, &picks);
+        let reads = picks.len() + usize::from(tail.is_some());
+        let whole = alias
+            || (self.scoping.get_resolved_reference_ids(symbol).len() == reads
+                && self.removable(symbol));
         (whole || direct).then_some(Plan {
             holder,
             symbol,
             whole,
             picks,
+            tail,
         })
     }
 }
 
-fn first_plan(statements: &[Statement<'_>], scoping: &Scoping, root_temps: bool) -> Option<Plan> {
+fn first_plan(statements: &[Statement<'_>], scoping: &Scoping, unsafe_lane: bool) -> Option<Plan> {
     let matcher = Matcher {
         statements,
         scoping,
-        root_temps,
+        unsafe_lane,
     };
     let plans: Vec<Plan> = chains(statements)
         .iter()
@@ -284,6 +335,9 @@ fn consumed(plan: &Plan) -> Vec<Pos> {
     if !plan.whole {
         out.retain(|pos| *pos != plan.picks[0].read);
     }
+    if let Some(found) = &plan.tail {
+        out.extend([found.copy, found.rest]);
+    }
     out
 }
 
@@ -292,7 +346,19 @@ fn apply<'a>(statements: &mut AVec<'a, Statement<'a>>, plan: &Plan, cx: &Cx<'a, 
     for pick in &plan.picks {
         properties.push(property(statements, *pick, cx)?);
     }
-    let pattern = BindingPattern::new_object_pattern(SPAN, properties, None, cx);
+    let rest = match &plan.tail {
+        Some(found) => {
+            let target = decl_mut(statements, found.rest)?;
+            let dummy = BindingPattern::new_binding_identifier(SPAN, "", cx);
+            let argument = std::mem::replace(&mut target.id, dummy);
+            Some(oxc_allocator::Box::new_in(
+                BindingRestElement::new(SPAN, argument, cx),
+                cx,
+            ))
+        }
+        None => None,
+    };
+    let pattern = BindingPattern::new_object_pattern(SPAN, properties, rest, cx);
     if plan.whole {
         let holder = decl_mut(statements, plan.holder)?;
         *last_leaf_mut(&mut holder.id)? = pattern;
@@ -313,19 +379,27 @@ fn apply<'a>(statements: &mut AVec<'a, Statement<'a>>, plan: &Plan, cx: &Cx<'a, 
             });
         }
     }
+    let lines = plan
+        .tail
+        .as_ref()
+        .map_or(&[][..], |found| found.statements.as_slice());
+    let mut at = 0;
     statements.retain(|statement| {
-        !matches!(statement, Statement::VariableDeclaration(declaration) if declaration.declarations.is_empty())
+        let emptied = matches!(statement, Statement::VariableDeclaration(declaration) if declaration.declarations.is_empty());
+        let keep = !emptied && !lines.contains(&at);
+        at += 1;
+        keep
     });
     Some(())
 }
 
 pub fn rewrite_list<'a>(
     statements: &mut AVec<'a, Statement<'a>>,
-    root_temps: bool,
+    unsafe_lane: bool,
     cx: &Cx<'a, '_>,
 ) -> usize {
     let mut changes = 0;
-    while let Some(plan) = first_plan(statements, cx.scoping(), root_temps) {
+    while let Some(plan) = first_plan(statements, cx.scoping(), unsafe_lane) {
         if apply(statements, &plan, cx).is_none() {
             break;
         }
