@@ -36,7 +36,8 @@ fn options(style: PrintStyle) -> CodegenOptions {
 }
 
 fn may_shadow_numbers(code: &str, program: &Program<'_>) -> bool {
-    (code.contains("Infinity") || code.contains("NaN")) && shadowed_numbers::needed(program)
+    let names = |name: &str| memchr::memmem::find(code.as_bytes(), name.as_bytes()).is_some();
+    (names("Infinity") || names("NaN")) && shadowed_numbers::needed(program)
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {

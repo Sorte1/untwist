@@ -27,11 +27,25 @@ impl<'a> Visit<'a> for Scan {
         self.literal |= special(it.value);
     }
 
+    fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
+        self.shadowed = true;
+        walk::walk_with_statement(self, it);
+    }
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if self.shadowed && self.literal {
-            return;
+        match it {
+            Expression::NumericLiteral(literal) => self.literal |= special(literal.value),
+            Expression::Identifier(_)
+            | Expression::StringLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::ThisExpression(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::RegExpLiteral(_)
+            | Expression::Super(_) => {}
+            Expression::StaticMemberExpression(member) => self.visit_expression(&member.object),
+            _ => walk::walk_expression(self, it),
         }
-        walk::walk_expression(self, it);
     }
 }
 
