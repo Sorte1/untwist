@@ -1,3 +1,4 @@
+use super::method_chain::{needs_arrays, ARRAY_CHAIN_METHODS};
 use super::positions::{CalleeKey, Consumed};
 use super::*;
 use oxc_semantic::SemanticBuilder;
@@ -41,6 +42,14 @@ static STRING_PROTOTYPE: Reliance = Reliance {
     members: &[("String", true, &STRING_METHODS)],
 };
 
+static STRING_AND_ARRAY_PROTOTYPES: Reliance = Reliance {
+    roots: &["String", "Array"],
+    members: &[
+        ("String", true, &STRING_METHODS),
+        ("Array", true, &ARRAY_CHAIN_METHODS),
+    ],
+};
+
 pub(super) type Elements<'p> = oxc_allocator::Vec<'p, ArrayExpressionElement<'p>>;
 
 fn element_text<'k>(elements: Option<&&'k Elements<'k>>, index: usize) -> Option<&'k str> {
@@ -55,6 +64,7 @@ pub(super) struct Bases<'c, 'p> {
     pub(super) consumed: &'c Consumed,
     pub(super) elements: FxHashMap<Span, &'p Elements<'p>>,
     pub(super) intact: Option<bool>,
+    pub(super) arrays_intact: Option<bool>,
 }
 
 pub(super) fn key_texts(
@@ -77,7 +87,11 @@ pub(super) fn key_texts(
     out
 }
 
-fn intact_with_keys<'a>(program: &Program<'_>, keys: &[(Span, String)], cx: &Cx<'a, '_>) -> bool {
+fn intact_with_keys<'a>(
+    program: &Program<'_>,
+    (keys, reliance): (&[(Span, String)], &Reliance),
+    cx: &Cx<'a, '_>,
+) -> bool {
     let mut clone = program.clone_in(cx.allocator());
     let mut scoping = SemanticBuilder::new().build(&clone).semantic.into_scoping();
     let mut edits = ExprEdits::new();
@@ -92,7 +106,7 @@ fn intact_with_keys<'a>(program: &Program<'_>, keys: &[(Span, String)], cx: &Cx<
         return false;
     }
     let scoping = SemanticBuilder::new().build(&clone).semantic.into_scoping();
-    unpatched_in_every_input(&clone, &scoping, &STRING_PROTOTYPE)
+    unpatched_in_every_input(&clone, &scoping, reliance)
 }
 
 impl<'p> Bases<'_, 'p> {
@@ -122,8 +136,36 @@ impl<'p> Bases<'_, 'p> {
         let program = self.program;
         *self.intact.get_or_insert_with(|| {
             unpatched_in_every_input(program, cx.scoping(), &STRING_PROTOTYPE)
-                || (!keys.is_empty() && intact_with_keys(program, keys, cx))
+                || (!keys.is_empty() && intact_with_keys(program, (keys, &STRING_PROTOTYPE), cx))
         })
+    }
+
+    fn array_methods_intact(&mut self, keys: &[(Span, String)], cx: &Cx<'_, '_>) -> bool {
+        if cx.opts.unsafe_transforms {
+            return true;
+        }
+        let program = self.program;
+        *self.arrays_intact.get_or_insert_with(|| {
+            unpatched_in_every_input(program, cx.scoping(), &STRING_AND_ARRAY_PROTOTYPES)
+                || (!keys.is_empty()
+                    && intact_with_keys(program, (keys, &STRING_AND_ARRAY_PROTOTYPES), cx))
+        })
+    }
+
+    fn chain_arrays(
+        &self,
+        (span, first): (Span, &str),
+        indices: &[(Span, usize)],
+        strings: Option<&&'p Elements<'p>>,
+    ) -> Option<bool> {
+        let Some(after) = self.consumed.outer.get(&span) else {
+            return needs_arrays(first, &[], &STRING_METHODS);
+        };
+        let names: Option<Vec<&str>> = after
+            .iter()
+            .map(|key| self.method(key, indices, strings))
+            .collect();
+        needs_arrays(first, &names?, &STRING_METHODS)
     }
 
     fn keeps(
@@ -141,12 +183,18 @@ impl<'p> Bases<'_, 'p> {
             return true;
         }
         let Some(key) = self.consumed.method_bases.get(&span) else {
-            return false;
+            return self.consumed.outer.contains_key(&span);
         };
-        let known = self
+        let Some(name) = self
             .method(key, indices, strings)
-            .is_some_and(|name| STRING_METHODS.contains(&name));
-        !known || !self.string_methods_intact(keys, cx)
+            .filter(|name| STRING_METHODS.contains(name))
+        else {
+            return true;
+        };
+        let Some(arrays) = self.chain_arrays((span, name), indices, strings) else {
+            return true;
+        };
+        !self.string_methods_intact(keys, cx) || (arrays && !self.array_methods_intact(keys, cx))
     }
 
     pub(super) fn kept_read(

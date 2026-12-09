@@ -940,6 +940,27 @@ fn a_controller_block_whose_name_only_a_discarded_copy_reads_is_merged_in_the_de
     assert!(keeps_unproven_built_ins(&output), "{:?}", output.notes);
 }
 
+#[test]
+fn the_unmodified_console_fixtures_with_proven_built_ins_drop_their_protections_in_both_lanes() {
+    for name in ["console-beside-timer.js", "console-dropped-global.js"] {
+        let source = read(name);
+        let output = default_lane(&source);
+        let code = output.code();
+        assert!(
+            !keeps_unproven_built_ins(&output),
+            "{name}: {:?}",
+            output.notes
+        );
+        assert!(!code.contains("setInterval"), "{name}:\n{code}");
+        assert!(!code.contains("\"exception\""), "{name}:\n{code}");
+        assert!(!code.contains("{{const"), "{name}:\n{code}");
+        let decoded = unsafe_lane(&source);
+        assert!(!decoded.contains("setInterval"), "{name}:\n{decoded}");
+        assert!(!decoded.contains("\"exception\""), "{name}:\n{decoded}");
+        assert!(!decoded.contains("{{const"), "{name}:\n{decoded}");
+    }
+}
+
 const RESPANNED_ESCAPES: &[&str] = &[
     "d3-and_outer-if-dead",
     "d3-and_outer-or-dead",

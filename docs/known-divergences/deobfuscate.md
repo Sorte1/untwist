@@ -301,8 +301,17 @@
   value: a read that is called (directly, through parentheses, a sequence, a conditional or a
   logical operand), constructed, used as a tag, used as the base of a member access, iterated
   (`for…of`, spread, `yield*`) or destructured keeps the array, with a note, because the inlined
-  literal would change the receiver, the error the call throws or the text of its message. A read
-  used as a member key, an argument or an operand is a value.
+  literal would change the receiver, the error the call throws or the text of its message. V8
+  prints the source text of every member access and call below a failing callee, `new` target,
+  tag, iterated or destructured value, so a read anywhere in that chain keeps the array too
+  (`a[0].trim().foo()`, `a[0].at(0)()`, `for (c of a[0].length)`, `var {q} = a[0].zz`). Two
+  member bases are values, since no message can print them: a property read whose result is
+  itself a value (`a[0].length`), and a call of a `String.prototype` method on the read whose
+  result only feeds further calls of `String.prototype` methods or of the `Array.prototype`
+  methods `concat`, `join`, `reverse` and `slice` (`a[0].split("").reverse().join("")`), when no
+  code may replace those methods
+  (under `--unsafe`, by the built-ins premise). A read used as a member key, an argument or an
+  operand is a value.
 - **What else may reach a string array is judged on the input's scoping**. The input, not the tree after an anonymous shell is stripped, decides
   how a binding can be reached: `game.js` is `(function anonymous(…) { … })`, so every binding in
   it is a local of that function even though it is top-level once the shell is gone.

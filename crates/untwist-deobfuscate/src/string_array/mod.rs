@@ -55,6 +55,7 @@ mod cookie_wrap;
 mod for_init;
 mod inlined;
 pub(crate) mod legacy;
+mod method_chain;
 mod minified;
 mod moved;
 mod patched;
@@ -631,6 +632,7 @@ fn keep_value_reads<'p>(program: &'p Program<'p>, checked: &mut Checked<'_>, cx:
         consumed: &consumed,
         elements,
         intact: None,
+        arrays_intact: None,
     };
     checked.retain(|(candidate, indices)| {
         let Some(span) = bases.kept_read((candidate.statement, indices), (&keys, &*cx)) else {
