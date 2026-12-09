@@ -157,6 +157,7 @@ impl Collect<'_> {
             return;
         };
         let text = squeezed(&expression_text(init.without_parentheses()));
+        let text = template::unboxed(&text);
         let Some((kind, bound)) = kind_of(unwrapped(&text)) else {
             return;
         };
