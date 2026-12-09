@@ -78,9 +78,9 @@ impl Base {
     }
 }
 
-struct Builder<'m, 'k, 'a, M> {
+struct Builder<'m, 'k, 'a> {
     cases: &'m [&'k [Statement<'a>]],
-    machinery: &'m M,
+    machinery: &'m dyn Machinery<'a>,
     machine: Machine,
     uses: usize,
     plain: Plain<'a>,
@@ -160,7 +160,7 @@ struct List<'k, 'a> {
     top: bool,
 }
 
-impl<'k, 'a, M: Machinery<'a>> Builder<'_, 'k, 'a, M> {
+impl<'k, 'a> Builder<'_, 'k, 'a> {
     fn node(&mut self, label: u32) -> Option<NodeId> {
         let id = NodeId::try_from(self.machine.nodes.len()).ok()?;
         self.machine.nodes.push(Node {
@@ -479,9 +479,9 @@ fn validate(machine: &Machine, needs_received: bool, cases: u32) -> bool {
     labels_ok && received_ok
 }
 
-pub fn read<'k, 'a, M: Machinery<'a>>(
-    cases: &[&'k [Statement<'a>]],
-    machinery: &M,
+pub fn read<'a>(
+    cases: &[&[Statement<'a>]],
+    machinery: &dyn Machinery<'a>,
     uses: usize,
 ) -> Option<Out<'a>> {
     let mut builder = Builder {

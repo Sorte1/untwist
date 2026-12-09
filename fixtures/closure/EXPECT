@@ -1,9 +1,9 @@
 # fixture-glob	lane-glob (safe|unsafe)	check (runs|machinery|simplified|node)	xfail|allow	cause-key: reason
 # An xfail that passes fails the run: remove its line when the cause is fixed. cargo xtask obf-options --dir fixtures/closure --baseline fixtures/closure/BASELINE ranks the cause keys.
 advanced-es5--async-await-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-advanced-es5--async-await-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+advanced-es5--async-await-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 advanced-es5--async-generators-1.js	safe	machinery	xfail	closure-opaque-prelude: the ADVANCED prelude holds runtime statements the pass does not recognise, so the default lane keeps the polyfill registrations after them (the built-in scan cannot clear them)
-advanced-es5--async-generators-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+advanced-es5--async-generators-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 advanced-es5--block-scoping-1.js	safe	machinery	xfail	closure-opaque-prelude: the ADVANCED prelude holds runtime statements the pass does not recognise, so the default lane keeps the polyfill registrations after them (the built-in scan cannot clear them)
 advanced-es5--block-scoping-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 advanced-es5--class-basic-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
@@ -16,28 +16,27 @@ advanced-es5--class-identity-1.js	safe	machinery	xfail	closure-prelude: the defa
 advanced-es5--class-identity-1.js	unsafe	machinery	xfail	closure-classes: ADVANCED classes (whose constructors inline the parent) and classes the program calls without new or enumerates stay constructor functions, so $jscomp.inherits and the runtime it reads stay
 advanced-es5--class-static-block-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 advanced-es5--destructuring-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-advanced-es5--destructuring-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+advanced-es5--destructuring-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 advanced-es5--for-of-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 advanced-es5--for-of-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 advanced-es5--for-of-closures-1.js	safe	machinery	xfail	closure-opaque-prelude: the ADVANCED prelude holds runtime statements the pass does not recognise, so the default lane keeps the polyfill registrations after them (the built-in scan cannot clear them)
 advanced-es5--for-of-closures-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 advanced-es5--for-of-exits-1.js	safe	machinery	xfail	closure-opaque-prelude: the ADVANCED prelude holds runtime statements the pass does not recognise, so the default lane keeps the polyfill registrations after them (the built-in scan cannot clear them)
 advanced-es5--for-of-exits-1.js	safe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
-advanced-es5--for-of-exits-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+advanced-es5--for-of-exits-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 advanced-es5--for-of-exits-1.js	unsafe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
 advanced-es5--for-of-heads-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 advanced-es5--generators-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 advanced-es5--generators-1.js	safe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
-advanced-es5--generators-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+advanced-es5--generators-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 advanced-es5--generators-1.js	unsafe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
 advanced-es5--object-spread-rest-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 advanced-es5--spread-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-advanced-es5--spread-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+advanced-es5--spread-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 advanced-es5--template-literals-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--async-await-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--async-await-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
 simple-es5--async-generators-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--async-generators-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+simple-es5--async-generators-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 simple-es5--block-scoping-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--block-scoping-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 simple-es5--class-basic-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
@@ -49,25 +48,25 @@ simple-es5--class-identity-1.js	safe	machinery	xfail	closure-prelude: the defaul
 simple-es5--class-identity-1.js	unsafe	machinery	xfail	closure-classes: ADVANCED classes (whose constructors inline the parent) and classes the program calls without new or enumerates stay constructor functions, so $jscomp.inherits and the runtime it reads stay
 simple-es5--class-static-block-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--destructuring-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--destructuring-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+simple-es5--destructuring-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 simple-es5--for-of-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--for-of-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 simple-es5--for-of-closures-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--for-of-closures-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 simple-es5--for-of-exits-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--for-of-exits-1.js	safe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
-simple-es5--for-of-exits-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+simple-es5--for-of-exits-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 simple-es5--for-of-exits-1.js	unsafe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
 simple-es5--for-of-heads-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--generators-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--generators-1.js	safe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
-simple-es5--generators-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+simple-es5--generators-1.js	unsafe	machinery	xfail	closure-iterators: destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 simple-es5--generators-1.js	unsafe	simplified	xfail	closure-key-assignments: Closure's lowered computed members ($jscomp$compprop temporaries) stay as assignments to an object literal
 simple-es5--object-spread-rest-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--object-spread-rest-1.js	unsafe	machinery	xfail	closure-object: the object rest and spread helpers ($jscomp.assign, owns, toObject) are not restored
 simple-es5--params-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--params-1.js	unsafe	machinery	xfail	closure-rest-template: getRestArguments and the template-object helpers are not restored
 simple-es5--spread-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--spread-1.js	unsafe	machinery	xfail	closure-generators: $jscomp.generator state machines and the async runners are not restored, so the runtime they read stays
+simple-es5--spread-1.js	unsafe	machinery	xfail	closure-rest-template: getRestArguments and the template-object helpers are not restored
 simple-es5--template-literals-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--template-literals-1.js	unsafe	machinery	xfail	closure-rest-template: getRestArguments and the template-object helpers are not restored

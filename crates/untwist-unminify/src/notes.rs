@@ -45,6 +45,11 @@ pub const UNTRANSPILE_CLOSURE_CLASS_KEPT: &str = "Closure Compiler classes kept 
      functions: a class is called without new, has its prototype written or listed, is used before \
      its definition, or its constructor or methods may behave differently as strict code";
 
+pub const UNTRANSPILE_CLOSURE_GENERATOR_KEPT: &str = "Closure Compiler generator or async state \
+     machines kept: a program reads this, arguments or its context other than through the runtime's \
+     calls, jumps past a finally block, nests finally contexts, or an address does not keep the \
+     handlers a restored try statement would give it";
+
 catalogue!(
     ALL_NOTES,
     LET_TO_CONST_SCOPE_HAZARD,
@@ -58,5 +63,6 @@ catalogue!(
     UNTRANSPILE_ASYNC_KEPT,
     UNTRANSPILE_HELPER_UNTRUSTED,
     UNTRANSPILE_CLOSURE_KEPT,
-    UNTRANSPILE_CLOSURE_CLASS_KEPT
+    UNTRANSPILE_CLOSURE_CLASS_KEPT,
+    UNTRANSPILE_CLOSURE_GENERATOR_KEPT
 );
