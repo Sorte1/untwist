@@ -65,6 +65,13 @@ pub(super) fn unwrap<'a>(
     let Expression::CallExpression(outer) = statement.expression.without_parentheses_mut() else {
         return false;
     };
+    let mut outer: &mut CallExpression<'a> = outer;
+    for _ in 0..plan.wrappers {
+        let Some(inner) = sole_call(outer) else {
+            return false;
+        };
+        outer = inner;
+    }
     let Some(global) = sole_call(outer).and_then(sole_call) else {
         return false;
     };

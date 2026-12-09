@@ -10,8 +10,6 @@ use oxc_semantic::Scoping;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::{assumed_hazard, has_module_syntax, program_is_strict, scope_hazard};
 
-use plan::Plan;
-
 pub const PASS: &str = "decode-afterpack-strings";
 
 const KEPT_SAFE: &str = "AfterPack strings kept: the program, once decoded, may patch a built-in its string decoders read when they run";
@@ -23,11 +21,6 @@ pub struct DecodeAfterpack {
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(DecodeAfterpack::default())
-}
-
-fn analyse(program: &Program<'_>, scoping: &Scoping) -> Option<Plan> {
-    let envelope = envelope::find(program, scoping)?;
-    plan::plan(&envelope, scoping, program_is_strict(program))
 }
 
 fn hazardous(program: &Program<'_>, scoping: &Scoping) -> bool {
@@ -50,11 +43,15 @@ impl<'a> Pass<'a> for DecodeAfterpack {
         if self.settled || !cx.is_program_unchanged_this_traversal() {
             return;
         }
+        let Some(envelope) = envelope::find(program, cx.scoping()) else {
+            return;
+        };
         self.settled = true;
         if hazardous(program, cx.scoping()) {
             return;
         }
-        let Some(plan) = analyse(program, cx.scoping()) else {
+        let strict = program_is_strict(program);
+        let Some(plan) = plan::plan(&envelope, cx.scoping(), strict) else {
             return;
         };
         if !cx.opts.unsafe_transforms && !view::intact_once_decoded(program, cx.scoping(), &plan) {

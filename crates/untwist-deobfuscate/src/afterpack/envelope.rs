@@ -9,9 +9,11 @@ use crate::pure_calls::simple_params;
 const GLOBAL: &str = "globalThis";
 const GLOBAL_VALUES: [&str; 3] = ["Infinity", "NaN", "undefined"];
 const MAX_DEPTH: u32 = 64;
+const MAX_WRAPPERS: usize = 4;
 
 pub(super) struct Envelope<'k, 'a> {
     pub(super) statement: usize,
+    pub(super) wrappers: usize,
     pub(super) outer: &'k CallExpression<'a>,
     pub(super) outer_params: Vec<SymbolId>,
     pub(super) decoders: &'k CallExpression<'a>,
@@ -145,23 +147,43 @@ fn decoder_call<'k, 'a>(
     Some((params, global, param))
 }
 
+fn peeled<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k CallExpression<'a>> {
+    let (arrow, params) = arrow_callee(call)?;
+    params.is_empty().then(|| sole_call(&arrow.body)).flatten()
+}
+
+fn unwrapped<'k, 'a>(mut call: &'k CallExpression<'a>) -> (&'k CallExpression<'a>, usize) {
+    let mut wrappers = 0;
+    while wrappers < MAX_WRAPPERS {
+        match peeled(call) {
+            Some(inner) => {
+                call = inner;
+                wrappers += 1;
+            }
+            None => break,
+        }
+    }
+    (call, wrappers)
+}
+
 fn wrapped<'k, 'a>(
     statement: &'k Statement<'a>,
     scoping: &Scoping,
-) -> Option<(&'k CallExpression<'a>, Vec<SymbolId>)> {
+) -> Option<(&'k CallExpression<'a>, Vec<SymbolId>, usize)> {
     let Statement::ExpressionStatement(statement) = statement else {
         return None;
     };
-    let Expression::CallExpression(outer) = statement.expression.without_parentheses() else {
+    let Expression::CallExpression(call) = statement.expression.without_parentheses() else {
         return None;
     };
+    let (outer, wrappers) = unwrapped(call);
     let (_, params) = arrow_callee(outer)?;
     let texts = outer.arguments.iter().all(|argument| {
         argument
             .as_expression()
             .is_some_and(|expr| !fresh_object(expr) && coercion_text(expr, scoping, 0))
     });
-    texts.then_some((outer, params))
+    texts.then_some((outer, params, wrappers))
 }
 
 pub(super) fn find<'k, 'a>(
@@ -172,12 +194,13 @@ pub(super) fn find<'k, 'a>(
     if !before.iter().all(bare_declaration) {
         return None;
     }
-    let (outer, outer_params) = wrapped(last, scoping)?;
+    let (outer, outer_params, wrappers) = wrapped(last, scoping)?;
     let (arrow, _) = arrow_callee(outer)?;
     let decoders = sole_call(&arrow.body)?;
     let (decoder_params, global, global_param) = decoder_call(decoders, scoping)?;
     Some(Envelope {
         statement: before.len(),
+        wrappers,
         outer,
         outer_params,
         decoders,
