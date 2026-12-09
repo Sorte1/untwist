@@ -328,7 +328,7 @@ fn rewrite<'s, 'a>(program: &mut Program<'a>, alloc: &'a Allocator, mode: Mode<'
     rewrite.changed
 }
 
-pub(super) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
+pub(crate) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
     if binding_counts(program).contains_key(GLOBAL) {
         return;
     }

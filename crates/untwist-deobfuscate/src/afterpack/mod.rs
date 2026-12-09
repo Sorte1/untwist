@@ -5,6 +5,8 @@ mod rewrite;
 mod sandbox;
 mod view;
 
+pub(crate) use helpers::simplify as simplify_builtin_helpers;
+
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use untwist_core::pass::{Cx, Interest, Pass};

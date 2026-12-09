@@ -1,4 +1,5 @@
 mod helpers;
+mod proof;
 mod rewrite;
 mod settle;
 mod sites;
@@ -11,19 +12,13 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use untwist_core::pass::{Cx, Interest, Pass};
-use untwist_core::semantic::builtins::{scan, Builtins, Reliance};
-use untwist_core::semantic::{has_module_syntax, scope_hazard};
+use untwist_core::semantic::scope_hazard;
 
 use helpers::Known;
 use rewrite::{call_of, Rewrite};
 use sites::Site;
 
 pub const PASS: &str = "restore-afterpack-loops";
-
-const FIRST_INDEX: Reliance = Reliance {
-    roots: &["Array", "Object"],
-    members: &[("Array", true, &["0"]), ("Object", true, &["0"])],
-};
 
 #[derive(Default)]
 pub struct RestoreAfterpackLoops;
@@ -47,18 +42,6 @@ impl<'a> Visit<'a> for Sites<'_> {
         }
         walk::walk_statement(self, it);
     }
-}
-
-fn first_index_intact(program: &Program<'_>, scoping: &Scoping) -> bool {
-    scan(
-        program,
-        scoping,
-        has_module_syntax(program),
-        false,
-        &FIRST_INDEX,
-    )
-    .verdict
-        == Builtins::Intact
 }
 
 fn sites(program: &Program<'_>, scoping: &Scoping) -> (FxHashMap<Span, Site>, Known) {
@@ -92,7 +75,7 @@ impl<'a> Pass<'a> for RestoreAfterpackLoops {
         if found.is_empty() {
             return;
         }
-        if !cx.opts.unsafe_transforms && !first_index_intact(program, cx.scoping()) {
+        if !cx.opts.unsafe_transforms && !proof::first_index_intact(program, cx.scoping()) {
             return;
         }
         let mut rewrite = Rewrite::new(cx, found);

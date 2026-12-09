@@ -130,3 +130,17 @@ fn afterpack_fixture_loops_restore() {
     }
     node_agrees(&fixtures);
 }
+
+#[test]
+fn the_default_lane_proves_the_sentinel_through_afterpack_helpers() {
+    let fixtures: Vec<(String, String)> = js_files_in("fixtures/afterpack")
+        .into_iter()
+        .filter(|(label, _)| label.ends_with("light--control-1.js"))
+        .collect();
+    assert_eq!(fixtures.len(), 1);
+    for (label, source) in &fixtures {
+        let code = default_lane(source);
+        assert!(!code.contains("runFirst"), "{label}\n{code}");
+    }
+    node_agrees(&fixtures);
+}
