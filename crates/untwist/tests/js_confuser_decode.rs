@@ -2,6 +2,8 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
+const ALIASES_A_BUILT_IN: &str = "var held = Object;\n";
+
 const KEPT: [(&str, &str); 93] = [
     ("kept-moved-literal-array-early-call.js", "__p_early["),
     ("kept-moved-literal-array-rewritten.js", "__p_twice["),
@@ -414,10 +416,11 @@ fn a_dispatched_call_used_as_a_callee_decodes_and_keeps_its_wrapper_as_this() {
 
 #[test]
 fn a_kept_integrity_check_whose_function_text_the_output_changes_passes_the_input_through() {
-    let source = named(
+    let fixture = named(
         &js_files_in("fixtures/js-confuser"),
         "lock-integrity--mixed-1.js",
     );
+    let source = format!("{ALIASES_A_BUILT_IN}{fixture}");
     let out = Pipeline::new(Options::default()).run(&source);
     assert!(out
         .notes
