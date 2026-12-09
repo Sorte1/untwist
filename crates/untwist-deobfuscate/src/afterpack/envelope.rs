@@ -166,6 +166,16 @@ fn unwrapped<'k, 'a>(mut call: &'k CallExpression<'a>) -> (&'k CallExpression<'a
     (call, wrappers)
 }
 
+pub(super) fn may_unwrap_later(program: &Program<'_>) -> bool {
+    let Some(Statement::ExpressionStatement(statement)) = program.body.last() else {
+        return false;
+    };
+    let Expression::CallExpression(call) = statement.expression.without_parentheses() else {
+        return false;
+    };
+    call.arguments.is_empty() && arrow_callee(call).is_some_and(|(_, params)| params.is_empty())
+}
+
 fn wrapped<'k, 'a>(
     statement: &'k Statement<'a>,
     scoping: &Scoping,

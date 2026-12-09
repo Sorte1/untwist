@@ -44,6 +44,7 @@ impl<'a> Pass<'a> for DecodeAfterpack {
             return;
         }
         let Some(envelope) = envelope::find(program, cx.scoping()) else {
+            self.settled = !envelope::may_unwrap_later(program);
             return;
         };
         self.settled = true;
