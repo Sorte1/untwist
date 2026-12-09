@@ -165,6 +165,20 @@ unminify pass, on the program as the deobfuscate stage left it.
   gap, becomes a tagged template, `` tag`a${x}b` ``, when each raw string cooks back to its cooked
   string. Both lanes (the default lane when the built-in scan passes): the helper freezes the strings and their `raw` array as the native template
   object is frozen, and the single read keeps one object per call site.
+- **Per-iteration loop objects.** A `for` loop whose `var o = {i: 0}` (or `{}`) head is
+  replaced each turn by `o = {i: o.i, x: void 0}` becomes `for (let i = 0; ...)` with `let x` at
+  the top of its body; `o.i` becomes `i`, and each `function (a) { return function () { ... a.i
+  ... }; }(o)` that hands the object to a closure becomes the inner function. This happens only
+  when every read and write of `o` is one of those: a property it was given, read or written in
+  the loop by the function that holds the loop, the reset, or an argument of such a call, and
+  every parameter of the call is only read or written through those properties; a property read
+  as a method call, deleted, or reached any other way keeps the loop as written
+  (`UNTRANSPILE_CLOSURE_LOOP_KEPT`). An assignment that is the first mention of a body binding
+  becomes its declaration. Both lanes (the default lane when the built-in scan shows that nothing
+  writes `Object.prototype`): a fresh object literal whose properties are only read after they
+  are written holds the same values as the bindings, and no property name `Object.prototype`
+  has is restored. A `for (;;)` loop over `makeIterator` whose iterator replaces a parameter
+  (`a = $jscomp.makeIterator(a)`) becomes a `for...of` loop like the declared form.
 - **Removing the runtime (`--unsafe` only).** Trusted definitions nothing reads any more, and
   the `$jscomp` namespace once nothing uses it, are removed: they are script-level bindings, so
   this is the unsafe lane's premise that nothing reads them through the global object.
@@ -235,8 +249,7 @@ unminify pass, on the program as the deobfuscate stage left it.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
   there is no super call to restore), `ADVANCED` generators and async functions (the runtime is
   renamed), async generators (`$jscomp.AsyncGeneratorWrapper`),
-  `$jscomp.asyncExecutePromiseGeneratorFunction`, loops whose per-iteration bindings live in a
-  `$jscomp$loop` object, nested or object destructuring, and helpers defined after the first user
+  `$jscomp.asyncExecutePromiseGeneratorFunction`, nested or object destructuring, and helpers defined after the first user
   statement keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.
 
