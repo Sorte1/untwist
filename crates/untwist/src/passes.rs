@@ -17,6 +17,7 @@ pub const PASSES: &[PassInfo] = &[
     pass("decode-afterpack-strings", "prepare", false),
     pass("remove-afterpack-steps", "prepare", false),
     pass("fold-afterpack-opaque", "prepare", false),
+    pass("unflatten-afterpack-states", "prepare", false),
     pass("remove-js-confuser-integrity", "prepare", false),
     pass("remove-js-confuser-self-defending", "prepare", false),
     pass("decode-js-confuser-strings", "prepare", false),

@@ -1,5 +1,6 @@
 pub mod afterpack;
 pub mod afterpack_opaque;
+pub mod afterpack_states;
 pub mod afterpack_steps;
 mod alias_forms;
 pub mod array_rotator;
@@ -91,6 +92,7 @@ pub fn prepare_ctors<'a>() -> Vec<untwist_core::pass::PassCtor<'a>> {
         afterpack::boxed,
         afterpack_steps::boxed,
         afterpack_opaque::boxed,
+        afterpack_states::boxed,
     ];
     ctors.extend(js_confuser::ctors());
     ctors

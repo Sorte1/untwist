@@ -15,6 +15,11 @@
     "unsafe": false
   },
   {
+    "name": "unflatten-afterpack-states",
+    "stage": "prepare",
+    "unsafe": false
+  },
+  {
     "name": "remove-js-confuser-integrity",
     "stage": "prepare",
     "unsafe": false
