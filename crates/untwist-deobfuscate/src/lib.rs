@@ -71,6 +71,7 @@ mod wrapper_sites;
 mod wrapper_speculation;
 pub mod wrappers;
 mod write_only;
+mod zombie_vars;
 
 pub use driver::{
     cleanup_ctors, cleanup_fixpoint_ctors, deobfuscate_ctors, drop_cleared_observation,

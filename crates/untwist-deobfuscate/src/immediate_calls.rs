@@ -36,7 +36,7 @@ fn bare_function<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k Function<'a
     plain.then_some(&**function)
 }
 
-fn is_literal_tree(expr: &Expression<'_>) -> bool {
+pub(crate) fn is_literal_tree(expr: &Expression<'_>) -> bool {
     match expr.without_parentheses() {
         Expression::UnaryExpression(unary) => {
             unary.operator != UnaryOperator::Delete && is_literal_tree(&unary.argument)
