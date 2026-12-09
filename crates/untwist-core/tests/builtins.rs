@@ -487,3 +487,52 @@ fn a_listed_static_or_a_global_function_hands_out_a_fresh_value() {
         assert_eq!(verdict_for(source, &ATOB), Builtins::Intact, "{source}");
     }
 }
+
+const FOLDING: Reliance = Reliance {
+    roots: &["eval", "String", "undefined", "Infinity", "NaN"],
+    members: &[],
+};
+
+#[test]
+fn a_primitive_global_used_as_a_value_aliases_nothing() {
+    for source in [
+        "f(undefined);",
+        "var u = undefined;",
+        "x = [Infinity, NaN, undefined].join();",
+        "console.log([7, undefined].length);",
+    ] {
+        assert_eq!(verdict_for(source, &FOLDING), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn a_built_in_beside_a_primitive_global_is_still_judged() {
+    for source in ["var String = undefined; f(String);", "f(eval, undefined);"] {
+        assert_ne!(verdict_for(source, &FOLDING), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn a_const_holding_a_fresh_symbol_is_a_harmless_key() {
+    for source in [
+        "const tag = Symbol('tag'); const o = { [tag]: 1 }; f(o[tag]);",
+        "const tag = Symbol(); x = [][tag];",
+        "const tag = Symbol(`t`); o[tag] = 1; x = o[tag];",
+    ] {
+        assert_eq!(verdict(source), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn a_symbol_key_that_may_not_be_fresh_still_aliases() {
+    for source in [
+        "let tag = Symbol('tag'); x = [][tag];",
+        "var tag = Symbol('tag'); x = [][tag];",
+        "const tag = Symbol(name); x = [][tag];",
+        "const tag = Symbol.for('tag'); x = [][tag];",
+        "const tag = Symbol.iterator; x = [][tag];",
+        "function f(Symbol) { const tag = Symbol('t'); return [][tag]; }",
+    ] {
+        assert_eq!(verdict(source), Builtins::Aliased, "{source}");
+    }
+}

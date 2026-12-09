@@ -33,6 +33,18 @@ All notable changes to this project are documented in this file. The format is b
   assignments: inside functions and at the top level of CommonJS and module inputs in both lanes,
   and at the top level of a classic script under `--unsafe` when the program shows no way to
   reach the global object by its name and no other input is given.
+- The built-in scan no longer counts `undefined`, `NaN` or `Infinity` used as a value as an alias
+  of a built-in, and takes a `const` holding a fresh `Symbol("literal")` as a key that cannot name
+  a prototype member, so the default lane peels javascript-obfuscator-lite's
+  `eval(String.fromCharCode(...))` expression layers and inlines its string array beside such code.
+  The string-array reach check reads `X.split("").reverse().join("")` over a known text under
+  `--unsafe` (so `require` of a reversed `node:path` is a listed node module), and a Map method
+  named by a string-array read keeps the Map sealed as a spelled-out name does.
+  javascript-obfuscator-lite matrix: eval 7/8 and string-array 8/8 in the default lane, and
+  defaults, defaults+eval and compact 8/8 under `--unsafe` (16 of 16 cells). The same reading
+  lifts the default lane on the `mixed` source elsewhere: obfuscator.io 976 -> 995 perfect
+  fixtures, js-confuser 27 -> 32 cells (526 -> 546 fixtures), obfuscator-versions 331 -> 332,
+  obfuscator-plugins 97 -> 98 fixtures.
 - Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
   runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
   fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill

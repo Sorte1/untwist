@@ -86,7 +86,12 @@ pub(super) fn reached(
         .map(|candidate| (candidate, scope.visible(scoping, candidate.symbol)))
         .filter(|(_, visible)| *visible != Visible::Nested)
         .collect();
-    judge_globals(program, scoping, &globals, &mut kept);
+    judge_globals(
+        program,
+        scoping,
+        (&globals, cx.opts.unsafe_transforms),
+        &mut kept,
+    );
     kept
 }
 
@@ -124,7 +129,7 @@ fn string_reads(
 fn judge_globals(
     program: &Program<'_>,
     scoping: &Scoping,
-    globals: &[(&Candidate<'_>, Visible)],
+    (globals, unsafe_lane): (&[(&Candidate<'_>, Visible)], bool),
     kept: &mut Kept,
 ) {
     if globals.is_empty() {
@@ -143,7 +148,11 @@ fn judge_globals(
         fns: &[],
         observe: true,
     };
-    let texts = string_reads(program, globals);
+    let mut texts = string_reads(program, globals);
+    if unsafe_lane {
+        let known: FxHashMap<Span, JsString> = texts.iter().cloned().collect();
+        texts.extend(super::reversed::reversed_texts(program, &known));
+    }
     let resolve: FxHashMap<Span, &JsString> =
         texts.iter().map(|(span, text)| (*span, text)).collect();
     let found = global_reach(program, scoping, (Some(&resolve), &[]), watch);

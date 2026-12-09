@@ -44,7 +44,7 @@ pub(super) fn may_be_patched(written: &Written<'_>) -> bool {
 
 enum MemberKey<'k> {
     Spelled(&'k str),
-    Decoded(Span),
+    Decoded(Span, bool),
     Unknown,
 }
 
@@ -54,11 +54,17 @@ enum DecodedUse {
     SetCall,
 }
 
+#[derive(Clone, Copy)]
+struct DecodedKey {
+    span: Span,
+    read: bool,
+}
+
 #[derive(Default)]
 pub(super) struct MapUses {
     discarded: FxHashSet<Span>,
     unsealed: FxHashSet<SymbolId>,
-    decoded: Vec<(SymbolId, Span, DecodedUse)>,
+    decoded: Vec<(SymbolId, DecodedKey, DecodedUse)>,
 }
 
 impl MapUses {
@@ -107,7 +113,10 @@ impl MapUses {
             MemberKey::Spelled(name) if RETURNS_RECEIVER.contains(&name) => {
                 self.unsealed.insert(symbol);
             }
-            MemberKey::Decoded(span) => self.decoded.push((symbol, span, DecodedUse::SetCall)),
+            MemberKey::Decoded(span, read) => {
+                let key = DecodedKey { span, read };
+                self.decoded.push((symbol, key, DecodedUse::SetCall));
+            }
             MemberKey::Spelled(_) | MemberKey::Unknown => {}
         }
     }
@@ -118,7 +127,10 @@ impl MapUses {
         };
         match key(it) {
             MemberKey::Spelled(name) if SEALED_MEMBERS.contains(&name) => {}
-            MemberKey::Decoded(span) => self.decoded.push((symbol, span, DecodedUse::Member)),
+            MemberKey::Decoded(span, read) => {
+                let key = DecodedKey { span, read };
+                self.decoded.push((symbol, key, DecodedUse::Member));
+            }
             MemberKey::Spelled(_) | MemberKey::Unknown => {
                 self.unsealed.insert(symbol);
             }
@@ -128,12 +140,12 @@ impl MapUses {
     pub(super) fn unsealed(self, resolve: Resolve<'_>) -> FxHashSet<SymbolId> {
         let trust_decoded = flow_rule_disabled(NATIVE_MAP_PENDING);
         let mut unsealed = self.unsealed;
-        for (symbol, span, used) in self.decoded {
+        for (symbol, key, used) in self.decoded {
             let name = resolve
-                .and_then(|map| map.get(&span))
+                .and_then(|map| map.get(&key.span))
                 .and_then(|text| text.as_string());
             let unseals = match (used, name) {
-                (_, None) => matches!(used, DecodedUse::Member),
+                (_, None) => key.read || matches!(used, DecodedUse::Member),
                 (DecodedUse::Member, Some(name)) => {
                     !trust_decoded && !SEALED_MEMBERS.contains(&name.as_str())
                 }
@@ -157,7 +169,8 @@ fn key<'k>(member: &'k MemberExpression<'_>) -> MemberKey<'k> {
         return MemberKey::Unknown;
     };
     match computed.expression.without_parentheses() {
-        Expression::CallExpression(call) => MemberKey::Decoded(call.span),
+        Expression::CallExpression(call) => MemberKey::Decoded(call.span, false),
+        Expression::ComputedMemberExpression(read) => MemberKey::Decoded(read.span, true),
         _ => MemberKey::Unknown,
     }
 }
