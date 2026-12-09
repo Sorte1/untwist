@@ -794,10 +794,6 @@ impl Scan<'_> {
         self.reaches_promise(target) || (key == Some(PROMISE) && self.is_global_object(target))
     }
 
-    fn skips(&self, span: Span) -> bool {
-        self.skipped.is_some_and(|skipped| skipped.contains(&span))
-    }
-
     fn aliased(&mut self) {
         if self.verdict == Builtins::Intact {
             self.verdict = Builtins::Aliased;
@@ -1048,14 +1044,18 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     }
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
-        if self.settled() || self.skips(it.span()) {
+        if self.settled()
+            || self
+                .skipped
+                .is_some_and(|skipped| skipped.contains(&it.span()))
+        {
             return;
         }
         walk_js::walk_statement(self, it);
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if self.settled() || self.skips(it.span()) {
+        if self.settled() {
             return;
         }
         if !self.writes_only && self.timer_member(it).is_some() && !self.is_root(it) {

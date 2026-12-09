@@ -3,7 +3,7 @@ use std::cell::Cell;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -15,7 +15,6 @@ use crate::bindings::resolved_symbol;
 #[derive(Clone, Copy)]
 pub(super) struct Piece {
     pub(super) span: Span,
-    pub(super) value: Span,
     pub(super) defines: SymbolId,
 }
 
@@ -23,6 +22,7 @@ pub(super) struct Prelude {
     pub(super) scope: ScopeId,
     pub(super) values: FxHashMap<SymbolId, Const>,
     pub(super) pieces: Vec<Piece>,
+    pub(super) statements: Vec<Span>,
 }
 
 enum Step {
@@ -34,6 +34,7 @@ struct Walk<'s> {
     numeric: Numeric<'s>,
     blocked: FxHashSet<SymbolId>,
     pieces: Vec<Piece>,
+    statements: Vec<Span>,
 }
 
 fn is_inert(init: &Expression<'_>) -> bool {
@@ -57,11 +58,10 @@ impl Walk<'_> {
         (!reads_blocked).then(|| self.numeric.plain(expr)).flatten()
     }
 
-    fn define(&mut self, symbol: SymbolId, value: Const, (span, expr): (Span, Span)) {
+    fn define(&mut self, symbol: SymbolId, value: Const, span: Span) {
         self.numeric.values.insert(symbol, value);
         self.pieces.push(Piece {
             span,
-            value: expr,
             defines: symbol,
         });
     }
@@ -85,7 +85,7 @@ impl Walk<'_> {
         }
         match self.value(init) {
             Some(value) => {
-                self.define(symbol, value, (it.span, init.span()));
+                self.define(symbol, value, it.span);
                 Step::Next
             }
             None => Step::Stop,
@@ -113,7 +113,8 @@ impl Walk<'_> {
         }
         match self.value(&assignment.right) {
             Some(value) => {
-                self.define(symbol, value, (statement.span, statement.span));
+                self.define(symbol, value, statement.span);
+                self.statements.push(statement.span);
                 Step::Next
             }
             None => Step::Stop,
@@ -123,10 +124,14 @@ impl Walk<'_> {
     fn statement(&mut self, statement: &Statement<'_>) -> Step {
         match statement {
             Statement::VariableDeclaration(declaration) => {
+                let before = self.pieces.len();
                 for declarator in &declaration.declarations {
                     if let Step::Stop = self.declarator(declaration.kind, declarator) {
                         return Step::Stop;
                     }
+                }
+                if self.pieces.len() - before == declaration.declarations.len() {
+                    self.statements.push(declaration.span);
                 }
                 Step::Next
             }
@@ -171,6 +176,7 @@ fn collect(statements: &[Statement<'_>], scoping: &Scoping, scope: ScopeId) -> O
         },
         blocked: FxHashSet::default(),
         pieces: Vec::new(),
+        statements: Vec::new(),
     };
     for statement in statements {
         if let Step::Stop = walk.statement(statement) {
@@ -182,6 +188,7 @@ fn collect(statements: &[Statement<'_>], scoping: &Scoping, scope: ScopeId) -> O
         scope,
         values: walk.numeric.values,
         pieces: walk.pieces,
+        statements: walk.statements,
     })
 }
 

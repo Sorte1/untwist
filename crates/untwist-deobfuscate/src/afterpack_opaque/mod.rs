@@ -59,7 +59,7 @@ fn global_intact(
 ) -> bool {
     let skipped: FxHashSet<_> = preludes
         .iter()
-        .flat_map(|prelude| prelude.pieces.iter().map(|piece| piece.value))
+        .flat_map(|prelude| prelude.statements.iter().copied())
         .collect();
     scan_outside(program, scoping, module, &GLOBAL_OBJECT, &skipped) == Builtins::Intact
 }
