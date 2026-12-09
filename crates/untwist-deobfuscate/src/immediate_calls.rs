@@ -1,21 +1,140 @@
 use oxc_allocator::TakeIn;
 use oxc_ast::ast::*;
-use oxc_span::SPAN;
+use oxc_span::{GetSpan, Span, SPAN};
 use oxc_syntax::operator::UnaryOperator;
+use rustc_hash::FxHashSet;
 use untwist_core::ast_util::inline::returned_expression;
 use untwist_core::ast_util::literal::is_safe_literal;
-use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::pass::{
+    Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, StatementKind,
+    StatementVariants,
+};
+
+use crate::printed_chain::links;
 
 pub const PASS: &str = "inline-immediate-calls";
 
 const ACTED_ON_EXPRESSIONS: ExpressionVariants =
     ExpressionVariants::of(&[ExpressionKind::CallExpression]);
 
+const PRINTING_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
+    ExpressionKind::CallExpression,
+    ExpressionKind::ChainExpression,
+    ExpressionKind::NewExpression,
+    ExpressionKind::TaggedTemplateExpression,
+    ExpressionKind::ArrayExpression,
+    ExpressionKind::YieldExpression,
+    ExpressionKind::AssignmentExpression,
+]);
+
+const ENTERED_STATEMENTS: StatementVariants = StatementVariants::of(&[
+    StatementKind::ForOfStatement,
+    StatementKind::ForStatement,
+    StatementKind::VariableDeclaration,
+]);
+
 #[derive(Default)]
-pub struct InlineImmediateCalls;
+pub struct InlineImmediateCalls {
+    printed: FxHashSet<Span>,
+    armed: bool,
+    active: bool,
+}
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
-    Box::new(InlineImmediateCalls)
+    Box::new(InlineImmediateCalls::default())
+}
+
+fn spread_arguments<'k, 'a>(
+    arguments: &'k [Argument<'a>],
+) -> impl Iterator<Item = &'k Expression<'a>> {
+    arguments.iter().filter_map(|argument| match argument {
+        Argument::SpreadElement(spread) => Some(&spread.argument),
+        _ => None,
+    })
+}
+
+fn spread_elements<'k, 'a>(
+    elements: &'k [ArrayExpressionElement<'a>],
+) -> impl Iterator<Item = &'k Expression<'a>> {
+    elements.iter().filter_map(|element| match element {
+        ArrayExpressionElement::SpreadElement(spread) => Some(&spread.argument),
+        _ => None,
+    })
+}
+
+fn destructured_inits<'k, 'a>(
+    declaration: &'k VariableDeclaration<'a>,
+) -> impl Iterator<Item = &'k Expression<'a>> {
+    declaration
+        .declarations
+        .iter()
+        .filter(|declarator| !matches!(declarator.id, BindingPattern::BindingIdentifier(_)))
+        .filter_map(|declarator| declarator.init.as_ref())
+}
+
+fn printed_positions<'k, 'a>(expr: &'k Expression<'a>, mut each: impl FnMut(&'k Expression<'a>)) {
+    match expr {
+        Expression::CallExpression(call) => {
+            each(&call.callee);
+            spread_arguments(&call.arguments).for_each(each);
+        }
+        Expression::ChainExpression(chain) => {
+            if let ChainElement::CallExpression(call) = &chain.expression {
+                each(&call.callee);
+                spread_arguments(&call.arguments).for_each(each);
+            }
+        }
+        Expression::NewExpression(new) => {
+            each(&new.callee);
+            spread_arguments(&new.arguments).for_each(each);
+        }
+        Expression::TaggedTemplateExpression(tagged) => each(&tagged.tag),
+        Expression::ArrayExpression(array) => spread_elements(&array.elements).for_each(each),
+        Expression::YieldExpression(yielded) if yielded.delegate => {
+            yielded.argument.iter().for_each(each);
+        }
+        Expression::AssignmentExpression(assignment) => {
+            if matches!(
+                assignment.left,
+                AssignmentTarget::ArrayAssignmentTarget(_)
+                    | AssignmentTarget::ObjectAssignmentTarget(_)
+            ) {
+                each(&assignment.right);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn printed_statement_positions<'k, 'a>(
+    statement: &'k Statement<'a>,
+    each: impl FnMut(&'k Expression<'a>),
+) {
+    match statement {
+        Statement::ForOfStatement(for_of) => std::iter::once(&for_of.right).for_each(each),
+        Statement::ForStatement(for_statement) => {
+            if let Some(ForStatementInit::VariableDeclaration(declaration)) = &for_statement.init {
+                destructured_inits(declaration).for_each(each);
+            }
+        }
+        Statement::VariableDeclaration(declaration) => {
+            destructured_inits(declaration).for_each(each);
+        }
+        _ => {}
+    }
+}
+
+fn immediate_call_spans(position: &Expression<'_>, printed: &mut FxHashSet<Span>) {
+    for link in links(position) {
+        if let Expression::CallExpression(call) = link.without_parentheses() {
+            if matches!(
+                call.callee.without_parentheses(),
+                Expression::FunctionExpression(_)
+            ) {
+                printed.insert(call.span());
+            }
+        }
+    }
 }
 
 fn bare_function<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k Function<'a>> {
@@ -36,7 +155,7 @@ fn bare_function<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k Function<'a
     plain.then_some(&**function)
 }
 
-pub(crate) fn is_literal_tree(expr: &Expression<'_>) -> bool {
+fn is_literal_tree(expr: &Expression<'_>) -> bool {
     match expr.without_parentheses() {
         Expression::UnaryExpression(unary) => {
             unary.operator != UnaryOperator::Delete && is_literal_tree(&unary.argument)
@@ -127,6 +246,10 @@ fn inlined_operation<'a>(
     ))
 }
 
+fn foldable(call: &CallExpression<'_>) -> bool {
+    returns_a_literal(call) || binary_wrapper(call).is_some()
+}
+
 fn replacement<'a>(call: &mut CallExpression<'a>, cx: &Cx<'a, '_>) -> Option<Expression<'a>> {
     if returns_a_literal(call) {
         return returned_literal(call, cx);
@@ -145,7 +268,37 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
     }
 
     fn interest(&self) -> Interest {
-        Interest::EXIT_EXPRESSION.on_expressions(ACTED_ON_EXPRESSIONS)
+        if !self.armed {
+            return Interest::EXIT_EXPRESSION.on_expressions(ACTED_ON_EXPRESSIONS);
+        }
+        (Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION | Interest::EXIT_EXPRESSION)
+            .on_expressions(PRINTING_EXPRESSIONS)
+            .on_statements(ENTERED_STATEMENTS)
+    }
+
+    fn retired(&self) -> Interest {
+        if self.armed {
+            Interest::NONE
+        } else {
+            Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION
+        }
+    }
+
+    fn reset(&mut self) {
+        self.printed = FxHashSet::default();
+        self.active = self.armed;
+    }
+
+    fn enter_statement(&mut self, statement: &mut Statement<'a>, _cx: &mut Cx<'a, '_>) {
+        let printed = &mut self.printed;
+        printed_statement_positions(statement, |position| {
+            immediate_call_spans(position, printed);
+        });
+    }
+
+    fn enter_expression(&mut self, expr: &mut Expression<'a>, _cx: &mut Cx<'a, '_>) {
+        let printed = &mut self.printed;
+        printed_positions(expr, |position| immediate_call_spans(position, printed));
     }
 
     fn requires_extended(&self) -> bool {
@@ -156,6 +309,15 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         let Expression::CallExpression(call) = expr else {
             return;
         };
+        if !foldable(call) || self.printed.remove(&call.span) {
+            return;
+        }
+        if !self.active {
+            self.armed = true;
+            cx.request_round();
+            cx.walk_whole_round();
+            return;
+        }
         let Some(inlined) = replacement(call, cx) else {
             return;
         };

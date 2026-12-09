@@ -1,13 +1,15 @@
 mod common;
 
-use common::{conservative_run, default_run};
+use common::{conservative_run, run_ctors_extended};
 use oxc_allocator::Allocator;
 use untwist_core::pass::{Pass, Safety};
 use untwist_deobfuscate::immediate_calls::boxed;
 
 fn rewritten(source: &str) -> String {
     let alloc = Allocator::default();
-    default_run(&alloc, source, boxed).trim().to_string()
+    run_ctors_extended(&alloc, source, &[boxed])
+        .trim()
+        .to_string()
 }
 
 fn left_alone(source: &str) {
@@ -101,4 +103,44 @@ fn the_pass_is_named_and_declares_its_mode_and_safety() {
     assert_eq!(pass.name(), "inline-immediate-calls");
     assert!(pass.requires_extended());
     assert_eq!(pass.safety(), Safety::Safe);
+}
+
+fn kept_as_call(source: &str) {
+    let out = rewritten(source);
+    assert!(out.contains("function"), "{source}\n{out}");
+}
+
+#[test]
+fn a_call_whose_result_v8_names_in_a_message_is_left_alone() {
+    kept_as_call("(function () { return 1; })()();");
+    kept_as_call("new (function () { return 1; }())();");
+    kept_as_call("(function () { return 1; })()`t`;");
+    kept_as_call("(function () { return 1; })().x();");
+    kept_as_call("(function () { return 1; })()?.x();");
+    kept_as_call("new (function () { return 1; }()).x();");
+    kept_as_call("(function (s, h) { return s + h; })(1, 2)();");
+    kept_as_call("for (var c of function () { return 1; }()) {}");
+    kept_as_call("for (var c of function () { return 1; }().x) {}");
+    kept_as_call("f(...function () { return 1; }());");
+    kept_as_call("x = [...function () { return 1; }()];");
+    kept_as_call("function* g() { yield* function () { return 1; }(); }");
+    kept_as_call("var { k } = function () { return null; }();");
+    kept_as_call("var { k2 } = function (s, h) { return s + h; }(1, 2).x;");
+    kept_as_call("var [r] = function () { return 1; }();");
+    kept_as_call("({ k } = function () { return null; }());");
+    kept_as_call("for (var { k } = function () { return null; }(); ;) break;");
+}
+
+#[test]
+fn a_call_in_a_value_position_is_still_inlined() {
+    assert_eq!(
+        rewritten(
+            "f(function () {\n  return 1;\n}(), function (s, h) {\n  return s + h;\n}(a, b));"
+        ),
+        "f(1, a + b);"
+    );
+    assert_eq!(
+        rewritten("var k = function () {\n  return null;\n}();"),
+        "var k = null;"
+    );
 }
