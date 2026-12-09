@@ -2,7 +2,7 @@
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
 advanced-es5	21	3/21	10/21	-	0	closure-classes (3), closure-generators (6), closure-iterators (2), closure-key-assignments (4), closure-opaque-prelude (5), closure-prelude (13)
-simple-es5	21	2/21	14/21	-	0	closure-classes (1), closure-iterators (1), closure-key-assignments (4), closure-object (1), closure-prelude (19), closure-rest-template (2)
+simple-es5	21	2/21	16/21	-	0	closure-classes (1), closure-iterators (1), closure-key-assignments (4), closure-object (1), closure-prelude (19)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
 closure-prelude	2	32	32	0	the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 closure-classes	2	4	4	0	ADVANCED classes (whose constructors inline the parent) and classes the program calls without new or enumerates stay constructor functions, so $jscomp.inherits and the runtime it reads stay
@@ -10,5 +10,4 @@ closure-key-assignments	2	4	8	0	Closure's lowered computed members ($jscomp$comp
 closure-iterators	2	3	3	0	destructuring through makeIterator, and loops whose step value is read in a closure, are not restored, so the iterator runtime stays
 closure-generators	1	6	6	0	async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 closure-opaque-prelude	1	5	5	0	the ADVANCED prelude holds runtime statements the pass does not recognise, so the default lane keeps the polyfill registrations after them (the built-in scan cannot clear them)
-closure-rest-template	1	2	2	0	getRestArguments and the template-object helpers are not restored
 closure-object	1	1	1	0	the object rest and spread helpers ($jscomp.assign, owns, toObject) are not restored
