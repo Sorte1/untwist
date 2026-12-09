@@ -20,11 +20,15 @@ use sites::Site;
 
 pub const PASS: &str = "restore-afterpack-loops";
 
+const GLOBAL: &str = "globalThis";
+
 #[derive(Default)]
-pub struct RestoreAfterpackLoops;
+pub struct RestoreAfterpackLoops {
+    settled: bool,
+}
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
-    Box::new(RestoreAfterpackLoops)
+    Box::new(RestoreAfterpackLoops::default())
 }
 
 struct Sites<'s> {
@@ -68,7 +72,15 @@ impl<'a> Pass<'a> for RestoreAfterpackLoops {
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if scope_hazard(cx.scoping()).is_some() {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        let named = cx
+            .scoping()
+            .root_unresolved_references()
+            .contains_key(GLOBAL);
+        if !named || scope_hazard(cx.scoping()).is_some() {
             return;
         }
         let (found, known) = sites(program, cx.scoping());

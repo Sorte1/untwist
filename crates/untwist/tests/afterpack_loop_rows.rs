@@ -43,46 +43,46 @@ fn node_agrees(programs: &[(String, String)]) {
 const RESTORED: [(&str, &str); 6] = [
     (
         "for-with-skip-and-stop.js",
-        "let total = 0; count(0, (Q) => Q < 10, (Q) => Q + 1, (Q) => ((G) => G === U ? ((G) => G === U ? (total += Q, U) : G)(Q === 8 ? B : U) : G)(Q === 3 ? C : U)); console.log(total);",
+        "let total = 0; count(0, (Q) => Q < 10, (Q) => Q + 1, (Q) => ((G) => G === U ? ((G) => G === U ? (total += Q, U) : G)(Q === 8 ? B : U) : G)(Q === 3 ? C : U)); globalThis.console.log(total);",
     ),
     (
         "while-and-do.js",
-        "let n = 5; const seen = []; loop(() => n > 0, () => { seen.push(n); n -= 2; return U; }, false); let r = 0; loop(() => r < 4, () => { r++; return U; }, true); console.log(seen.join(\"-\"), r);",
+        "let n = 5; const seen = []; loop(() => n > 0, () => { seen.push(n); n -= 2; return U; }, false); let r = 0; loop(() => r < 4, () => { r++; return U; }, true); globalThis.console.log(seen.join(\"-\"), r);",
     ),
     (
         "for-in.js",
-        "const keys = []; keysOf({ a: 1, b: 2 }, (k) => { keys.push(k); return U; }); console.log(keys.join(\"+\"));",
+        "const keys = []; keysOf({ a: 1, b: 2 }, (k) => { keys.push(k); return U; }); globalThis.console.log(keys.join(\"+\"));",
     ),
     (
         "for-of-with-closures.js",
-        "const fns = []; each([1, 2, 3], (x) => { fns.push(() => x); return x === 2 ? B : U; }); console.log(fns.map((f) => f()).join(\",\"));",
+        "const fns = []; each([1, 2, 3], (x) => { fns.push(() => x); return x === 2 ? B : U; }); globalThis.console.log(fns.map((f) => f()).join(\",\"));",
     ),
     (
         "self-application.js",
-        "const xs = [\"a\", \"b\", \"c\"]; let i; i = 0; run(((d) => d(d))((r) => i < xs.length ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { i++; return r(r); }))((console.log(xs[i]), U)) : U)); console.log(i);",
+        "const xs = [\"a\", \"b\", \"c\"]; let i; i = 0; run(((d) => d(d))((r) => i < xs.length ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { i++; return r(r); }))((globalThis.console.log(xs[i]), U)) : U)); globalThis.console.log(i);",
     ),
     (
         "self-application-skip.js",
-        "let i = 0; run(((d) => d(d))((r) => i < 6 ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { i++; return r(r); }))(i === 1 ? C : i === 4 ? B : (console.log(i), U)) : U)); console.log(\"end\", i);",
+        "let i = 0; run(((d) => d(d))((r) => i < 6 ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { i++; return r(r); }))(i === 1 ? C : i === 4 ? B : (globalThis.console.log(i), U)) : U)); globalThis.console.log(\"end\", i);",
     ),
 ];
 
 const KEPT: [(&str, &str); 4] = [
     (
         "step-returns-a-value.js",
-        "const r = each([1, 2], (x) => x === 2 ? x : U); console.log(r);",
+        "const r = each([1, 2], (x) => x === 2 ? x : U); globalThis.console.log(r);",
     ),
     (
         "step-writes-its-parameter.js",
-        "each([1, 2], (x) => { x++; console.log(x); return U; });",
+        "each([1, 2], (x) => { x++; globalThis.console.log(x); return U; });",
     ),
     (
         "first-index-patched.js",
-        "Object.defineProperty(Array.prototype, 0, { get() { return NaN; }, configurable: true }); let n = 0; loop(() => n < 2, () => { n++; console.log(n); return U; }, false); delete Array.prototype[0];",
+        "Object.defineProperty(Array.prototype, 0, { get() { return NaN; }, configurable: true }); let n = 0; loop(() => n < 2, () => { n++; globalThis.console.log(n); return U; }, false); delete Array.prototype[0];",
     ),
     (
         "step-declares-var.js",
-        "each([1], (x) => { var y = x; console.log(y); return U; }); console.log(typeof y);",
+        "each([1], (x) => { var y = x; globalThis.console.log(y); return U; }); globalThis.console.log(typeof y);",
     ),
 ];
 

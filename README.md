@@ -377,7 +377,8 @@ look once, and only in a program whose opaque value they have just folded.
 The same presets write loops as calls of helpers that run a step arrow until it returns a sentinel
 (`const U = [][0], C = {}, B = {}`; `for`, `while`, `do`, `for-in` and `for-of` helpers) or as a
 self-applied arrow under a trampoline (`run(((d) => d(d))((r) => i < n ? ... : U))`). Once the
-helper or the dispatcher is recognised exactly, the cleanup stage writes the loop back with
+helper or the dispatcher is recognised exactly, the cleanup stage (once, in a program that reads
+`globalThis`) writes the loop back with
 `continue` for `C` and `break` for `B`, when every value the step returns is one of the sentinels,
 it writes no parameter and declares no `var` or function, and drops the helpers and sentinels
 nothing reads any more. The default lane needs the built-in scan to prove that nothing writes
