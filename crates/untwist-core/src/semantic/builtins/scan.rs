@@ -427,8 +427,8 @@ impl Scan<'_> {
         match key {
             Key::Unknown(expression)
                 if self.plain_key(expression)
-                    || self.symbol_key(expression)
-                    || self.numeric_key(expression) =>
+                    || self.numeric_key(expression)
+                    || self.symbol_key(expression) =>
             {
                 Key::Other
             }
@@ -1055,7 +1055,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if self.settled() || self.is_primitive_global(it) {
+        if self.settled() {
             return;
         }
         if !self.writes_only && self.timer_member(it).is_some() && !self.is_root(it) {
@@ -1065,6 +1065,9 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.window_escaped = true;
         }
         if !self.writes_only && (self.is_root(it) || self.reads_prototypes(it)) {
+            if self.is_primitive_global(it) {
+                return;
+            }
             self.aliased();
             self.visit_root_parts(it);
             return;

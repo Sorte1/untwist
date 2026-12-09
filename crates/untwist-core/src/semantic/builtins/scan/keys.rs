@@ -79,6 +79,9 @@ impl<'a> VisitJs<'a> for Consts<'_> {
 }
 
 pub(super) fn symbol_keys(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> SymbolKeys {
+    if !scoping.root_unresolved_references().contains_key(SYMBOL) {
+        return SymbolKeys::default();
+    }
     let mut found = Symbols {
         scoping,
         keys: FxHashSet::default(),
