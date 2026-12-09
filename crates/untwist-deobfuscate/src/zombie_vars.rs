@@ -100,15 +100,25 @@ fn catch_names(scoping: &Scoping) -> FxHashSet<&str> {
         .collect()
 }
 
-fn write_only(scoping: &Scoping, symbol: SymbolId, writes: usize) -> bool {
+fn only_written(scoping: &Scoping, symbol: SymbolId) -> bool {
     let flags = scoping.symbol_flags(symbol);
     let only_var = flags & !SymbolFlags::FunctionScopedVariable == SymbolFlags::empty();
-    let mut references = scoping.get_resolved_references(symbol);
-    let count = scoping.get_resolved_reference_ids(symbol).len();
     only_var
         && scoping.symbol_redeclarations(symbol).is_empty()
-        && count == writes
-        && references.all(|reference| reference.is_write() && !reference.is_read())
+        && !scoping.get_resolved_reference_ids(symbol).is_empty()
+        && scoping
+            .get_resolved_references(symbol)
+            .all(|reference| reference.is_write() && !reference.is_read())
+}
+
+fn write_only(scoping: &Scoping, symbol: SymbolId, writes: usize) -> bool {
+    only_written(scoping, symbol) && scoping.get_resolved_reference_ids(symbol).len() == writes
+}
+
+fn any_only_written(scoping: &Scoping) -> bool {
+    scoping
+        .symbol_ids()
+        .any(|symbol| only_written(scoping, symbol))
 }
 
 struct Lane {
@@ -181,6 +191,9 @@ fn unreached(program: &Program<'_>, scoping: &Scoping, globals: Vec<SymbolId>) -
 
 pub(crate) fn removals(program: &Program<'_>, cx: &Cx<'_, '_>) -> Vec<Span> {
     let scoping = cx.scoping();
+    if !any_only_written(scoping) {
+        return Vec::new();
+    }
     let mut scan = Scan {
         scoping,
         found: Found::default(),
