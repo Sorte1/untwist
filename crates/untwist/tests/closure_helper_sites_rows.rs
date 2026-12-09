@@ -40,7 +40,8 @@ fn runs_like_node(programs: &[(&str, String)]) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-const REST_USE: &str = "function f(a){var r=$jscomp.getRestArguments.apply(1,arguments);return a+\":\"+r.join(\",\")}";
+const REST_USE: &str =
+    "function f(a){var r=$jscomp.getRestArguments.apply(1,arguments);return a+\":\"+r.join(\",\")}";
 
 #[test]
 fn a_rest_helper_defined_after_template_objects_is_still_used() {
@@ -52,7 +53,10 @@ fn a_rest_helper_defined_after_template_objects_is_still_used() {
         assert!(code.contains("function f(a, ...r)"), "{code}");
     }
     let fixture_code = transformed(true, &fixture("simple-es5--template-literals-1.js"));
-    assert!(fixture_code.contains("function tag(a, ...b)"), "{fixture_code}");
+    assert!(
+        fixture_code.contains("function tag(a, ...b)"),
+        "{fixture_code}"
+    );
     assert!(!fixture_code.contains("getRestArguments"), "{fixture_code}");
     runs_like_node(&[("late rest", text)]);
 }
