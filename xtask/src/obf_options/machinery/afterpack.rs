@@ -9,11 +9,12 @@ use super::Found;
 const PRINTABLE_SPAN: f64 = 95.0;
 const GLOBAL: &str = "globalThis";
 
-pub const AFTERPACK: [&str; 6] = [
+pub const AFTERPACK: [&str; 7] = [
     "afterpack_coercion_chars",
     "afterpack_ascii_shift",
     "afterpack_global_params",
     "afterpack_counter_steps",
+    "afterpack_copy_chains",
     "afterpack_state_loops",
     "afterpack_mba",
 ];
@@ -84,6 +85,102 @@ fn is_counter_step(value: &Expression) -> bool {
         if call.arguments.is_empty() && ident_name(&call.callee).is_some())
 }
 
+fn arrow_locals<'k>(arrow: &'k ArrowFunctionExpression<'_>) -> Vec<&'k str> {
+    let parameters = arrow
+        .params
+        .items
+        .iter()
+        .filter_map(|item| match &item.pattern {
+            BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+            _ => None,
+        });
+    let statements = arrow
+        .get_function_body()
+        .map_or(&[][..], |body| &body.statements[..]);
+    let lexical = statements
+        .iter()
+        .filter_map(|statement| match statement {
+            Statement::VariableDeclaration(declaration) => Some(declaration.declarations.iter()),
+            _ => None,
+        })
+        .flatten()
+        .filter_map(|declarator| match &declarator.id {
+            BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+            _ => None,
+        });
+    parameters.chain(lexical).collect()
+}
+
+fn names_local(expr: &Expression, locals: &[&str]) -> bool {
+    ident_name(expr.without_parentheses()).is_some_and(|name| locals.contains(&name))
+}
+
+fn carries_local(expr: &Expression, locals: &[&str]) -> bool {
+    if names_local(expr, locals) || copies_local(expr, locals) {
+        return true;
+    }
+    match expr.without_parentheses() {
+        Expression::SequenceExpression(sequence) => sequence
+            .expressions
+            .last()
+            .is_some_and(|last| carries_local(last, locals)),
+        _ => false,
+    }
+}
+
+fn copies_local(expr: &Expression, locals: &[&str]) -> bool {
+    match expr.without_parentheses() {
+        Expression::SequenceExpression(sequence) => sequence
+            .expressions
+            .iter()
+            .any(|element| copies_local(element, locals)),
+        Expression::AssignmentExpression(assignment) => {
+            let AssignmentTarget::AssignmentTargetIdentifier(target) = &assignment.left else {
+                return false;
+            };
+            locals.contains(&target.name.as_str()) && carries_local(&assignment.right, locals)
+        }
+        _ => false,
+    }
+}
+
+fn statement_copies(statement: &Statement, locals: &[&str]) -> bool {
+    match statement {
+        Statement::ExpressionStatement(expression) => copies_local(&expression.expression, locals),
+        Statement::ReturnStatement(ret) => ret
+            .argument
+            .as_ref()
+            .is_some_and(|argument| copies_local(argument, locals)),
+        Statement::VariableDeclaration(declaration) => {
+            declaration.declarations.iter().any(|declarator| {
+                declarator
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| names_local(init, locals))
+            })
+        }
+        _ => false,
+    }
+}
+
+fn is_copy_chain(call: &CallExpression) -> bool {
+    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses() else {
+        return false;
+    };
+    if !call.arguments.is_empty() || arrow.params.items.is_empty() {
+        return false;
+    }
+    let locals = arrow_locals(arrow);
+    if let Some(expression) = arrow.get_expression() {
+        return copies_local(expression, &locals);
+    }
+    arrow.get_function_body().is_some_and(|body| {
+        body.statements
+            .iter()
+            .any(|statement| statement_copies(statement, &locals))
+    })
+}
+
 fn is_double_not(unary: &UnaryExpression) -> bool {
     unary.operator == UnaryOperator::BitwiseNot
         && matches!(unary.argument.without_parentheses(), Expression::UnaryExpression(inner)
@@ -120,6 +217,9 @@ impl<'a> Visit<'a> for Scan {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if passes_global(it) {
             self.found.bump("afterpack_global_params");
+        }
+        if is_copy_chain(it) {
+            self.found.bump("afterpack_copy_chains");
         }
         walk::walk_call_expression(self, it);
     }
@@ -171,6 +271,18 @@ mod tests {
                 "afterpack_state_loops",
             ),
             ("f(~~(~~(h * h - h) & ~~1));", "afterpack_mba"),
+            (
+                "f(((a, b) => (a = g(), b = a))());",
+                "afterpack_copy_chains",
+            ),
+            (
+                "f(((a, b) => (a = g(), b = (h, a)))());",
+                "afterpack_copy_chains",
+            ),
+            (
+                "f(((a) => { a = g(); const c = a; return c; })());",
+                "afterpack_copy_chains",
+            ),
         ];
         for (source, class) in rows {
             assert_eq!(classes(source), [class], "{source}");
@@ -179,7 +291,7 @@ mod tests {
 
     #[test]
     fn plain_code_measures_clean() {
-        let source = "var s = 'ab'; console.log((s + '')[0], (1 + 2) % 9, ~~x, (f(), g)(), y = (a, b), globalThis.x);";
+        let source = "var s = 'ab'; console.log((s + '')[0], (1 + 2) % 9, ~~x, (f(), g)(), y = (a, b), globalThis.x, ((a) => a + 1)(2), ((a) => { a = g(); return a; })(), (() => { const c = g(); return c; })());";
         assert!(classes(source).is_empty());
     }
 }
