@@ -109,6 +109,15 @@ fn reserved_free(function: &Function<'_>, scoping: &Scoping) -> bool {
         })
 }
 
+fn plain_params(params: &FormalParameters<'_>) -> bool {
+    params.items.iter().all(|item| {
+        item.initializer.is_none() && matches!(item.pattern, BindingPattern::BindingIdentifier(_))
+    }) && params
+        .rest
+        .as_ref()
+        .is_none_or(|rest| matches!(rest.rest.argument, BindingPattern::BindingIdentifier(_)))
+}
+
 struct Site<'k, 'a> {
     flavor: Flavor,
     ctx: SymbolId,
@@ -127,6 +136,9 @@ fn site<'k, 'a>(
     let call = returned_call(function)?;
     let flavor = flavor_of(call, root, trusted, scoping)?;
     if flavor == Flavor::Generator && !names_itself(function, call, scoping) {
+        return None;
+    }
+    if flavor != Flavor::Generator && !plain_params(&function.params) {
         return None;
     }
     let program = call.arguments.last()?.as_expression()?;

@@ -49,6 +49,48 @@ impl Paths<'_> {
     }
 }
 
+fn record_value<'k, 'a>(expression: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+    let Expression::NewExpression(record) = expression.without_parentheses() else {
+        return None;
+    };
+    record.arguments.get(1)?.as_expression()
+}
+
+fn plain_key(property: &ObjectProperty<'_>) -> bool {
+    let name = match &property.key {
+        PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
+        PropertyKey::StringLiteral(literal) => literal.value.as_str(),
+        PropertyKey::NumericLiteral(_) => Some("0"),
+        _ => None,
+    };
+    !property.computed && name.is_some_and(|name| name != "then" && name != "__proto__")
+}
+
+fn non_thenable(expression: &Expression<'_>) -> bool {
+    match expression.without_parentheses() {
+        Expression::StringLiteral(_)
+        | Expression::NumericLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::BigIntLiteral(_)
+        | Expression::TemplateLiteral(_)
+        | Expression::UnaryExpression(_)
+        | Expression::BinaryExpression(_)
+        | Expression::UpdateExpression(_) => true,
+        Expression::LogicalExpression(logical) => {
+            non_thenable(&logical.left) && non_thenable(&logical.right)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            non_thenable(&conditional.consequent) && non_thenable(&conditional.alternate)
+        }
+        Expression::ArrayExpression(_) => true,
+        Expression::ObjectExpression(object) => object.properties.iter().all(|property| {
+            matches!(property, ObjectPropertyKind::ObjectProperty(property) if plain_key(property))
+        }),
+        _ => false,
+    }
+}
+
 struct Checks<'p, 's> {
     paths: &'p Paths<'s>,
     own_name: Option<String>,
@@ -60,6 +102,7 @@ impl<'a> VisitJs<'a> for Checks<'_, '_> {
     untwist_core::hooks!(
         visit_function,
         visit_yield_expression,
+        visit_return_statement,
         visit_this_expression,
         visit_identifier_reference,
         visit_binding_identifier,
@@ -79,9 +122,25 @@ impl<'a> VisitJs<'a> for Checks<'_, '_> {
                 .argument
                 .as_ref()
                 .and_then(|value| self.paths.action(value));
-            self.bad |= it.delegate || action.is_none();
+            let settled = action != Some(Action::Yield)
+                || it
+                    .argument
+                    .as_ref()
+                    .and_then(record_value)
+                    .is_some_and(non_thenable);
+            self.bad |= it.delegate || action.is_none() || !settled;
         }
         walk_js::walk_yield_expression(self, it);
+    }
+
+    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+        if self.depth == 0 {
+            self.bad |= it
+                .argument
+                .as_ref()
+                .is_some_and(|value| !non_thenable(value));
+        }
+        walk_js::walk_return_statement(self, it);
     }
 
     fn visit_this_expression(&mut self, _it: &ThisExpression) {
