@@ -12,7 +12,7 @@ const UNSAFE_CLEAN: [&str; 8] = [
     "mixed",
     "numbers",
 ];
-const DEFAULT_CLEAN: [&str; 4] = ["greeting", "functions", "objects", "numbers"];
+const DEFAULT_CLEAN: [&str; 5] = ["greeting", "functions", "objects", "numbers", "control"];
 const ENVELOPE: [&str; 3] = ["({} + \"\")", "% 95", "})(globalThis)"];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -190,6 +190,24 @@ fn a_deleted_global_parameter_is_not_written_as_global_this() {
     };
     let runs: [Mode<'_>; 1] = [("unsafe", &unsafe_lane)];
     let rows = [("deleted-global.js".to_string(), source)];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_program_that_replaces_the_helper_built_in_keeps_its_envelope_in_the_default_lane() {
+    let source = replaced(
+        &light("control"),
+        "classify=function(O)",
+        "Reflect.construct=function(c,a){return new c(\"patched\")};classify=function(O)",
+    );
+    let code = default_lane(&source);
+    assert!(code.contains("% 95"), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let rows = [("patched-construct.js".to_string(), source)];
     let wrong = node_rows::mismatches(&node, &rows, &runs);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
