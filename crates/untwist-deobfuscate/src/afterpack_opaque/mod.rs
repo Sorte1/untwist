@@ -29,10 +29,18 @@ const GLOBAL_OBJECT: Reliance = Reliance {
 };
 
 #[derive(Default)]
-pub struct FoldAfterpackOpaque;
+pub struct FoldAfterpackOpaque {
+    settled: bool,
+}
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
-    Box::new(FoldAfterpackOpaque)
+    Box::new(FoldAfterpackOpaque::default())
+}
+
+fn names_the_global(scoping: &Scoping) -> bool {
+    scoping
+        .root_unresolved_references()
+        .contains_key(numeric::GLOBAL)
 }
 
 fn owners(preludes: &[Prelude]) -> FxHashMap<SymbolId, usize> {
@@ -107,7 +115,11 @@ impl<'a> Pass<'a> for FoldAfterpackOpaque {
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if scope_hazard(cx.scoping()).is_some() {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        if !names_the_global(cx.scoping()) || scope_hazard(cx.scoping()).is_some() {
             return;
         }
         let Some(plan) = analyse(program, cx.scoping(), cx.opts.unsafe_transforms) else {
