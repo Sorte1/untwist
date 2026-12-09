@@ -190,7 +190,8 @@ fn the_json_report_carries_the_cleanup_groups_counts() {
             ["merge-strings", 1],
             ["dead-code", 0],
             ["control-flow-object", 0],
-            ["control-flow-switch", 0]
+            ["control-flow-switch", 0],
+            ["restore-afterpack-loops", 0]
         ]),
         "{deobfuscate}"
     );

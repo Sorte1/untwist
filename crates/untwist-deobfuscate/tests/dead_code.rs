@@ -293,6 +293,7 @@ fn a_default_run_folds_the_if_and_reports_the_count_under_dead_code() {
             ("dead-code", 1),
             ("control-flow-object", 1),
             ("control-flow-switch", 0),
+            ("restore-afterpack-loops", 0),
         ]
     );
 }
@@ -308,6 +309,7 @@ fn an_unsafe_run_removes_the_if_and_reports_the_count_under_dead_code() {
             ("dead-code", 1),
             ("control-flow-object", 1),
             ("control-flow-switch", 0),
+            ("restore-afterpack-loops", 0),
         ]
     );
 }
