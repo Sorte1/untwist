@@ -342,6 +342,14 @@ nothing in it can replace a built-in, and only when no statement but bare declar
 the wrapper; the unsafe lane decodes them on its premise that the built-ins are not patched.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
 binding named `globalThis` exists and nothing assigns it.
+AfterPack's medium preset opens a function with a counter and its incrementer
+(`let Fv = 0; const ug = () => Fv = Fv + 1 | 0;`) and routes values through arrow calls that copy
+them from parameter to parameter, stepping the counter between copies. Both lanes drop the steps
+when nothing else reads the counter and every call of the incrementer stands alone as a statement
+or a discarded comma operand, then drop the counter. An arrow call with no arguments whose body only
+copies a value between its own parameters and locals becomes the value when nothing in it reads
+those names; the default lane keeps the call when the value is an anonymous function that would
+lose the name of the parameter it was assigned to, which the unsafe lane's name premise allows.
 A Closure Compiler class (a constructor joined to its parent by `$jscomp.inherits`) is only
 constructed, its constructor and methods are called with an object as `this` and none of their
 writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a

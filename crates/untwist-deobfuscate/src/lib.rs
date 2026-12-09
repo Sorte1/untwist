@@ -1,4 +1,5 @@
 pub mod afterpack;
+pub mod afterpack_steps;
 mod alias_forms;
 pub mod array_rotator;
 pub mod bindings;
@@ -83,7 +84,8 @@ pub use driver::{
 };
 
 pub fn prepare_ctors<'a>() -> Vec<untwist_core::pass::PassCtor<'a>> {
-    let mut ctors: Vec<untwist_core::pass::PassCtor<'a>> = vec![afterpack::boxed];
+    let mut ctors: Vec<untwist_core::pass::PassCtor<'a>> =
+        vec![afterpack::boxed, afterpack_steps::boxed];
     ctors.extend(js_confuser::ctors());
     ctors
 }

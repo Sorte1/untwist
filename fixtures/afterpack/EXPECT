@@ -4,6 +4,6 @@ light--strings-1.js	*	machinery	xfail	afterpack-light-sort: the non-ASCII string
 light--classes-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
 light--control-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
 light--mixed-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
-medium--*	*	machinery	xfail	afterpack-medium: on top of light, control-flow flattening, MBA, opaque predicates, counter steps and the integer bytecode interpreter are not undone
-hard--*	*	machinery	xfail	afterpack-medium: on top of light, control-flow flattening, MBA, opaque predicates, counter steps and the integer bytecode interpreter are not undone
-extreme--*	*	machinery	xfail	afterpack-medium: on top of light, control-flow flattening, MBA, opaque predicates, counter steps and the integer bytecode interpreter are not undone
+medium--*	*	machinery	xfail	afterpack-medium: on top of light, control-flow flattening, MBA, opaque predicates, keyed string decoders and the integer bytecode interpreter are not undone
+hard--*	*	machinery	xfail	afterpack-medium: on top of light, control-flow flattening, MBA, opaque predicates, keyed string decoders and the integer bytecode interpreter are not undone
+extreme--*	*	machinery	xfail	afterpack-medium: on top of light, control-flow flattening, MBA, opaque predicates, keyed string decoders and the integer bytecode interpreter are not undone

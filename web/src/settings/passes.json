@@ -5,6 +5,11 @@
     "unsafe": false
   },
   {
+    "name": "remove-afterpack-steps",
+    "stage": "prepare",
+    "unsafe": false
+  },
+  {
     "name": "remove-js-confuser-integrity",
     "stage": "prepare",
     "unsafe": false
