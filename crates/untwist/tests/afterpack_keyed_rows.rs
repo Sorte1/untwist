@@ -2,13 +2,15 @@ use untwist::{Options, Pipeline};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEYED_UNSAFE_CLEAN: [&str; 6] = [
+const KEYED_UNSAFE_CLEAN: [&str; 8] = [
     "medium--functions-1.js",
     "medium--greeting-1.js",
     "medium--mixed-1.js",
     "medium--numbers-1.js",
     "medium--objects-1.js",
+    "medium--strings-1.js",
     "hard--greeting-1.js",
+    "hard--numbers-1.js",
 ];
 
 const DECODER: &str = "% 95";
