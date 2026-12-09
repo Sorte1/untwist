@@ -41,7 +41,10 @@ All notable changes to this project are documented in this file. The format is b
   `--unsafe` (so `require` of a reversed `node:path` is a listed node module), and a Map method
   named by a string-array read keeps the Map sealed as a spelled-out name does.
   javascript-obfuscator-lite matrix: eval 7/8 and string-array 8/8 in the default lane, and
-  defaults, defaults+eval and compact 8/8 under `--unsafe` (16 of 16 cells).
+  defaults, defaults+eval and compact 8/8 under `--unsafe` (16 of 16 cells). The same reading
+  lifts the default lane on the `mixed` source elsewhere: obfuscator.io 976 -> 995 perfect
+  fixtures, js-confuser 27 -> 32 cells (526 -> 546 fixtures), obfuscator-versions 331 -> 332,
+  obfuscator-plugins 97 -> 98 fixtures.
 - Google Closure Compiler output: a new pass, `untranspile-closure`, recognises the `$jscomp`
   runtime of `SIMPLE` output and its renamed copy in `ADVANCED` output by structural
   fingerprint. The default lane turns `$jscomp.global` into `globalThis` and removes polyfill
