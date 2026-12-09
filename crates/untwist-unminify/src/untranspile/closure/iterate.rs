@@ -142,18 +142,14 @@ fn first_left<'a>(body: &mut Statement<'a>, cx: &Cx<'a, '_>) -> Option<ForStatem
         return None;
     };
     let first = declaration.declarations.remove(0);
+    let kind = declaration.kind;
     let emptied = declaration.declarations.is_empty();
     if emptied {
         block.body.remove(0);
     }
     let declarator = VariableDeclarator::new(SPAN, first.id, None, None, false, cx);
-    let declaration = VariableDeclaration::boxed(
-        SPAN,
-        VariableDeclarationKind::Var,
-        AVec::from_iter_in([declarator], cx),
-        false,
-        cx,
-    );
+    let declaration =
+        VariableDeclaration::boxed(SPAN, kind, AVec::from_iter_in([declarator], cx), false, cx);
     Some(ForStatementLeft::VariableDeclaration(declaration))
 }
 
@@ -170,10 +166,16 @@ fn named_left<'a>(name: Ident<'a>, cx: &Cx<'a, '_>) -> ForStatementLeft<'a> {
 }
 
 fn take_source<'a>(statement: &mut Statement<'a>, cx: &Cx<'a, '_>) -> Option<Expression<'a>> {
-    let Statement::VariableDeclaration(declaration) = statement else {
-        return None;
+    let init = match statement {
+        Statement::VariableDeclaration(declaration) => {
+            declaration.declarations.first_mut()?.init.as_mut()?
+        }
+        Statement::ExpressionStatement(statement) => match &mut statement.expression {
+            Expression::AssignmentExpression(assign) => &mut assign.right,
+            _ => return None,
+        },
+        _ => return None,
     };
-    let init = declaration.declarations.first_mut()?.init.as_mut()?;
     let Expression::CallExpression(call) = init else {
         return None;
     };

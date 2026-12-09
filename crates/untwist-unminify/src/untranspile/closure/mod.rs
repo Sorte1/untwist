@@ -25,6 +25,10 @@ mod gen_trace;
 mod generators;
 mod global;
 mod iterate;
+mod loop_body;
+mod loop_facts;
+mod loop_objects;
+mod loop_shape;
 mod loops;
 mod namespace;
 mod polyfill;
@@ -46,6 +50,11 @@ const RELIED_ON: Reliance = Reliance {
         "Object", "Array", "String", "Symbol", "Reflect", "Map", "Set", "WeakMap", "WeakSet",
         "Promise", "Math", "Number", "Iterator", "Function", "Proxy",
     ],
+    members: &[],
+};
+
+const LOOP_RELIED_ON: Reliance = Reliance {
+    roots: &["Object"],
     members: &[],
 };
 
@@ -265,6 +274,7 @@ fn builtins_verdict(
     scoping: &Scoping,
     runtime: &Runtime,
     removal: &Removal,
+    reliance: &Reliance,
 ) -> Builtins {
     let mut skipped: FxHashSet<Span> = runtime.trusted_spans().into_iter().collect();
     skipped.extend(removal.spans.iter().copied());
@@ -272,7 +282,7 @@ fn builtins_verdict(
         program,
         scoping,
         has_module_syntax(program),
-        &RELIED_ON,
+        reliance,
         &skipped,
     )
 }
@@ -305,7 +315,9 @@ impl ClosureRuntime {
             .collect();
         let mut changes = global::rewrite(program, &runtime, cx);
         let removal = removable(&runtime, &calls);
-        let verdict = builtins_verdict(program, cx.scoping(), &runtime, &removal);
+        let verdict = builtins_verdict(program, cx.scoping(), &runtime, &removal, &RELIED_ON);
+        let loops_scanned =
+            builtins_verdict(program, cx.scoping(), &runtime, &removal, &LOOP_RELIED_ON);
         let unsafe_transforms = cx.opts.unsafe_transforms;
         let scanned_ok = verdict.allows_safe(unsafe_transforms);
         let spans: FxHashSet<Span> = calls
@@ -325,6 +337,9 @@ impl ClosureRuntime {
             };
             changes += generators::convert(program, &runtime, &lane, cx);
         }
+        if !unsafe_transforms && loops_scanned.allows_safe(false) {
+            changes += loop_objects::convert(program, cx);
+        }
         if unsafe_transforms && verdict.allows_unsafe() {
             if calls.iter().all(|call| call.factory != Factory::Opaque) {
                 let lane = generators::Lane {
@@ -334,6 +349,7 @@ impl ClosureRuntime {
                 changes += generators::convert(program, &runtime, &lane, cx);
                 changes += classes::convert(program, &runtime, cx);
             }
+            changes += loop_objects::convert(program, cx);
             self.pending = iterate::prepare(program, &runtime, cx);
             let none = FxHashSet::default();
             let removed = self

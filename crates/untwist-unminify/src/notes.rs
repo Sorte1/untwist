@@ -50,6 +50,10 @@ pub const UNTRANSPILE_CLOSURE_GENERATOR_KEPT: &str = "Closure Compiler generator
      calls, jumps past a finally block, nests finally contexts, or an address does not keep the \
      handlers a restored try statement would give it";
 
+pub const UNTRANSPILE_CLOSURE_LOOP_KEPT: &str = "Closure Compiler per-iteration loop objects \
+     kept: the object is read or written other than through its properties and the closures it is \
+     passed to, or a binding it would become could not be declared in the loop";
+
 catalogue!(
     ALL_NOTES,
     LET_TO_CONST_SCOPE_HAZARD,
@@ -64,5 +68,6 @@ catalogue!(
     UNTRANSPILE_HELPER_UNTRUSTED,
     UNTRANSPILE_CLOSURE_KEPT,
     UNTRANSPILE_CLOSURE_CLASS_KEPT,
-    UNTRANSPILE_CLOSURE_GENERATOR_KEPT
+    UNTRANSPILE_CLOSURE_GENERATOR_KEPT,
+    UNTRANSPILE_CLOSURE_LOOP_KEPT
 );

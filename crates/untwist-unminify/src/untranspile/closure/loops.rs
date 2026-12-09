@@ -29,9 +29,15 @@ fn removed_callees(
     at: usize,
     attempt: &TryStatement<'_>,
 ) -> Vec<Span> {
-    let made = var_declarators(&statements[at])
-        .and_then(|declarators| declarators.first())
-        .and_then(|declarator| call_callee(declarator.init.as_ref()));
+    let made = match &statements[at] {
+        Statement::ExpressionStatement(statement) => match &statement.expression {
+            Expression::AssignmentExpression(assign) => call_callee(Some(&assign.right)),
+            _ => None,
+        },
+        other => var_declarators(other)
+            .and_then(|declarators| declarators.first())
+            .and_then(|declarator| call_callee(declarator.init.as_ref())),
+    };
     let closed = attempt
         .finalizer
         .as_ref()
@@ -76,6 +82,7 @@ fn is_next(expression: &Expression<'_>, iterator: SymbolId, scoping: &Scoping) -
 }
 
 struct Heads<'k, 'a> {
+    reassigned: bool,
     iterator: SymbolId,
     key: SymbolId,
     declarations: Vec<Span>,
@@ -86,6 +93,20 @@ fn var_declarators<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k [Variable
     match statement {
         Statement::VariableDeclaration(declaration)
             if declaration.kind == VariableDeclarationKind::Var =>
+        {
+            Some(declaration.declarations.as_slice())
+        }
+        _ => None,
+    }
+}
+
+fn value_declarators<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k [VariableDeclarator<'a>]> {
+    match statement {
+        Statement::VariableDeclaration(declaration)
+            if matches!(
+                declaration.kind,
+                VariableDeclarationKind::Var | VariableDeclarationKind::Let
+            ) =>
         {
             Some(declaration.declarations.as_slice())
         }
@@ -123,33 +144,96 @@ fn key_of(
         .flatten()
 }
 
-fn heads<'k, 'a>(
-    statements: &'k [Statement<'a>],
+fn is_make(call: &Expression<'_>, roles: &Roles<'_>, scoping: &Scoping) -> bool {
+    let Expression::CallExpression(call) = call.without_parentheses() else {
+        return false;
+    };
+    let one =
+        call.arguments.len() == 1 && call.arguments.first().is_some_and(Argument::is_expression);
+    one && !call.optional && roles.calls(&call.callee, roles.make, scoping)
+}
+
+fn reassigned_iterator(
+    statement: &Statement<'_>,
+    roles: &Roles<'_>,
+    scoping: &Scoping,
+) -> Option<SymbolId> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let Expression::AssignmentExpression(assign) = &statement.expression else {
+        return None;
+    };
+    let AssignmentTarget::AssignmentTargetIdentifier(id) = &assign.left else {
+        return None;
+    };
+    let symbol = id
+        .reference_id
+        .get()
+        .and_then(|reference| scoping.get_reference(reference).symbol_id())?;
+    let Expression::CallExpression(call) = assign.right.without_parentheses() else {
+        return None;
+    };
+    let same = matches!(call.arguments.first().and_then(Argument::as_expression),
+        Some(argument) if is_symbol(argument, symbol, scoping));
+    (assign.operator == AssignmentOperator::Assign
+        && same
+        && is_make(&assign.right, roles, scoping))
+    .then_some(symbol)
+}
+
+fn reassigned_heads(
+    statements: &[Statement<'_>],
     at: usize,
     roles: &Roles<'_>,
     scoping: &Scoping,
-) -> Option<Heads<'k, 'a>> {
-    let first = statements.get(at)?;
-    let declarators = var_declarators(first)?;
-    let (iterator, key, next) = match declarators {
+) -> Option<(SymbolId, SymbolId, usize)> {
+    let iterator = reassigned_iterator(statements.get(at)?, roles, scoping)?;
+    let [stepped] = var_declarators(statements.get(at + 1)?)? else {
+        return None;
+    };
+    Some((iterator, key_of(stepped, iterator, scoping)?, at + 2))
+}
+
+fn declared_heads(
+    statements: &[Statement<'_>],
+    at: usize,
+    roles: &Roles<'_>,
+    scoping: &Scoping,
+) -> Option<(SymbolId, SymbolId, usize)> {
+    let declarators = var_declarators(statements.get(at)?)?;
+    match declarators {
         [made, stepped] => {
             let iterator = iterator_of(made, roles, scoping)?;
-            (iterator, key_of(stepped, iterator, scoping)?, at + 1)
+            Some((iterator, key_of(stepped, iterator, scoping)?, at + 1))
         }
         [made] => {
             let iterator = iterator_of(made, roles, scoping)?;
             let [stepped] = var_declarators(statements.get(at + 1)?)? else {
                 return None;
             };
-            (iterator, key_of(stepped, iterator, scoping)?, at + 2)
+            Some((iterator, key_of(stepped, iterator, scoping)?, at + 2))
         }
-        _ => return None,
-    };
+        _ => None,
+    }
+}
+
+fn heads<'k, 'a>(
+    statements: &'k [Statement<'a>],
+    at: usize,
+    roles: &Roles<'_>,
+    scoping: &Scoping,
+) -> Option<Heads<'k, 'a>> {
+    let declared = declared_heads(statements, at, roles, scoping);
+    let reassigned = declared.is_none();
+    let (iterator, key, next) =
+        declared.or_else(|| reassigned_heads(statements, at, roles, scoping))?;
     let Statement::TryStatement(attempt) = statements.get(next)? else {
         return None;
     };
     let declarations = statements[at..next].iter().map(GetSpan::span).collect();
     Some(Heads {
+        reassigned,
         iterator,
         key,
         declarations,
@@ -216,7 +300,7 @@ fn declares_value(body: &Statement<'_>, key: SymbolId, scoping: &Scoping) -> boo
     let Statement::BlockStatement(block) = body else {
         return false;
     };
-    let Some(declarators) = block.body.first().and_then(var_declarators) else {
+    let Some(declarators) = block.body.first().and_then(value_declarators) else {
         return false;
     };
     declarators.first().is_some_and(|first| {
@@ -250,7 +334,7 @@ pub fn plan_at(
     reads.visit_statement(&for_loop.body);
     let accounted_key = 3 + reads.values.len() + reads.other;
     let clean = reads.other == 0
-        && references(heads.iterator, scoping) == 3
+        && references(heads.iterator, scoping) == if heads.reassigned { 5 } else { 3 }
         && references(heads.key, scoping) == accounted_key;
     if !clean {
         return None;
