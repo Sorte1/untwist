@@ -61,7 +61,7 @@ impl<'a> VisitJs<'a> for Arguments {
     }
 }
 
-fn arguments_reads(body: &FunctionBody<'_>) -> usize {
+pub(super) fn arguments_reads(body: &FunctionBody<'_>) -> usize {
     let mut found = Arguments {
         functions: 0,
         count: 0,
@@ -72,7 +72,7 @@ fn arguments_reads(body: &FunctionBody<'_>) -> usize {
     found.count
 }
 
-fn simple(function: &Function<'_>) -> bool {
+pub(super) fn simple(function: &Function<'_>) -> bool {
     let params = &function.params;
     let plain = params.rest.is_none()
         && params.items.iter().all(|item| {

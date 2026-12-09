@@ -2,6 +2,7 @@ use oxc_allocator::{Box as ABox, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
+use oxc_str::Ident;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 
@@ -9,6 +10,8 @@ use untwist_core::pass::Cx;
 
 use super::chain::resolves_to;
 use super::global::is_site;
+use super::leading::{leading, leading_mut};
+use super::mentions::plain_mentions;
 use super::runtime::{Key, Runtime};
 
 pub struct Gate<'r> {
@@ -25,6 +28,12 @@ enum Slot {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lead {
+    Slot(Slot),
+    Return(usize),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
     Bind,
     Assign,
@@ -36,12 +45,15 @@ enum Elem {
     Hole(Slot),
     Default(Slot, Slot),
     Rest(Slot),
+    Reuse(Slot),
 }
 
 impl Elem {
     fn slots(self) -> Vec<Slot> {
         match self {
-            Elem::Next(slot) | Elem::Hole(slot) | Elem::Rest(slot) => vec![slot],
+            Elem::Next(slot) | Elem::Hole(slot) | Elem::Rest(slot) | Elem::Reuse(slot) => {
+                vec![slot]
+            }
             Elem::Default(temp, target) => vec![temp, target],
         }
     }
@@ -49,8 +61,20 @@ impl Elem {
 
 struct Run {
     make: Slot,
+    iterator: SymbolId,
     elems: Vec<Elem>,
     kind: Kind,
+    inline: Option<Lead>,
+}
+
+impl Run {
+    fn holds_value(&self) -> bool {
+        self.inline.is_some() || matches!(self.elems.last(), Some(Elem::Reuse(_)))
+    }
+
+    fn keeps_declaration(&self) -> bool {
+        self.kind == Kind::Assign && self.holds_value() && matches!(self.make, Slot::Decl(..))
+    }
 }
 
 fn slots(statements: &[Statement<'_>]) -> Vec<Option<Slot>> {
@@ -150,6 +174,33 @@ fn is_next_value(expression: &Expression<'_>, iterator: SymbolId, scoping: &Scop
     matches!(expression.without_parentheses(), Expression::StaticMemberExpression(member)
         if !member.optional && member.property.name.as_str() == "value"
             && is_next(&member.object, iterator, scoping))
+}
+
+fn next_statement_lead(statements: &[Statement<'_>], at: usize) -> Option<Lead> {
+    match statements.get(at)? {
+        Statement::VariableDeclaration(declaration)
+            if declaration.kind == VariableDeclarationKind::Var =>
+        {
+            Some(Lead::Slot(Slot::Decl(at, 0)))
+        }
+        Statement::ExpressionStatement(_) => Some(Lead::Slot(Slot::Expr(at))),
+        Statement::ReturnStatement(it) if it.argument.is_some() => Some(Lead::Return(at)),
+        _ => None,
+    }
+}
+
+fn lead_of<'k, 'a>(statements: &'k [Statement<'a>], lead: Lead) -> Option<&'k Expression<'a>> {
+    match lead {
+        Lead::Slot(slot @ Slot::Decl(..)) => {
+            let found = declarator(statements, slot)?;
+            matches!(found.id, BindingPattern::BindingIdentifier(_)).then_some(found.init.as_ref()?)
+        }
+        Lead::Slot(slot @ Slot::Expr(_)) => expression(statements, slot),
+        Lead::Return(at) => match statements.get(at)? {
+            Statement::ReturnStatement(it) => it.argument.as_ref(),
+            _ => None,
+        },
+    }
 }
 
 struct Matcher<'g, 'r, 's, 'k, 'a> {
@@ -272,6 +323,9 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
         if !is_next_value(value, iterator, self.scoping) {
             return None;
         }
+        if kind == Kind::Assign && self.target_symbol(slot) == Some(iterator) {
+            return Some((Elem::Reuse(slot), kind, 1));
+        }
         let next = rest.get(1).copied().flatten();
         if let (Some(temp), Some(target)) = (self.target_symbol(slot), next) {
             if self.defaulted(temp, target) && self.temp_only(temp, slot) {
@@ -290,7 +344,7 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
         let mut next = at + 1;
         while let Some((elem, found, used)) = self.elem(iterator, items.get(next..).unwrap_or(&[]))
         {
-            if !matches!(elem, Elem::Hole(_)) {
+            if !matches!(elem, Elem::Hole(_) | Elem::Reuse(_)) {
                 if kind.is_some_and(|known| known != found) {
                     break;
                 }
@@ -298,21 +352,58 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
             }
             elems.push(elem);
             next += used;
-            if matches!(elem, Elem::Rest(_)) {
+            if matches!(elem, Elem::Rest(_) | Elem::Reuse(_)) {
                 break;
             }
         }
+        let ends = matches!(elems.last(), Some(Elem::Rest(_) | Elem::Reuse(_)));
         while matches!(elems.last(), Some(Elem::Hole(_))) {
             elems.pop();
         }
-        let reads = elems.len();
-        let writes = usize::from(matches!(make, Slot::Expr(_)));
+        let inline = match (ends, elems.last()) {
+            (false, Some(last)) => self.inline_after(*last, iterator),
+            _ => None,
+        };
+        let later = match elems.last() {
+            Some(Elem::Reuse(Slot::Expr(at))) => plain_mentions(
+                self.statements.get(at + 1..).unwrap_or(&[]),
+                iterator,
+                self.scoping,
+            ),
+            _ => 0,
+        };
+        let reads = elems.len() + usize::from(inline.is_some()) + later;
+        let writes = usize::from(matches!(make, Slot::Expr(_)))
+            + usize::from(matches!(elems.last(), Some(Elem::Reuse(_))));
         let whole = self.scoping.get_resolved_reference_ids(iterator).len() == reads + writes;
-        (whole && reads > 0).then_some(Run {
+        let run = Run {
             make,
+            iterator,
             elems,
             kind: kind?,
-        })
+            inline,
+        };
+        let bindable =
+            !(run.kind == Kind::Bind && run.holds_value()) || matches!(run.make, Slot::Decl(..));
+        (whole && !run.elems.is_empty() && bindable).then_some(run)
+    }
+
+    fn inline_after(&self, last: Elem, iterator: SymbolId) -> Option<Lead> {
+        let lead = match *last.slots().last()? {
+            Slot::Decl(at, index) => {
+                let Statement::VariableDeclaration(declaration) = self.statements.get(at)? else {
+                    return None;
+                };
+                if index + 1 < declaration.declarations.len() {
+                    Lead::Slot(Slot::Decl(at, index + 1))
+                } else {
+                    next_statement_lead(self.statements, at + 1)?
+                }
+            }
+            Slot::Expr(at) => next_statement_lead(self.statements, at + 1)?,
+        };
+        let expression = lead_of(self.statements, lead)?;
+        is_next_value(leading(expression), iterator, self.scoping).then_some(lead)
     }
 }
 
@@ -388,7 +479,7 @@ fn default_of<'a>(
     else {
         return None;
     };
-    Some(conditional.consequent.take_in(cx))
+    Some(cx.unnamed_value(conditional.consequent.take_in(cx)))
 }
 
 fn bound<'a>(
@@ -435,7 +526,11 @@ fn binding_pattern<'a>(
                     cx,
                 ));
             }
+            Elem::Reuse(_) => elements.push(Some(bound(statements, run.make, cx)?)),
         }
+    }
+    if run.inline.is_some() {
+        elements.push(Some(bound(statements, run.make, cx)?));
     }
     Some(BindingPattern::new_array_pattern(SPAN, elements, rest, cx))
 }
@@ -469,7 +564,19 @@ fn assignment_pattern<'a>(
                     cx,
                 ));
             }
+            Elem::Reuse(slot) => elements.push(Some(AssignmentTargetMaybeDefault::from(assigned(
+                statements, slot, cx,
+            )?))),
         }
+    }
+    if run.inline.is_some() {
+        let name = cx.scoping().symbol_name(run.iterator);
+        let target = AssignmentTarget::new_assignment_target_identifier(
+            SPAN,
+            Ident::from_str_in(name, cx),
+            cx,
+        );
+        elements.push(Some(AssignmentTargetMaybeDefault::from(target)));
     }
     Some(AssignmentTarget::ArrayAssignmentTarget(
         ArrayAssignmentTarget::boxed(SPAN, elements, rest, cx),
@@ -481,7 +588,35 @@ enum Made<'a> {
     Statement(Statement<'a>),
 }
 
+fn inline_mut<'k, 'a>(
+    statements: &'k mut [Statement<'a>],
+    lead: Lead,
+) -> Option<&'k mut Expression<'a>> {
+    let found = match lead {
+        Lead::Slot(slot @ Slot::Decl(..)) => take_declarator(statements, slot)?.init.as_mut()?,
+        Lead::Slot(Slot::Expr(at)) => match statements.get_mut(at)? {
+            Statement::ExpressionStatement(it) => &mut it.expression,
+            _ => return None,
+        },
+        Lead::Return(at) => match statements.get_mut(at)? {
+            Statement::ReturnStatement(it) => it.argument.as_mut()?,
+            _ => return None,
+        },
+    };
+    leading_mut(found)
+}
+
+fn replace_inline<'a>(statements: &mut [Statement<'a>], run: &Run, cx: &Cx<'a, '_>) -> Option<()> {
+    let Some(slot) = run.inline else {
+        return Some(());
+    };
+    let name = Ident::from_str_in(cx.scoping().symbol_name(run.iterator), cx);
+    *inline_mut(statements, slot)? = Expression::new_identifier(SPAN, name, cx);
+    Some(())
+}
+
 fn made<'a>(statements: &mut [Statement<'a>], run: &Run, cx: &Cx<'a, '_>) -> Option<Made<'a>> {
+    replace_inline(statements, run, cx)?;
     let init = source(statements, run.make, cx)?;
     Some(match run.kind {
         Kind::Bind => {
@@ -536,7 +671,14 @@ fn rebuild<'a>(
                 if at == anchor && anchor_index == Some(index) {
                     match made.take()? {
                         Made::Declarator(new) => declaration.declarations.push(new),
-                        Made::Statement(new) => after = Some(new),
+                        Made::Statement(new) => {
+                            if run.keeps_declaration() {
+                                let mut kept = declarator;
+                                kept.init = None;
+                                declaration.declarations.push(kept);
+                            }
+                            after = Some(new);
+                        }
                     }
                 } else if !gone.contains(&Slot::Decl(at, index)) {
                     declaration.declarations.push(declarator);

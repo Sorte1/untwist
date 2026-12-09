@@ -53,9 +53,18 @@ fn holes_defaults_and_rest_keep_their_places_in_the_pattern() {
 }
 
 #[test]
-fn an_iterator_read_after_the_pattern_keeps_the_helper() {
+fn parameter_and_nested_destructuring_need_no_iterator_helper() {
     let code = transformed(true, &fixture("simple-es5--destructuring-1.js"));
-    assert!(code.contains(MAKE), "{code}");
+    assert!(!code.contains(MAKE), "{code}");
+    assert!(code.contains("function swap([c, d])"), "{code}");
+    assert!(
+        code.contains("[{ id, tags: [, second] }] = data.list"),
+        "{code}"
+    );
+    assert!(
+        code.contains("var { x, y: why = 2, z: { deep } = { deep: \"d\" } } ="),
+        "{code}"
+    );
 }
 
 #[test]
