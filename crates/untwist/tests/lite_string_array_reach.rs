@@ -29,3 +29,20 @@ fn a_reversed_text_that_is_not_a_listed_builtin_keeps_the_array_declared() {
     let out = run(true, &source);
     assert!(out.contains("var _0 = "), "{out}");
 }
+
+const MAP_METHODS: &str = "var _0 = [\"set\", \"has\", \"get\", \"log\"];\nfunction memo(fn) {\n  const d = new Map();\n  return k => {\n    if (!d[_0[1]](k)) {\n      d[_0[0]](k, fn(k));\n    }\n    return d[_0[2]](k);\n  };\n}\nconsole[_0[3]](memo(x => x * 2)(3));\n";
+
+#[test]
+fn a_map_method_named_by_an_array_read_keeps_the_map_sealed() {
+    for unsafe_transforms in [false, true] {
+        let out = run(unsafe_transforms, MAP_METHODS);
+        assert!(!out.contains("_0"), "unsafe={unsafe_transforms}\n{out}");
+    }
+}
+
+#[test]
+fn a_map_member_named_by_an_array_read_of_another_name_unseals_the_map() {
+    let source = MAP_METHODS.replace("\"get\", \"log\"", "\"constructor\", \"log\"");
+    let out = run(true, &source);
+    assert!(out.contains("_0"), "{out}");
+}
