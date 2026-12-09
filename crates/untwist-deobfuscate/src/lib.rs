@@ -1,4 +1,5 @@
 pub mod afterpack;
+pub mod afterpack_loops;
 pub mod afterpack_opaque;
 pub mod afterpack_states;
 pub mod afterpack_steps;
@@ -107,6 +108,7 @@ pub fn reset_round_state() {
 }
 
 pub fn reset_run_state() {
+    afterpack::forget_decoded();
     afterpack_opaque::forget_folded();
     fold_chains::forget_code_text_record();
     calls::forget_call_flags();

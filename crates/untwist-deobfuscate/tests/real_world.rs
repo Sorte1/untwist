@@ -102,6 +102,7 @@ fn assert_stage_counts(report: &RunReport) {
             ("dead-code", GAME_DEAD_CODE_REMOVED),
             ("control-flow-object", GAME_CONTROL_FLOW_OBJECTS_INLINED),
             ("control-flow-switch", GAME_CONTROL_FLOW_SWITCHES_FLATTENED),
+            ("restore-afterpack-loops", 0),
         ],
         "the cleanup fixpoint group reports beside the seven decoding stages, not inside them"
     );

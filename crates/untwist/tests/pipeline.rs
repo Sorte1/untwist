@@ -288,7 +288,7 @@ fn a_settle_round_is_numbered_so_no_consumer_keys_on_the_first() {
     assert!(out
         .stages
         .iter()
-        .all(|stage| stage.round >= 1 && stage.fixpoint_per_pass.len() <= 4));
+        .all(|stage| stage.round >= 1 && stage.fixpoint_per_pass.len() <= 5));
 }
 
 #[test]

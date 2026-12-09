@@ -9,7 +9,7 @@ use super::Found;
 const PRINTABLE_SPAN: f64 = 95.0;
 const GLOBAL: &str = "globalThis";
 
-pub const AFTERPACK: [&str; 8] = [
+pub const AFTERPACK: [&str; 9] = [
     "afterpack_coercion_chars",
     "afterpack_ascii_shift",
     "afterpack_global_params",
@@ -18,6 +18,13 @@ pub const AFTERPACK: [&str; 8] = [
     "afterpack_state_loops",
     "afterpack_mba",
     "afterpack_opaque_values",
+    "afterpack_loop_helpers",
+];
+
+const LOOP_HELPER_PARAMS: [&[&str]; 3] = [
+    &["o", "step"],
+    &["cond", "step", "runFirst"],
+    &["init", "test", "next", "step"],
 ];
 
 const GLOBAL_CONSTANTS: [&str; 3] = ["undefined", "NaN", "Infinity"];
@@ -215,7 +222,50 @@ fn passes_global(call: &CallExpression) -> bool {
     })
 }
 
+fn param_names<'k>(arrow: &'k ArrowFunctionExpression<'_>) -> Vec<&'k str> {
+    arrow
+        .params
+        .items
+        .iter()
+        .filter_map(|item| match &item.pattern {
+            BindingPattern::BindingIdentifier(id) => Some(id.name.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn is_loop_helper(arrow: &ArrowFunctionExpression) -> bool {
+    let names = param_names(arrow);
+    LOOP_HELPER_PARAMS.contains(&names.as_slice())
+}
+
+fn is_self_application(call: &CallExpression) -> bool {
+    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses() else {
+        return false;
+    };
+    let [name] = param_names(arrow)[..] else {
+        return false;
+    };
+    let Some(Expression::CallExpression(inner)) =
+        arrow.get_expression().map(Expression::without_parentheses)
+    else {
+        return false;
+    };
+    let [argument] = inner.arguments.as_slice() else {
+        return false;
+    };
+    ident_name(inner.callee.without_parentheses()) == Some(name)
+        && argument.as_expression().and_then(ident_name) == Some(name)
+}
+
 impl<'a> Visit<'a> for Scan {
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if is_loop_helper(it) {
+            self.found.bump("afterpack_loop_helpers");
+        }
+        walk::walk_arrow_function_expression(self, it);
+    }
+
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
         if is_coercion_char(it) {
             self.found.bump("afterpack_coercion_chars");
@@ -236,6 +286,9 @@ impl<'a> Visit<'a> for Scan {
         }
         if is_copy_chain(it) {
             self.found.bump("afterpack_copy_chains");
+        }
+        if is_self_application(it) {
+            self.found.bump("afterpack_loop_helpers");
         }
         walk::walk_call_expression(self, it);
     }
@@ -311,6 +364,11 @@ mod tests {
                 "f(((a) => { a = g(); const c = a; return c; })());",
                 "afterpack_copy_chains",
             ),
+            (
+                "const q = (init, test, next, step) => { for (let v = init; test(v); v = next(v)) step(v); };",
+                "afterpack_loop_helpers",
+            ),
+            ("run(((d) => d(d))(r));", "afterpack_loop_helpers"),
         ];
         for (source, class) in rows {
             assert_eq!(classes(source), [class], "{source}");
