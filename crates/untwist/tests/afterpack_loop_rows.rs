@@ -2,6 +2,8 @@ use untwist::{Options, Pipeline};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
+const OPAQUE: &str = "var K = +globalThis.NaN & 7; globalThis.console.log(\"key\", K);";
+
 const PRELUDE: &str = "const U = [][0]; const C = {}; const B = {}; \
 const each = (o, step) => { for (const v of o) { const s = step(v); if (s !== U && s !== C) { if (s === B) { break; } return s; } } return U; }; \
 const keysOf = (o, step) => { for (const v in o) { const s = step(v); if (s !== U && s !== C) { if (s === B) { break; } return s; } } return U; }; \
@@ -28,7 +30,7 @@ fn unsafe_lane(source: &str) -> String {
 }
 
 fn wrapped(body: &str) -> String {
-    format!("(() => {{ {PRELUDE} {body} }})();")
+    format!("(() => {{ {OPAQUE} {PRELUDE} {body} }})();")
 }
 
 fn node_agrees(programs: &[(String, String)]) {

@@ -20,8 +20,6 @@ use sites::Site;
 
 pub const PASS: &str = "restore-afterpack-loops";
 
-const GLOBAL: &str = "globalThis";
-
 #[derive(Default)]
 pub struct RestoreAfterpackLoops {
     settled: bool,
@@ -76,11 +74,8 @@ impl<'a> Pass<'a> for RestoreAfterpackLoops {
             return;
         }
         self.settled = true;
-        let named = cx
-            .scoping()
-            .root_unresolved_references()
-            .contains_key(GLOBAL);
-        if !named || scope_hazard(cx.scoping()).is_some() {
+        let afterpack = crate::afterpack::decoded() || crate::afterpack_opaque::folded();
+        if !afterpack || scope_hazard(cx.scoping()).is_some() {
             return;
         }
         let (found, known) = sites(program, cx.scoping());

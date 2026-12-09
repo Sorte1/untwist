@@ -14,6 +14,18 @@ use untwist_core::semantic::{assumed_hazard, has_module_syntax, program_is_stric
 
 pub const PASS: &str = "decode-afterpack-strings";
 
+thread_local! {
+    static DECODED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn decoded() -> bool {
+    DECODED.with(std::cell::Cell::get)
+}
+
+pub(crate) fn forget_decoded() {
+    DECODED.with(|decoded| decoded.set(false));
+}
+
 const KEPT_SAFE: &str = "AfterPack strings kept: the program, once decoded, may patch a built-in its string decoders read when they run";
 
 #[derive(Default)]
@@ -62,6 +74,9 @@ impl<'a> Pass<'a> for DecodeAfterpack {
             return;
         }
         let rewritten = rewrite::rewrite(program, cx, &plan);
+        if rewritten.changes > 0 {
+            DECODED.with(|decoded| decoded.set(true));
+        }
         cx.changed_by(rewritten.changes);
         if rewritten.unwrapped {
             *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
