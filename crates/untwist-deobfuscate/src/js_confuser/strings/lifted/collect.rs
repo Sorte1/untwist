@@ -127,10 +127,10 @@ pub(in crate::js_confuser) fn inert(
 ) -> bool {
     match statement {
         Statement::FunctionDeclaration(_) => true,
-        Statement::VariableDeclaration(declaration) => declaration
-            .declarations
-            .iter()
-            .all(|d| d.init.as_ref().is_none_or(plain_value)),
+        Statement::VariableDeclaration(declaration) => declaration.declarations.iter().all(|d| {
+            matches!(d.id, BindingPattern::BindingIdentifier(_))
+                && d.init.as_ref().is_none_or(plain_value)
+        }),
         Statement::ExpressionStatement(expression) => match &expression.expression {
             Expression::AssignmentExpression(assign)
                 if matches!(assign.left, AssignmentTarget::AssignmentTargetIdentifier(_)) =>

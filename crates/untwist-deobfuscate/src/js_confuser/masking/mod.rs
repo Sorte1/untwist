@@ -1,6 +1,7 @@
 mod copied;
 mod rewrite;
 mod shape;
+mod sites;
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
@@ -16,6 +17,7 @@ use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
 use self::copied::uncopy_rests;
 use self::rewrite::{fresh_names, Unmasker};
 use self::shape::{masked, Masked};
+use self::sites::{ignores_this, site, Arg};
 use super::ast::Ctx;
 use super::cff::root_body;
 use super::literals::root_literals;
@@ -39,28 +41,125 @@ struct Collect<'s> {
     literals: Option<(SymbolId, &'s [untwist_eval::fold::Const])>,
     found: Vec<Masked>,
     callees: FxHashMap<SymbolId, usize>,
+    constructed: FxHashSet<SymbolId>,
+    constructed_spans: FxHashSet<Span>,
+    self_named: FxHashSet<Span>,
+    sites: FxHashMap<SymbolId, Vec<Vec<Arg>>>,
+    invoked_sites: FxHashMap<Span, Vec<Vec<Arg>>>,
+    this_free: FxHashSet<SymbolId>,
+    lexical: bool,
     bound: FxHashMap<Span, SymbolId>,
     invoked: FxHashSet<Span>,
 }
 
 impl Collect<'_> {
-    fn callee(&mut self, callee: &Expression<'_>) {
+    fn constructee(&mut self, callee: &Expression<'_>) {
         match callee.without_parentheses() {
             Expression::FunctionExpression(f) => {
-                self.invoked.insert(f.span);
-            }
-            Expression::ArrowFunctionExpression(f) => {
-                self.invoked.insert(f.span);
+                self.constructed_spans.insert(f.span);
             }
             other => {
                 if let Some(symbol) = self.cx.symbol(other) {
-                    *self.callees.entry(symbol).or_default() += 1;
+                    self.constructed.insert(symbol);
                 }
             }
         }
     }
 
+    fn reads_own_length(&self, masked: &Masked) -> bool {
+        let constructed = self.constructed_spans.contains(&masked.span)
+            || masked.name.is_some_and(|s| self.constructed.contains(&s));
+        self.self_named.contains(&masked.span)
+            || masked.reads_new_target
+            || (constructed && masked.reads_this)
+    }
+
+    fn callee(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) {
+        let site = site(arguments, &self.cx);
+        match callee.without_parentheses() {
+            Expression::FunctionExpression(f) => {
+                self.invoked.insert(f.span);
+                self.invoked_sites.entry(f.span).or_default().push(site);
+            }
+            Expression::ArrowFunctionExpression(f) => {
+                self.invoked.insert(f.span);
+                self.invoked_sites.entry(f.span).or_default().push(site);
+            }
+            other => {
+                if let Some(symbol) = self.cx.symbol(other) {
+                    *self.callees.entry(symbol).or_default() += 1;
+                    self.sites.entry(symbol).or_default().push(site);
+                }
+            }
+        }
+    }
+
+    fn unchanged(&self, symbol: SymbolId) -> bool {
+        let scoping = self.cx.scoping;
+        scoping.symbol_redeclarations(symbol).is_empty()
+            && scoping
+                .get_resolved_reference_ids(symbol)
+                .iter()
+                .all(|id| !scoping.get_reference(*id).is_write())
+    }
+
+    fn known_sites(&self, masked: &Masked) -> Option<&[Vec<Arg>]> {
+        if self.self_named.contains(&masked.span) {
+            return None;
+        }
+        if self.invoked.contains(&masked.span) {
+            return self.invoked_sites.get(&masked.span).map(Vec::as_slice);
+        }
+        let symbol = masked.name?;
+        let references = self.cx.scoping.get_resolved_reference_ids(symbol).len();
+        let called = self.callees.get(&symbol).copied().unwrap_or(0);
+        (self.unchanged(symbol) && references == called)
+            .then(|| self.sites.get(&symbol).map_or(&[][..], Vec::as_slice))
+    }
+
+    fn passes_this_free(&self, arg: Option<&Arg>) -> bool {
+        match arg {
+            Some(Arg::Free) => true,
+            Some(Arg::Named(symbol)) => self.this_free.contains(symbol) && self.unchanged(*symbol),
+            _ => false,
+        }
+    }
+
+    fn calls_ignore_this(&self, masked: &Masked) -> bool {
+        if masked.called_slots.is_empty() {
+            return true;
+        }
+        if masked
+            .called_slots
+            .iter()
+            .any(|slot| *slot >= masked.params)
+        {
+            return false;
+        }
+        let Some(sites) = self.known_sites(masked) else {
+            return false;
+        };
+        sites.iter().all(|site| {
+            masked
+                .called_slots
+                .iter()
+                .all(|slot| self.passes_this_free(site.get(*slot as usize)))
+        })
+    }
+
+    fn names_itself(&self, function: &Function<'_>) -> bool {
+        let scoping = self.cx.scoping;
+        function
+            .id
+            .as_ref()
+            .and_then(|id| id.symbol_id.get())
+            .is_some_and(|symbol| !scoping.get_resolved_reference_ids(symbol).is_empty())
+    }
+
     fn length_unread(&self, masked: &Masked) -> bool {
+        if self.reads_own_length(masked) {
+            return false;
+        }
         if self.invoked.contains(&masked.span) {
             return true;
         }
@@ -81,10 +180,17 @@ impl Collect<'_> {
 
 impl<'a> VisitJs<'a> for Collect<'_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if it.is_declaration() && ignores_this(it) {
+            self.this_free
+                .extend(it.id.as_ref().and_then(|id| id.symbol_id.get()));
+        }
         if !it.r#async && !it.generator {
             if let Some(body) = &it.body {
                 let mut found = masked((&self.cx, self.literals), (&it.params, body), it.span);
                 if let Some(found) = found.as_mut() {
+                    if !it.is_declaration() && self.names_itself(it) {
+                        self.self_named.insert(it.span);
+                    }
                     found.name = it
                         .id
                         .as_ref()
@@ -120,17 +226,33 @@ impl<'a> VisitJs<'a> for Collect<'_> {
             if let (Some(span), Some(symbol)) = (span, id.symbol_id.get()) {
                 self.bound.insert(span, symbol);
             }
+            let free = match init.without_parentheses() {
+                Expression::ArrowFunctionExpression(_) => true,
+                Expression::FunctionExpression(f) => ignores_this(f),
+                _ => false,
+            };
+            if free && self.lexical {
+                self.this_free.extend(id.symbol_id.get());
+            }
         }
         walk_js::walk_variable_declarator(self, it);
     }
 
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        let lexical = self.lexical;
+        self.lexical = it.kind.is_lexical();
+        walk_js::walk_variable_declaration(self, it);
+        self.lexical = lexical;
+    }
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        self.callee(&it.callee);
+        self.callee(&it.callee, &it.arguments);
         walk_js::walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        self.callee(&it.callee);
+        self.callee(&it.callee, &it.arguments);
+        self.constructee(&it.callee);
         walk_js::walk_new_expression(self, it);
     }
 }
@@ -148,6 +270,13 @@ fn collect(program: &Program<'_>, scoping: &Scoping) -> Vec<Masked> {
         literals: literals.as_ref().map(|(s, v)| (*s, v.as_slice())),
         found: Vec::new(),
         callees: FxHashMap::default(),
+        constructed: FxHashSet::default(),
+        constructed_spans: FxHashSet::default(),
+        self_named: FxHashSet::default(),
+        sites: FxHashMap::default(),
+        invoked_sites: FxHashMap::default(),
+        this_free: FxHashSet::default(),
+        lexical: false,
         bound: FxHashMap::default(),
         invoked: FxHashSet::default(),
     };
@@ -159,6 +288,7 @@ fn collect(program: &Program<'_>, scoping: &Scoping) -> Vec<Masked> {
         }
         masked.length_unread = collect.length_unread(masked);
     }
+    found.retain(|masked| collect.calls_ignore_this(masked));
     found
 }
 

@@ -21,6 +21,9 @@ pub(super) struct Masked {
     pub(super) locals: Vec<u32>,
     pub(super) name: Option<SymbolId>,
     pub(super) length_unread: bool,
+    pub(super) reads_this: bool,
+    pub(super) reads_new_target: bool,
+    pub(super) called_slots: Vec<u32>,
 }
 
 struct Uses<'c, 's> {
@@ -31,6 +34,10 @@ struct Uses<'c, 's> {
     slots: Vec<(Span, u32, bool)>,
     lengths: Vec<Span>,
     declared_depth: usize,
+    function_depth: usize,
+    reads_this: bool,
+    reads_new_target: bool,
+    called: Vec<Span>,
     bad: bool,
 }
 
@@ -75,6 +82,24 @@ fn length_key(value: &Option<Const>) -> bool {
 }
 
 impl Uses<'_, '_> {
+    fn slot_member(&self, expr: &Expression<'_>) -> bool {
+        let expr = expr.without_parentheses();
+        expr.as_member_expression()
+            .is_some_and(|m| self.cx.is(m.object(), self.rest))
+    }
+
+    fn refuse_slot(&mut self, expr: &Expression<'_>) {
+        if self.slot_member(expr) {
+            self.bad = true;
+        }
+    }
+
+    fn call_slot(&mut self, expr: &Expression<'_>) {
+        if self.slot_member(expr) {
+            self.called.push(expr.without_parentheses().span());
+        }
+    }
+
     fn member(&mut self, span: Span, value: Option<Const>, optional: bool) {
         if optional {
             self.bad = true;
@@ -126,8 +151,35 @@ impl<'a> VisitJs<'a> for Uses<'_, '_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         let declared = it.is_declaration();
         self.declared_depth += usize::from(declared);
+        self.function_depth += 1;
         walk_js::walk_function(self, it, flags);
+        self.function_depth -= 1;
         self.declared_depth -= usize::from(declared);
+    }
+
+    fn visit_this_expression(&mut self, _: &ThisExpression) {
+        self.reads_this |= self.function_depth == 0;
+    }
+
+    fn visit_new_target(&mut self, _: &NewTarget) {
+        self.reads_new_target |= self.function_depth == 0;
+    }
+
+    fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        if it.operator == oxc_syntax::operator::UnaryOperator::Delete {
+            self.refuse_slot(&it.argument);
+        }
+        walk_js::walk_unary_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.call_slot(&it.callee);
+        walk_js::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.call_slot(&it.tag);
+        walk_js::walk_tagged_template_expression(self, it);
     }
 }
 
@@ -197,6 +249,10 @@ pub(super) fn masked(
         slots: Vec::new(),
         lengths: Vec::new(),
         declared_depth: 0,
+        function_depth: 0,
+        reads_this: false,
+        reads_new_target: false,
+        called: Vec::new(),
         bad: false,
     };
     uses.visit_function_body(body);
@@ -230,6 +286,14 @@ pub(super) fn masked(
             }
             None => return None,
         };
+    let mut called_slots: Vec<u32> = uses
+        .slots
+        .iter()
+        .filter(|s| uses.called.contains(&s.0))
+        .map(|s| s.1)
+        .collect();
+    called_slots.sort_unstable();
+    called_slots.dedup();
     Some(Masked {
         span,
         length_statement,
@@ -238,5 +302,8 @@ pub(super) fn masked(
         locals,
         name: None,
         length_unread: false,
+        reads_this: uses.reads_this,
+        reads_new_target: uses.reads_new_target,
+        called_slots,
     })
 }
