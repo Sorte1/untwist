@@ -1,4 +1,4 @@
-pub(super) const ARRAY_CHAIN_METHODS: [&str; 2] = ["join", "reverse"];
+pub(super) const ARRAY_CHAIN_METHODS: [&str; 4] = ["concat", "join", "reverse", "slice"];
 
 #[derive(Clone, Copy)]
 enum Shape {

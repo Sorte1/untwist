@@ -32,3 +32,4 @@ keep-base-trim-result-called|var arr = ['x', 'y', 'trim']; try { arr[0].trim()()
 keep-base-concat-result-called|var arr = ['x', 'y', 'trim']; try { arr[0].concat(1)(2); } catch (e) { console.log(e.message); }
 keep-base-read-key-result-method|var arr = ['x', 'y', 'trim']; try { arr[0][arr[2]]().foo(); } catch (e) { console.log(e.message); }
 dec-base-string-chain|var arr = ['  ab ', 'trim', 'toUpperCase']; console.log(arr[0][arr[1]]()[arr[2]]());
+dec-base-match-slice|var arr = ["2026-11-03", "/"]; console.log(arr[0].match(/(\d+)-(\d+)-(\d+)/).slice(1).join(arr[1]));

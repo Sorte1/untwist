@@ -307,8 +307,9 @@
   (`a[0].trim().foo()`, `a[0].at(0)()`, `for (c of a[0].length)`, `var {q} = a[0].zz`). Two
   member bases are values, since no message can print them: a property read whose result is
   itself a value (`a[0].length`), and a call of a `String.prototype` method on the read whose
-  result only feeds further calls of `String.prototype` methods or of `Array.prototype.reverse`
-  and `join` (`a[0].split("").reverse().join("")`), when no code may replace those methods
+  result only feeds further calls of `String.prototype` methods or of the `Array.prototype`
+  methods `concat`, `join`, `reverse` and `slice` (`a[0].split("").reverse().join("")`), when no
+  code may replace those methods
   (under `--unsafe`, by the built-ins premise). A read used as a member key, an argument or an
   operand is a value.
 - **What else may reach a string array is judged on the input's scoping**. The input, not the tree after an anonymous shell is stripped, decides

@@ -125,14 +125,16 @@ fn printed_statement_positions<'k, 'a>(
 }
 
 fn immediate_call_spans(position: &Expression<'_>, printed: &mut FxHashSet<Span>) {
-    for link in links(position) {
-        if let Expression::CallExpression(call) = link.without_parentheses() {
-            if matches!(
-                call.callee.without_parentheses(),
-                Expression::FunctionExpression(_)
-            ) {
-                printed.insert(call.span());
-            }
+    let call = links(position).find_map(|link| match link.without_parentheses() {
+        Expression::CallExpression(call) => Some(call),
+        _ => None,
+    });
+    if let Some(call) = call {
+        if matches!(
+            call.callee.without_parentheses(),
+            Expression::FunctionExpression(_)
+        ) {
+            printed.insert(call.span());
         }
     }
 }

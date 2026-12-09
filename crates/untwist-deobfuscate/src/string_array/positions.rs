@@ -1,6 +1,8 @@
 use super::*;
 use crate::printed_chain::{links, links_under, method_callee};
 
+const CHAIN_LIMIT: usize = 16;
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum CalleeKey {
     Name(String),
@@ -22,6 +24,7 @@ struct Positions<'t> {
     called: FxHashSet<Span>,
     method_bases: FxHashMap<Span, CalleeKey>,
     outer: FxHashMap<Span, Vec<CalleeKey>>,
+    walked: FxHashSet<usize>,
     using: Use,
 }
 
@@ -62,16 +65,24 @@ impl Positions<'_> {
         self.using = before;
     }
 
-    fn consumes_called(&mut self, expr: &Expression<'_>) {
-        for link in links(expr) {
+    fn consumes_links<'k, 'a>(&mut self, chain: impl Iterator<Item = &'k Expression<'a>>)
+    where
+        'a: 'k,
+    {
+        for link in chain {
+            if !self.walked.insert(std::ptr::from_ref(link) as usize) {
+                break;
+            }
             self.consumes_as(Use::Called, link);
         }
     }
 
+    fn consumes_called(&mut self, expr: &Expression<'_>) {
+        self.consumes_links(links(expr));
+    }
+
     fn consumes_printed_under(&mut self, expr: &Expression<'_>) {
-        for link in links_under(expr) {
-            self.consumes_as(Use::Called, link);
-        }
+        self.consumes_links(links_under(expr));
     }
 
     fn consumes_method_call(&mut self, callee: &Expression<'_>) {
@@ -83,7 +94,7 @@ impl Positions<'_> {
         let mut after = vec![callee_key(member)];
         self.consumes_as(Use::MethodBase(after[0].clone()), member.object());
         let mut base = member.object();
-        while let Some(inner) = method_callee(base) {
+        while let Some(inner) = method_callee(base).filter(|_| after.len() < CHAIN_LIMIT) {
             self.consumes_as(Use::Outer(after.clone()), inner.object());
             after.insert(0, callee_key(inner));
             base = inner.object();
@@ -259,6 +270,7 @@ pub(super) fn consumed_reads(program: &Program<'_>, reads: &[Span]) -> Consumed 
         called: FxHashSet::default(),
         method_bases: FxHashMap::default(),
         outer: FxHashMap::default(),
+        walked: FxHashSet::default(),
         using: Use::Value,
     };
     untwist_core::visit_js::VisitJs::visit_program(&mut positions, program);
