@@ -14,6 +14,8 @@ pub enum Part {
 
 pub type Place = Vec<(usize, Part)>;
 
+const MAX_NESTING: usize = 64;
+
 #[derive(Debug)]
 pub enum Item {
     Node(Ix),
@@ -174,6 +176,9 @@ impl Placer<'_> {
     }
 
     fn region(&mut self, start: Ix, outer: &Place) -> Option<(usize, Ix, Vec<Ix>)> {
+        self.budget = self.budget.checked_sub(1)?;
+        (outer.len() < MAX_NESTING && self.regions.iter().all(|region| region.start != start))
+            .then_some(())?;
         let (catch, finally) = try_op(self.graph.nodes.get(start)?.lead)?;
         let catch = self.handler(catch)?;
         let finally = self.handler(finally)?;
