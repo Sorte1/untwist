@@ -15,6 +15,8 @@ use crate::immediate_calls::is_literal_tree;
 
 const UNWRITABLE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 
+const EVAL: &str = "eval";
+
 #[derive(Default)]
 struct Found {
     declarations: FxHashMap<SymbolId, Vec<Span>>,
@@ -39,6 +41,7 @@ struct Scan<'s> {
     scoping: &'s Scoping,
     wanted: FxHashSet<SymbolId>,
     found: Found,
+    dynamic_scope: bool,
 }
 
 fn declared(statement: &Statement<'_>) -> Option<SymbolId> {
@@ -122,6 +125,19 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             }
         }
         walk_js::walk_statements(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if matches!(it.callee.without_parentheses(), Expression::Identifier(id) if id.name == EVAL)
+        {
+            self.dynamic_scope = true;
+        }
+        walk_js::walk_call_expression(self, it);
+    }
+
+    fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
+        self.dynamic_scope = true;
+        walk_js::walk_with_statement(self, it);
     }
 }
 
@@ -233,8 +249,12 @@ pub(crate) fn removals(program: &Program<'_>, cx: &Cx<'_, '_>) -> Vec<Span> {
         scoping,
         wanted,
         found: Found::default(),
+        dynamic_scope: false,
     };
     scan.visit_program(program);
+    if scan.dynamic_scope {
+        return Vec::new();
+    }
     let mut found = scan.found;
     count_spans(program, &mut found);
     let lane = Lane::of(program, cx);

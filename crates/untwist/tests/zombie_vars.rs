@@ -89,3 +89,11 @@ fn a_var_with_two_declarations_or_a_parameter_name_is_kept() {
         assert!(out.contains("_ = 3"), "{source}\n{out}");
     }
 }
+
+#[test]
+fn a_var_a_direct_eval_may_read_is_kept_in_both_lanes() {
+    let source = "function f() {\n  a = 1;\n  eval(\"var b = a + 1\");\n  return b;\n  var a;\n}\nconsole.log(f());";
+    for out in [safe(source), unsafe_lane(source)] {
+        assert!(out.contains("a = 1"), "{out}");
+    }
+}
