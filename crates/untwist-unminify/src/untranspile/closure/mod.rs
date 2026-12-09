@@ -16,6 +16,7 @@ mod class_shape;
 mod class_strict;
 mod class_super;
 mod classes;
+mod destructure;
 mod gen_canon;
 mod gen_graph;
 mod gen_layout;
@@ -28,8 +29,10 @@ mod loops;
 mod namespace;
 mod polyfill;
 pub mod prints;
+mod rest;
 mod runtime;
 mod sweep;
+mod template;
 pub(crate) mod walk;
 
 use crate::notes::UNTRANSPILE_CLOSURE_KEPT;
@@ -315,9 +318,20 @@ impl ClosureRuntime {
             cx.note(UNTRANSPILE_CLOSURE_KEPT, None);
         }
         changes += remove_calls(program, &spans, cx);
+        if !unsafe_transforms && scanned_ok {
+            let lane = generators::Lane {
+                generators: false,
+                literal_only: true,
+            };
+            changes += generators::convert(program, &runtime, &lane, cx);
+        }
         if unsafe_transforms && verdict.allows_unsafe() {
             if calls.iter().all(|call| call.factory != Factory::Opaque) {
-                changes += generators::convert(program, &runtime, cx);
+                let lane = generators::Lane {
+                    generators: true,
+                    literal_only: false,
+                };
+                changes += generators::convert(program, &runtime, &lane, cx);
                 changes += classes::convert(program, &runtime, cx);
             }
             self.pending = iterate::prepare(program, &runtime, cx);

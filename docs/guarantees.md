@@ -104,6 +104,9 @@ README lists them in full; in short:
 - a Closure Compiler class is only constructed, its constructor and methods are called with an
   object as `this`, and no code lists its keys or reads `superClass_` through an alias, so it
   becomes a `class` ([untranspile](known-divergences/untranspile.md));
+- a value Closure Compiler destructures through `makeIterator` is iterable and nothing observes
+  whether its iterator is closed early, so the run becomes an array pattern
+  ([untranspile](known-divergences/untranspile.md));
 - a Closure Compiler generator object is not inspected and an async function's code does not
   depend on how many microtask ticks an `await` takes, so `$jscomp.generator` state machines and
   `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions

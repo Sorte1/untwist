@@ -453,6 +453,10 @@ pub fn role_of_path(path: &str) -> Option<Role> {
         "iteratorClose" => Some(Role::IteratorClose),
         "inherits" => Some(Role::Inherits),
         "construct" => Some(Role::Construct),
+        "arrayFromIterator" => Some(Role::ArrayFromIterator),
+        "getRestArguments" => Some(Role::RestArguments),
+        "createTemplateTagFirstArg" => Some(Role::TemplateFirst),
+        "createTemplateTagFirstArgWithRaw" => Some(Role::TemplateRaw),
         _ => None,
     }
 }

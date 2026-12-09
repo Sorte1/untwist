@@ -10,6 +10,10 @@ pub enum Role {
     IteratorClose,
     Inherits,
     Construct,
+    ArrayFromIterator,
+    RestArguments,
+    TemplateFirst,
+    TemplateRaw,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
