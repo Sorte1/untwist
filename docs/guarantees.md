@@ -101,7 +101,8 @@ README lists them in full; in short:
   functions take their parameter types from their visible calls although the program names host
   globals or loads other code;
 - no code reads the `name` of an anonymous function or class, so one may take the name of the
-  binding or property it is assigned to;
+  binding or property it is assigned to, or lose the name of an AfterPack copy-chain parameter it
+  passed through;
 - a Closure Compiler class is only constructed, its constructor and methods are called with an
   object as `this`, and no code lists its keys or reads `superClass_` through an alias, so it
   becomes a `class` ([untranspile](known-divergences/untranspile.md));
