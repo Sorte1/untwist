@@ -87,7 +87,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
             cx: self.cx,
             sentinels,
         }
-        .into_statements(value, out);
+        .emit(value, out);
     }
 
     fn step(

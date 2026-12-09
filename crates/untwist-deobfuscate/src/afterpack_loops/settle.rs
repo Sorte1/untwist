@@ -120,8 +120,8 @@ impl<'a> Settle<'_, 'a, '_> {
     fn conditional(&self, conditional: ConditionalExpression<'a>, out: &mut Vec<Statement<'a>>) {
         let mut then = Vec::new();
         let mut otherwise = Vec::new();
-        self.into_statements(conditional.consequent, &mut then);
-        self.into_statements(conditional.alternate, &mut otherwise);
+        self.emit(conditional.consequent, &mut then);
+        self.emit(conditional.alternate, &mut otherwise);
         let test = conditional.test;
         if then.is_empty() && otherwise.is_empty() {
             out.push(Statement::new_expression_statement(
@@ -153,7 +153,7 @@ impl<'a> Settle<'_, 'a, '_> {
         ));
     }
 
-    pub(super) fn into_statements(&self, expr: Expression<'a>, out: &mut Vec<Statement<'a>>) {
+    pub(super) fn emit(&self, expr: Expression<'a>, out: &mut Vec<Statement<'a>>) {
         match exit(&expr, &self.sentinels, self.cx.scoping()) {
             Some(Exit::Next) => return,
             Some(Exit::Skip) => {
@@ -178,7 +178,7 @@ impl<'a> Settle<'_, 'a, '_> {
                     ));
                 }
                 if let Some(last) = last {
-                    self.into_statements(last, out);
+                    self.emit(last, out);
                 }
             }
             Expression::ConditionalExpression(conditional) => {
@@ -198,8 +198,8 @@ impl<'a> Settle<'_, 'a, '_> {
                 else {
                     return;
                 };
-                self.into_statements(first, out);
-                self.into_statements(test.unbox().consequent, out);
+                self.emit(first, out);
+                self.emit(test.unbox().consequent, out);
             }
             _ => {}
         }
