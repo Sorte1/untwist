@@ -109,11 +109,14 @@ README lists them in full; in short:
 - a tag function given a Closure Compiler template object does not list the object's keys or
   compare its `raw` array with the object, so every such call becomes a tagged template
   ([untranspile](known-divergences/untranspile.md));
-- a value Closure Compiler destructures through `makeIterator` is iterable and nothing observes
-  whether its iterator is closed early, so the run becomes an array pattern
+- a value Closure Compiler destructures through `makeIterator` is iterable, nothing observes
+  whether its iterator is closed early or how often its `next` is called once it is done, and the
+  result that ends it has no `value` (a generator destructured past its last `yield` returns
+  nothing), so the run becomes an array pattern
   ([untranspile](known-divergences/untranspile.md));
-- a Closure Compiler generator object is not inspected and an async function's code does not
-  depend on how many microtask ticks an `await` takes, so `$jscomp.generator` state machines and
+- a Closure Compiler generator object is not inspected, a value it delegates to with `yieldAll`
+  is iterable, and an async function's code does not depend on how many microtask ticks an
+  `await` takes, so `$jscomp.generator` state machines and
   `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions, and
   the same holds for an async generator object, so `$jscomp.AsyncGeneratorWrapper` functions
   become `async function*` and `makeAsyncIterator` loops `for await`

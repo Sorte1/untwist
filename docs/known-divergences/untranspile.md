@@ -151,9 +151,12 @@ unminify pass, on the program as the deobfuscate stage left it.
   it.next().value; n = it.next().value;`) becomes `[m, n] = x;`, when `it` (and each default's
   temporary) is read nowhere else and every element binds or assigns alike. The default lane does
   this only for an array or string literal `x` and when the built-in scan passes; `--unsafe` does
-  it for any `x`, assuming **the value is iterable** and **nothing observes whether its iterator
+  it for any `x`, assuming **the value is iterable**, **nothing observes whether its iterator
   is closed**: native destructuring calls the iterator's `return` when it stops early, Closure's
-  runs do not.
+  runs do not, and **the result that ends the iterator has no value**: Closure's run reads
+  `next().value` for every element, so it binds a generator's return value and keeps calling
+  `next` after the end, where native destructuring binds `undefined` and stops. This is how the
+  source Closure compiled behaves, and the fixtures' destructured values are arrays and strings.
 - **Rest parameters.** A function with plain parameters whose first statement declares `var r =
   $jscomp.getRestArguments.apply(n, arguments)` with `n` its parameter count, or whose first
   statement makes that call once, unconditionally, becomes `function f(…, ...r)` (or
@@ -258,16 +261,27 @@ unminify pass, on the program as the deobfuscate stage left it.
   not recognised. The rewrite rests on the generator and async assumptions above: Closure's
   generator object has its own `next`, `throw` and `return` and a native one does not, and
   `asyncExecutePromiseGenerator` adopts each awaited value with `Promise.resolve(v).then(…)`.
+  It also assumes **a `yield*` delegate is iterable**: `ctx.yieldAll` goes through
+  `makeIterator`, which also walks an array-like value by index, where native `yield*` throws
+  `TypeError` (the same holds for the source Closure compiled). An async function whose
+  parameters have defaults or patterns keeps its program: a native `async` function turns a
+  throw while binding them into a rejection, where the lowered function throws at the call.
 - **Async generators and `for await` (`--unsafe` only).** A function whose body is only `return
   new $jscomp.AsyncGeneratorWrapper(function* () { … }())`, once the inner program is a
   `function*`, becomes `async function*` with the inner body: `yield new
   $jscomp.AsyncGeneratorWrapper$ActionRecord(AWAIT_VALUE, v)` becomes `await v` and `…(YIELD_VALUE,
   v)` becomes `yield v`. The inner function must take no parameters, read no `this`, `arguments`
-  or `new.target` and yield nothing else; `YIELD_STAR` keeps the wrapper. In an async function or
+  or `new.target` and yield nothing else; `YIELD_STAR` keeps the wrapper, and so does a getter
+  or setter that returns the wrapper. Because a native `yield v` and `return v` await `v` and the
+  wrapper does not, every yielded value and every returned value must be one that cannot be a
+  thenable: a literal, an operator result, a template, an array literal or an object literal
+  with plain keys and no `then`. In an async function or
   async generator, Closure's `for await` lowering (`it = $jscomp.makeAsyncIterator(x)`, a `while
   (true)` loop that awaits `it.next()`, a catch that records the error and a nested `finally`
   that awaits `it.return` and rethrows it) becomes `for await (v of x)` when its step, iterator,
-  closer and error temporaries are used nowhere else. Both rest on the async premise above;
+  closer and error temporaries are used nowhere else and no loop of the function holds the
+  lowering (the lowering never clears its error record, so a second run rethrows the first run's
+  error, which the restored loop does not). Both rest on the async premise above;
   the loop also assumes **`return` gives an object**, which native `for await` checks.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
   there is no super call to restore), `ADVANCED` generators and async functions (the runtime is
