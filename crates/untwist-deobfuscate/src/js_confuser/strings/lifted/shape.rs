@@ -5,6 +5,7 @@ use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_str::Ident;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::print::function_text;
 
@@ -171,23 +172,41 @@ fn typeof_defined(expr: &Expression<'_>, scoping: &Scoping) -> Option<SymbolId> 
     shaped.then_some(symbol)
 }
 
+fn decode_branch<'k, 'a>(
+    body: &'k [Statement<'a>],
+) -> Option<(&'k Expression<'a>, &'k Expression<'a>)> {
+    match body.first()? {
+        Statement::IfStatement(branch) => {
+            let taken = match &branch.consequent {
+                Statement::BlockStatement(block) => match block.body.as_slice() {
+                    [only] => only,
+                    _ => return None,
+                },
+                other => other,
+            };
+            Some((&branch.test, returned(taken)?))
+        }
+        Statement::ReturnStatement(_) => match returned(body.first()?)? {
+            Expression::ConditionalExpression(choice) => {
+                Some((&choice.test, choice.consequent.without_parentheses()))
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn text_decoding(
     function: &Function<'_>,
     scoping: &Scoping,
 ) -> Option<(SymbolId, SymbolId)> {
     let (names, body) = params(function, scoping)?;
-    let ([input], Some(Statement::IfStatement(branch))) = (names.as_slice(), body.first()) else {
+    let [input] = names.as_slice() else {
         return None;
     };
-    let decoder = typeof_defined(&branch.test, scoping)?;
-    let taken = match &branch.consequent {
-        Statement::BlockStatement(block) => match block.body.as_slice() {
-            [only] => only,
-            _ => return None,
-        },
-        other => other,
-    };
-    let Expression::CallExpression(call) = returned(taken)? else {
+    let (test, taken) = decode_branch(body)?;
+    let decoder = typeof_defined(test, scoping)?;
+    let Expression::CallExpression(call) = taken else {
         return None;
     };
     let (object, key) = member_key(&call.callee)?;
@@ -263,21 +282,41 @@ fn quiet_init(expr: &Expression<'_>) -> bool {
     }
 }
 
-fn quiet_closure(function: &Function<'_>) -> bool {
-    let Some(body) = function.body.as_ref() else {
+fn quiet_local(statement: &Statement<'_>, own: ScopeId, scoping: &Scoping) -> bool {
+    match statement {
+        Statement::VariableDeclaration(d) => d
+            .declarations
+            .iter()
+            .all(|d| d.init.as_ref().is_none_or(quiet_init)),
+        Statement::ExpressionStatement(e) => match &e.expression {
+            Expression::AssignmentExpression(assign) => {
+                let AssignmentTarget::AssignmentTargetIdentifier(target) = &assign.left else {
+                    return false;
+                };
+                let local = target
+                    .reference_id
+                    .get()
+                    .and_then(|r| scoping.get_reference(r).symbol_id())
+                    .is_some_and(|s| scoping.symbol_scope_id(s) == own);
+                local
+                    && assign.operator == oxc_syntax::operator::AssignmentOperator::Assign
+                    && quiet_init(&assign.right)
+            }
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn quiet_closure(function: &Function<'_>, scoping: &Scoping) -> bool {
+    let (Some(body), Some(own)) = (function.body.as_ref(), function.scope_id.get()) else {
         return false;
     };
     let Some((last, head)) = body.statements.split_last() else {
         return false;
     };
     let returns_function = matches!(returned(last), Some(Expression::FunctionExpression(_)));
-    let quiet = head.iter().all(|s| match s {
-        Statement::VariableDeclaration(d) => d
-            .declarations
-            .iter()
-            .all(|d| d.init.as_ref().is_some_and(quiet_init)),
-        _ => false,
-    });
+    let quiet = head.iter().all(|s| quiet_local(s, own, scoping));
     returns_function && quiet && function.params.items.is_empty() && function.params.rest.is_none()
 }
 
@@ -296,7 +335,7 @@ impl<'k, 'a> Satellite<'k, 'a> {
         let Expression::FunctionExpression(function) = call.callee.without_parentheses() else {
             return None;
         };
-        (call.arguments.is_empty() && quiet_closure(function))
+        (call.arguments.is_empty() && quiet_closure(function, scoping))
             .then_some(Satellite::Closure(function))
     }
 }

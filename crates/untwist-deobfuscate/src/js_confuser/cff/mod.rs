@@ -32,7 +32,7 @@ use super::scrambler::unscramble;
 
 pub const PASS: &str = "undo-js-confuser-cff";
 
-const HINTS: [&str; 3] = ["2654435769", "0x9e3779b9", "0x9E3779B9"];
+pub(super) const HINTS: [&str; 3] = ["2654435769", "0x9e3779b9", "0x9E3779B9"];
 
 static RELIED_ON: Reliance = Reliance {
     roots: &["Array", "String", "Symbol", "Object"],

@@ -241,7 +241,7 @@ impl Lift {
     pub(in super::super) fn list(
         &mut self,
         statements: &[Statement<'_>],
-        top: bool,
+        (top, hoists): (bool, bool),
         rest: Option<SymbolId>,
         scoping: &Scoping,
     ) {
@@ -255,7 +255,8 @@ impl Lift {
                 self.defs.entry(symbol).or_default().push(LiftDef {
                     statement: statement.span(),
                     top: top.then_some(index),
-                    early: inert_so_far,
+                    early: inert_so_far
+                        || (hoists && matches!(statement, Statement::FunctionDeclaration(_))),
                     assigned,
                     function,
                 });

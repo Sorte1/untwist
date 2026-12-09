@@ -2,7 +2,8 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 90] = [
+const KEPT: [(&str, &str); 91] = [
+    ("patched-masked-lifted-iterator.js", "...__p_args"),
     ("patched-scrambler-global-write.js", "__p_scramble("),
     ("patched-masked-length-read.js", "...__p_mask"),
     ("patched-masked-prototype-element.js", "...__p_mask"),
@@ -115,7 +116,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 118);
+    assert_eq!(fixtures.len(), 121);
     fixtures
 }
 
@@ -213,14 +214,12 @@ fn a_medium_preset_whose_prelude_cff_moved_decodes_its_strings_and_globals_under
 }
 
 #[test]
-fn a_decoder_whose_locals_were_given_back_decodes_inside_the_global_getter_under_unsafe() {
+fn the_medium_preset_greeting_loses_its_getters_and_decoders_under_unsafe() {
     let presets = js_files_in("fixtures/js-confuser");
     let code = unsafe_lane(&named(&presets, "preset-medium--greeting-1.js"));
-    assert_eq!(
-        code.matches("\"\".__proto__.constructor.name").count(),
-        2,
-        "{code}"
-    );
+    assert!(!code.contains("__proto__"), "{code}");
+    assert!(!code.contains("globalThis"), "{code}");
+    assert!(code.contains("\"hello, \""), "{code}");
 }
 
 #[test]
@@ -230,6 +229,22 @@ fn masked_functions_that_are_only_called_get_their_parameters_back_in_both_lanes
         assert!(!code.contains("__p_mask"), "{code}");
         assert!(!code.contains("__p_twice"), "{code}");
     }
+}
+
+#[test]
+fn the_unsafe_lane_gives_a_masked_function_whose_rest_cff_copied_into_a_local_its_parameters_back()
+{
+    let code = unsafe_lane(&named(&fixtures(), "masked-lifted-rest.js"));
+    assert!(!code.contains("__p_mask"), "{code}");
+    assert!(!code.contains("__p_lift"), "{code}");
+    assert!(!code.contains("__p_args"), "{code}");
+}
+
+#[test]
+fn the_unsafe_lane_inlines_globals_whose_mapper_reads_a_masked_rest() {
+    let code = unsafe_lane(&named(&fixtures(), "masked-global-mapper.js"));
+    assert!(!code.contains("__p_9yyH_getGlobal"), "{code}");
+    assert!(code.contains("console.log"), "{code}");
 }
 
 #[test]

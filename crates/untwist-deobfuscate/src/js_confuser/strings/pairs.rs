@@ -259,10 +259,15 @@ impl PairScan<'_> {
         });
     }
 
-    fn scan(&mut self, statements: &[Statement<'_>]) {
+    fn scan(&mut self, statements: &[Statement<'_>], hoists: bool) {
         let rest = self.rest.take();
         if let Some(lift) = self.lift.as_mut() {
-            lift.list(statements, self.block == self.root, rest, self.scoping);
+            lift.list(
+                statements,
+                (self.block == self.root, hoists),
+                rest,
+                self.scoping,
+            );
         }
         for window in statements.windows(2) {
             let (Some((decoder, decoder_fn)), Some((getter, getter_fn))) =
@@ -351,7 +356,7 @@ fn param_symbols(function: &Function<'_>) -> Option<Vec<Option<SymbolId>>> {
 impl<'p> VisitJs<'p> for PairScan<'_> {
     fn visit_program(&mut self, it: &Program<'p>) {
         self.block = it.span;
-        self.scan(&it.body);
+        self.scan(&it.body, true);
         walk_js::walk_program(self, it);
     }
 
@@ -384,7 +389,7 @@ impl<'p> VisitJs<'p> for PairScan<'_> {
         let saved = self.block;
         let params = self.params.take();
         self.block = it.span;
-        self.scan(&it.statements);
+        self.scan(&it.statements, true);
         self.params = params;
         self.scan_moved(&it.statements);
         self.params = None;
@@ -395,7 +400,7 @@ impl<'p> VisitJs<'p> for PairScan<'_> {
     fn visit_block_statement(&mut self, it: &BlockStatement<'p>) {
         let saved = self.block;
         self.block = it.span;
-        self.scan(&it.body);
+        self.scan(&it.body, false);
         walk_js::walk_block_statement(self, it);
         self.block = saved;
     }

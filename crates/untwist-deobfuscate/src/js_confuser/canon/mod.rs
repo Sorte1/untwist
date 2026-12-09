@@ -45,7 +45,7 @@ struct Mask {
 struct Frame {
     start: usize,
     scope: Option<oxc_syntax::scope::ScopeId>,
-    body: oxc_span::Span,
+    params: std::ops::Range<usize>,
     hoists: bool,
     lets: FxHashSet<SymbolId>,
 }
@@ -58,6 +58,7 @@ struct Canon<'s> {
     skip: Vec<usize>,
     slot_keys: SlotKeys,
     frames: Vec<Frame>,
+    params: Vec<SymbolId>,
     top: bool,
     failed: bool,
 }
@@ -119,6 +120,7 @@ impl<'s> Canon<'s> {
             skip: Vec::new(),
             slot_keys: SlotKeys::default(),
             frames: Vec::new(),
+            params: Vec::new(),
             top: false,
             failed: false,
         }
@@ -459,6 +461,24 @@ mod tests {
         differ(
             "function f(o, g){ return g().a ||= 1 }",
             "function f(o, g){ return g().a || (g().a = 1) }",
+        );
+    }
+
+    #[test]
+    fn an_undefined_store_to_a_local_whose_declaration_span_was_synthesised_is_dropped() {
+        let source = "function f(){ var a, b; a = void 0; b = 2; return a }";
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, source);
+        let mut scoping = build_scoping(&parsed.program).scoping;
+        let a = scoping
+            .symbol_ids()
+            .find(|s| scoping.symbol_name(*s) == "a")
+            .unwrap();
+        scoping.set_symbol_span(a, oxc_span::Span::new(0, 0));
+        let names = names(&parsed.program, &scoping);
+        assert_eq!(
+            rendered(&parsed.program.body, names.lens()),
+            canonical("function f(){ var a, b; b = 2; return a }")
         );
     }
 

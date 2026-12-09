@@ -23,6 +23,12 @@ const PRELUDE_MARK: &str = "globalThis";
 const PROGRAM_MARKS: [&str; 2] = ["return globalThis", "TextDecoder"];
 const GLOBAL_KEYS: [&str; 5] = ["TextDecoder", "Uint8Array", "Buffer", "String", "Array"];
 
+pub(super) fn binds_prelude_key(scoping: &Scoping) -> bool {
+    GLOBAL_KEYS
+        .iter()
+        .any(|key| is_foreign_global(key) || scoping.get_root_binding(Ident::from(*key)).is_some())
+}
+
 #[derive(Default)]
 pub(super) struct Plan {
     pub(super) folds: Vec<(Span, String)>,
@@ -494,10 +500,7 @@ pub(super) fn analyse(
     else {
         return Err("its getGlobal and bufferToString prelude is not the js-confuser template");
     };
-    if GLOBAL_KEYS
-        .iter()
-        .any(|key| is_foreign_global(key) || scoping.get_root_binding(Ident::from(*key)).is_some())
-    {
+    if binds_prelude_key(scoping) {
         return Err("the program or another input binds a built-in name the prelude reads from the global object");
     }
     let env = Env {

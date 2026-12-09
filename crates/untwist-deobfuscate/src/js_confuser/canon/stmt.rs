@@ -37,19 +37,38 @@ impl Canon<'_> {
         self.effect_at(expr, false);
     }
 
+    fn push_params(&mut self, params: &FormalParameters<'_>) -> std::ops::Range<usize> {
+        let start = self.params.len();
+        let patterns = params
+            .items
+            .iter()
+            .map(|item| &item.pattern)
+            .chain(params.rest.as_ref().map(|rest| &rest.rest.argument));
+        for pattern in patterns {
+            match pattern {
+                BindingPattern::BindingIdentifier(id) => self.params.extend(id.symbol_id.get()),
+                other => self.params.extend(
+                    other
+                        .get_binding_identifiers()
+                        .into_iter()
+                        .filter_map(|id| id.symbol_id.get()),
+                ),
+            }
+        }
+        start..self.params.len()
+    }
+
     fn local_var(&self, symbol: SymbolId) -> bool {
         let Some(frame) = self.frames.last() else {
             return false;
         };
         let scoping = self.lens.scoping;
-        let declared = scoping.symbol_span(symbol);
         !frame.hoists
             && frame.scope == Some(scoping.symbol_scope_id(symbol))
             && scoping
                 .symbol_flags(symbol)
                 .contains(oxc_syntax::symbol::SymbolFlags::FunctionScopedVariable)
-            && frame.body.start <= declared.start
-            && declared.end <= frame.body.end
+            && !self.params[frame.params.clone()].contains(&symbol)
     }
 
     fn leading_let(&self, kind: VariableDeclarationKind, id: Id) -> bool {
@@ -305,10 +324,11 @@ impl Canon<'_> {
             true => Default::default(),
             false => super::lets::leading_lets(&body.statements, self.lens.scoping),
         };
+        let own = self.push_params(params);
         self.frames.push(super::Frame {
             start: self.out.len(),
             scope,
-            body: body.span,
+            params: own,
             hoists,
             lets,
         });
@@ -317,7 +337,9 @@ impl Canon<'_> {
             self.statement(statement);
         }
         self.top = false;
-        self.frames.pop();
+        if let Some(frame) = self.frames.pop() {
+            self.params.truncate(frame.params.start);
+        }
         if let Some(m) = masked {
             self.skip.pop();
             if let Some(mask) = self.masks.remove(&m.symbol) {
