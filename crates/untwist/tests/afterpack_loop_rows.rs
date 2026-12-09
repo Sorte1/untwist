@@ -1,0 +1,133 @@
+use untwist::{Options, Pipeline};
+use untwist_testing::js_files_in;
+use untwist_testing::node_rows::{self, node_or_skip, Mode};
+
+const PRELUDE: &str = "const U = [][0]; const C = {}; const B = {}; \
+const each = (o, step) => { for (const v of o) { const s = step(v); if (s !== U && s !== C) { if (s === B) { break; } return s; } } return U; }; \
+const keysOf = (o, step) => { for (const v in o) { const s = step(v); if (s !== U && s !== C) { if (s === B) { break; } return s; } } return U; }; \
+const loop = (cond, step, runFirst) => { let first = runFirst; while (first || cond()) { first = false; const s = step(); if (s !== U && s !== C) { if (s === B) { break; } return s; } } return U; }; \
+const count = (init, test, next, step) => { for (let v = init; test(v); v = next(v)) { const s = step(v); if (s !== U && s !== C) { if (s === B) { break; } return s; } } return U; }; \
+const run = (t) => { const g = \"function\"; while (typeof t === g) { t = t(); } return t; };";
+
+fn lane(source: &str, unsafe_transforms: bool) -> String {
+    Pipeline::new(Options {
+        unsafe_transforms,
+        ..Options::default()
+    })
+    .run(source)
+    .code()
+    .to_string()
+}
+
+fn default_lane(source: &str) -> String {
+    lane(source, false)
+}
+
+fn unsafe_lane(source: &str) -> String {
+    lane(source, true)
+}
+
+fn wrapped(body: &str) -> String {
+    format!("(() => {{ {PRELUDE} {body} }})();")
+}
+
+fn node_agrees(programs: &[(String, String)]) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let wrong = node_rows::mismatches(&node, programs, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+const RESTORED: [(&str, &str); 6] = [
+    (
+        "for-with-skip-and-stop.js",
+        "let total = 0; count(0, (Q) => Q < 10, (Q) => Q + 1, (Q) => ((G) => G === U ? ((G) => G === U ? (total += Q, U) : G)(Q === 8 ? B : U) : G)(Q === 3 ? C : U)); console.log(total);",
+    ),
+    (
+        "while-and-do.js",
+        "let n = 5; const seen = []; loop(() => n > 0, () => { seen.push(n); n -= 2; return U; }, false); let r = 0; loop(() => r < 4, () => { r++; return U; }, true); console.log(seen.join(\"-\"), r);",
+    ),
+    (
+        "for-in.js",
+        "const keys = []; keysOf({ a: 1, b: 2 }, (k) => { keys.push(k); return U; }); console.log(keys.join(\"+\"));",
+    ),
+    (
+        "for-of-with-closures.js",
+        "const fns = []; each([1, 2, 3], (x) => { fns.push(() => x); return x === 2 ? B : U; }); console.log(fns.map((f) => f()).join(\",\"));",
+    ),
+    (
+        "self-application.js",
+        "const xs = [\"a\", \"b\", \"c\"]; let i; i = 0; run(((d) => d(d))((r) => i < xs.length ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { i++; return r(r); }))((console.log(xs[i]), U)) : U)); console.log(i);",
+    ),
+    (
+        "self-application-skip.js",
+        "let i = 0; run(((d) => d(d))((r) => i < 6 ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { i++; return r(r); }))(i === 1 ? C : i === 4 ? B : (console.log(i), U)) : U)); console.log(\"end\", i);",
+    ),
+];
+
+const KEPT: [(&str, &str); 4] = [
+    (
+        "step-returns-a-value.js",
+        "const r = each([1, 2], (x) => x === 2 ? x : U); console.log(r);",
+    ),
+    (
+        "step-writes-its-parameter.js",
+        "each([1, 2], (x) => { x++; console.log(x); return U; });",
+    ),
+    (
+        "first-index-patched.js",
+        "Object.defineProperty(Array.prototype, 0, { get() { return NaN; }, configurable: true }); let n = 0; loop(() => n < 2, () => { n++; console.log(n); return U; }, false); delete Array.prototype[0];",
+    ),
+    (
+        "step-declares-var.js",
+        "each([1], (x) => { var y = x; console.log(y); return U; }); console.log(typeof y);",
+    ),
+];
+
+#[test]
+fn afterpack_loop_helpers_become_loops() {
+    let programs: Vec<(String, String)> = RESTORED
+        .iter()
+        .map(|(label, body)| (label.to_string(), wrapped(body)))
+        .collect();
+    for (label, source) in &programs {
+        for code in [default_lane(source), unsafe_lane(source)] {
+            assert!(!code.contains("step"), "{label}\n{code}");
+            assert!(!code.contains("d(d)"), "{label}\n{code}");
+        }
+    }
+    node_agrees(&programs);
+}
+
+#[test]
+fn unproven_loop_helpers_stay_calls() {
+    let programs: Vec<(String, String)> = KEPT
+        .iter()
+        .map(|(label, body)| (label.to_string(), wrapped(body)))
+        .collect();
+    for (label, source) in &programs {
+        let code = default_lane(source);
+        assert!(code.contains("step"), "{label}\n{code}");
+    }
+    node_agrees(&programs);
+}
+
+#[test]
+fn afterpack_fixture_loops_restore() {
+    let fixtures: Vec<(String, String)> = js_files_in("fixtures/afterpack")
+        .into_iter()
+        .filter(|(label, _)| label.contains("greeting") || label.contains("control"))
+        .filter(|(label, _)| !label.contains("light--"))
+        .collect();
+    assert_eq!(fixtures.len(), 6);
+    for (label, source) in &fixtures {
+        let code = unsafe_lane(source);
+        assert!(
+            !code.contains("runFirst") && !code.contains("(t) =>"),
+            "{label}\n{code}"
+        );
+    }
+    node_agrees(&fixtures);
+}
