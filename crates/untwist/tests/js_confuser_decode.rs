@@ -120,7 +120,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 125);
+    assert_eq!(fixtures.len(), 141);
     fixtures
 }
 
@@ -209,12 +209,11 @@ fn a_packed_medium_preset_rewritten_by_cff_decodes_its_strings_under_unsafe() {
 }
 
 #[test]
-fn a_medium_preset_whose_prelude_cff_moved_decodes_its_strings_and_globals_under_unsafe() {
+fn a_medium_preset_whose_decoder_calls_a_masked_local_keeps_its_rest_array_under_unsafe() {
     let presets = js_files_in("fixtures/js-confuser");
     let code = unsafe_lane(&named(&presets, "preset-medium--empty-log-1.js"));
-    assert!(!code.contains("TextDecoder"), "{code}");
-    assert!(code.contains("console.log(\"\")"), "{code}");
-    assert!(!code.contains("return globalThis"), "{code}");
+    assert!(code.contains(".d = "), "{code}");
+    assert!(code.contains("(..."), "{code}");
 }
 
 #[test]
@@ -642,4 +641,49 @@ fn a_low_preset_decodes_its_strings_under_unsafe() {
     );
     let code = unsafe_lane(&source);
     assert!(!code.contains("TextDecoder"), "{code}");
+}
+
+fn moved_arrays(count: usize) -> String {
+    let mut source = String::from("var __p_x=1;");
+    for at in 0..count {
+        source.push_str(&format!("var a{at};a{at}=[{at},2,3];"));
+    }
+    source.push_str("console.log(a0);");
+    source
+}
+
+fn fastest_run(source: &str) -> untwist_testing::work::Work {
+    untwist_testing::work::fewest(3, || {
+        default_lane(source);
+    })
+}
+
+#[test]
+fn moving_many_literal_arrays_takes_time_in_proportion_to_their_number() {
+    let small = moved_arrays(1_000);
+    let large = moved_arrays(4_000);
+    let (small, large) = (fastest_run(&small), fastest_run(&large));
+    let ratio = large.ratio_to(small);
+    assert!(
+        ratio < 8.0,
+        "four times the moved arrays took {large} against {small}: x{ratio:.1}"
+    );
+}
+
+#[test]
+fn a_called_masked_parameter_is_unmasked_only_when_every_call_passes_a_function_that_ignores_this()
+{
+    let fixtures = fixtures();
+    for code in [
+        default_lane(&named(&fixtures, "masked-slot-callee-ignores-this.js")),
+        unsafe_lane(&named(&fixtures, "masked-slot-callee-ignores-this.js")),
+    ] {
+        assert!(code.contains("p1(p0(x))"), "{code}");
+    }
+    for code in [
+        default_lane(&named(&fixtures, "kept-masked-slot-callee.js")),
+        unsafe_lane(&named(&fixtures, "kept-masked-slot-callee.js")),
+    ] {
+        assert!(code.contains("r[0]()"), "{code}");
+    }
 }

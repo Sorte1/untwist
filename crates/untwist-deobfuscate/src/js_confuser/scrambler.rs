@@ -20,6 +20,7 @@ struct Calls<'s> {
     scoping: &'s Scoping,
     noops: &'s FxHashSet<SymbolId>,
     found: Vec<(Span, SymbolId, Span)>,
+    listed: FxHashSet<Span>,
     declarations: FxHashMap<SymbolId, Span>,
     redefining: FxHashSet<SymbolId>,
 }
@@ -35,10 +36,11 @@ impl Calls<'_> {
         let Expression::Identifier(callee) = call.callee.without_parentheses() else {
             return None;
         };
-        let symbol = self
-            .scoping
-            .get_reference(callee.reference_id.get()?)
-            .symbol_id()?;
+        let reference = self.scoping.get_reference(callee.reference_id.get()?);
+        if crate::call_checks::is_under_with(self.scoping, reference.scope_id()) {
+            return None;
+        }
+        let symbol = reference.symbol_id()?;
         self.noops
             .contains(&symbol)
             .then_some((symbol, callee.span))
@@ -46,6 +48,11 @@ impl Calls<'_> {
 }
 
 impl<'a> VisitJs<'a> for Calls<'_> {
+    fn visit_statements(&mut self, it: &oxc_allocator::Vec<'a, Statement<'a>>) {
+        self.listed.extend(it.iter().map(GetSpan::span));
+        walk_js::walk_statements(self, it);
+    }
+
     fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
         if let Some((symbol, callee)) = self.noop_call(it) {
             self.found.push((it.span, symbol, callee));
@@ -114,14 +121,16 @@ fn analyse(
         scoping,
         noops: &noops,
         found: Vec::new(),
+        listed: FxHashSet::default(),
         declarations: FxHashMap::default(),
         redefining: FxHashSet::default(),
     };
     calls.visit_program(program);
     let redefining = std::mem::take(&mut calls.redefining);
+    let listed = std::mem::take(&mut calls.listed);
     calls
         .found
-        .retain(|(_, symbol, _)| redefining.contains(symbol));
+        .retain(|(span, symbol, _)| redefining.contains(symbol) && listed.contains(span));
     if calls.found.is_empty() {
         return None;
     }

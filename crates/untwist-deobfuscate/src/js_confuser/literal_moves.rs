@@ -4,12 +4,15 @@ use oxc_semantic::Scoping;
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
+use rustc_hash::FxHashMap;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
 
 use super::refs::literal_value;
 use super::root;
 use crate::pure_calls::literal_data;
+
+const NON_WRITABLE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 
 fn bare_declarators(statement: &Statement<'_>) -> Vec<(usize, SymbolId)> {
     let Statement::VariableDeclaration(declaration) = statement else {
@@ -79,7 +82,9 @@ fn quiet(statement: &Statement<'_>, scoping: &Scoping, settled: &[SymbolId]) -> 
                 || (flags.contains(SymbolFlags::BlockScopedVariable)
                     && !flags.contains(SymbolFlags::ConstVariable)
                     && settled.contains(&target));
-            writable && quiet_value(value)
+            writable
+                && !NON_WRITABLE_GLOBALS.contains(&scoping.symbol_name(target))
+                && quiet_value(value)
         }),
     }
 }
@@ -113,19 +118,22 @@ fn written_only_by(symbol: SymbolId, assignment: &Statement<'_>, scoping: &Scopi
     writes.as_slice() == [own].as_slice() && scoping.symbol_redeclarations(symbol).is_empty()
 }
 
-fn first_move(program: &Program<'_>, scoping: &Scoping) -> Option<(usize, usize, usize)> {
+type Move = (usize, usize, usize);
+
+fn moves(program: &Program<'_>, scoping: &Scoping) -> Vec<Move> {
     let body = root::body(program);
     let root: ScopeId = root::scope(program, scoping);
+    let mut found = Vec::new();
     let mut settled: Vec<SymbolId> = Vec::new();
     let mut open: Vec<(SymbolId, usize, usize)> = Vec::new();
     for (index, statement) in body.iter().enumerate() {
         if let Some((target, value)) = plain_assignment(statement, scoping) {
             if let Some(at) = open.iter().position(|(symbol, _, _)| *symbol == target) {
-                let (symbol, declaration, slot) = open[at];
+                let (symbol, declaration, slot) = open.swap_remove(at);
                 if literal_array(value) && written_only_by(symbol, statement, scoping) {
-                    return Some((declaration, slot, index));
+                    found.push((declaration, slot, index));
+                    continue;
                 }
-                open.swap_remove(at);
             }
         }
         if !quiet(statement, scoping, &settled) {
@@ -144,65 +152,121 @@ fn first_move(program: &Program<'_>, scoping: &Scoping) -> Option<(usize, usize,
                 .map(|(slot, symbol)| (symbol, index, slot)),
         );
     }
-    None
+    found
 }
 
-fn move_into<'a>(
-    body: &mut ArenaVec<'a, Statement<'a>>,
-    (declaration, slot, assignment): (usize, usize, usize),
-    cx: &Cx<'a, '_>,
-) -> bool {
-    let ready = matches!(&body[declaration], Statement::VariableDeclaration(d) if d.declarations.len() > slot)
-        && matches!(&body[assignment], Statement::ExpressionStatement(e) if matches!(e.expression, Expression::AssignmentExpression(_)));
-    if !ready {
-        return false;
-    }
-    let Statement::ExpressionStatement(statement) = body.remove(assignment) else {
-        return false;
+fn take_value<'a>(statement: Statement<'a>) -> Option<Expression<'a>> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
     };
     let Expression::AssignmentExpression(assign) = statement.unbox().expression else {
-        return false;
+        return None;
     };
-    let value = assign.unbox().right;
-    let Statement::VariableDeclaration(target) = &mut body[declaration] else {
-        return false;
+    Some(assign.unbox().right)
+}
+
+fn settle_declaration<'a>(
+    statement: &mut Statement<'a>,
+    values: Vec<(usize, Expression<'a>)>,
+    cx: &Cx<'a, '_>,
+) -> Vec<Statement<'a>> {
+    let Statement::VariableDeclaration(target) = statement else {
+        return Vec::new();
     };
-    if target.declarations.len() == 1 {
-        target.declarations[0].init = Some(value);
-        return true;
-    }
     let kind = target.kind;
-    let mut declarator = target.declarations.remove(slot);
-    declarator.init = Some(value);
-    let own = Statement::new_variable_declaration(
-        declarator.span,
-        kind,
-        ArenaVec::from_iter_in([declarator], cx),
-        false,
-        cx,
-    );
-    body.insert(declaration + 1, own);
-    true
+    let mut alive: Vec<usize> = (0..target.declarations.len()).collect();
+    let mut own = Vec::new();
+    for (slot, value) in values {
+        let Some(at) = alive.iter().position(|s| *s == slot) else {
+            continue;
+        };
+        if alive.len() == 1 {
+            target.declarations[at].init = Some(value);
+            continue;
+        }
+        alive.remove(at);
+        let mut declarator = target.declarations.remove(at);
+        declarator.init = Some(value);
+        own.insert(
+            0,
+            Statement::new_variable_declaration(
+                declarator.span,
+                kind,
+                ArenaVec::from_iter_in([declarator], cx),
+                false,
+                cx,
+            ),
+        );
+    }
+    own
+}
+
+fn apply<'a>(body: &mut ArenaVec<'a, Statement<'a>>, found: &[Move], cx: &Cx<'a, '_>) -> usize {
+    let mut taken: Vec<Option<Statement<'a>>> = body.drain(..).map(Some).collect();
+    let mut values: FxHashMap<usize, Vec<(usize, Expression<'a>)>> = FxHashMap::default();
+    let mut moved = 0;
+    for &(declaration, slot, assignment) in found {
+        if let Some(value) = taken[assignment].take().and_then(take_value) {
+            values.entry(declaration).or_default().push((slot, value));
+            moved += 1;
+        }
+    }
+    for (index, statement) in taken.into_iter().enumerate() {
+        let Some(mut statement) = statement else {
+            continue;
+        };
+        let own = values
+            .remove(&index)
+            .map(|values| settle_declaration(&mut statement, values, cx))
+            .unwrap_or_default();
+        body.push(statement);
+        body.extend(own);
+    }
+    moved
 }
 
 pub(super) fn settle_literal_arrays<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
     if has_module_syntax(program) || may_call_eval(cx.scoping()) {
         return;
     }
-    let mut moved = 0;
-    while let Some((declaration, slot, assignment)) = first_move(program, cx.scoping()) {
-        let done = root::with_body_mut(program, |body| {
-            move_into(body, (declaration, slot, assignment), cx)
-        });
-        *cx.scoping_mut() = build_scoping(program).scoping;
-        if !done {
-            break;
-        }
-        moved += 1;
+    let found = moves(program, cx.scoping());
+    if found.is_empty() {
+        return;
     }
+    let moved = root::with_body_mut(program, |body| apply(body, &found, cx));
+    *cx.scoping_mut() = build_scoping(program).scoping;
     if moved == 0 {
         return;
     }
     cx.binding_moved();
     cx.changed_by(moved);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::moves;
+    use untwist_core::parse::parse_program;
+    use untwist_core::semantic::build_scoping;
+
+    fn found(source: &str) -> Vec<(usize, usize, usize)> {
+        let alloc = oxc_allocator::Allocator::default();
+        let parsed = parse_program(&alloc, source);
+        let scoping = build_scoping(&parsed.program).scoping;
+        moves(&parsed.program, &scoping)
+    }
+
+    #[test]
+    fn every_move_is_found_in_one_forward_scan() {
+        assert_eq!(
+            found("var A, B;var C;A=[1];C=[2];B=[3];console.log(A,B,C);"),
+            [(0, 0, 2), (1, 0, 3), (0, 1, 4)]
+        );
+    }
+
+    #[test]
+    fn an_assignment_to_a_non_writable_global_name_is_not_quiet() {
+        assert!(found("var undefined;var A;undefined=1;A=[1];").is_empty());
+        assert!(found("var NaN;var A;NaN=1;A=[1];").is_empty());
+        assert_eq!(found("var u;var A;u=1;A=[1];"), [(1, 0, 3)]);
+    }
 }

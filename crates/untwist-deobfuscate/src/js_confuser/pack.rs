@@ -5,10 +5,11 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_str::Ident;
 use oxc_syntax::operator::UnaryOperator;
+use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
-use untwist_core::semantic::{build_scoping, has_module_syntax};
+use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
 
 use super::ast::{member, property_key, Ctx, Key};
 
@@ -141,12 +142,39 @@ struct Plan {
     whole: bool,
 }
 
-fn reads_arguments(program: &Program<'_>, function: &Function<'_>) -> bool {
-    let span = function.span;
-    program
-        .source_text
-        .get(span.start as usize..span.end as usize)
-        .is_none_or(|text| text.contains("arguments"))
+#[derive(Default)]
+struct Arguments {
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for Arguments {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.found |= it.name == "arguments";
+    }
+}
+
+fn reads_arguments(function: &Function<'_>, scoping: &Scoping) -> bool {
+    let mut arguments = Arguments::default();
+    arguments.visit_function(function, ScopeFlags::Function);
+    arguments.found || may_call_eval(scoping)
+}
+
+fn names_itself(function: &Function<'_>, scoping: &Scoping) -> bool {
+    function
+        .id
+        .as_ref()
+        .and_then(|id| id.symbol_id.get())
+        .is_some_and(|symbol| !scoping.get_resolved_reference_ids(symbol).is_empty())
+}
+
+fn has_with(scoping: &Scoping) -> bool {
+    scoping
+        .scope_descendants_from_root()
+        .any(|scope| scoping.scope_flags(scope).contains(ScopeFlags::With))
+}
+
+fn reenterable(function: &Function<'_>, scoping: &Scoping) -> bool {
+    names_itself(function, scoping) || reads_arguments(function, scoping) || has_with(scoping)
 }
 
 fn plan(program: &Program<'_>, scoping: &Scoping) -> Option<Plan> {
@@ -154,6 +182,9 @@ fn plan(program: &Program<'_>, scoping: &Scoping) -> Option<Plan> {
         return None;
     }
     let found = wrapper(program)?;
+    if reenterable(found.function, scoping) {
+        return None;
+    }
     let globals = getters(found.object, scoping)?;
     let mut reads = Reads {
         ctx: Ctx { scoping },
@@ -161,7 +192,7 @@ fn plan(program: &Program<'_>, scoping: &Scoping) -> Option<Plan> {
         reads: Vec::new(),
         guarded: FxHashSet::default(),
     };
-    reads.visit_function(found.function, oxc_syntax::scope::ScopeFlags::Function);
+    reads.visit_function(found.function, ScopeFlags::Function);
     let total = reads.reads.len();
     if total != scoping.get_resolved_reference_ids(found.param).len() {
         return None;
@@ -176,7 +207,7 @@ fn plan(program: &Program<'_>, scoping: &Scoping) -> Option<Plan> {
             (!bound.contains(name.as_str())).then(|| (span, name.clone()))
         })
         .collect();
-    let whole = replaced.len() == total && !reads_arguments(program, found.function);
+    let whole = replaced.len() == total;
     (!replaced.is_empty()).then_some(Plan {
         reads: replaced,
         whole,
@@ -271,6 +302,22 @@ mod tests {
         assert!(!whole(
             "(function(P){return arguments[0]&&P.w})({get w(){return window}});"
         ));
+    }
+
+    #[test]
+    fn a_wrapper_that_can_run_again_or_sits_beside_with_keeps_its_reads() {
+        assert!(replaced("(function F(P){F.x;return P.w})({get w(){return window}});").is_empty());
+        assert!(
+            replaced("(function(P){arguments.callee;return P.w})({get w(){return window}});")
+                .is_empty()
+        );
+        assert!(
+            replaced("(function(P){with({}){}return P.w})({get w(){return window}});").is_empty()
+        );
+        assert_eq!(
+            replaced("(function anonymous(P){return P.w})({get w(){return window}});"),
+            ["window"]
+        );
     }
 
     #[test]
