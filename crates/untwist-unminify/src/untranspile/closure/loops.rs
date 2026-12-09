@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 
 use super::chain::resolves_to;
@@ -316,6 +317,23 @@ fn references(symbol: SymbolId, scoping: &Scoping) -> usize {
     scoping.get_resolved_reference_ids(symbol).len()
 }
 
+fn function_scope(scope: ScopeId, scoping: &Scoping) -> Option<ScopeId> {
+    scoping.scope_ancestors(scope).find(|ancestor| {
+        let flags = scoping.scope_flags(*ancestor);
+        flags.is_function() && !flags.is_arrow()
+    })
+}
+
+fn reads_own_arguments(symbol: SymbolId, scoping: &Scoping) -> bool {
+    let home = scoping.symbol_scope_id(symbol);
+    scoping
+        .root_unresolved_references()
+        .iter()
+        .filter(|(name, _)| name.as_str() == "arguments")
+        .flat_map(|(_, ids)| ids.iter())
+        .any(|id| function_scope(scoping.get_reference(*id).scope_id(), scoping) == Some(home))
+}
+
 pub fn plan_at(
     statements: &[Statement<'_>],
     at: usize,
@@ -323,6 +341,9 @@ pub fn plan_at(
     scoping: &Scoping,
 ) -> Option<Plan> {
     let heads = heads(statements, at, roles, scoping)?;
+    if heads.reassigned && reads_own_arguments(heads.iterator, scoping) {
+        return None;
+    }
     let for_loop = looped(heads.attempt)?;
     if !closes(heads.attempt, &heads, roles, scoping) || !steps(for_loop, &heads, scoping) {
         return None;

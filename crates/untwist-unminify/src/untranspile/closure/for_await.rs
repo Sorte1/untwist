@@ -89,9 +89,16 @@ struct Rewrite<'w, 'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
     changes: usize,
     dead: Vec<String>,
+    loops: u32,
 }
 
 impl<'a> Rewrite<'_, '_, 'a, '_> {
+    fn looped(&mut self, walk: impl FnOnce(&mut Self)) {
+        self.loops += 1;
+        walk(self);
+        self.loops -= 1;
+    }
+
     fn plan(&self, statement: &Statement<'a>) -> Option<Plan> {
         let shape = found(statement, self.root, self.cx.scoping())?;
         let inside = uses_of(std::slice::from_ref(statement));
@@ -183,8 +190,31 @@ fn left_of(valued: Statement<'_>) -> Option<ForStatementLeft<'_>> {
 impl<'a> VisitMut<'a> for Rewrite<'_, '_, 'a, '_> {
     fn visit_function(&mut self, _it: &mut Function<'a>, _flags: ScopeFlags) {}
 
+    fn visit_for_statement(&mut self, it: &mut ForStatement<'a>) {
+        self.looped(|this| walk_mut::walk_for_statement(this, it));
+    }
+
+    fn visit_for_in_statement(&mut self, it: &mut ForInStatement<'a>) {
+        self.looped(|this| walk_mut::walk_for_in_statement(this, it));
+    }
+
+    fn visit_for_of_statement(&mut self, it: &mut ForOfStatement<'a>) {
+        self.looped(|this| walk_mut::walk_for_of_statement(this, it));
+    }
+
+    fn visit_while_statement(&mut self, it: &mut WhileStatement<'a>) {
+        self.looped(|this| walk_mut::walk_while_statement(this, it));
+    }
+
+    fn visit_do_while_statement(&mut self, it: &mut DoWhileStatement<'a>) {
+        self.looped(|this| walk_mut::walk_do_while_statement(this, it));
+    }
+
     fn visit_statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
         walk_mut::walk_statements(self, it);
+        if self.loops > 0 {
+            return;
+        }
         for statement in it.iter_mut() {
             let Some(plan) = self.plan(statement) else {
                 continue;
@@ -212,6 +242,7 @@ pub fn rewrite<'a>(function: &mut Function<'a>, root: SymbolId, cx: &Cx<'a, '_>)
         cx,
         changes: 0,
         dead: Vec::new(),
+        loops: 0,
     };
     rewrite.visit_statements(&mut body.statements);
     let dead = std::mem::take(&mut rewrite.dead);
