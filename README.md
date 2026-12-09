@@ -339,7 +339,10 @@ AfterPack's light preset wraps the program in arrow functions whose arguments sp
 (`({}+"")[12]`), and its string decoders read those built-ins each time they run. The default lane
 decodes them only when the built-in scan, run on the program as it reads once decoded, proves that
 nothing in it can replace a built-in, and only when no statement but bare declarations runs before
-the wrapper; the unsafe lane decodes them on its premise that the built-ins are not patched.
+the wrapper. For that scan only, AfterPack's built-in helpers (`((G) => ((rc) => (c, a) => rc(c, a))(G
+&& G.construct))(globalThis.Reflect)`) are read as the built-in they forward to, `Reflect.construct`
+of an array literal as `new`, and `RegExp` of string literals as `new RegExp`: a program that
+writes the built-in after the helper captured it shows that write to the scan either way; the unsafe lane decodes them on its premise that the built-ins are not patched.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
 binding named `globalThis` exists and nothing assigns it.
 AfterPack's medium preset opens a function with a counter and its incrementer

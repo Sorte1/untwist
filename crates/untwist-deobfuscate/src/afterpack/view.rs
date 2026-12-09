@@ -12,6 +12,7 @@ use untwist_core::semantic::build_scoping;
 use untwist_core::semantic::builtins::{unpatched_in_every_input, Reliance};
 use untwist_eval::fold::Const;
 
+use super::helpers;
 use super::plan::Plan;
 use super::rewrite::{apply_edits, edits, unwrap};
 use crate::bindings::resolved_symbol;
@@ -94,6 +95,7 @@ pub(super) fn intact_once_decoded(program: &Program<'_>, scoping: &Scoping, plan
     if !unwrap(plan, &mut view, &builder) {
         return false;
     }
+    helpers::simplify(&mut view, &allocator);
     let view_scoping = build_scoping(&view).scoping;
     unpatched_in_every_input(&view, &view_scoping, every_builtin())
 }
