@@ -291,3 +291,28 @@ fn many_hoisted_segments_split_within_a_small_budget() {
     assert_eq!(out.status.code(), Some(0), "{stderr}");
     assert!(out_dir.join("bundle.json").exists(), "{stderr}");
 }
+
+fn closure_generator_runtime() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/closure/simple-es5--generators-1.js");
+    let text = std::fs::read_to_string(&path).expect("generators fixture");
+    text.lines().take(32).collect::<Vec<_>>().join("\n")
+}
+
+#[test]
+fn a_closure_try_that_is_its_own_handler_stays_within_the_memory_cap() {
+    let shapes = [
+        "function g(){return $jscomp.generator.createGenerator(g,function(b){b.setFinallyBlock(1);return b.yield(1,1)})}",
+        "var x;function g(){return $jscomp.generator.createGenerator(g,function(b){switch(b.getNextAddressJsc()){case 1:return b.setCatchFinallyBlocks(1,1),b.yield(1,2);case 2:x=b.enterCatchBlock();return b.leaveFinallyBlock(0,5)}})}",
+    ];
+    let plain = "function h(){return $jscomp.generator.createGenerator(h,function(b){if(b.getNextAddressJsc()==1)return b.yield(1,2);return b.return(2)})}";
+    for shape in shapes {
+        let source = format!("{}\n{shape}\n{plain}\n", closure_generator_runtime());
+        let out = stdin_output(&source, &["--unsafe", "--max-memory", "512MiB"]);
+        let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+        assert!(out.status.success(), "{stderr}");
+        let code = String::from_utf8_lossy(&out.stdout).into_owned();
+        assert!(code.contains("function* h()"), "{code}");
+        assert!(code.contains("function g()"), "{code}");
+    }
+}
