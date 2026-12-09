@@ -7,6 +7,8 @@ use untwist_deobfuscate::notes;
 use untwist_testing::node::run;
 use untwist_testing::node_rows::{node_or_skip, observed, printed};
 
+const ALIASES_A_BUILT_IN: &str = "var held = Object;\n";
+
 const SECOND_ROUND: &str = "../../fixtures/obfuscator-versions/0.18.8--plain-norot-t75-self--wp4-module--uglify--control-1.js";
 
 const ASSIGNED_TWICE: &str =
@@ -396,6 +398,10 @@ fn default_lane(source: &str) -> untwist::Output {
     Pipeline::new(Options::default()).run(source)
 }
 
+fn unproven(source: &str) -> String {
+    format!("{ALIASES_A_BUILT_IN}{source}")
+}
+
 fn has_note(output: &untwist::Output, message: &str) -> bool {
     output.notes.iter().any(|note| note.message == message)
 }
@@ -409,7 +415,7 @@ fn keeps_unproven_built_ins(output: &untwist::Output) -> bool {
 
 #[test]
 fn a_console_disable_is_kept_with_a_debug_protection_timer_the_default_lane_keeps() {
-    let output = default_lane(&read("console-beside-timer.js"));
+    let output = default_lane(&unproven(&read("console-beside-timer.js")));
     let code = output.code();
     assert!(code.contains("setInterval"), "{code}");
     assert!(code.contains("\"exception\""), "{code}");
@@ -928,7 +934,8 @@ fn console_disabling_behind_dead_code_copies_is_removed_in_the_default_lane() {
 
 #[test]
 fn a_controller_block_whose_name_only_a_discarded_copy_reads_is_merged_in_the_default_lane() {
-    let output = Pipeline::new(Options::default()).run(&read("console-dropped-global.js"));
+    let output =
+        Pipeline::new(Options::default()).run(&unproven(&read("console-dropped-global.js")));
     assert!(!output.code().contains("{{const"), "{}", output.code());
     assert!(keeps_unproven_built_ins(&output), "{:?}", output.notes);
 }
