@@ -8,6 +8,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Closure Compiler's per-iteration loop objects (`$jscomp$loop`) become `let` bindings again:
+  the loop head and body declare them, `o.x` reads and writes become `x`, and the calls that hand
+  the object to a closure become the closure. Both lanes; the default lane when the built-in scan
+  shows `Object.prototype` unwritten. A `makeIterator` loop over a reassigned parameter becomes
+  `for...of` too.
 - Closure Compiler array destructuring (`makeIterator` runs, holes, defaults and
   `arrayFromIterator` rest), `getRestArguments` and template objects become patterns, rest
   parameters and tagged templates: array and string literals and the other two in both lanes,

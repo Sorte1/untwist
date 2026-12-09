@@ -488,6 +488,7 @@ a bug: the code it names is kept as written, and an issue with the input is welc
 - `UNTRANSPILE_CLOSURE_KEPT`: a Closure Compiler polyfill registration was kept: the built-in scan could not show that nothing the program ran before it wrote a built-in, or a kept registration may replace one node has.
 - `UNTRANSPILE_CLOSURE_CLASS_KEPT`: a Closure Compiler class stays a constructor function: it is called without `new`, its `prototype` is written or listed, it is used before its definition, or its code may behave differently as strict code.
 - `UNTRANSPILE_CLOSURE_GENERATOR_KEPT`: a Closure Compiler generator or async state machine stays a state machine: its program reads `this`, `arguments` or its context other than through the runtime's calls, jumps past a `finally` block, nests finally contexts, or an address does not keep the handlers a restored `try` would give it.
+- `UNTRANSPILE_CLOSURE_LOOP_KEPT`: a Closure Compiler per-iteration loop object stays an object: it is read or written other than through its properties and the closures it is handed to, or a binding it would become could not be declared in the loop.
 
 ### Unpack
 
