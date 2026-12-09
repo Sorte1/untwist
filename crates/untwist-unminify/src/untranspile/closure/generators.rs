@@ -6,7 +6,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use oxc_traverse::BoundIdentifier;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use untwist_core::pass::Cx;
 
@@ -21,9 +21,12 @@ use super::super::machine_read;
 use super::super::structure;
 use super::super::structure_tidy::tidy;
 use super::chain::{callee_path, resolves_to};
+use super::destructure::{self, Gate};
 use super::gen_canon::{self, Closure, CtxReads};
 use super::gen_spine::{self, Ctx};
-use super::runtime::{Definition, Key, Runtime, Trust};
+use super::rest::{self, RestGate};
+use super::runtime::{Definition, Key, Role, Runtime, Trust};
+use super::template::{self, Strings, TemplateGate};
 use super::{gen_graph, gen_layout, gen_trace};
 
 const CREATE: &str = "generator.createGenerator";
@@ -221,16 +224,25 @@ fn apply<'a>(
     Some(())
 }
 
-struct Sites<'c, 'a, 'x> {
+pub struct Lane {
+    pub generators: bool,
+    pub literal_only: bool,
+}
+
+struct Sites<'c, 'a, 'x, 'r> {
     cx: &'c mut Cx<'a, 'x>,
     root: SymbolId,
     trusted: Trusted,
+    destructure: Option<Gate<'r>>,
+    rest: Option<RestGate<'r>>,
+    templates: FxHashMap<SymbolId, Strings>,
+    tagged: Vec<SymbolId>,
     accessors: FxHashSet<Span>,
     changes: usize,
     kept: usize,
 }
 
-impl<'a> Sites<'_, 'a, '_> {
+impl<'a> Sites<'_, 'a, '_, '_> {
     fn rewrite(&mut self, function: &mut Function<'a>) -> Option<()> {
         if self.accessors.contains(&function.span) {
             return None;
@@ -242,15 +254,98 @@ impl<'a> Sites<'_, 'a, '_> {
             self.kept += 1;
             return None;
         };
-        apply(function, flavor, statements, self.cx)
+        apply(function, flavor, statements, self.cx)?;
+        if let (Some(gate), Some(body)) = (&self.destructure, function.body.as_mut()) {
+            self.changes += nested_lists(&mut body.statements, gate, self.cx);
+        }
+        Some(())
     }
 }
 
-impl<'a> VisitMut<'a> for Sites<'_, 'a, '_> {
+fn drop_temps(statements: &mut AVec<'_, Statement<'_>>, tagged: &[SymbolId]) {
+    for statement in statements.iter_mut() {
+        if let Statement::VariableDeclaration(declaration) = statement {
+            declaration.declarations.retain(|declarator| {
+                !matches!(&declarator.id, BindingPattern::BindingIdentifier(id)
+                    if id.symbol_id.get().is_some_and(|symbol| tagged.contains(&symbol)))
+            });
+        }
+    }
+    statements.retain(|statement| {
+        !matches!(statement, Statement::VariableDeclaration(declaration) if declaration.declarations.is_empty())
+    });
+}
+
+fn nested_lists<'a>(
+    statements: &mut AVec<'a, Statement<'a>>,
+    gate: &Gate<'_>,
+    cx: &Cx<'a, '_>,
+) -> usize {
+    let mut changes = 0;
+    for statement in statements.iter_mut() {
+        changes += nested_statement(statement, gate, cx);
+    }
+    changes + destructure::rewrite_list(statements, gate, cx)
+}
+
+fn nested_statement<'a>(statement: &mut Statement<'a>, gate: &Gate<'_>, cx: &Cx<'a, '_>) -> usize {
+    match statement {
+        Statement::BlockStatement(block) => nested_lists(&mut block.body, gate, cx),
+        Statement::IfStatement(it) => {
+            nested_statement(&mut it.consequent, gate, cx)
+                + it.alternate
+                    .as_mut()
+                    .map_or(0, |alternate| nested_statement(alternate, gate, cx))
+        }
+        Statement::WhileStatement(it) => nested_statement(&mut it.body, gate, cx),
+        Statement::DoWhileStatement(it) => nested_statement(&mut it.body, gate, cx),
+        Statement::ForStatement(it) => nested_statement(&mut it.body, gate, cx),
+        Statement::LabeledStatement(it) => nested_statement(&mut it.body, gate, cx),
+        Statement::TryStatement(it) => {
+            let mut changes = nested_lists(&mut it.block.body, gate, cx);
+            if let Some(handler) = it.handler.as_mut() {
+                changes += nested_lists(&mut handler.body.body, gate, cx);
+            }
+            if let Some(finalizer) = it.finalizer.as_mut() {
+                changes += nested_lists(&mut finalizer.body, gate, cx);
+            }
+            changes
+        }
+        _ => 0,
+    }
+}
+
+impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         walk_mut::walk_function(self, it, flags);
-        if self.rewrite(it).is_some() {
+        if let Some(gate) = &self.rest {
+            if rest::rewrite(it, gate, self.cx).is_some() {
+                self.changes += 1;
+            }
+        }
+        if self.trusted.generator && self.rewrite(it).is_some() {
             self.changes += 1;
+        }
+    }
+
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        walk_mut::walk_expression(self, it);
+        if self.templates.is_empty() {
+            return;
+        }
+        if let Some(symbol) = template::tagged(it, &self.templates, self.cx.scoping(), self.cx) {
+            self.tagged.push(symbol);
+            self.changes += 1;
+        }
+    }
+
+    fn visit_statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
+        walk_mut::walk_statements(self, it);
+        if !self.tagged.is_empty() {
+            drop_temps(it, &self.tagged);
+        }
+        if let Some(gate) = &self.destructure {
+            self.changes += destructure::rewrite_list(it, gate, self.cx);
         }
     }
 
@@ -269,22 +364,51 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_> {
     }
 }
 
-pub fn convert<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a, '_>) -> usize {
+fn gate<'r>(runtime: &'r Runtime, literal_only: bool) -> Option<Gate<'r>> {
+    Some(Gate {
+        runtime,
+        make: runtime.usable(Role::MakeIterator)?.clone(),
+        from: runtime.usable(Role::ArrayFromIterator).cloned(),
+        literal_only,
+    })
+}
+
+pub fn convert<'a>(
+    program: &mut Program<'a>,
+    runtime: &Runtime,
+    lane: &Lane,
+    cx: &mut Cx<'a, '_>,
+) -> usize {
     let Some(root) = runtime.namespace else {
         return 0;
     };
-    let generator = trusted_prefix(runtime, GENERATOR_RUNTIME);
+    let generator = lane.generators && trusted_prefix(runtime, GENERATOR_RUNTIME);
     let trusted = Trusted {
         generator,
         async_fn: generator && trusted_prefix(runtime, ASYNC_RUNTIME),
     };
-    if !trusted.generator {
+    let destructure = gate(runtime, lane.literal_only);
+    let rest = runtime.usable(Role::RestArguments).map(|key| RestGate {
+        runtime,
+        key: key.clone(),
+    });
+    let template_gate = TemplateGate {
+        runtime,
+        first: runtime.usable(Role::TemplateFirst).cloned(),
+        raw: runtime.usable(Role::TemplateRaw).cloned(),
+    };
+    let templates = template::plan(program, &template_gate, cx.scoping());
+    if !trusted.generator && destructure.is_none() && rest.is_none() && templates.is_empty() {
         return 0;
     }
     let mut sites = Sites {
         cx,
         root,
         trusted,
+        destructure,
+        rest,
+        templates,
+        tagged: Vec::new(),
         accessors: FxHashSet::default(),
         changes: 0,
         kept: 0,
