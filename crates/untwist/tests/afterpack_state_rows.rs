@@ -4,6 +4,13 @@ use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const STATE_TEST: &str = "^ 0) !==";
 
+const PRELUDE: &str =
+    "(() => { var K = +globalThis.NaN & 7; globalThis.console.log(\"key\", K); })();";
+
+fn with_prelude(source: &str) -> String {
+    format!("{PRELUDE}{source}")
+}
+
 fn lane(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(Options {
         unsafe_transforms,
@@ -24,7 +31,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn rows(rows: &[(&str, &str)]) -> Vec<(String, String)> {
     rows.iter()
-        .map(|(label, source)| (label.to_string(), source.to_string()))
+        .map(|(label, source)| (label.to_string(), with_prelude(source)))
         .collect()
 }
 
@@ -81,8 +88,8 @@ const KEPT: [(&str, &str); 6] = [
 
 #[test]
 fn proven_state_machines_become_their_sequence() {
-    for (label, source) in UNROLLED {
-        for code in [default_lane(source), unsafe_lane(source)] {
+    for (label, source) in rows(&UNROLLED) {
+        for code in [default_lane(&source), unsafe_lane(&source)] {
             assert!(!code.contains("while"), "{label}\n{code}");
         }
     }
@@ -91,8 +98,8 @@ fn proven_state_machines_become_their_sequence() {
 
 #[test]
 fn unproven_state_machines_stay_loops() {
-    for (label, source) in KEPT {
-        for code in [default_lane(source), unsafe_lane(source)] {
+    for (label, source) in rows(&KEPT) {
+        for code in [default_lane(&source), unsafe_lane(&source)] {
             assert!(code.contains("while"), "{label}\n{code}");
         }
     }

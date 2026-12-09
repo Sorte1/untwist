@@ -107,6 +107,7 @@ pub fn reset_round_state() {
 }
 
 pub fn reset_run_state() {
+    afterpack_opaque::forget_folded();
     fold_chains::forget_code_text_record();
     calls::forget_call_flags();
     write_only::forget_write_only_flags();

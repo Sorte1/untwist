@@ -10,8 +10,6 @@ use rewrite::Rewrite;
 
 pub const PASS: &str = "unflatten-afterpack-states";
 
-const GLOBAL: &str = "globalThis";
-
 #[derive(Default)]
 pub struct UnflattenAfterpackStates {
     settled: bool,
@@ -35,11 +33,7 @@ impl<'a> Pass<'a> for UnflattenAfterpackStates {
             return;
         }
         self.settled = true;
-        let named = cx
-            .scoping()
-            .root_unresolved_references()
-            .contains_key(GLOBAL);
-        if !named || scope_hazard(cx.scoping()).is_some() {
+        if !crate::afterpack_opaque::folded() || scope_hazard(cx.scoping()).is_some() {
             return;
         }
         let machines = machine::find(program, cx.scoping());
