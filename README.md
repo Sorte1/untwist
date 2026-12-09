@@ -371,7 +371,9 @@ With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states
 run when the state starts at a number, every branch ends in a number, no state is reached twice and
-nothing but the loop reads or writes the state, which is a `let` or `var` inside a function.
+nothing but the loop reads or writes the state, which is a `let` or `var` inside a function; they
+look once, after the opaque value is folded, and only in a program that reads the global
+`globalThis` as AfterPack's do.
 A Closure Compiler class (a constructor joined to its parent by `$jscomp.inherits`) is only
 constructed, its constructor and methods are called with an object as `this` and none of their
 writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a

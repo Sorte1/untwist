@@ -1,7 +1,6 @@
 mod machine;
 mod rewrite;
 
-use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_ast_visit::VisitMut;
 use untwist_core::pass::{Cx, Interest, Pass};
@@ -11,9 +10,11 @@ use rewrite::Rewrite;
 
 pub const PASS: &str = "unflatten-afterpack-states";
 
+const GLOBAL: &str = "globalThis";
+
 #[derive(Default)]
 pub struct UnflattenAfterpackStates {
-    seen: bool,
+    settled: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -26,21 +27,19 @@ impl<'a> Pass<'a> for UnflattenAfterpackStates {
     }
 
     fn interest(&self) -> Interest {
-        Interest::ENTER_PROGRAM
-            .union(Interest::ENTER_STATEMENTS)
-            .union(Interest::EXIT_PROGRAM)
-    }
-
-    fn enter_program(&mut self, _program: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {
-        self.seen = false;
-    }
-
-    fn enter_statements(&mut self, node: &mut AVec<'a, Statement<'a>>, _cx: &mut Cx<'a, '_>) {
-        self.seen = self.seen || node.iter().any(machine::candidate);
+        Interest::EXIT_PROGRAM
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if !self.seen || scope_hazard(cx.scoping()).is_some() {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        let named = cx
+            .scoping()
+            .root_unresolved_references()
+            .contains_key(GLOBAL);
+        if !named || scope_hazard(cx.scoping()).is_some() {
             return;
         }
         let machines = machine::find(program, cx.scoping());
