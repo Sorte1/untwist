@@ -78,7 +78,7 @@ pair-strings+rename	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 pair-strings+scrambler	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 preset-high	9	0/9	0/9	-	0	jsc-cff (18)
 preset-low	9	4/9	7/9	-	0	jsc-string-concealing (7)
-preset-medium	9	0/9	2/9	-	0	jsc-cff (16)
+preset-medium	9	0/9	1/9	-	0	jsc-cff (16), jsc-masked-slot-call (1)
 rename-globals	9	9/9	9/9	-	0	-
 rename-labels	9	9/9	9/9	-	0	-
 rename-variables	9	9/9	9/9	-	0	-
@@ -102,3 +102,4 @@ jsc-cff-integrity	1	9	15	0	lock.integrity's hash check is kept when controlFlowF
 jsc-string-concealing	1	5	7	0	stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 jsc-cff-calculator	1	1	2	0	calculator's operator function is kept when controlFlowFlattening hides its calls from the helpers pass
 jsc-dispatcher	1	1	2	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
+jsc-masked-slot-call	1	1	1	0	variableMasking calls a masked local as rest[k](...), which passes the rest array as this; the called value is not shown to ignore this, so the function keeps its rest array
