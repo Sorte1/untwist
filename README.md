@@ -373,7 +373,6 @@ are plain sequences. Both lanes replace the loop by the branches' statements in 
 run when the state starts at a number, every branch ends in a number, no state is reached twice and
 nothing but the loop reads or writes the state, which is a `let` or `var` inside a function; they
 look once, and only in a program whose opaque value they have just folded.
-`globalThis` as AfterPack's do.
 The same presets write loops as calls of helpers that run a step arrow until it returns a sentinel
 (`const U = [][0], C = {}, B = {}`; `for`, `while`, `do`, `for-in` and `for-of` helpers) or as a
 self-applied arrow under a trampoline (`run(((d) => d(d))((r) => i < n ? ... : U))`). Once the
