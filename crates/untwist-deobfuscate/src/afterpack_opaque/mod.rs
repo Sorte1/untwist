@@ -23,6 +23,18 @@ use settle::Settle;
 
 pub const PASS: &str = "fold-afterpack-opaque";
 
+thread_local! {
+    static FOLDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(crate) fn folded() -> bool {
+    FOLDED.with(std::cell::Cell::get)
+}
+
+pub(crate) fn forget_folded() {
+    FOLDED.with(|folded| folded.set(false));
+}
+
 const GLOBAL_OBJECT: Reliance = Reliance {
     roots: &[numeric::GLOBAL],
     members: &[(numeric::GLOBAL, false, &[numeric::GLOBAL])],
@@ -129,6 +141,7 @@ impl<'a> Pass<'a> for FoldAfterpackOpaque {
         if changes == 0 {
             return;
         }
+        FOLDED.with(|folded| folded.set(true));
         cx.changed_by(changes);
         *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
         cx.binding_moved();

@@ -2,9 +2,9 @@
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
 extreme	8	0/8	0/8	-	0	afterpack-medium (16)
-hard	8	0/8	0/8	-	0	afterpack-medium (16)
+hard	8	0/8	2/8	-	0	afterpack-medium (14)
 light	8	5/8	8/8	-	0	afterpack-light-aliased (3)
-medium	8	0/8	0/8	-	0	afterpack-medium (16)
+medium	8	0/8	6/8	-	0	afterpack-medium (10)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-afterpack-medium	3	24	48	0	on top of light, control-flow flattening, keyed string decoders (with MBA over their parameters) and the integer bytecode interpreter are not undone
+afterpack-medium	3	24	40	0	on top of light, the default lane cannot prove what the keyed decoders read, decoders outside the wrapper arrow keep their strings with MBA over their parameters, and the integer bytecode interpreter is not undone
 afterpack-light-aliased	1	3	3	0	the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
