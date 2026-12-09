@@ -145,6 +145,26 @@ unminify pass, on the program as the deobfuscate stage left it.
   object by index), **`next()` does not throw** (the helper then calls `return`), **a `return`
   result is an object**, and **an array spread through `arrayFromIterable` has no holes and the
   default iterator** (`concat` keeps holes and reads `Symbol.isConcatSpreadable`).
+- **Array destructuring.** `var it = $jscomp.makeIterator(x), a = it.next().value; it.next();
+  var t = it.next().value, b = t === void 0 ? 10 : t, rest = $jscomp.arrayFromIterator(it);`
+  becomes `var [a, , b = 10, ...rest] = x;`, and the same run of assignments (`m =
+  it.next().value; n = it.next().value;`) becomes `[m, n] = x;`, when `it` (and each default's
+  temporary) is read nowhere else and every element binds or assigns alike. The default lane does
+  this only for an array or string literal `x` and when the built-in scan passes; `--unsafe` does
+  it for any `x`, assuming **the value is iterable** and **nothing observes whether its iterator
+  is closed**: native destructuring calls the iterator's `return` when it stops early, Closure's
+  runs do not.
+- **Rest parameters.** A function with plain parameters whose first statement declares `var r =
+  $jscomp.getRestArguments.apply(n, arguments)` with `n` its parameter count, or whose first
+  statement makes that call once, unconditionally, becomes `function f(…, ...r)` (or
+  `...args`), when the body reads `arguments` nowhere else and has no `"use strict"` directive.
+  Both lanes (the default lane when the built-in scan passes); the helper copies the same
+  arguments the rest parameter holds.
+- **Template objects.** A top-level `var t = $jscomp.createTemplateTagFirstArg(["a", "b"])` (or
+  `…WithRaw(cooked, raw)`) read once, as the first argument of a call with one more argument per
+  gap, becomes a tagged template, `` tag`a${x}b` ``, when each raw string cooks back to its cooked
+  string. Both lanes (the default lane when the built-in scan passes): the helper freezes the strings and their `raw` array as the native template
+  object is frozen, and the single read keeps one object per call site.
 - **Removing the runtime (`--unsafe` only).** Trusted definitions nothing reads any more, and
   the `$jscomp` namespace once nothing uses it, are removed: they are script-level bindings, so
   this is the unsafe lane's premise that nothing reads them through the global object.
@@ -215,8 +235,9 @@ unminify pass, on the program as the deobfuscate stage left it.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
   there is no super call to restore), `ADVANCED` generators and async functions (the runtime is
   renamed), async generators (`$jscomp.AsyncGeneratorWrapper`),
-  `$jscomp.asyncExecutePromiseGeneratorFunction`, `$jscomp.getRestArguments` and template
-  objects keep their helpers, and with them the runtime they read; the fixtures in
+  `$jscomp.asyncExecutePromiseGeneratorFunction`, loops whose per-iteration bindings live in a
+  `$jscomp$loop` object, nested or object destructuring, and helpers defined after the first user
+  statement keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.
 
 ## `var-to-let` and `function-to-arrow` (the lexical stage)

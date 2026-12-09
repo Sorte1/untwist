@@ -8,6 +8,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- Closure Compiler array destructuring (`makeIterator` runs, holes, defaults and
+  `arrayFromIterator` rest), `getRestArguments` and template objects become patterns, rest
+  parameters and tagged templates: array and string literals and the other two in both lanes,
+  any destructured value under `--unsafe`. Closure matrix: unsafe 17 -> 20 of 42.
 - `--unsafe` turns Closure Compiler's `SIMPLE` generator and async state machines
   (`$jscomp.generator.createGenerator`, `asyncExecutePromiseGeneratorProgram`) back into `function*`
   and `async` functions: each address of the program is read on its own, and its
