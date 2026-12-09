@@ -1,4 +1,5 @@
 use super::*;
+use crate::printed_chain::{links, links_under, method_callee};
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub(super) enum CalleeKey {
@@ -12,6 +13,7 @@ enum Use {
     Value,
     Called,
     MethodBase(CalleeKey),
+    Outer(Vec<CalleeKey>),
 }
 
 struct Positions<'t> {
@@ -19,6 +21,7 @@ struct Positions<'t> {
     found: FxHashSet<Span>,
     called: FxHashSet<Span>,
     method_bases: FxHashMap<Span, CalleeKey>,
+    outer: FxHashMap<Span, Vec<CalleeKey>>,
     using: Use,
 }
 
@@ -27,6 +30,7 @@ pub(super) struct Consumed {
     pub(super) any: FxHashSet<Span>,
     pub(super) called: FxHashSet<Span>,
     pub(super) method_bases: FxHashMap<Span, CalleeKey>,
+    pub(super) outer: FxHashMap<Span, Vec<CalleeKey>>,
 }
 
 fn member_of<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k MemberExpression<'a>> {
@@ -59,24 +63,52 @@ impl Positions<'_> {
     }
 
     fn consumes_called(&mut self, expr: &Expression<'_>) {
-        self.consumes_as(Use::Called, expr);
-        let mut next = expr;
-        while let Some(member) = member_of(next) {
-            self.consumes_as(Use::Called, member.object());
-            next = member.object();
+        for link in links(expr) {
+            self.consumes_as(Use::Called, link);
+        }
+    }
+
+    fn consumes_printed_under(&mut self, expr: &Expression<'_>) {
+        for link in links_under(expr) {
+            self.consumes_as(Use::Called, link);
         }
     }
 
     fn consumes_method_call(&mut self, callee: &Expression<'_>) {
-        self.consumes_as(Use::Called, callee);
         let Some(member) = member_of(callee) else {
+            self.consumes_called(callee);
             return;
         };
-        self.consumes_as(Use::MethodBase(callee_key(member)), member.object());
-        let mut next = member.object();
-        while let Some(inner) = member_of(next) {
-            self.consumes_as(Use::Called, inner.object());
-            next = inner.object();
+        self.consumes_as(Use::Called, callee);
+        let mut after = vec![callee_key(member)];
+        self.consumes_as(Use::MethodBase(after[0].clone()), member.object());
+        let mut base = member.object();
+        while let Some(inner) = method_callee(base) {
+            self.consumes_as(Use::Outer(after.clone()), inner.object());
+            after.insert(0, callee_key(inner));
+            base = inner.object();
+        }
+        self.consumes_printed_under(base);
+    }
+
+    fn records(&mut self, span: Span) {
+        match &self.using {
+            Use::Value => {}
+            Use::Called => {
+                self.called.insert(span);
+            }
+            Use::MethodBase(key) => {
+                self.method_bases.insert(span, key.clone());
+            }
+            Use::Outer(after) => {
+                let longer = self
+                    .outer
+                    .get(&span)
+                    .is_none_or(|known| known.len() < after.len());
+                if longer {
+                    self.outer.insert(span, after.clone());
+                }
+            }
         }
     }
 
@@ -115,15 +147,7 @@ impl Positions<'_> {
                     .is_ok();
                 if known {
                     self.found.insert(span);
-                    match &self.using {
-                        Use::Value => {}
-                        Use::Called => {
-                            self.called.insert(span);
-                        }
-                        Use::MethodBase(key) => {
-                            self.method_bases.insert(span, key.clone());
-                        }
-                    }
+                    self.records(span);
                 }
             }
         }
@@ -179,17 +203,20 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
 
     fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
         self.consumes(&it.argument);
+        self.consumes_printed_under(&it.argument);
         untwist_core::visit_js::walk_js::walk_spread_element(self, it);
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.consumes(&it.right);
+        self.consumes_printed_under(&it.right);
         untwist_core::visit_js::walk_js::walk_for_of_statement(self, it);
     }
 
     fn visit_yield_expression(&mut self, it: &YieldExpression<'a>) {
         if let (true, Some(argument)) = (it.delegate, it.argument.as_ref()) {
             self.consumes(argument);
+            self.consumes_printed_under(argument);
         }
         untwist_core::visit_js::walk_js::walk_yield_expression(self, it);
     }
@@ -198,6 +225,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
         let pattern = !matches!(it.id, BindingPattern::BindingIdentifier(_));
         if let (true, Some(init)) = (pattern, it.init.as_ref()) {
             self.consumes(init);
+            self.consumes_printed_under(init);
         }
         untwist_core::visit_js::walk_js::walk_variable_declarator(self, it);
     }
@@ -209,6 +237,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Positions<'_> {
                 | AssignmentTarget::ObjectAssignmentTarget(_)
         ) {
             self.consumes(&it.right);
+            self.consumes_printed_under(&it.right);
         }
         untwist_core::visit_js::walk_js::walk_assignment_expression(self, it);
     }
@@ -229,6 +258,7 @@ pub(super) fn consumed_reads(program: &Program<'_>, reads: &[Span]) -> Consumed 
         found: FxHashSet::default(),
         called: FxHashSet::default(),
         method_bases: FxHashMap::default(),
+        outer: FxHashMap::default(),
         using: Use::Value,
     };
     untwist_core::visit_js::VisitJs::visit_program(&mut positions, program);
@@ -236,5 +266,6 @@ pub(super) fn consumed_reads(program: &Program<'_>, reads: &[Span]) -> Consumed 
         any: positions.found,
         called: positions.called,
         method_bases: positions.method_bases,
+        outer: positions.outer,
     }
 }

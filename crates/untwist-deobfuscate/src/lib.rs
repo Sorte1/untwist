@@ -42,6 +42,7 @@ mod note_set;
 pub mod notes;
 pub mod object_props;
 mod primitive_names;
+mod printed_chain;
 pub mod probe;
 pub mod proof;
 mod protection_proxies;

@@ -18,3 +18,17 @@ keep-base-deep-call|var arr = ['abc']; try { arr[0].length.foo(); } catch (e) { 
 keep-base-deleted-method|delete String.prototype.split; var arr = ['ab', 'split', '']; try { arr[0][arr[1]](arr[2]); } catch (e) { console.log(e.message); }
 keep-base-new|var arr = ['ab']; try { new arr[0].split(); } catch (e) { console.log(e.message); }
 keep-base-tag|var arr = ['ab']; try { arr[0].split`x`; } catch (e) { console.log(e.message); }
+keep-base-call-result-called|var arr = ['x', 'y', 'trim']; try { arr[0].at(0)(); } catch (e) { console.log(e.message); }
+keep-base-call-result-method|var arr = ['x', 'y', 'trim']; try { arr[0].split('').foo(); } catch (e) { console.log(e.message); }
+keep-base-optional-call-result-called|var arr = ['x', 'y', 'trim']; try { arr[1]?.at(0)(); } catch (e) { console.log(e.message); }
+keep-base-member-for-of|var arr = ['x', 'y', 'trim']; try { for (var c of arr[0].length) {} } catch (e) { console.log(e.message); }
+keep-base-member-spread|var arr = ['x', 'y', 'trim']; try { console.log([...arr[0].length]); } catch (e) { console.log(e.message); }
+keep-base-member-destructured|var arr = ['x', 'y', 'trim']; try { var {q} = arr[0].zz; } catch (e) { console.log(e.message); }
+keep-base-member-assigned-pattern|var arr = ['x', 'y', 'trim']; var q; try { ({q} = arr[0].zz); } catch (e) { console.log(e.message); }
+keep-base-trim-result-method|var arr = ['x', 'y', 'trim']; try { arr[0].trim().foo(); } catch (e) { console.log(e.message); }
+keep-base-trim-result-new|var arr = ['x', 'y', 'trim']; try { new (arr[0].trim()); } catch (e) { console.log(e.message); }
+keep-base-trim-result-tag|var arr = ['x', 'y', 'trim']; try { arr[0].trim()`t`; } catch (e) { console.log(e.message); }
+keep-base-trim-result-called|var arr = ['x', 'y', 'trim']; try { arr[0].trim()(); } catch (e) { console.log(e.message); }
+keep-base-concat-result-called|var arr = ['x', 'y', 'trim']; try { arr[0].concat(1)(2); } catch (e) { console.log(e.message); }
+keep-base-read-key-result-method|var arr = ['x', 'y', 'trim']; try { arr[0][arr[2]]().foo(); } catch (e) { console.log(e.message); }
+dec-base-string-chain|var arr = ['  ab ', 'trim', 'toUpperCase']; console.log(arr[0][arr[1]]()[arr[2]]());
