@@ -66,6 +66,20 @@ fn an_opaque_value_and_its_key_fold_to_literals() {
 }
 
 #[test]
+fn key_tests_resolve_to_their_value_or_their_number() {
+    let source = wrapped(
+        "var X=+globalThis.NaN&7,m=X;m=m*3+5>>>0;var t=()=>1;\
+         console.log(m^5||t(),-5^-m||\"z\",m^9||t(),-0x5^m||\"w\");",
+    );
+    for code in both_lanes(&source) {
+        assert!(!code.contains('^'), "{code}");
+        assert!(code.contains("12"), "{code}");
+        assert!(code.contains("\"z\""), "{code}");
+    }
+    node_equal("key-tests.js", &source);
+}
+
+#[test]
 fn each_opaque_value_form_folds() {
     let forms = [
         "+globalThis.NaN&44811",
