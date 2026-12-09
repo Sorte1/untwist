@@ -44,6 +44,7 @@ static FUNCTION_PROTOTYPES: Reliance = Reliance {
 #[derive(Default)]
 pub struct FoldHelpers {
     settled: bool,
+    retry: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -531,6 +532,10 @@ impl<'a> Pass<'a> for FoldHelpers {
         Interest::ENTER_PROGRAM
     }
 
+    fn reset(&mut self) {
+        self.settled &= !self.retry;
+    }
+
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         if self.settled {
             return;
@@ -541,6 +546,15 @@ impl<'a> Pass<'a> for FoldHelpers {
             cx.scoping(),
             (cx.opts.unsafe_transforms, cx.opts.nested_root),
         );
+        let source = program.source_text;
+        self.retry = plan.folds.is_empty()
+            && plan.removals.is_empty()
+            && HINTS
+                .iter()
+                .any(|hint| untwist_core::text::contains(source, hint))
+            && super::cff::HINTS
+                .iter()
+                .any(|hint| untwist_core::text::contains(source, hint));
         for note in &plan.notes {
             cx.note(note.clone(), None);
         }

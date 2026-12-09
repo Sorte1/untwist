@@ -23,6 +23,7 @@ use self::attempt::{attempt, nested, Kept};
 use self::build::{Context, Plan};
 use self::entry::Finder;
 use self::shape::{helpers, root, Helpers};
+use super::literal_moves::settle_literal_arrays;
 use super::masking::unmask;
 use super::names::names;
 use super::pack::unpack_globals;
@@ -41,6 +42,8 @@ static RELIED_ON: Reliance = Reliance {
 
 #[derive(Default)]
 pub struct UndoCff {
+    undone: bool,
+    named: bool,
     settled: bool,
     inert: bool,
     normalised: bool,
@@ -214,6 +217,10 @@ impl<'a> Pass<'a> for UndoCff {
             unpack_globals(program, cx);
             unscramble(program, cx);
             unmask(program, cx);
+            self.named = untwist_core::text::contains(program.source_text, "__p_");
+        }
+        if self.undone || self.named {
+            settle_literal_arrays(program, cx);
         }
         if self.settled {
             return;
@@ -263,6 +270,8 @@ impl<'a> Pass<'a> for UndoCff {
         *cx.scoping_mut() = restored;
         cx.binding_moved();
         cx.changed_by(applied);
+        self.undone = true;
+        settle_literal_arrays(program, cx);
         cx.note(
             format!("{applied} js-confuser control flow flattening machine(s) undone"),
             None,
