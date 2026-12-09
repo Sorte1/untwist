@@ -62,6 +62,50 @@ pub fn helper_callees(call: &CallExpression<'_>) -> Vec<Span> {
         .collect()
 }
 
+pub fn apply_site(call: &CallExpression<'_>, roles: &Roles<'_>, scoping: &Scoping) -> bool {
+    let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
+        return false;
+    };
+    let shaped = !call.optional
+        && !member.optional
+        && member.property.name.as_str() == "apply"
+        && !call.span.is_unspanned();
+    let [this, list] = call.arguments.as_slice() else {
+        return false;
+    };
+    shaped
+        && this.is_expression()
+        && list
+            .as_expression()
+            .is_some_and(|list| is_from_call(list, roles, scoping))
+}
+
+pub fn applied_helper(call: &CallExpression<'_>) -> Option<Span> {
+    match call
+        .arguments
+        .get(1)?
+        .as_expression()?
+        .without_parentheses()
+    {
+        Expression::CallExpression(helper) => unsequenced(&helper.callee).map(GetSpan::span),
+        _ => None,
+    }
+}
+
+fn apply_spread<'a>(call: &mut CallExpression<'a>, cx: &Cx<'a, '_>) -> Option<()> {
+    let list = call.arguments.get_mut(1)?.as_expression_mut()?;
+    let taken = std::mem::replace(list, Expression::new_null_literal(SPAN, cx));
+    let mut elements = AVec::new_in(cx);
+    let Expression::CallExpression(helper) = unwrap_parens(taken) else {
+        return None;
+    };
+    let argument = helper.unbox().arguments.into_iter().next()?;
+    let value = unwrap_parens(Expression::try_from(argument).ok()?);
+    elements.push(ArrayExpressionElement::new_spread_element(SPAN, value, cx));
+    *list = Expression::new_array_expression(SPAN, elements, cx);
+    Some(())
+}
+
 pub fn spread_site(call: &CallExpression<'_>, roles: &Roles<'_>, scoping: &Scoping) -> bool {
     let Expression::StaticMemberExpression(member) = call.callee.without_parentheses() else {
         return false;
@@ -115,6 +159,13 @@ fn elements_of<'a>(
 }
 
 pub fn spread<'a>(node: &mut Expression<'a>, cx: &Cx<'a, '_>) -> Option<()> {
+    if let Expression::CallExpression(call) = node {
+        if matches!(call.callee.without_parentheses(), Expression::StaticMemberExpression(member)
+            if member.property.name.as_str() == "apply")
+        {
+            return apply_spread(call, cx);
+        }
+    }
     let span = node.span();
     let Expression::CallExpression(call) =
         std::mem::replace(node, Expression::new_null_literal(SPAN, cx))

@@ -10,7 +10,7 @@ use rustc_hash::FxHashSet;
 use super::super::fingerprint::Printer;
 use super::chain::{member_path, path_of, resolves_to};
 use super::global::is_site;
-use super::iterate::{helper_callees, spread_site, Roles};
+use super::iterate::{applied_helper, apply_site, helper_callees, spread_site, Roles};
 use super::loops::{is_member, plan_at, Plan};
 use super::runtime::{Key, Runtime};
 
@@ -292,6 +292,9 @@ pub(crate) fn call(printer: &mut Printer<'_, '_, '_>, it: &CallExpression<'_>) {
             if spread_site(it, roles, walk.scoping) {
                 walk.spreads.insert(it.span);
                 walk.removed.extend(helper_callees(it));
+            } else if apply_site(it, roles, walk.scoping) {
+                walk.spreads.insert(it.span);
+                walk.removed.extend(applied_helper(it));
             }
         }
     }
