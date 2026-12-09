@@ -111,7 +111,9 @@ README lists them in full; in short:
   ([untranspile](known-divergences/untranspile.md));
 - a Closure Compiler generator object is not inspected and an async function's code does not
   depend on how many microtask ticks an `await` takes, so `$jscomp.generator` state machines and
-  `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions
+  `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions, and
+  the same holds for an async generator object, so `$jscomp.AsyncGeneratorWrapper` functions
+  become `async function*` and `makeAsyncIterator` loops `for await`
   ([untranspile](known-divergences/untranspile.md));
 - AfterPack's string decoders read `split`, `map`, `join` and `charCodeAt` from the built-ins each
   time they run, so their calls decode although the program may pass built-ins around as values;
@@ -487,7 +489,7 @@ a bug: the code it names is kept as written, and an issue with the input is welc
 - `UNTRANSPILE_HELPER_UNTRUSTED`: the helper binding may hold something else when a call runs.
 - `UNTRANSPILE_CLOSURE_KEPT`: a Closure Compiler polyfill registration was kept: the built-in scan could not show that nothing the program ran before it wrote a built-in, or a kept registration may replace one node has.
 - `UNTRANSPILE_CLOSURE_CLASS_KEPT`: a Closure Compiler class stays a constructor function: it is called without `new`, its `prototype` is written or listed, it is used before its definition, or its code may behave differently as strict code.
-- `UNTRANSPILE_CLOSURE_GENERATOR_KEPT`: a Closure Compiler generator or async state machine stays a state machine: its program reads `this`, `arguments` or its context other than through the runtime's calls, jumps past a `finally` block, nests finally contexts, or an address does not keep the handlers a restored `try` would give it.
+- `UNTRANSPILE_CLOSURE_GENERATOR_KEPT`: a Closure Compiler generator or async state machine stays a state machine: its program reads `this`, `arguments` or its context other than through the runtime's calls, jumps past a `finally` block, enters a `finally` block at a depth its place does not have, or an address does not keep the handlers a restored `try` would give it.
 - `UNTRANSPILE_CLOSURE_LOOP_KEPT`: a Closure Compiler per-iteration loop object stays an object: it is read or written other than through its properties and the closures it is handed to, or a binding it would become could not be declared in the loop.
 
 ### Unpack

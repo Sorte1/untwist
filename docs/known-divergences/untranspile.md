@@ -241,14 +241,27 @@ unminify pass, on the program as the deobfuscate stage left it.
   `try` gives it, and a jump may leave a `try` with a `finally` only through that `finally`;
   otherwise the function keeps its state machine. So does a program that reads `this`,
   `arguments` or `ctx` other than through these calls, that calls `jumpThroughFinallyBlocks` or
-  `forIn`, or nests finally contexts (`for await` loops), a getter or setter, and every
+  `forIn`, or enters a `finally` block with a depth (`enterFinallyBlock(c, f, depth)`,
+  `leaveFinallyBlock(n, depth)`) other than the number of `finally` blocks around it, a getter or
+  setter, and every
   function when any `$jscomp.generator` or `$jscomp.asyncExecutePromiseGenerator` definition is
   not recognised. The rewrite rests on the generator and async assumptions above: Closure's
   generator object has its own `next`, `throw` and `return` and a native one does not, and
   `asyncExecutePromiseGenerator` adopts each awaited value with `Promise.resolve(v).then(…)`.
+- **Async generators and `for await` (`--unsafe` only).** A function whose body is only `return
+  new $jscomp.AsyncGeneratorWrapper(function* () { … }())`, once the inner program is a
+  `function*`, becomes `async function*` with the inner body: `yield new
+  $jscomp.AsyncGeneratorWrapper$ActionRecord(AWAIT_VALUE, v)` becomes `await v` and `…(YIELD_VALUE,
+  v)` becomes `yield v`. The inner function must take no parameters, read no `this`, `arguments`
+  or `new.target` and yield nothing else; `YIELD_STAR` keeps the wrapper. In an async function or
+  async generator, Closure's `for await` lowering (`it = $jscomp.makeAsyncIterator(x)`, a `while
+  (true)` loop that awaits `it.next()`, a catch that records the error and a nested `finally`
+  that awaits `it.return` and rethrows it) becomes `for await (v of x)` when its step, iterator,
+  closer and error temporaries are used nowhere else. Both rest on the async premise above;
+  the loop also assumes **`return` gives an object**, which native `for await` checks.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
   there is no super call to restore), `ADVANCED` generators and async functions (the runtime is
-  renamed), async generators (`$jscomp.AsyncGeneratorWrapper`),
+  renamed), async generators that delegate with `yield*`,
   `$jscomp.asyncExecutePromiseGeneratorFunction`, nested or object destructuring, and helpers defined after the first user
   statement keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.
