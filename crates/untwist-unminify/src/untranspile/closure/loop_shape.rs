@@ -21,7 +21,7 @@ const PROTOTYPE_NAMES: [&str; 12] = [
     "valueOf",
 ];
 
-const NOT_BINDABLE: [&str; 13] = [
+const NOT_BINDABLE: [&str; 15] = [
     "let",
     "static",
     "yield",
@@ -35,6 +35,8 @@ const NOT_BINDABLE: [&str; 13] = [
     "arguments",
     "eval",
     "undefined",
+    "Infinity",
+    "NaN",
 ];
 
 pub struct Shape {

@@ -376,6 +376,8 @@ A Closure Compiler generator (`$jscomp.generator.createGenerator`) or async prog
 (`asyncExecutePromiseGeneratorProgram`) becomes a `function*` or an `async` function under the
 same generator and async assumptions as the other compilers' helpers: no code inspects the
 generator object, and no code depends on how many microtask ticks an `await` takes.
+A Closure Compiler template object becomes a tagged template under the unsafe lane's assumption
+that no tag lists the keys of its strings or compares `strings.raw` with `strings`.
 `dead-code`, which deletes branches behind constant comparisons, runs in both lanes.
 `fold-pure-calls` also folds calls to a pure helper that is passed around as a value or that the
 program could rebind through a key it cannot resolve.

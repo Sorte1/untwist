@@ -12,6 +12,7 @@ use super::super::guards::{
     statement_guard, GuardRecord,
 };
 use crate::guard_shape::{holder_read_target, may_be_a_guard, read_target};
+use crate::print::Numbers;
 use crate::print::{function_text, pretty_function_text};
 
 pub(super) const MARKER: &str = "\u{E000}";
@@ -57,6 +58,7 @@ pub(super) struct Placer<'a> {
     candidate: bool,
     method: bool,
     pending: Option<Pending<'a>>,
+    pub(super) numbers: Numbers,
 }
 
 fn placed<'a>(alloc: &'a Allocator, name: &'static str) -> BindingIdentifier<'a> {
@@ -118,6 +120,7 @@ impl<'a> Placer<'a> {
             candidate: false,
             method: false,
             pending: None,
+            numbers: Numbers::default(),
         }
     }
 
@@ -216,6 +219,19 @@ impl<'a> Placer<'a> {
 }
 
 impl<'a> VisitJsMut<'a> for Placer<'a> {
+    fn visit_binding_identifier(&mut self, it: &mut BindingIdentifier<'a>) {
+        self.numbers.binding(it.name.as_str());
+    }
+
+    fn visit_numeric_literal(&mut self, it: &mut NumericLiteral<'a>) {
+        self.numbers.literal(it.value);
+    }
+
+    fn visit_with_statement(&mut self, it: &mut WithStatement<'a>) {
+        self.numbers.with_statement();
+        walk_js_mut::walk_with_statement(self, it);
+    }
+
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         self.settle_handed_out(it);
         let target = self.pending_target(it);

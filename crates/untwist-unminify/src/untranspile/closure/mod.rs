@@ -40,6 +40,7 @@ mod rest;
 mod runtime;
 mod sweep;
 mod template;
+mod template_tag;
 pub(crate) mod walk;
 
 use crate::notes::UNTRANSPILE_CLOSURE_KEPT;

@@ -84,7 +84,28 @@ fn simple(function: &Function<'_>) -> bool {
             .iter()
             .any(|directive| directive.directive.as_str() == "use strict")
     });
-    plain && !strict && !function.generator && !function.r#async
+    plain && !strict && !function.generator && !function.r#async && distinct(params)
+}
+
+fn distinct(params: &FormalParameters<'_>) -> bool {
+    let mut seen = rustc_hash::FxHashSet::default();
+    params.items.iter().all(|item| match &item.pattern {
+        BindingPattern::BindingIdentifier(id) => seen.insert(id.name.as_str()),
+        _ => false,
+    })
+}
+
+fn own_binding(pattern: &BindingPattern<'_>, scoping: &Scoping) -> bool {
+    let BindingPattern::BindingIdentifier(id) = pattern else {
+        return false;
+    };
+    id.symbol_id.get().is_some_and(|symbol| {
+        scoping.symbol_redeclarations(symbol).is_empty()
+            && scoping
+                .symbol_flags(symbol)
+                .is_function_scoped_declaration()
+            && !scoping.symbol_flags(symbol).is_function()
+    })
 }
 
 fn eager<'k, 'a>(
@@ -127,7 +148,7 @@ fn declared_rest<'a>(
         return None;
     }
     let first = declaration.declarations.first()?;
-    let fits = matches!(first.id, BindingPattern::BindingIdentifier(_))
+    let fits = own_binding(&first.id, scoping)
         && first
             .init
             .as_ref()

@@ -15,7 +15,7 @@ use super::guards::{splice_guards, Guard, GuardRecord};
 #[cfg(debug_assertions)]
 use super::rounds;
 use super::{apply, reflow_recorded_in, Edit, Scan};
-use crate::print::pretty_codegen;
+use crate::print::{pretty_codegen, pretty_codegen_with};
 use lines::{bracketed, site, Placed};
 use targets::located;
 pub(crate) use walk::PLACED;
@@ -166,7 +166,7 @@ pub fn print_placing<'a>(
     let commented = !program.comments.is_empty();
     let mut placer = Placer::new(alloc);
     placer.visit_program(program);
-    let code = pretty_codegen(program);
+    let code = pretty_codegen_with(program, placer.numbers);
     let printed = Printed {
         code,
         plan: None,

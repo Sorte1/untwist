@@ -4,10 +4,10 @@ use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_str::{JSStr, Str};
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
 
-use super::global::is_site;
+use super::global::{is_site, is_user};
 use super::runtime::{Key, Runtime};
 
 pub struct TemplateGate<'r> {
@@ -145,6 +145,24 @@ fn single_call(symbol: SymbolId, scoping: &Scoping) -> bool {
             .all(|reference| scoping.get_reference(*reference).is_read())
 }
 
+fn runs_code(statement: &Statement<'_>, gate: &TemplateGate<'_>, scoping: &Scoping) -> bool {
+    if !is_user(statement, gate.runtime) {
+        return false;
+    }
+    match statement {
+        Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_) => false,
+        Statement::VariableDeclaration(declaration) => {
+            !declaration.declarations.iter().all(|declarator| {
+                declarator
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| strings(init, gate, scoping).is_some())
+            })
+        }
+        _ => true,
+    }
+}
+
 pub fn plan(
     program: &Program<'_>,
     gate: &TemplateGate<'_>,
@@ -152,6 +170,9 @@ pub fn plan(
 ) -> FxHashMap<SymbolId, Strings> {
     let mut out = FxHashMap::default();
     for statement in &program.body {
+        if runs_code(statement, gate, scoping) {
+            break;
+        }
         let Statement::VariableDeclaration(declaration) = statement else {
             continue;
         };
@@ -181,15 +202,36 @@ fn element<'a>(cooked: &str, raw: &str, tail: bool, cx: &Cx<'a, '_>) -> Template
     TemplateElement::new(SPAN, value, tail, cx)
 }
 
+fn tag_fits(
+    callee: &Expression<'_>,
+    tags: Option<&FxHashSet<SymbolId>>,
+    scoping: &Scoping,
+) -> bool {
+    let Some(tags) = tags else {
+        return true;
+    };
+    let Expression::Identifier(id) = callee else {
+        return false;
+    };
+    id.reference_id
+        .get()
+        .and_then(|reference| scoping.get_reference(reference).symbol_id())
+        .is_some_and(|symbol| tags.contains(&symbol))
+}
+
 pub fn tagged<'a>(
     expression: &mut Expression<'a>,
     plans: &FxHashMap<SymbolId, Strings>,
+    tags: Option<&FxHashSet<SymbolId>>,
     scoping: &Scoping,
     cx: &Cx<'a, '_>,
 ) -> Option<SymbolId> {
     let Expression::CallExpression(call) = expression else {
         return None;
     };
+    if !tag_fits(&call.callee, tags, scoping) {
+        return None;
+    }
     let Some(Argument::Identifier(first)) = call.arguments.first() else {
         return None;
     };
