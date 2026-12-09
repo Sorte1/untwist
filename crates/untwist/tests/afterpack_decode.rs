@@ -211,3 +211,49 @@ fn a_program_that_replaces_the_helper_built_in_keeps_its_envelope_in_the_default
     let wrong = node_rows::mismatches(&node, &rows, &runs);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+fn light_envelope(body: &str, decoder: &str) -> String {
+    format!("((P)=>{{((G8)=>{{((Q)=>{{{body}}})(globalThis)}})({decoder})}})(\"\"[\"constructor\"][\"fromCharCode\"]);")
+}
+
+fn node_equal_in_both(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let rows = [(label.to_string(), source.to_string())];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_sort_whose_elements_convert_themselves_is_not_decoded() {
+    let value_of = light_envelope(
+        "Q.console.log(G8(\"x\"));",
+        "An=>{let n=0;const mk=v=>{const x=[v];x.valueOf=()=>(n++,v);return x;};\
+         [mk(3),mk(1),mk(2)].sort((a,b)=>a-b+0*a.length);return \"n=\"+n;}",
+    );
+    let to_string = light_envelope(
+        "Q.console.log(G8(\"x\"));",
+        "An=>{let n=0;const mk=v=>{const x=[v];x.toString=()=>(n++,\"\"+v);return x;};\
+         [mk(3),mk(1),mk(2)].sort((a,b)=>(a>b)-(a<b)+0*a.length);return \"n=\"+n;}",
+    );
+    for source in [&value_of, &to_string] {
+        for code in [default_lane(source), unsafe_lane(source)] {
+            assert!(code.contains("sort"), "{code}");
+        }
+    }
+    node_equal_in_both("sort-value-of.js", &value_of);
+    node_equal_in_both("sort-to-string.js", &to_string);
+}
+
+#[test]
+fn a_decoder_reading_function_source_text_is_not_decoded() {
+    let source = light_envelope(
+        "Q.console.log(G8(\"len=\"));",
+        "An=>An+(function(a){return a}+\"\").length",
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("G8(\"len=\")"), "{code}");
+    }
+}

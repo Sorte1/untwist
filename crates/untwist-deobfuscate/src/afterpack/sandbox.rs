@@ -108,7 +108,8 @@ impl Sandbox {
         if !parsed.diagnostics.is_empty() {
             return None;
         }
-        match untwist_eval::closed_script_value_untouched(&parsed.program, EVAL_FUEL, EVAL_HEAP)? {
+        match untwist_eval::reprinted_script_value_untouched(&parsed.program, EVAL_FUEL, EVAL_HEAP)?
+        {
             Const::Str(value) => Some(Const::Str(value)),
             _ => None,
         }
