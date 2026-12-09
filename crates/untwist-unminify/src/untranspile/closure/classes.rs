@@ -1,11 +1,12 @@
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
+use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
 
 use super::class_build;
-use super::class_facts::{self, Facts};
+use super::class_facts::{self, Facts, Ref};
 use super::class_shape::{plain_function, Member, Shapes};
 use super::class_strict::strict_neutral;
 use super::class_super::{self, parent_of, Parent, SuperPlan};
@@ -43,42 +44,59 @@ fn function_of<'k, 'a>(statement: &'k Statement<'a>, def: Def) -> Option<&'k Fun
     }
 }
 
-fn declared(id: Option<&BindingIdentifier<'_>>, symbol: SymbolId) -> bool {
-    id.and_then(|id| id.symbol_id.get()) == Some(symbol)
+fn defs_in(statement: &Statement<'_>, at: usize) -> Vec<(SymbolId, Def)> {
+    match statement {
+        Statement::FunctionDeclaration(function) => function
+            .id
+            .as_ref()
+            .and_then(|id| id.symbol_id.get())
+            .map(|symbol| {
+                (
+                    symbol,
+                    Def {
+                        at,
+                        declarator: None,
+                        last: true,
+                    },
+                )
+            })
+            .into_iter()
+            .collect(),
+        Statement::VariableDeclaration(declaration)
+            if declaration.kind == VariableDeclarationKind::Var =>
+        {
+            let count = declaration.declarations.len();
+            declaration
+                .declarations
+                .iter()
+                .enumerate()
+                .filter_map(|(index, declarator)| match &declarator.id {
+                    BindingPattern::BindingIdentifier(id) => id.symbol_id.get().map(|symbol| {
+                        (
+                            symbol,
+                            Def {
+                                at,
+                                declarator: Some(index),
+                                last: index + 1 == count,
+                            },
+                        )
+                    }),
+                    _ => None,
+                })
+                .collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
-fn def_of(program: &Program<'_>, symbol: SymbolId) -> Option<Def> {
-    program
-        .body
-        .iter()
-        .enumerate()
-        .find_map(|(at, statement)| match statement {
-            Statement::FunctionDeclaration(function) if declared(function.id.as_ref(), symbol) => {
-                Some(Def {
-                    at,
-                    declarator: None,
-                    last: true,
-                })
-            }
-            Statement::VariableDeclaration(declaration)
-                if declaration.kind == VariableDeclarationKind::Var =>
-            {
-                let count = declaration.declarations.len();
-                declaration
-                    .declarations
-                    .iter()
-                    .position(|declarator| match &declarator.id {
-                        BindingPattern::BindingIdentifier(id) => declared(Some(id), symbol),
-                        _ => false,
-                    })
-                    .map(|index| Def {
-                        at,
-                        declarator: Some(index),
-                        last: index + 1 == count,
-                    })
-            }
-            _ => None,
-        })
+fn defs_of(program: &Program<'_>) -> FxHashMap<SymbolId, Def> {
+    let mut defs = FxHashMap::default();
+    for (at, statement) in program.body.iter().enumerate() {
+        for (symbol, def) in defs_in(statement, at) {
+            defs.entry(symbol).or_insert(def);
+        }
+    }
+    defs
 }
 
 fn constant(symbol: SymbolId, scoping: &Scoping) -> bool {
@@ -127,6 +145,7 @@ struct Planner<'p, 'a, 'r, 's> {
     program: &'p Program<'a>,
     shapes: Shapes<'r, 's>,
     parents: FxHashMap<SymbolId, Parent>,
+    defs: FxHashMap<SymbolId, Def>,
 }
 
 impl Planner<'_, '_, '_, '_> {
@@ -149,7 +168,7 @@ impl Planner<'_, '_, '_, '_> {
         let Some(Parent::Symbol(parent)) = parent else {
             return true;
         };
-        let Some(def) = def_of(self.program, *parent) else {
+        let Some(&def) = self.defs.get(parent) else {
             return false;
         };
         let Some(function) = function_of(&self.program.body[def.at], def) else {
@@ -162,7 +181,7 @@ impl Planner<'_, '_, '_, '_> {
 
     fn plan(&self, symbol: SymbolId, construct: Option<&super::runtime::Key>) -> Option<Plan> {
         let scoping = self.shapes.scoping;
-        let def = def_of(self.program, symbol)?;
+        let def = *self.defs.get(&symbol)?;
         let ctor = function_of(&self.program.body[def.at], def)?;
         if !constant(symbol, scoping) || !strict_neutral(ctor, scoping) {
             return None;
@@ -206,59 +225,131 @@ fn links(program: &Program<'_>, shapes: &Shapes<'_, '_>) -> FxHashMap<SymbolId, 
     parents
 }
 
-fn hoisting_ok(plan: &Plan, plans: &[Plan], facts: &Facts) -> bool {
-    if plan.def.declarator.is_some() {
-        return true;
+struct Index<'f> {
+    refs: FxHashMap<SymbolId, Vec<&'f Ref>>,
+    readers: FxHashMap<SymbolId, Vec<SymbolId>>,
+    calls: FxHashMap<SymbolId, Vec<Span>>,
+    children: FxHashMap<SymbolId, Vec<usize>>,
+    slots: FxHashMap<SymbolId, usize>,
+}
+
+impl<'f> Index<'f> {
+    fn new(plans: &[Plan], facts: &'f Facts) -> Self {
+        let mut index = Index {
+            refs: FxHashMap::default(),
+            readers: FxHashMap::default(),
+            calls: FxHashMap::default(),
+            children: FxHashMap::default(),
+            slots: plans
+                .iter()
+                .enumerate()
+                .map(|(slot, plan)| (plan.symbol, slot))
+                .collect(),
+        };
+        for reference in &facts.refs {
+            index
+                .refs
+                .entry(reference.symbol)
+                .or_default()
+                .push(reference);
+            if let Some(inside) = reference
+                .inside
+                .filter(|inside| *inside != reference.symbol)
+            {
+                index
+                    .readers
+                    .entry(inside)
+                    .or_default()
+                    .push(reference.symbol);
+            }
+        }
+        for (symbol, span) in &facts.call_sites {
+            index.calls.entry(*symbol).or_default().push(*span);
+        }
+        for (slot, plan) in plans.iter().enumerate() {
+            if let Some(Parent::Symbol(parent)) = &plan.parent {
+                index.children.entry(*parent).or_default().push(slot);
+            }
+        }
+        index
     }
-    let declared_class = |symbol: SymbolId| {
-        plans
-            .iter()
-            .any(|other| other.symbol == symbol && other.def.declarator.is_none())
-    };
-    facts
-        .refs
-        .iter()
-        .filter(|reference| reference.symbol == plan.symbol)
-        .all(|reference| {
-            reference.at >= plan.def.at
-                && reference
-                    .inside
-                    .is_none_or(|inside| inside == plan.symbol || declared_class(inside))
-        })
-}
 
-fn calls_fit(plan: &Plan, plans: &[Plan], facts: &Facts) -> bool {
-    facts
-        .call_sites
-        .iter()
-        .filter(|(symbol, _)| *symbol == plan.symbol)
-        .all(|(_, span)| {
-            plans.iter().any(|child| {
-                child.parent == Some(Parent::Symbol(plan.symbol))
-                    && matches!(child.super_plan, SuperPlan::Call { call, .. } if call == *span)
+    fn alive(&self, symbol: SymbolId, alive: &[bool]) -> Option<usize> {
+        let slot = *self.slots.get(&symbol)?;
+        (alive.get(slot) == Some(&true)).then_some(slot)
+    }
+
+    fn hoisting_ok(&self, plan: &Plan, plans: &[Plan], alive: &[bool]) -> bool {
+        if plan.def.declarator.is_some() {
+            return true;
+        }
+        let declared_class = |symbol: SymbolId| {
+            self.alive(symbol, alive)
+                .is_some_and(|slot| plans[slot].def.declarator.is_none())
+        };
+        self.refs.get(&plan.symbol).is_none_or(|refs| {
+            refs.iter().all(|reference| {
+                reference.at >= plan.def.at
+                    && reference
+                        .inside
+                        .is_none_or(|inside| inside == plan.symbol || declared_class(inside))
             })
         })
+    }
+
+    fn calls_fit(&self, plan: &Plan, plans: &[Plan], alive: &[bool]) -> bool {
+        let children = self
+            .children
+            .get(&plan.symbol)
+            .map_or(&[][..], Vec::as_slice);
+        self.calls.get(&plan.symbol).is_none_or(|spans| {
+            spans.iter().all(|span| {
+                children.iter().any(|slot| {
+                    alive[*slot]
+                        && matches!(plans[*slot].super_plan, SuperPlan::Call { call, .. } if call == *span)
+                })
+            })
+        })
+    }
+
+    fn affected(&self, plan: &Plan) -> Vec<usize> {
+        let readers = self.readers.get(&plan.symbol).into_iter().flatten();
+        let parent = match &plan.parent {
+            Some(Parent::Symbol(parent)) => Some(parent),
+            _ => None,
+        };
+        readers
+            .chain(parent)
+            .filter_map(|symbol| self.slots.get(symbol).copied())
+            .collect()
+    }
 }
 
-fn keep_fitting(mut plans: Vec<Plan>, facts: &Facts) -> Vec<Plan> {
-    loop {
-        let before = plans.len();
-        let kept: Vec<bool> = plans
-            .iter()
-            .map(|plan| {
-                !facts.called.contains(&plan.symbol)
-                    && !facts.proto_written.contains(&plan.symbol)
-                    && !facts.listed.contains(&plan.symbol)
-                    && hoisting_ok(plan, &plans, facts)
-                    && calls_fit(plan, &plans, facts)
-            })
-            .collect();
-        let mut flags = kept.into_iter();
-        plans.retain(|_| flags.next().unwrap_or(false));
-        if plans.len() == before {
-            return plans;
+fn keep_fitting(plans: Vec<Plan>, facts: &Facts) -> Vec<Plan> {
+    let index = Index::new(&plans, facts);
+    let mut alive: Vec<bool> = plans
+        .iter()
+        .map(|plan| {
+            !facts.called.contains(&plan.symbol)
+                && !facts.proto_written.contains(&plan.symbol)
+                && !facts.listed.contains(&plan.symbol)
+        })
+        .collect();
+    let mut work: Vec<usize> = (0..plans.len()).collect();
+    while let Some(slot) = work.pop() {
+        let plan = &plans[slot];
+        let fits = !alive[slot]
+            || index.hoisting_ok(plan, &plans, &alive) && index.calls_fit(plan, &plans, &alive);
+        if !fits {
+            alive[slot] = false;
+            work.extend(index.affected(plan));
         }
     }
+    let mut flags = alive.into_iter();
+    plans
+        .into_iter()
+        .filter(|_| flags.next().unwrap_or(false))
+        .collect()
 }
 
 pub fn convert<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a, '_>) -> usize {
@@ -291,10 +382,11 @@ pub fn convert<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a,
             program,
             shapes,
             parents,
+            defs: defs_of(program),
         };
         let construct = runtime.usable(Role::Construct);
         let mut ordered: Vec<SymbolId> = candidates.iter().copied().collect();
-        ordered.sort_unstable_by_key(|symbol| def_of(program, *symbol).map(|def| def.at));
+        ordered.sort_unstable_by_key(|symbol| planner.defs.get(symbol).map(|def| def.at));
         let plans: Vec<Plan> = ordered
             .iter()
             .filter_map(|symbol| planner.plan(*symbol, construct))

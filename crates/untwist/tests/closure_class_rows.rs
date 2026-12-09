@@ -185,3 +185,28 @@ fn an_unrecognised_polyfill_keeps_every_class() {
     assert!(code.contains(ANIMAL_FUNCTION), "{code}");
     assert!(!code.contains(DOG_CLASS), "{code}");
 }
+
+fn refused_chain(length: usize) -> String {
+    let prelude = fixture(EXTENDS);
+    let runtime = &prelude[..prelude.find("var Animal=function").expect("runtime end")];
+    let mut text = format!("{runtime}\nfunction K0(a){{this.v=a}}\n");
+    for i in 1..=length {
+        let parent = i - 1;
+        text.push_str(&format!(
+            "var K{i}=function(a){{K{parent}.call(this,a)}};$jscomp.inherits(K{i},K{parent});K{i}.prototype.m{i}=function(){{return {i}}};\n"
+        ));
+    }
+    text.push_str(&format!("try{{K{length}(1)}}catch(e){{}}\n"));
+    text
+}
+
+#[test]
+fn a_long_refused_class_chain_is_settled_quickly() {
+    let text = refused_chain(3000);
+    let started = std::time::Instant::now();
+    let code = transformed(true, &text);
+    let elapsed = started.elapsed();
+    assert!(code.contains("var K3000 = function"), "K3000 converted");
+    assert!(code.contains("var K1 = function"), "K1 converted");
+    assert!(elapsed.as_secs() < 8, "{elapsed:?}");
+}
