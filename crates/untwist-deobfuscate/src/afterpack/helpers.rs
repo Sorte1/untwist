@@ -44,60 +44,66 @@ fn guarded_path<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k Expression<'a>> 
 }
 
 #[derive(Default)]
-struct Bindings {
+struct Scan<'n, 'a> {
     names: FxHashMap<String, usize>,
+    watch: Option<&'n str>,
+    touched: bool,
+    forwarders: Option<(&'a Allocator, FxHashMap<String, Forwarder<'a>>)>,
 }
 
-impl<'a> Visit<'a> for Bindings {
+impl<'a> Visit<'a> for Scan<'_, 'a> {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         *self.names.entry(it.name.to_string()).or_default() += 1;
     }
-}
 
-fn binding_counts(visit: impl FnOnce(&mut Bindings)) -> FxHashMap<String, usize> {
-    let mut bindings = Bindings::default();
-    visit(&mut bindings);
-    bindings.names
-}
-
-#[derive(Default)]
-struct Uses {
-    written: bool,
-    deleted: bool,
-}
-
-struct Watch<'n> {
-    name: &'n str,
-    uses: Uses,
-}
-
-impl<'a> Visit<'a> for Watch<'_> {
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-        if matches!(it, SimpleAssignmentTarget::AssignmentTargetIdentifier(id) if id.name == self.name)
+        if matches!(it, SimpleAssignmentTarget::AssignmentTargetIdentifier(id) if Some(id.name.as_str()) == self.watch)
         {
-            self.uses.written = true;
+            self.touched = true;
         }
         walk::walk_simple_assignment_target(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete
-            && matches!(it.argument.without_parentheses(), Expression::Identifier(id) if id.name == self.name)
+            && matches!(it.argument.without_parentheses(), Expression::Identifier(id) if Some(id.name.as_str()) == self.watch)
         {
-            self.uses.deleted = true;
+            self.touched = true;
         }
         walk::walk_unary_expression(self, it);
     }
+
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if let Some((alloc, found)) = self.forwarders.as_mut() {
+            if it.kind == VariableDeclarationKind::Const {
+                for declarator in &it.declarations {
+                    if let (BindingPattern::BindingIdentifier(id), Some(init)) =
+                        (&declarator.id, &declarator.init)
+                    {
+                        if let Some(forward) = forwarder(init, alloc) {
+                            found.insert(id.name.to_string(), forward);
+                        }
+                    }
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, it);
+    }
+}
+
+fn binding_counts(program: &Program<'_>) -> FxHashMap<String, usize> {
+    let mut scan = Scan::default();
+    scan.visit_program(program);
+    scan.names
 }
 
 fn only_read(name: &str, body: &Expression<'_>) -> bool {
-    let mut watch = Watch {
-        name,
-        uses: Uses::default(),
+    let mut scan = Scan {
+        watch: Some(name),
+        ..Scan::default()
     };
-    watch.visit_expression(body);
-    let counts = binding_counts(|b| b.visit_expression(body));
-    !watch.uses.written && !watch.uses.deleted && !counts.contains_key(name)
+    scan.visit_expression(body);
+    !scan.touched && !scan.names.contains_key(name)
 }
 
 fn arrow_expression<'k, 'a>(arrow: &'k ArrowFunctionExpression<'a>) -> Option<&'k Expression<'a>> {
@@ -129,22 +135,6 @@ fn single_param<'k>(arrow: &'k ArrowFunctionExpression<'_>) -> Option<&'k str> {
     }
 }
 
-struct Substitute<'s, 'a> {
-    name: &'s str,
-    with: &'s Expression<'a>,
-    alloc: &'a Allocator,
-}
-
-impl<'a> VisitMut<'a> for Substitute<'_, 'a> {
-    fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        if matches!(it, Expression::Identifier(id) if id.name == self.name) {
-            *it = self.with.clone_in(self.alloc);
-            return;
-        }
-        walk_mut::walk_expression(self, it);
-    }
-}
-
 fn inlined<'a>(call: &mut CallExpression<'a>, alloc: &'a Allocator) -> Option<Expression<'a>> {
     let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses() else {
         return None;
@@ -167,31 +157,14 @@ fn inlined<'a>(call: &mut CallExpression<'a>, alloc: &'a Allocator) -> Option<Ex
         },
         other => other.as_expression_mut()?.take_in(&alloc),
     };
-    let mut substitute = Substitute {
-        name: &name,
-        with: &path,
+    Rewrite {
         alloc,
-    };
-    substitute.visit_expression(&mut body);
-    Some(body)
-}
-
-struct Inline<'a> {
-    alloc: &'a Allocator,
-    changed: bool,
-}
-
-impl<'a> VisitMut<'a> for Inline<'a> {
-    fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        walk_mut::walk_expression(self, it);
-        let Expression::CallExpression(call) = it else {
-            return;
-        };
-        if let Some(body) = inlined(call, self.alloc) {
-            *it = body;
-            self.changed = true;
-        }
+        builder: AstBuilder::new(alloc),
+        mode: Mode::Substitute(&name, &path),
+        changed: false,
     }
+    .visit_expression(&mut body);
+    Some(body)
 }
 
 struct Forwarder<'a> {
@@ -219,34 +192,6 @@ fn forwarder<'a>(init: &Expression<'a>, alloc: &'a Allocator) -> Option<Forwarde
     })
 }
 
-struct Forwarders<'a> {
-    alloc: &'a Allocator,
-    found: FxHashMap<String, Forwarder<'a>>,
-}
-
-impl<'a> Visit<'a> for Forwarders<'a> {
-    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-        if it.kind == VariableDeclarationKind::Const {
-            for declarator in &it.declarations {
-                if let (BindingPattern::BindingIdentifier(id), Some(init)) =
-                    (&declarator.id, &declarator.init)
-                {
-                    if let Some(found) = forwarder(init, self.alloc) {
-                        self.found.insert(id.name.to_string(), found);
-                    }
-                }
-            }
-        }
-        walk::walk_variable_declaration(self, it);
-    }
-}
-
-struct Forward<'s, 'a> {
-    alloc: &'a Allocator,
-    builder: AstBuilder<'a>,
-    found: &'s FxHashMap<String, Forwarder<'a>>,
-}
-
 fn void_zero<'a>(builder: &AstBuilder<'a>) -> Argument<'a> {
     let zero = Expression::new_numeric_literal(SPAN, 0.0, None, NumberBase::Decimal, builder);
     Argument::from(Expression::new_unary_expression(
@@ -257,27 +202,29 @@ fn void_zero<'a>(builder: &AstBuilder<'a>) -> Argument<'a> {
     ))
 }
 
-impl<'a> VisitMut<'a> for Forward<'_, 'a> {
-    fn visit_call_expression(&mut self, it: &mut CallExpression<'a>) {
-        walk_mut::walk_call_expression(self, it);
-        let Expression::Identifier(callee) = &it.callee else {
-            return;
-        };
-        let Some(found) = self.found.get(callee.name.as_str()) else {
-            return;
-        };
-        let spread = it
-            .arguments
-            .iter()
-            .any(|a| matches!(a, Argument::SpreadElement(_)));
-        if spread || it.arguments.len() > found.arity {
-            return;
-        }
-        while it.arguments.len() < found.arity {
-            it.arguments.push(void_zero(&self.builder));
-        }
-        it.callee = found.target.clone_in(self.alloc);
+fn forwarded<'a>(
+    it: &mut CallExpression<'a>,
+    found: &FxHashMap<String, Forwarder<'a>>,
+    alloc: &'a Allocator,
+    builder: &AstBuilder<'a>,
+) {
+    let Expression::Identifier(callee) = &it.callee else {
+        return;
+    };
+    let Some(found) = found.get(callee.name.as_str()) else {
+        return;
+    };
+    let spread = it
+        .arguments
+        .iter()
+        .any(|a| matches!(a, Argument::SpreadElement(_)));
+    if spread || it.arguments.len() > found.arity {
+        return;
     }
+    while it.arguments.len() < found.arity {
+        it.arguments.push(void_zero(builder));
+    }
+    it.callee = found.target.clone_in(alloc);
 }
 
 fn constructed<'a>(
@@ -328,58 +275,81 @@ fn constructed<'a>(
     ))
 }
 
-struct Construct<'a> {
-    alloc: &'a Allocator,
-    builder: AstBuilder<'a>,
+enum Mode<'s, 'a> {
+    Substitute(&'s str, &'s Expression<'a>),
+    Inline,
+    Forward(&'s FxHashMap<String, Forwarder<'a>>),
+    Construct,
 }
 
-impl<'a> VisitMut<'a> for Construct<'a> {
+struct Rewrite<'s, 'a> {
+    alloc: &'a Allocator,
+    builder: AstBuilder<'a>,
+    mode: Mode<'s, 'a>,
+    changed: bool,
+}
+
+impl<'a> VisitMut<'a> for Rewrite<'_, 'a> {
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        if let Mode::Substitute(name, with) = self.mode {
+            if matches!(it, Expression::Identifier(id) if id.name == name) {
+                *it = with.clone_in(self.alloc);
+                return;
+            }
+        }
         walk_mut::walk_expression(self, it);
         let Expression::CallExpression(call) = it else {
             return;
         };
-        if let Some(replaced) = constructed(call, self.alloc, &self.builder) {
+        let replaced = match &self.mode {
+            Mode::Substitute(..) => None,
+            Mode::Inline => inlined(call, self.alloc),
+            Mode::Forward(found) => {
+                forwarded(call, found, self.alloc, &self.builder);
+                None
+            }
+            Mode::Construct => constructed(call, self.alloc, &self.builder),
+        };
+        if let Some(replaced) = replaced {
             *it = replaced;
+            self.changed = true;
         }
     }
 }
 
+fn rewrite<'s, 'a>(program: &mut Program<'a>, alloc: &'a Allocator, mode: Mode<'s, 'a>) -> bool {
+    let mut rewrite = Rewrite {
+        alloc,
+        builder: AstBuilder::new(alloc),
+        mode,
+        changed: false,
+    };
+    rewrite.visit_program(program);
+    rewrite.changed
+}
+
 pub(super) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
-    let counts = binding_counts(|b| b.visit_program(program));
-    if counts.contains_key(GLOBAL) {
+    if binding_counts(program).contains_key(GLOBAL) {
         return;
     }
     for _ in 0..ROUNDS {
-        let mut inline = Inline {
-            alloc,
-            changed: false,
-        };
-        inline.visit_program(program);
-        if !inline.changed {
+        if !rewrite(program, alloc, Mode::Inline) {
             break;
         }
     }
-    let counts = binding_counts(|b| b.visit_program(program));
-    let mut forwarders = Forwarders {
-        alloc,
-        found: FxHashMap::default(),
+    let counts = binding_counts(program);
+    let mut scan = Scan {
+        forwarders: Some((alloc, FxHashMap::default())),
+        ..Scan::default()
     };
-    forwarders.visit_program(program);
-    let found: FxHashMap<String, Forwarder<'a>> = forwarders
-        .found
+    scan.visit_program(program);
+    let found: FxHashMap<String, Forwarder<'a>> = scan
+        .forwarders
+        .map(|(_, found)| found)
+        .unwrap_or_default()
         .into_iter()
         .filter(|(name, _)| counts.get(name) == Some(&1))
         .collect();
-    Forward {
-        alloc,
-        builder: AstBuilder::new(alloc),
-        found: &found,
-    }
-    .visit_program(program);
-    Construct {
-        alloc,
-        builder: AstBuilder::new(alloc),
-    }
-    .visit_program(program);
+    rewrite(program, alloc, Mode::Forward(&found));
+    rewrite(program, alloc, Mode::Construct);
 }
