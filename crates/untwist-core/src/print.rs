@@ -12,6 +12,8 @@ use crate::reflow::reflow;
 
 mod shadowed_numbers;
 
+pub use shadowed_numbers::Numbers;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintStyle {
     Pretty,
@@ -35,9 +37,10 @@ fn options(style: PrintStyle) -> CodegenOptions {
     }
 }
 
-fn may_shadow_numbers(code: &str, program: &Program<'_>) -> bool {
+fn may_shadow_numbers(code: &str, program: &Program<'_>, known: Option<Numbers>) -> bool {
     let names = |name: &str| memchr::memmem::find(code.as_bytes(), name.as_bytes()).is_some();
-    (names("Infinity") || names("NaN")) && shadowed_numbers::needed(program)
+    (names("Infinity") || names("NaN"))
+        && known.map_or_else(|| shadowed_numbers::needed(program), Numbers::needed)
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
@@ -47,9 +50,13 @@ fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
     )
 }
 
-fn built(program: &Program<'_>, options: CodegenOptions) -> (String, Option<OwnedSourceMap>) {
+fn built(
+    program: &Program<'_>,
+    options: CodegenOptions,
+    known: Option<Numbers>,
+) -> (String, Option<OwnedSourceMap>) {
     let printed = Codegen::new().with_options(options.clone()).build(program);
-    if !may_shadow_numbers(&printed.code, program) {
+    if !may_shadow_numbers(&printed.code, program, known) {
         return owned(printed);
     }
     let allocator = Allocator::default();
@@ -57,15 +64,19 @@ fn built(program: &Program<'_>, options: CodegenOptions) -> (String, Option<Owne
     owned(Codegen::new().with_options(options).build(&safe))
 }
 
-fn codegen(program: &Program<'_>, style: PrintStyle) -> String {
-    let (mut code, _) = built(program, options(style));
+fn codegen(program: &Program<'_>, style: PrintStyle, known: Option<Numbers>) -> String {
+    let (mut code, _) = built(program, options(style), known);
     code.truncate(code.trim_end().len());
     code.shrink_to_fit();
     code
 }
 
 pub fn pretty_codegen(program: &Program<'_>) -> String {
-    codegen(program, PrintStyle::Pretty)
+    codegen(program, PrintStyle::Pretty, None)
+}
+
+pub fn pretty_codegen_with(program: &Program<'_>, numbers: Numbers) -> String {
+    codegen(program, PrintStyle::Pretty, Some(numbers))
 }
 
 pub fn mapped_codegen(program: &Program<'_>, source: &str) -> (String, Option<OwnedSourceMap>) {
@@ -74,7 +85,7 @@ pub fn mapped_codegen(program: &Program<'_>, source: &str) -> (String, Option<Ow
         source_map_path: Some(PathBuf::from(source)),
         ..options(PrintStyle::Pretty)
     };
-    let (mut code, map) = built(program, options);
+    let (mut code, map) = built(program, options, None);
     code.truncate(code.trim_end().len());
     (code, map)
 }
@@ -126,7 +137,7 @@ pub fn compact_function_text(function: &Function<'_>) -> String {
 }
 
 pub fn print(program: &Program<'_>, style: PrintStyle) -> String {
-    let code = codegen(program, style);
+    let code = codegen(program, style, None);
     match style {
         PrintStyle::Pretty => reflow(code),
         PrintStyle::Compact => code,

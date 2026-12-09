@@ -12,29 +12,52 @@ fn special(value: f64) -> bool {
     !value.is_finite()
 }
 
-#[derive(Default)]
-struct Scan {
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Numbers {
     shadowed: bool,
     literal: bool,
 }
 
+impl Numbers {
+    pub fn binding(&mut self, name: &str) {
+        self.shadowed |= NAMES.contains(&name);
+    }
+
+    pub fn literal(&mut self, value: f64) {
+        self.literal |= special(value);
+    }
+
+    pub fn with_statement(&mut self) {
+        self.shadowed = true;
+    }
+
+    pub fn needed(self) -> bool {
+        self.shadowed && self.literal
+    }
+}
+
+#[derive(Default)]
+struct Scan {
+    numbers: Numbers,
+}
+
 impl<'a> Visit<'a> for Scan {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-        self.shadowed |= NAMES.contains(&it.name.as_str());
+        self.numbers.binding(it.name.as_str());
     }
 
     fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
-        self.literal |= special(it.value);
+        self.numbers.literal(it.value);
     }
 
     fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
-        self.shadowed = true;
+        self.numbers.with_statement();
         walk::walk_with_statement(self, it);
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
         match it {
-            Expression::NumericLiteral(literal) => self.literal |= special(literal.value),
+            Expression::NumericLiteral(literal) => self.numbers.literal(literal.value),
             Expression::Identifier(_)
             | Expression::StringLiteral(_)
             | Expression::BooleanLiteral(_)
@@ -52,7 +75,7 @@ impl<'a> Visit<'a> for Scan {
 pub fn needed(program: &Program<'_>) -> bool {
     let mut scan = Scan::default();
     scan.visit_program(program);
-    scan.shadowed && scan.literal
+    scan.numbers.needed()
 }
 
 struct Rewrite<'a> {
