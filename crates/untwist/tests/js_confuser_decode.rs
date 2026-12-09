@@ -2,7 +2,9 @@ use untwist::{Options, Pipeline, INTEGRITY_TEXT_CHANGED};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEPT: [(&str, &str); 91] = [
+const KEPT: [(&str, &str); 93] = [
+    ("kept-moved-literal-array-early-call.js", "__p_early["),
+    ("kept-moved-literal-array-rewritten.js", "__p_twice["),
     ("patched-masked-lifted-iterator.js", "...__p_args"),
     ("patched-scrambler-global-write.js", "__p_scramble("),
     ("patched-masked-length-read.js", "...__p_mask"),
@@ -116,7 +118,7 @@ fn unsafe_lane(source: &str) -> String {
 
 fn fixtures() -> Vec<(String, String)> {
     let fixtures = js_files_in("fixtures/js-confuser-decode");
-    assert_eq!(fixtures.len(), 121);
+    assert_eq!(fixtures.len(), 125);
     fixtures
 }
 
@@ -252,6 +254,19 @@ fn the_unsafe_lane_unmasks_functions_passed_as_values() {
     let code = unsafe_lane(&named(&fixtures(), "patched-masked-length-read.js"));
     assert!(!code.contains("__p_pick"), "{code}");
     assert!(!code.contains("__p_mask"), "{code}");
+}
+
+#[test]
+fn a_literal_array_assigned_after_its_bare_declaration_folds_in_both_lanes() {
+    for (name, marker) in [
+        ("moved-literal-array.js", "__p_lit"),
+        ("moved-literal-array-shared-head.js", "__p_tab"),
+    ] {
+        let source = named(&fixtures(), name);
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert!(!code.contains(marker), "{name}:\n{code}");
+        }
+    }
 }
 
 #[test]
