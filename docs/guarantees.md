@@ -106,6 +106,9 @@ README lists them in full; in short:
 - a Closure Compiler class is only constructed, its constructor and methods are called with an
   object as `this`, and no code lists its keys or reads `superClass_` through an alias, so it
   becomes a `class` ([untranspile](known-divergences/untranspile.md));
+- a tag function given a Closure Compiler template object does not list the object's keys or
+  compare its `raw` array with the object, so every such call becomes a tagged template
+  ([untranspile](known-divergences/untranspile.md));
 - a value Closure Compiler destructures through `makeIterator` is iterable and nothing observes
   whether its iterator is closed early, so the run becomes an array pattern
   ([untranspile](known-divergences/untranspile.md));

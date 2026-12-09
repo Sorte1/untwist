@@ -157,21 +157,31 @@ unminify pass, on the program as the deobfuscate stage left it.
 - **Rest parameters.** A function with plain parameters whose first statement declares `var r =
   $jscomp.getRestArguments.apply(n, arguments)` with `n` its parameter count, or whose first
   statement makes that call once, unconditionally, becomes `function f(…, ...r)` (or
-  `...args`), when the body reads `arguments` nowhere else and has no `"use strict"` directive.
-  Both lanes (the default lane when the built-in scan passes); the helper copies the same
+  `...args`), when the body reads `arguments` nowhere else and has no `"use strict"` directive,
+  its parameters have distinct names, `r` is not one of them, and the function is not a getter,
+  setter or constructor. Both lanes (the default lane when the built-in scan passes); the helper copies the same
   arguments the rest parameter holds.
 - **Template objects.** A top-level `var t = $jscomp.createTemplateTagFirstArg(["a", "b"])` (or
   `…WithRaw(cooked, raw)`) read once, as the first argument of a call with one more argument per
   gap, becomes a tagged template, `` tag`a${x}b` ``, when each raw string cooks back to its cooked
-  string. Both lanes (the default lane when the built-in scan passes): the helper freezes the strings and their `raw` array as the native template
-  object is frozen, and the single read keeps one object per call site.
+  string, and no statement that runs code comes before the declaration. The helper freezes the
+  strings and their `raw` array as the native template object is frozen, and the single read
+  keeps one object per call site, but the objects differ in two ways a tag can see: the helper's
+  `raw` is an enumerable own property, and `createTemplateTagFirstArg` makes `raw` the strings
+  array itself. So the default lane (when the built-in scan passes) converts only calls of a
+  top-level function declaration whose first parameter is read only as `s.length`, `s[i]`,
+  `s.raw.length` or `s.raw[i]`, with `i` a number literal or a local counter that starts at a
+  number literal and only changes by `++` or `--`, and that never reads `arguments`;
+  `--unsafe` converts any call, assuming **no tag lists the keys of its strings or compares
+  `strings.raw` with `strings`**.
 - **Per-iteration loop objects.** A `for` loop whose `var o = {i: 0}` (or `{}`) head is
   replaced each turn by `o = {i: o.i, x: void 0}` becomes `for (let i = 0; ...)` with `let x` at
   the top of its body; `o.i` becomes `i`, and each `function (a) { return function () { ... a.i
   ... }; }(o)` that hands the object to a closure becomes the inner function. This happens only
   when every read and write of `o` is one of those: a property it was given, read or written in
   the loop by the function that holds the loop, the reset, or an argument of such a call, and
-  every parameter of the call is only read or written through those properties; a property read
+  every parameter of the call is only read or written through those properties, and no
+  property is named `Infinity` or `NaN` (a binding of that name would capture `1/0`); a property read
   as a method call, deleted, or reached any other way keeps the loop as written
   (`UNTRANSPILE_CLOSURE_LOOP_KEPT`). An assignment that is the first mention of a body binding
   becomes its declaration. Both lanes (the default lane when the built-in scan shows that nothing
