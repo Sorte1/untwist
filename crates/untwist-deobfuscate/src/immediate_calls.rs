@@ -270,10 +270,11 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
     }
 
     fn interest(&self) -> Interest {
+        let exit = Interest::EXIT_EXPRESSION;
         if !self.armed {
-            return Interest::EXIT_EXPRESSION.on_expressions(ACTED_ON_EXPRESSIONS);
+            return exit.on_expressions(ACTED_ON_EXPRESSIONS);
         }
-        (Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION | Interest::EXIT_EXPRESSION)
+        (Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION | exit)
             .on_expressions(PRINTING_EXPRESSIONS)
             .on_statements(ENTERED_STATEMENTS)
     }
