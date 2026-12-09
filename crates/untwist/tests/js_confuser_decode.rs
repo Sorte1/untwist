@@ -434,6 +434,32 @@ fn a_kept_integrity_check_whose_function_text_the_output_changes_passes_the_inpu
 }
 
 #[test]
+fn the_unmodified_integrity_fixture_with_proven_built_ins_drops_its_check_in_both_lanes() {
+    let fixture = named(
+        &js_files_in("fixtures/js-confuser"),
+        "lock-integrity--mixed-1.js",
+    );
+    for unsafe_transforms in [false, true] {
+        let options = Options {
+            unsafe_transforms,
+            ..Options::default()
+        };
+        let out = Pipeline::new(options).run(&fixture);
+        assert!(
+            out.notes
+                .iter()
+                .all(|note| note.message != INTEGRITY_TEXT_CHANGED),
+            "{:?}",
+            out.notes
+        );
+        let code = out.code();
+        assert!(!code.contains("fnObject"), "{code}");
+        assert!(!code.contains("_hash"), "{code}");
+        assert!(code.contains("console.log(\"fib\", fib(30))"), "{code}");
+    }
+}
+
+#[test]
 fn flattening_combined_with_layout_options_is_undone_under_unsafe() {
     let matrix = js_files_in("fixtures/js-confuser");
     for name in [
