@@ -43,6 +43,7 @@ static RELIED_ON: Reliance = Reliance {
 #[derive(Default)]
 pub struct UndoCff {
     undone: bool,
+    named: bool,
     settled: bool,
     inert: bool,
     normalised: bool,
@@ -216,8 +217,9 @@ impl<'a> Pass<'a> for UndoCff {
             unpack_globals(program, cx);
             unscramble(program, cx);
             unmask(program, cx);
+            self.named = untwist_core::text::contains(program.source_text, "__p_");
         }
-        if self.undone || untwist_core::text::contains(program.source_text, "__p_") {
+        if self.undone || self.named {
             settle_literal_arrays(program, cx);
         }
         if self.settled {
