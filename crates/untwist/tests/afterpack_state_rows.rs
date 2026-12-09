@@ -48,7 +48,7 @@ const UNROLLED: [(&str, &str); 3] = [
     ),
     (
         "throws-midway.js",
-        "(() => { let s = 0; try { while ((s ^ 0) !== 2) { s = (s ^ 0) === 1 ? (console.log(\"never\"), 2) : (console.log(\"one\"), null.x, 1); } } catch (e) { console.log(e.constructor.name); } })();",
+        "(() => { try { let s = 0; while ((s ^ 0) !== 2) { s = (s ^ 0) === 1 ? (console.log(\"never\"), 2) : (console.log(\"one\"), null.x, 1); } } catch (e) { console.log(e.constructor.name); } })();",
     ),
 ];
 
