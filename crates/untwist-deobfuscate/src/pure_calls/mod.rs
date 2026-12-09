@@ -1,5 +1,6 @@
 mod eval;
 pub(crate) use eval::literal_data;
+pub(crate) use scan::simple_params;
 mod plan;
 mod scan;
 mod stateful;

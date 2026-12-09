@@ -1,3 +1,4 @@
+pub mod afterpack;
 mod alias_forms;
 pub mod array_rotator;
 pub mod bindings;
@@ -78,6 +79,12 @@ pub use driver::{
     INLINE_DECODED, NO_STRING_ARRAY_NOTE, OBJECT_PROPS, PROTECTIONS_ORDER,
     STRING_ARRAY_MAX_ITERATIONS,
 };
+
+pub fn prepare_ctors<'a>() -> Vec<untwist_core::pass::PassCtor<'a>> {
+    let mut ctors: Vec<untwist_core::pass::PassCtor<'a>> = vec![afterpack::boxed];
+    ctors.extend(js_confuser::ctors());
+    ctors
+}
 
 pub fn reset_round_state() {
     fold_chains::forget_code_text_record();

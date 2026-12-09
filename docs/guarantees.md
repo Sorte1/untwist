@@ -108,6 +108,8 @@ README lists them in full; in short:
   depend on how many microtask ticks an `await` takes, so `$jscomp.generator` state machines and
   `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions
   ([untranspile](known-divergences/untranspile.md));
+- AfterPack's string decoders read `split`, `map`, `join` and `charCodeAt` from the built-ins each
+  time they run, so their calls decode although the program may pass built-ins around as values;
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;
