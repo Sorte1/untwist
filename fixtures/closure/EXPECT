@@ -35,7 +35,6 @@ advanced-es5--spread-1.js	unsafe	machinery	xfail	closure-generators: async gener
 advanced-es5--template-literals-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--async-await-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--async-generators-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--async-generators-1.js	unsafe	machinery	xfail	closure-generators: async generators ($jscomp.AsyncGeneratorWrapper), for await loops and ADVANCED generators keep their state machines, so the runtime they read stays
 simple-es5--block-scoping-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--class-basic-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--class-builtins-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads

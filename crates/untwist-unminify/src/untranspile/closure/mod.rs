@@ -8,6 +8,7 @@ use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
 use untwist_core::semantic::has_module_syntax;
 
 mod advanced;
+mod async_wrap;
 mod chain;
 mod class_build;
 mod class_facts;
@@ -17,6 +18,8 @@ mod class_strict;
 mod class_super;
 mod classes;
 mod destructure;
+mod for_await;
+mod for_await_shape;
 mod gen_canon;
 mod gen_graph;
 mod gen_layout;

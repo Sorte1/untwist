@@ -68,7 +68,9 @@ impl Graph {
             Tail::Exit(Exit::LeaveTry { next, catch }) => {
                 vec![Edge::LeaveTry(self.node_of(next)?, catch)]
             }
-            Tail::Exit(Exit::LeaveFinally(next)) => vec![Edge::LeaveFinally(self.node_of(next)?)],
+            Tail::Exit(Exit::LeaveFinally(next, _)) => {
+                vec![Edge::LeaveFinally(self.node_of(next)?)]
+            }
             Tail::Exit(Exit::Return(_)) | Tail::Stop | Tail::Finish => Vec::new(),
         })
     }
@@ -172,7 +174,7 @@ fn apply(lead: Lead, incoming: State) -> State {
         Lead::Plain => incoming,
         Lead::Op(Op::TryStart { catch, finally }) => (catch, finally.unwrap_or(incoming.1)),
         Lead::Op(Op::FinallyOnly(finally)) => (0, finally),
-        Lead::Op(Op::EnterFinally { catch, finally }) => (catch, finally),
+        Lead::Op(Op::EnterFinally { catch, finally, .. }) => (catch, finally),
         Lead::Catch(_, catch) => (catch, incoming.1),
     }
 }

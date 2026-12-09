@@ -48,6 +48,7 @@ struct Tracer<'s> {
     thrown: &'s [bool],
     events: Vec<Ev>,
     index: FxHashMap<Ev, Id>,
+    arms: FxHashMap<(ExprId, bool, Id), Id>,
     fuel: u32,
 }
 
@@ -94,6 +95,20 @@ fn chosen(cases: &[(Option<u32>, Vec<Sp>)], address: u32) -> Option<usize> {
 }
 
 impl<'s> Tracer<'s> {
+    fn own_exit(&mut self, arm: (ExprId, bool), id: Id) -> Option<Id> {
+        let event = *self.events.get(id as usize)?;
+        if !matches!(event, Ev::Exit(_)) {
+            return Some(id);
+        }
+        if let Some(own) = self.arms.get(&(arm.0, arm.1, id)) {
+            return Some(*own);
+        }
+        let own = Id::try_from(self.events.len()).ok()?;
+        self.events.push(event);
+        self.arms.insert((arm.0, arm.1, id), own);
+        Some(own)
+    }
+
     fn intern(&mut self, event: Ev) -> Option<Id> {
         if let Some(id) = self.index.get(&event) {
             return Some(*id);
@@ -153,8 +168,10 @@ impl<'s> Tracer<'s> {
                 let mut left = frames.clone();
                 left.push(Frame::List(then, 0));
                 let then = self.run(left, address)?;
+                let then = self.own_exit((*test, true), then)?;
                 frames.push(Frame::List(otherwise, 0));
                 let otherwise = self.run(frames, address)?;
+                let otherwise = self.own_exit((*test, false), otherwise)?;
                 self.intern(Ev::Branch(*test, then, otherwise))
             }
             Sp::Switch(cases) => {
@@ -183,12 +200,12 @@ fn targets(event: Ev, out: &mut Vec<u32>) {
             out.extend(finally);
         }
         Ev::Op(Op::FinallyOnly(finally), _) => out.push(finally),
-        Ev::Op(Op::EnterFinally { catch, finally }, _) => {
+        Ev::Op(Op::EnterFinally { catch, finally, .. }, _) => {
             out.push(catch);
             out.push(finally);
         }
         Ev::Exit(Exit::Yield { resume, .. }) => out.push(resume),
-        Ev::Exit(Exit::Goto(next) | Exit::LeaveFinally(next)) => out.push(next),
+        Ev::Exit(Exit::Goto(next) | Exit::LeaveFinally(next, _)) => out.push(next),
         Ev::Exit(Exit::LeaveTry { next, catch }) => {
             out.push(next);
             out.push(catch);
@@ -203,6 +220,7 @@ pub fn trace(spine: &Spine<'_>) -> Option<Trace> {
         thrown: &spine.thrown,
         events: Vec::new(),
         index: FxHashMap::default(),
+        arms: FxHashMap::default(),
         fuel: FUEL,
     };
     for event in [Ev::Stop, Ev::FallOff, Ev::End] {

@@ -16,9 +16,16 @@ pub type ExprId = usize;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Op {
-    TryStart { catch: u32, finally: Option<u32> },
+    TryStart {
+        catch: u32,
+        finally: Option<u32>,
+    },
     FinallyOnly(u32),
-    EnterFinally { catch: u32, finally: u32 },
+    EnterFinally {
+        catch: u32,
+        finally: u32,
+        depth: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -34,7 +41,7 @@ pub enum Exit {
         next: u32,
         catch: u32,
     },
-    LeaveFinally(u32),
+    LeaveFinally(u32, u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -462,9 +469,10 @@ impl<'a> Builder<'_, '_, 'a, '_> {
                 finally: arg(1)?,
             }),
             "setFinallyBlock" if args.len() == 1 => Sp::Op(Op::FinallyOnly(arg(0)??)),
-            "enterFinallyBlock" if args.len() <= 2 => Sp::Op(Op::EnterFinally {
+            "enterFinallyBlock" if args.len() <= 3 => Sp::Op(Op::EnterFinally {
                 catch: arg(0)?.unwrap_or(0),
                 finally: arg(1)?.unwrap_or(0),
+                depth: arg(2)?.unwrap_or(0),
             }),
             "enterCatchBlock" => return Some(vec![self.expression_leaf(expression)?]),
             "jumpTo" if args.len() == 1 => Sp::Settle(Exit::Goto(arg(0)??)),
@@ -473,7 +481,9 @@ impl<'a> Builder<'_, '_, 'a, '_> {
                 next: arg(0)??,
                 catch: arg(1)?.unwrap_or(0),
             }),
-            "leaveFinallyBlock" if args.len() == 1 => Sp::Settle(Exit::LeaveFinally(arg(0)??)),
+            "leaveFinallyBlock" if (1..=2).contains(&args.len()) => {
+                Sp::Settle(Exit::LeaveFinally(arg(0)??, arg(1)?.unwrap_or(0)))
+            }
             _ => return None,
         };
         Some(vec![sp])
@@ -526,7 +536,9 @@ impl<'a> Builder<'_, '_, 'a, '_> {
                 next: arg(0)??,
                 catch: arg(1)?.unwrap_or(0),
             },
-            "leaveFinallyBlock" if args.len() == 1 => Exit::LeaveFinally(arg(0)??),
+            "leaveFinallyBlock" if (1..=2).contains(&args.len()) => {
+                Exit::LeaveFinally(arg(0)??, arg(1)?.unwrap_or(0))
+            }
             _ => return None,
         })
     }

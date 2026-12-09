@@ -8,6 +8,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- `--unsafe` turns Closure Compiler's async generators (`$jscomp.AsyncGeneratorWrapper`) back into
+  `async function*` and its `for await` lowering (`makeAsyncIterator` with a nested `finally`)
+  into `for await` loops; the generator reader now follows nested finally contexts.
 - Closure Compiler's per-iteration loop objects (`$jscomp$loop`) become `let` bindings again:
   the loop head and body declare them, `o.x` reads and writes become `x`, and the calls that hand
   the object to a closure become the closure. Both lanes; the default lane when the built-in scan
