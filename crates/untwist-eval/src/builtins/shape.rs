@@ -125,6 +125,7 @@ pub static SHAPES: &[NativeShape] = &[
     entry("Array.prototype", "reverse", on(ARRAY, &[])),
     entry("Array.prototype", "shift", on(ARRAY, &[])),
     entry("Array.prototype", "slice", on(ARRAY | ARGUMENTS, ANY2)),
+    entry("Array.prototype", "sort", on(ARRAY, ANY1)),
     entry("Array.prototype", "splice", on(ARRAY, ANY2)),
     entry("Array.prototype", "toString", on(ARRAY, &[])),
     entry("Array.prototype", "unshift", on(ARRAY, &[])),

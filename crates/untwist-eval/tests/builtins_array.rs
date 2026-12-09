@@ -223,3 +223,33 @@ fn reverse_slice_and_index_of_are_unaffected_by_the_length_charge() {
     );
     assert_eq!(eval("[1,2,3]['indexOf'](2)"), Ok("number:1".to_string()));
 }
+
+#[test]
+fn sort_with_a_pure_consistent_comparator_is_stable() {
+    assert_eq!(
+        eval("[[3,'c'],[1,'a'],[2,'b'],[1,'z']]['sort'](function (x, y) { return x[0] - y[0]; })['map'](function (v) { return v[1]; })['join']('')"),
+        Ok("string:azbc".to_string())
+    );
+    assert_eq!(
+        eval("[5,1,4]['sort']((a, b) => b - a)['join'](',')"),
+        Ok("string:5,4,1".to_string())
+    );
+    assert_eq!(
+        eval("[10,9,1]['sort']()['join'](',')"),
+        Ok("string:1,10,9".to_string())
+    );
+}
+
+#[test]
+fn sort_refuses_what_it_cannot_show_pure_and_consistent() {
+    for source in [
+        "var n = 0; [3,1,2]['sort'](function (a, b) { n++; return a - b; }); n",
+        "[3,1,2]['sort'](function (a, b) { return 1; })['join']('')",
+        "[3,1,2]['sort'](function (a, b) { return a.foo - b.foo; })['join']('')",
+        "[[1],[2,0]]['sort'](function (a, b) { return a[1] - b[1]; }).length",
+        "[{},{}]['sort'](function (a, b) { return a - b; }).length",
+        "[3,,1]['sort']().length",
+    ] {
+        assert!(eval(source).is_err(), "{source}");
+    }
+}

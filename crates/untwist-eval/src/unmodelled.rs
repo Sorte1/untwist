@@ -17,7 +17,7 @@ const ARGUMENTS_OWN_KEYS: [&str; 2] = ["length", "callee"];
 
 const FUNCTION_PROTOTYPE_UNINSTALLED: [&str; 1] = ["constructor"];
 
-const ARRAY_UNINSTALLED: [&str; 24] = [
+const ARRAY_UNINSTALLED: [&str; 23] = [
     "length",
     "constructor",
     "at",
@@ -28,7 +28,6 @@ const ARRAY_UNINSTALLED: [&str; 24] = [
     "findLast",
     "findLastIndex",
     "lastIndexOf",
-    "sort",
     "keys",
     "entries",
     "values",

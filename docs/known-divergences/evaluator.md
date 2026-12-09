@@ -27,6 +27,14 @@ engine. The items below are deliberate; every one of them is pinned by
   coercion. `map`, `filter`, `forEach` and `reduce` read the **live** array as the
   spec does, with the length fixed when they start; a `map` whose callback shrinks the array
   (which leaves holes in node's result) bails. `for-of` over an array reads it live too.
+- `sort` runs only where its result is the one node computes whatever order it compares in: at
+  most 256 elements, none `undefined` or a hole. Without a comparator every element must be a
+  primitive. A comparator must be a function whose body is one expression of its parameters,
+  literals, operators (no `delete`, `in` or `instanceof`), numeric-index or `length` reads of a
+  parameter, so it calls nothing and writes nothing; when it reads members every element must be
+  an array of primitives long enough for the indexes read. After a stable merge sort every pair is
+  compared both ways, and any pair out of order, any tie out of its original order or any
+  comparison that disagrees with its reverse bails, so an inconsistent comparator is refused.
 - There is no temporal dead zone: a `let`/`const` binding only exists once its declaration
   executes, so a read before it resolves to an outer binding of the same name or bails as an
   unresolved global, where JS throws a `ReferenceError`. **While decoding** this cannot be
