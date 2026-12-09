@@ -361,7 +361,9 @@ impl<'a> Pass<'a> for UnreadDecoys {
         } else {
             Vec::new()
         };
-        removals.extend(crate::zombie_vars::removals(program, cx));
+        if cx.is_program_unchanged_this_traversal() {
+            removals.extend(crate::zombie_vars::removals(program, cx));
+        }
         if removals.is_empty() {
             return;
         }

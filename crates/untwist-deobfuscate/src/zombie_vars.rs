@@ -37,6 +37,7 @@ impl Found {
 
 struct Scan<'s> {
     scoping: &'s Scoping,
+    wanted: FxHashSet<SymbolId>,
     found: Found,
 }
 
@@ -76,16 +77,48 @@ fn written(statement: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
         .symbol_id()
 }
 
+struct Counts {
+    spans: FxHashMap<Span, usize>,
+}
+
+impl<'a> VisitJs<'a> for Counts {
+    fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
+        for statement in it {
+            if let Some(count) = self.spans.get_mut(&statement.span()) {
+                *count += 1;
+            }
+        }
+        walk_js::walk_statements(self, it);
+    }
+}
+
+fn count_spans(program: &Program<'_>, found: &mut Found) {
+    let spans: FxHashMap<Span, usize> = found
+        .declarations
+        .values()
+        .chain(found.writes.values())
+        .flatten()
+        .map(|span| (*span, 0))
+        .collect();
+    if spans.is_empty() {
+        return;
+    }
+    let mut counts = Counts { spans };
+    counts.visit_program(program);
+    found.spans = counts.spans;
+}
+
 impl<'a> VisitJs<'a> for Scan<'_> {
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         for statement in it {
-            *self.found.spans.entry(statement.span()).or_default() += 1;
-            if let Some(symbol) = declared(statement) {
+            if let Some(symbol) = declared(statement).filter(|s| self.wanted.contains(s)) {
                 let spans = self.found.declarations.entry(symbol).or_default();
                 spans.push(statement.span());
             } else if let Some(symbol) = written(statement, self.scoping) {
-                let spans = self.found.writes.entry(symbol).or_default();
-                spans.push(statement.span());
+                if self.wanted.contains(&symbol) {
+                    let spans = self.found.writes.entry(symbol).or_default();
+                    spans.push(statement.span());
+                }
             }
         }
         walk_js::walk_statements(self, it);
@@ -115,10 +148,11 @@ fn write_only(scoping: &Scoping, symbol: SymbolId, writes: usize) -> bool {
     only_written(scoping, symbol) && scoping.get_resolved_reference_ids(symbol).len() == writes
 }
 
-fn any_only_written(scoping: &Scoping) -> bool {
+fn all_only_written(scoping: &Scoping) -> FxHashSet<SymbolId> {
     scoping
         .symbol_ids()
-        .any(|symbol| only_written(scoping, symbol))
+        .filter(|symbol| only_written(scoping, *symbol))
+        .collect()
 }
 
 struct Lane {
@@ -191,15 +225,18 @@ fn unreached(program: &Program<'_>, scoping: &Scoping, globals: Vec<SymbolId>) -
 
 pub(crate) fn removals(program: &Program<'_>, cx: &Cx<'_, '_>) -> Vec<Span> {
     let scoping = cx.scoping();
-    if !any_only_written(scoping) {
+    let wanted = all_only_written(scoping);
+    if wanted.is_empty() {
         return Vec::new();
     }
     let mut scan = Scan {
         scoping,
+        wanted,
         found: Found::default(),
     };
     scan.visit_program(program);
-    let found = scan.found;
+    let mut found = scan.found;
+    count_spans(program, &mut found);
     let lane = Lane::of(program, cx);
     let (mut symbols, globals) = candidates(&found, scoping, &lane);
     symbols.extend(unreached(program, scoping, globals));
