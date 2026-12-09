@@ -27,7 +27,9 @@ use super::gen_spine::{self, Ctx};
 use super::rest::{self, RestGate};
 use super::runtime::{Definition, Key, Role, Runtime, Trust};
 use super::template::{self, Strings, TemplateGate};
-use super::{async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_trace};
+use super::{
+    async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_trace, template_tag,
+};
 
 const CREATE: &str = "generator.createGenerator";
 const ASYNC: &str = "asyncExecutePromiseGeneratorProgram";
@@ -238,6 +240,7 @@ struct Sites<'c, 'a, 'x, 'r> {
     destructure: Option<Gate<'r>>,
     rest: Option<RestGate<'r>>,
     templates: FxHashMap<SymbolId, Strings>,
+    tags: Option<FxHashSet<SymbolId>>,
     tagged: Vec<SymbolId>,
     accessors: FxHashSet<Span>,
     changes: usize,
@@ -327,7 +330,8 @@ fn nested_statement<'a>(statement: &mut Statement<'a>, gate: &Gate<'_>, cx: &Cx<
 impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         walk_mut::walk_function(self, it, flags);
-        if let Some(gate) = &self.rest {
+        let accessor = self.accessors.contains(&it.span);
+        if let Some(gate) = self.rest.as_ref().filter(|_| !accessor) {
             if rest::rewrite(it, gate, self.cx).is_some() {
                 self.changes += 1;
             }
@@ -335,7 +339,7 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         if self.trusted.generator && self.rewrite(it).is_some() {
             self.changes += 1;
         }
-        if self.trusted.async_generator {
+        if self.trusted.async_generator && !accessor {
             self.async_generator(it);
         }
     }
@@ -345,7 +349,10 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         if self.templates.is_empty() {
             return;
         }
-        if let Some(symbol) = template::tagged(it, &self.templates, self.cx.scoping(), self.cx) {
+        let tags = self.tags.as_ref();
+        if let Some(symbol) =
+            template::tagged(it, &self.templates, tags, self.cx.scoping(), self.cx)
+        {
             self.tagged.push(symbol);
             self.changes += 1;
         }
@@ -416,6 +423,8 @@ pub fn convert<'a>(
     if !trusted.generator && destructure.is_none() && rest.is_none() && templates.is_empty() {
         return 0;
     }
+    let tags = (lane.literal_only && !templates.is_empty())
+        .then(|| template_tag::plain_tags(program, cx.scoping()));
     let mut sites = Sites {
         cx,
         root,
@@ -423,6 +432,7 @@ pub fn convert<'a>(
         destructure,
         rest,
         templates,
+        tags,
         tagged: Vec::new(),
         accessors: FxHashSet::default(),
         changes: 0,
