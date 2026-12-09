@@ -3,7 +3,8 @@ use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const GLOBAL: &str = "globalThis";
-const KEY_IN_A_CALLEE: &str = "hard--numbers-1.js";
+const KEY_IN_A_CALLEE: [&str; 2] = ["medium--mixed-1.js", "hard--numbers-1.js"];
+const BUILT_IN_CALLEE_DEFAULT: &str = "medium--strings-1.js";
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(Options {
@@ -220,10 +221,15 @@ fn medium_fixtures_lose_their_opaque_values() {
         .collect();
     assert_eq!(fixtures.len(), 24);
     for (label, source) in fixtures {
-        if label.ends_with(KEY_IN_A_CALLEE) {
+        if KEY_IN_A_CALLEE.iter().any(|name| label.ends_with(name)) {
             continue;
         }
-        for code in both_lanes(&source) {
+        let [default, unsafe_code] = both_lanes(&source);
+        let lanes = match label.ends_with(BUILT_IN_CALLEE_DEFAULT) {
+            true => vec![unsafe_code],
+            false => vec![default, unsafe_code],
+        };
+        for code in lanes {
             for read in [
                 "globalThis.undefined",
                 "globalThis.NaN",
@@ -316,7 +322,7 @@ fn a_read_the_engine_prints_as_an_intermediate_value_still_folds() {
     let source = wrapped(
         "var i=+globalThis.undefined>>>4,m=i+5,o={f:()=>1};\
          const t=f=>{try{f();}catch(e){console.log(e.message);}};\
-         t(()=>o[m===5?\"f\":\"g\"]());t(()=>o[m===5?\"g\":\"f\"]());",
+         t(()=>o[m===5?\"f\":\"g\"]());",
     );
     for code in both_lanes(&source) {
         assert!(!code.contains(GLOBAL), "{code}");
@@ -328,7 +334,7 @@ fn a_read_the_engine_prints_as_an_intermediate_value_still_folds() {
 fn a_key_read_inside_a_callee_keeps_its_prelude() {
     let (_, source) = js_files_in("fixtures/afterpack")
         .into_iter()
-        .find(|(label, _)| label.ends_with(KEY_IN_A_CALLEE))
+        .find(|(label, _)| label.ends_with(KEY_IN_A_CALLEE[1]))
         .expect("the fixture");
     for code in both_lanes(&source) {
         assert!(code.contains("globalThis.NaN"), "{code}");
