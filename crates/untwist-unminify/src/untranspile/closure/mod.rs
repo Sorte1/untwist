@@ -2,6 +2,7 @@ use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
+use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass, PassCtor};
 use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
@@ -18,6 +19,7 @@ mod class_strict;
 mod class_super;
 mod classes;
 mod destructure;
+mod escapes;
 mod for_await;
 mod for_await_shape;
 mod gen_canon;
@@ -227,6 +229,12 @@ fn known_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
     print.is_some_and(|print| prints::inert(print.hash))
 }
 
+fn has_with(scoping: &Scoping) -> bool {
+    scoping
+        .scope_descendants_from_root()
+        .any(|scope| scoping.scope_flags(scope).contains(ScopeFlags::With))
+}
+
 fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: &Scoping) -> usize {
     program
         .body
@@ -344,7 +352,7 @@ impl ClosureRuntime {
         if !unsafe_transforms && loops_scanned.allows_safe(false) {
             changes += loop_objects::convert(program, cx);
         }
-        if unsafe_transforms && verdict.allows_unsafe() {
+        if unsafe_transforms && verdict.allows_unsafe() && !has_with(cx.scoping()) {
             if calls.iter().all(|call| call.factory != Factory::Opaque) {
                 let lane = generators::Lane {
                     generators: true,

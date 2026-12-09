@@ -5,9 +5,11 @@ use oxc_syntax::symbol::SymbolId;
 
 use super::super::fingerprint;
 use super::chain::{member_path, resolves_to};
+use super::escapes::Escapes;
 use super::prints::{self, CAP};
 use super::runtime::{extends, Definition, Key, Runtime, Trust};
 use super::walk::Walk;
+use untwist_core::visit_js::VisitJs;
 
 const NAMESPACE: &str = "$jscomp";
 
@@ -85,6 +87,7 @@ pub fn print_of(
 struct Gathered {
     definitions: Vec<Definition>,
     writes: Vec<String>,
+    escapes: Vec<String>,
     counted: usize,
     dirty: bool,
 }
@@ -106,6 +109,7 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         user: rustc_hash::FxHashSet::default(),
     };
     refuse_rewritten(&mut runtime, &gathered.writes);
+    refuse_escaped(&mut runtime, &gathered.escapes);
     resolve_prefixes(&mut runtime);
     runtime.settle();
     Some(runtime)
@@ -115,6 +119,7 @@ fn gather(program: &Program<'_>, root: SymbolId, scoping: &Scoping) -> Gathered 
     let mut gathered = Gathered {
         definitions: Vec::new(),
         writes: Vec::new(),
+        escapes: Vec::new(),
         counted: 0,
         dirty: false,
     };
@@ -133,7 +138,12 @@ fn gather(program: &Program<'_>, root: SymbolId, scoping: &Scoping) -> Gathered 
                 }
                 gathered.definitions.push(defined);
             }
-            None => uses.visit_statement(statement),
+            None => {
+                uses.visit_statement(statement);
+                let mut escapes = Escapes::new(root, scoping);
+                escapes.visit_statement(statement);
+                gathered.escapes.extend(escapes.paths);
+            }
         }
         gathered.counted += uses.counted;
         gathered.dirty |= uses.dirty;
@@ -229,6 +239,17 @@ fn refuse_rewritten(runtime: &mut Runtime, writes: &[String]) {
         .collect();
     for (definition, refuse) in runtime.definitions.iter_mut().zip(flags) {
         if refuse {
+            definition.known = false;
+        }
+    }
+}
+
+fn refuse_escaped(runtime: &mut Runtime, escapes: &[String]) {
+    for definition in &mut runtime.definitions {
+        let Key::Path(path) = &definition.key else {
+            continue;
+        };
+        if escapes.iter().any(|escaped| extends(path, escaped)) {
             definition.known = false;
         }
     }
