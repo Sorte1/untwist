@@ -28,7 +28,8 @@ use super::rest::{self, RestGate};
 use super::runtime::{Definition, Key, Role, Runtime, Trust};
 use super::template::{self, Strings, TemplateGate};
 use super::{
-    async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_trace, template_tag,
+    async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_trace, object_pattern,
+    param_pattern, template_tag,
 };
 
 const CREATE: &str = "generator.createGenerator";
@@ -255,6 +256,8 @@ struct Sites<'c, 'a, 'x, 'r> {
     tags: Option<FxHashSet<SymbolId>>,
     tagged: Vec<SymbolId>,
     accessors: FxHashSet<Span>,
+    lift_params: bool,
+    root_temps: bool,
     changes: usize,
     kept: usize,
 }
@@ -309,7 +312,8 @@ fn nested_lists<'a>(
     for statement in statements.iter_mut() {
         changes += nested_statement(statement, gate, cx);
     }
-    changes + destructure::rewrite_list(statements, gate, cx)
+    changes += destructure::rewrite_list(statements, gate, cx);
+    changes + object_pattern::rewrite_list(statements, !gate.literal_only, cx)
 }
 
 fn nested_statement<'a>(statement: &mut Statement<'a>, gate: &Gate<'_>, cx: &Cx<'a, '_>) -> usize {
@@ -354,6 +358,9 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         if self.trusted.async_generator && !accessor {
             self.async_generator(it);
         }
+        if self.lift_params && !accessor && param_pattern::lift(it, self.cx).is_some() {
+            self.changes += 1;
+        }
     }
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
@@ -378,6 +385,7 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         if let Some(gate) = &self.destructure {
             self.changes += destructure::rewrite_list(it, gate, self.cx);
         }
+        self.changes += object_pattern::rewrite_list(it, self.root_temps, self.cx);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
@@ -432,9 +440,6 @@ pub fn convert<'a>(
         raw: runtime.usable(Role::TemplateRaw).cloned(),
     };
     let templates = template::plan(program, &template_gate, cx.scoping());
-    if !trusted.generator && destructure.is_none() && rest.is_none() && templates.is_empty() {
-        return 0;
-    }
     let tags = (lane.literal_only && !templates.is_empty())
         .then(|| template_tag::plain_tags(program, cx.scoping()));
     let mut sites = Sites {
@@ -447,6 +452,8 @@ pub fn convert<'a>(
         tags,
         tagged: Vec::new(),
         accessors: FxHashSet::default(),
+        lift_params: !lane.literal_only,
+        root_temps: !lane.literal_only,
         changes: 0,
         kept: 0,
     };

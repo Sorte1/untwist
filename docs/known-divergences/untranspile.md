@@ -157,6 +157,26 @@ unminify pass, on the program as the deobfuscate stage left it.
   `next().value` for every element, so it binds a generator's return value and keeps calling
   `next` after the end, where native destructuring binds `undefined` and stops. This is how the
   source Closure compiled behaves, and the fixtures' destructured values are arrays and strings.
+  Two more run endings join the pattern: an iterator whose own binding takes the last value
+  (`f = f.next().value`, read only by later statements of the same function and not by a nested
+  function) becomes the last element, and a read `it.next().value` that is the first thing the
+  next statement evaluates (the first element of an array, the left operand, the object of a
+  member read) becomes an element named after the iterator. When such a pattern assigns to a
+  plain parameter as the function's first statement (`var d; [c, d] = c;`), `--unsafe` moves it
+  into the parameter list (`function swap([c, d])`) if the function is not a generator, async,
+  getter or setter, has plain distinct parameters, no `"use strict"` directive and no `arguments`
+  read, and the pattern's names are that parameter or variables declared only there.
+- **Object destructuring.** Closure lowers `var {x, y: why = 2, z: {deep} = {}} = src` to a
+  temporary and member reads: `var t = src, x = t.x, u = t.y, why = u === void 0 ? 2 : u, ...`.
+  A temporary that is never written, followed directly by declarators that read its properties
+  (a static name, a string or number literal, or a declared binding as a computed key), becomes
+  one object pattern, nested where the temporary is the last binding of an earlier pattern;
+  defaults come back when the default's temporary is read only by its test. When the temporary
+  is also read elsewhere the pattern reads it (`var {x} = t`). Both lanes: the pattern makes the
+  same reads in the same order. A pattern throws for a `null` or `undefined` source where the
+  member read throws, with another engine message, and an anonymous function default stays
+  unnamed in the default lane (`f = (0, function () {})`). The default lane keeps a top-level
+  temporary, which is a script binding, and its reads.
 - **Rest parameters.** A function with plain parameters whose first statement declares `var r =
   $jscomp.getRestArguments.apply(n, arguments)` with `n` its parameter count, or whose first
   statement makes that call once, unconditionally, becomes `function f(…, ...r)` (or
