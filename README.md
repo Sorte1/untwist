@@ -353,6 +353,16 @@ or a discarded comma operand, then drop the counter. An arrow call with no argum
 copies a value between its own parameters and locals becomes the value when nothing in it reads
 those names; the default lane keeps the call when the value is an anonymous function that would
 lose the name of the parameter it was assigned to, which the unsafe lane's name premise allows.
+The same function then computes an opaque value from `globalThis.undefined`, `NaN` or `Infinity`
+(`i3 = +globalThis.undefined >>> 4`, or a branchy expression over `i3` itself while it is still
+`undefined`) and a key from it (`m = i3; m = m * 4885 + 34609 >>> 0; ...`). These properties
+cannot be changed, so when the leading statements of the function are only such arithmetic, both
+lanes compute the values, write them for every later read when nothing outside those statements
+assigns the names, and drop the statements. Both lanes need the global `globalThis`, not a binding
+of that name; the default lane also needs the function to be called as the program's first
+statement after bare declarations, or the built-in scan to prove that nothing in the program can
+replace the global `globalThis`; the unsafe lane takes that from its premise that the built-ins are
+not patched.
 A Closure Compiler class (a constructor joined to its parent by `$jscomp.inherits`) is only
 constructed, its constructor and methods are called with an object as `this` and none of their
 writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a
