@@ -41,4 +41,6 @@ pub mod unmodelled;
 pub mod value;
 
 pub use interp::sink::{function_text, run_sink, SinkCallee, SinkOutcome, SinkRun, SinkScript};
-pub use interp::{closed_script_value, closed_script_value_untouched};
+pub use interp::{
+    closed_script_value, closed_script_value_untouched, reprinted_script_value_untouched,
+};

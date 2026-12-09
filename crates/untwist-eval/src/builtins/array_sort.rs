@@ -21,6 +21,7 @@ fn refused<'a, T>() -> Eval<'a, T> {
 
 struct Reads {
     members: bool,
+    bare: bool,
     max_index: Option<usize>,
 }
 
@@ -70,7 +71,10 @@ fn pure(expr: &Expression<'_>, params: &[&str], reads: &mut Reads, depth: u32) -
         | Expression::StringLiteral(_)
         | Expression::BooleanLiteral(_)
         | Expression::NullLiteral(_) => true,
-        Expression::Identifier(id) => params.contains(&id.name.as_str()),
+        Expression::Identifier(id) => {
+            reads.bare = true;
+            params.contains(&id.name.as_str())
+        }
         Expression::ParenthesizedExpression(inner) => pure(&inner.expression, params, reads, next),
         Expression::ComputedMemberExpression(member) => {
             let Some(index) = index_key(&member.expression) else {
@@ -131,9 +135,11 @@ fn comparator_reads(closure: &Closure<'_>) -> Option<Reads> {
     };
     let mut reads = Reads {
         members: false,
+        bare: false,
         max_index: None,
     };
-    pure(body, &params, &mut reads, 0).then_some(reads)
+    let pure = pure(body, &params, &mut reads, 0);
+    (pure && !(reads.members && reads.bare)).then_some(reads)
 }
 
 fn closure_of(value: &Value<'_>) -> Option<Reads> {
@@ -170,11 +176,15 @@ fn compare<'a>(
     a: &Value<'a>,
     b: &Value<'a>,
 ) -> Eval<'a, f64> {
-    let result = host.call_value(comparator, Value::Undefined, &[a.clone(), b.clone()])?;
+    let Ok(result) = host.call_value(comparator, Value::Undefined, &[a.clone(), b.clone()]) else {
+        return refused();
+    };
     if matches!(result, Value::Object(_)) {
         return refused();
     }
-    let number = to_number_value(&result, host)?;
+    let Ok(number) = to_number_value(&result, host) else {
+        return refused();
+    };
     Ok(if number.is_nan() { 0.0 } else { number })
 }
 

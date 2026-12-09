@@ -62,6 +62,7 @@ pub struct Interp<'a> {
     pub(crate) functions: crate::compile::FnTable<'a>,
     regexes: shared::SharedRegexes,
     sources: shared::SharedSources,
+    reprinted: bool,
     pub(crate) sink: Option<Box<sink::SinkState<'a>>>,
     pub(crate) fresh: Option<Box<fresh::FreshWatch>>,
     pub(crate) watch: sink::Watch,
@@ -124,6 +125,7 @@ impl<'a> Interp<'a> {
             functions: crate::compile::FnTable::default(),
             regexes: shared::SharedRegexes::default(),
             sources: shared::SharedSources::default(),
+            reprinted: false,
             sink: None,
             fresh: None,
             watch: sink::Watch::Off,
@@ -282,6 +284,7 @@ impl<'a> Interp<'a> {
             Some(code) if crate::source::is_method_code(self.source_text, code) => Err(
                 Bail::Unsupported(&"the source text of a method, which starts at its key").into(),
             ),
+            Some(_) if self.reprinted => Err(Bail::Unsupported(&REPRINTED_SOURCE).into()),
             Some(code) => {
                 let node = code_address(code);
                 if let Some(shared) = self.sources.get(node) {
@@ -321,6 +324,8 @@ impl<'a> Interp<'a> {
     }
 }
 
+const REPRINTED_SOURCE: &str = "the source text of a function in a reprinted script";
+
 pub fn closed_script_value(
     program: &Program<'_>,
     fuel: u64,
@@ -339,7 +344,25 @@ pub fn closed_script_value_untouched(
     fuel: u64,
     heap: u64,
 ) -> Option<crate::fold::Const> {
+    untouched_value(program, fuel, heap, false)
+}
+
+pub fn reprinted_script_value_untouched(
+    program: &Program<'_>,
+    fuel: u64,
+    heap: u64,
+) -> Option<crate::fold::Const> {
+    untouched_value(program, fuel, heap, true)
+}
+
+fn untouched_value(
+    program: &Program<'_>,
+    fuel: u64,
+    heap: u64,
+    reprinted: bool,
+) -> Option<crate::fold::Const> {
     let mut interp = Interp::new(program.source_text, Budget::new(fuel));
+    interp.reprinted = reprinted;
     interp.set_heap(Some(HeapLedger::new(heap)));
     lexical::refuse_program_dead_zones(program).ok()?;
     interp.watch_fresh_objects();
