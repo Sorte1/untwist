@@ -1,11 +1,16 @@
+use oxc_allocator::Allocator;
 use oxc_ast::ast::{Expression, Function, Program};
-use oxc_codegen::{Codegen, CodegenOptions, CommentOptions, Context, Gen, IndentChar};
+use oxc_codegen::{
+    Codegen, CodegenOptions, CodegenReturn, CommentOptions, Context, Gen, IndentChar,
+};
 
 use std::path::PathBuf;
 
 use oxc_sourcemap::{OwnedSourceMap, SourceMap};
 
 use crate::reflow::reflow;
+
+mod shadowed_numbers;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintStyle {
@@ -30,11 +35,29 @@ fn options(style: PrintStyle) -> CodegenOptions {
     }
 }
 
+fn may_shadow_numbers(code: &str, program: &Program<'_>) -> bool {
+    (code.contains("Infinity") || code.contains("NaN")) && shadowed_numbers::needed(program)
+}
+
+fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
+    (
+        printed.code,
+        printed.map.map(SourceMap::into_owned_sourcemap),
+    )
+}
+
+fn built(program: &Program<'_>, options: CodegenOptions) -> (String, Option<OwnedSourceMap>) {
+    let printed = Codegen::new().with_options(options.clone()).build(program);
+    if !may_shadow_numbers(&printed.code, program) {
+        return owned(printed);
+    }
+    let allocator = Allocator::default();
+    let safe = shadowed_numbers::rewritten(program, &allocator);
+    owned(Codegen::new().with_options(options).build(&safe))
+}
+
 fn codegen(program: &Program<'_>, style: PrintStyle) -> String {
-    let mut code = Codegen::new()
-        .with_options(options(style))
-        .build(program)
-        .code;
+    let (mut code, _) = built(program, options(style));
     code.truncate(code.trim_end().len());
     code.shrink_to_fit();
     code
@@ -50,10 +73,9 @@ pub fn mapped_codegen(program: &Program<'_>, source: &str) -> (String, Option<Ow
         source_map_path: Some(PathBuf::from(source)),
         ..options(PrintStyle::Pretty)
     };
-    let printed = Codegen::new().with_options(options).build(program);
-    let mut code = printed.code;
+    let (mut code, map) = built(program, options);
     code.truncate(code.trim_end().len());
-    (code, printed.map.map(SourceMap::into_owned_sourcemap))
+    (code, map)
 }
 
 fn unwrapped(text: String) -> String {
