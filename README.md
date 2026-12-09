@@ -373,6 +373,16 @@ are plain sequences. Both lanes replace the loop by the branches' statements in 
 run when the state starts at a number, every branch ends in a number, no state is reached twice and
 nothing but the loop reads or writes the state, which is a `let` or `var` inside a function; they
 look once, and only in a program whose opaque value they have just folded.
+`globalThis` as AfterPack's do.
+The same presets write loops as calls of helpers that run a step arrow until it returns a sentinel
+(`const U = [][0], C = {}, B = {}`; `for`, `while`, `do`, `for-in` and `for-of` helpers) or as a
+self-applied arrow under a trampoline (`run(((d) => d(d))((r) => i < n ? ... : U))`). Once the
+helper or the dispatcher is recognised exactly, the cleanup stage writes the loop back with
+`continue` for `C` and `break` for `B`, when every value the step returns is one of the sentinels,
+it writes no parameter and declares no `var` or function, and drops the helpers and sentinels
+nothing reads any more. The default lane needs the built-in scan to prove that nothing writes
+index 0 of `Array.prototype` or `Object.prototype`, so `U` is `undefined`; the unsafe lane takes
+that from its premise that the built-ins are not patched.
 A Closure Compiler class (a constructor joined to its parent by `$jscomp.inherits`) is only
 constructed, its constructor and methods are called with an object as `this` and none of their
 writes fails silently, and no code lists its keys, inspects it or reads `superClass_` through a
