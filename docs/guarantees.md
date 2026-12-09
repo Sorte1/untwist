@@ -126,11 +126,16 @@ README lists them in full; in short:
   the same holds for an async generator object, so `$jscomp.AsyncGeneratorWrapper` functions
   become `async function*` and `makeAsyncIterator` loops `for await`
   ([untranspile](known-divergences/untranspile.md));
-- AfterPack's string decoders read `split`, `map`, `join` and `charCodeAt` from the built-ins each
-  time they run, so their calls decode although the program may pass built-ins around as values;
+- every built-in an AfterPack string decoder reads when it runs is unpatched: the
+  `String.fromCharCode`, `split`, `map`, `join` and `charCodeAt` its wrapper spells out, and any
+  other its body reaches (`sort`, `reduce`, `concat`, `push`, `slice`, a `String` or `Array`
+  method, `Math`), so their calls decode although the program may pass built-ins around as values;
 - the global `globalThis` still names the global object, so AfterPack's opaque value and key fold
-  to numbers although the program may reach the global object through a value the scan does not
-  follow;
+  to numbers, and `decode-afterpack-strings` writes `globalThis` for the wrapper's global-object
+  parameter, although the program may reach the global object through a value the scan does not
+  follow; a program that deletes `globalThis` or assigns it as a name or as a property of that
+  parameter, of `this` or of `globalThis` (`globalThis.globalThis = ...`, or a computed key) keeps
+  the parameter;
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;

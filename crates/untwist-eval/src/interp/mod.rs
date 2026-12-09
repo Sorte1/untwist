@@ -344,34 +344,31 @@ pub fn closed_script_value_untouched(
     fuel: u64,
     heap: u64,
 ) -> Option<crate::fold::Const> {
-    untouched_value(program, fuel, heap, false)
+    lexical::refuse_program_dead_zones(program).ok()?;
+    untouched_run(program, fuel, heap, false).value
 }
 
-pub fn reprinted_script_value_untouched(
-    program: &Program<'_>,
-    fuel: u64,
-    heap: u64,
-) -> Option<crate::fold::Const> {
-    untouched_value(program, fuel, heap, true)
+pub struct ClosedRun {
+    pub value: Option<crate::fold::Const>,
+    pub steps: u64,
 }
 
-fn untouched_value(
-    program: &Program<'_>,
-    fuel: u64,
-    heap: u64,
-    reprinted: bool,
-) -> Option<crate::fold::Const> {
+pub fn reprinted_script_run_checked(program: &Program<'_>, fuel: u64, heap: u64) -> ClosedRun {
+    untouched_run(program, fuel, heap, true)
+}
+
+fn untouched_run(program: &Program<'_>, fuel: u64, heap: u64, reprinted: bool) -> ClosedRun {
     let mut interp = Interp::new(program.source_text, Budget::new(fuel));
     interp.reprinted = reprinted;
     interp.set_heap(Some(HeapLedger::new(heap)));
-    lexical::refuse_program_dead_zones(program).ok()?;
     interp.watch_fresh_objects();
-    let value =
-        crate::builtins::regexp::refusing_regexps(|| run_script(&mut interp, program)).ok()?;
-    if interp.touched_old_object() {
-        return None;
-    }
-    crate::fold::value_to_const(&value)
+    let result = crate::builtins::regexp::refusing_regexps(|| run_script(&mut interp, program));
+    let steps = interp.budget.steps_used();
+    let value = match result {
+        Ok(value) if !interp.touched_old_object() => crate::fold::value_to_const(&value),
+        _ => None,
+    };
+    ClosedRun { value, steps }
 }
 
 #[cfg_attr(not(feature = "value-api"), allow(dead_code))]
