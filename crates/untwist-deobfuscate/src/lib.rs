@@ -27,6 +27,7 @@ mod flag_home;
 pub mod fold_chains;
 pub mod fused;
 pub mod immediate_calls;
+mod inert_trees;
 mod inert_vars;
 pub mod init_order;
 pub mod js_confuser;

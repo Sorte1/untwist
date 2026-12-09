@@ -11,7 +11,7 @@ use untwist_core::pass::Cx;
 use untwist_core::semantic::{other_inputs_given, top_level_is_local};
 
 use crate::calls::agnostic::{global_reach, ReachWatch};
-use crate::immediate_calls::is_literal_tree;
+use crate::inert_trees::is_inert_tree;
 
 const UNWRITABLE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 
@@ -44,7 +44,7 @@ struct Scan<'s> {
     dynamic_scope: bool,
 }
 
-fn declared(statement: &Statement<'_>) -> Option<SymbolId> {
+fn declared(statement: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
     let Statement::VariableDeclaration(declaration) = statement else {
         return None;
     };
@@ -57,7 +57,10 @@ fn declared(statement: &Statement<'_>) -> Option<SymbolId> {
     let BindingPattern::BindingIdentifier(id) = &declarator.id else {
         return None;
     };
-    let inert = declarator.init.as_ref().is_none_or(is_literal_tree);
+    let inert = declarator
+        .init
+        .as_ref()
+        .is_none_or(|init| is_inert_tree(init, scoping));
     inert.then(|| id.symbol_id.get()).flatten()
 }
 
@@ -72,7 +75,9 @@ fn written(statement: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
     let AssignmentTarget::AssignmentTargetIdentifier(target) = &assignment.left else {
         return None;
     };
-    if assignment.operator != AssignmentOperator::Assign || !is_literal_tree(&assignment.right) {
+    if assignment.operator != AssignmentOperator::Assign
+        || !is_inert_tree(&assignment.right, scoping)
+    {
         return None;
     }
     scoping
@@ -114,7 +119,8 @@ fn count_spans(program: &Program<'_>, found: &mut Found) {
 impl<'a> VisitJs<'a> for Scan<'_> {
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         for statement in it {
-            if let Some(symbol) = declared(statement).filter(|s| self.wanted.contains(s)) {
+            let declared = declared(statement, self.scoping).filter(|s| self.wanted.contains(s));
+            if let Some(symbol) = declared {
                 let spans = self.found.declarations.entry(symbol).or_default();
                 spans.push(statement.span());
             } else if let Some(symbol) = written(statement, self.scoping) {
