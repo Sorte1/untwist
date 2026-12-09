@@ -74,7 +74,8 @@ fn the_cleanup_fixpoint_order_is_the_one_the_spec_fixes() {
             "merge-strings",
             "dead-code",
             "control-flow-object",
-            "control-flow-switch"
+            "control-flow-switch",
+            "restore-afterpack-loops"
         ]
     );
     let names: Vec<&str> = cleanup_fixpoint_ctors()

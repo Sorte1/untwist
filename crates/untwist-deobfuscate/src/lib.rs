@@ -1,4 +1,5 @@
 pub mod afterpack;
+pub mod afterpack_loops;
 pub mod afterpack_opaque;
 pub mod afterpack_states;
 pub mod afterpack_steps;

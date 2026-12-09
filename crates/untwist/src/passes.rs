@@ -74,6 +74,7 @@ pub const PASSES: &[PassInfo] = &[
     pass("dead-code", "cleanup", false),
     pass("control-flow-object", "cleanup", false),
     pass("control-flow-switch", "cleanup", false),
+    pass("restore-afterpack-loops", "cleanup", false),
     pass("merge-object-assignments", "cleanup", false),
     pass("evaluate-globals", "cleanup", false),
     pass("inline-immediate-calls", "cleanup", false),

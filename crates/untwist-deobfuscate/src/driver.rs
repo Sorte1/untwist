@@ -78,6 +78,7 @@ pub const CLEANUP_FIXPOINT_ORDER: &[&str] = &[
     "dead-code",
     "control-flow-object",
     "control-flow-switch",
+    "restore-afterpack-loops",
 ];
 
 pub fn cleanup_fixpoint_ctors<'a>() -> Vec<PassCtor<'a>> {
@@ -86,6 +87,7 @@ pub fn cleanup_fixpoint_ctors<'a>() -> Vec<PassCtor<'a>> {
         dead_code::boxed,
         control_flow_object::boxed,
         control_flow_switch::boxed,
+        crate::afterpack_loops::boxed,
     ]
 }
 

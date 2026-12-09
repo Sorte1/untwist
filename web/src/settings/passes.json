@@ -300,6 +300,11 @@
     "unsafe": false
   },
   {
+    "name": "restore-afterpack-loops",
+    "stage": "cleanup",
+    "unsafe": false
+  },
+  {
     "name": "merge-object-assignments",
     "stage": "cleanup",
     "unsafe": false
