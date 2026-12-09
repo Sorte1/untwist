@@ -2,6 +2,7 @@ use std::cell::Cell;
 
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
+use oxc_span::Span;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashMap;
@@ -10,6 +11,8 @@ use untwist_eval::fold::{fold_binary, fold_unary, Const};
 use crate::bindings::resolved_symbol;
 
 pub(super) const GLOBAL: &str = "globalThis";
+
+const ARGUMENTS: &str = "arguments";
 
 #[derive(Clone, PartialEq)]
 enum Value {
@@ -20,6 +23,7 @@ enum Value {
 pub(super) struct Numeric<'s> {
     pub(super) scoping: &'s Scoping,
     pub(super) scope: ScopeId,
+    pub(super) params: Span,
     pub(super) values: FxHashMap<SymbolId, Const>,
     pub(super) touched_global: Cell<bool>,
 }
@@ -74,11 +78,18 @@ impl Numeric<'_> {
         if let Some(value) = self.values.get(&symbol) {
             return Some(Value::Plain(value.clone()));
         }
-        let hoisted = self
-            .scoping
+        self.hoisted_var(symbol)
+            .then_some(Value::Plain(Const::Undefined))
+    }
+
+    fn hoisted_var(&self, symbol: SymbolId) -> bool {
+        let declared = self.scoping.symbol_span(symbol);
+        let parameter = self.params.start <= declared.start && declared.end <= self.params.end;
+        self.scoping
             .symbol_flags(symbol)
-            .contains(SymbolFlags::FunctionScopedVariable);
-        hoisted.then_some(Value::Plain(Const::Undefined))
+            .contains(SymbolFlags::FunctionScopedVariable)
+            && !parameter
+            && self.scoping.symbol_name(symbol) != ARGUMENTS
     }
 
     pub(super) fn plain(&self, expr: &Expression<'_>) -> Option<Const> {

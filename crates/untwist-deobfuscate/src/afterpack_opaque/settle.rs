@@ -72,10 +72,10 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         let Expression::Identifier(id) = it else {
             return false;
         };
-        let Some(value) = self.reads.get(&id.span) else {
+        let Some(value) = self.reads.remove(&id.span) else {
             return false;
         };
-        let Some(literal) = const_to_expression(value, id.span, self.cx) else {
+        let Some(literal) = const_to_expression(&value, id.span, self.cx) else {
             return false;
         };
         *it = literal;

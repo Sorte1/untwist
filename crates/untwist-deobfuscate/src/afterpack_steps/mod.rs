@@ -6,10 +6,12 @@ mod sites;
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_ast_visit::VisitMut;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
-use untwist_core::semantic::scope_hazard;
+use untwist_core::semantic::{scope_hazard, AnnexBWrites};
 
+use crate::callable::Callee;
+use crate::error_text::ErrorText;
 use counter::Counter;
 use rewrite::Rewrite;
 
@@ -26,8 +28,11 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 
 fn rewrite<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>, counters: &[Counter]) -> usize {
     let wanted: FxHashSet<_> = counters.iter().map(|counter| counter.step).collect();
-    let removable = sites::removable(program, cx.scoping(), &wanted);
-    let mut rewrite = Rewrite::new(cx, true);
+    let values = FxHashMap::default();
+    let callee = Callee::new(program, cx.scoping(), &values, cx.opts.unsafe_transforms);
+    let printed = ErrorText::of(program, &callee);
+    let removable = sites::removable(program, cx.scoping(), &wanted, &printed);
+    let mut rewrite = Rewrite::new(cx, true, printed);
     for counter in counters.iter().filter(|c| removable.contains(&c.step)) {
         rewrite.steps.insert(counter.step);
         rewrite.declarators.extend(counter.declarators);
@@ -58,8 +63,14 @@ impl<'a> Pass<'a> for RemoveAfterpackSteps {
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        let counters = std::mem::take(&mut self.counters);
+        let mut counters = std::mem::take(&mut self.counters);
         if counters.is_empty() || scope_hazard(cx.scoping()).is_some() {
+            return;
+        }
+        let writes = AnnexBWrites::of(program, cx.scoping());
+        counters
+            .retain(|counter| !writes.may_write(counter.step) && !writes.may_write(counter.count));
+        if counters.is_empty() {
             return;
         }
         let changes = rewrite(program, cx, &counters);

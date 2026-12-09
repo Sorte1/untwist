@@ -145,3 +145,22 @@ fn medium_fixtures_lose_their_counters() {
         }
     }
 }
+
+#[test]
+fn an_annex_b_block_function_overwriting_the_step_keeps_its_calls() {
+    let source = "(function(){var c=0,s=()=>c=c+1|0;s();\
+                  {function s(){console.log(\"block fn\");}}s();})();";
+    for code in both_lanes(source) {
+        assert!(code.contains("block fn"), "{code}");
+    }
+    node_equal("annex-b-step.js", source);
+}
+
+#[test]
+fn a_step_inside_a_callee_keeps_the_error_text() {
+    let source = counted(
+        "var x=3;try{(ug(),x)();}catch(e){console.log(e.message);}\
+         try{new (ug(),x)();}catch(e){console.log(e.message);}ug();",
+    );
+    node_equal("callee-step.js", &source);
+}

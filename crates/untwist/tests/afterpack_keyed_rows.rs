@@ -2,16 +2,16 @@ use untwist::{Options, Pipeline};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const KEYED_UNSAFE_CLEAN: [&str; 8] = [
+const KEYED_UNSAFE_CLEAN: [&str; 6] = [
     "medium--functions-1.js",
     "medium--greeting-1.js",
-    "medium--mixed-1.js",
     "medium--numbers-1.js",
     "medium--objects-1.js",
     "medium--strings-1.js",
     "hard--greeting-1.js",
-    "hard--numbers-1.js",
 ];
+
+const KEY_IN_ERROR_TEXT: [&str; 2] = ["medium--mixed-1.js", "hard--numbers-1.js"];
 
 const DECODER: &str = "% 95";
 
@@ -91,4 +91,22 @@ fn a_wrapper_that_takes_arguments_or_runs_more_keeps_the_decoders() {
         let wrong = node_rows::mismatches(&node, &rows, &runs);
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
+}
+
+#[test]
+fn a_key_read_in_a_callee_the_engine_prints_keeps_the_decoders() {
+    let fixtures: Vec<_> = js_files_in("fixtures/afterpack")
+        .into_iter()
+        .filter(|(label, _)| KEY_IN_ERROR_TEXT.iter().any(|name| label.ends_with(name)))
+        .collect();
+    assert_eq!(fixtures.len(), KEY_IN_ERROR_TEXT.len());
+    for (label, source) in &fixtures {
+        assert!(unsafe_lane(source).contains(DECODER), "{label}");
+    }
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let wrong = node_rows::mismatches(&node, &fixtures, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
