@@ -33,17 +33,17 @@ cff-05	9	9/9	9/9	-	0	-
 cff-1	10	6/10	9/10	-	0	jsc-cff (5)
 compact-false	9	9/9	9/9	-	0	-
 dead-code	9	6/9	9/9	-	0	jsc-opaque-predicates (3)
-dispatcher	10	9/10	10/10	-	0	jsc-dispatcher (1)
-dispatcher-no-length	9	8/9	9/9	-	0	jsc-dispatcher (1)
+dispatcher	10	10/10	10/10	-	0	-
+dispatcher-no-length	9	9/9	9/9	-	0	-
 duplicate-literals	9	5/9	9/9	-	0	jsc-duplicate-literals (4)
 flatten	9	8/9	8/9	-	0	jsc-flatten (2)
-global-concealing	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+global-concealing	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 hex-numbers	9	9/9	9/9	-	0	-
 lock-anti-debug	9	0/9	0/9	-	0	jsc-anti-debug (18)
 lock-domain	9	9/9	9/9	-	0	-
 lock-end-date	9	9/9	9/9	-	0	-
-lock-integrity	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-lock-self-defending	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+lock-integrity	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+lock-self-defending	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 lock-self-defending+duplicate-literals	2	0/2	0/2	-	0	jsc-lock-kept (4)
 lock-self-defending+preset-high	2	0/2	0/2	-	0	jsc-cff (4)
 lock-self-defending+preset-low	2	0/2	0/2	-	0	jsc-lock-kept (4)
@@ -59,23 +59,23 @@ names-mangled	9	9/9	9/9	-	0	-
 names-number	9	9/9	9/9	-	0	-
 names-zero-width	9	9/9	9/9	-	0	-
 object-extraction	9	9/9	9/9	-	0	-
-opaque-predicates	9	8/9	9/9	-	0	jsc-opaque-predicates (1)
+opaque-predicates	9	9/9	9/9	-	0	-
 pack	9	9/9	9/9	-	0	-
-pair-dispatcher+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-pair-minify+dispatcher	9	8/9	9/9	-	0	jsc-dispatcher (1)
-pair-minify+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+pair-dispatcher+globals	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+pair-minify+dispatcher	9	9/9	9/9	-	0	-
+pair-minify+globals	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 pair-minify+scrambler	9	9/9	9/9	-	0	-
-pair-rename+dispatcher	9	7/9	8/9	-	0	jsc-dispatcher (3)
-pair-rename+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+pair-rename+dispatcher	9	8/9	8/9	-	0	jsc-dispatcher (2)
+pair-rename+globals	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 pair-rename+minify	9	9/9	9/9	-	0	-
 pair-rename+scrambler	9	9/9	9/9	-	0	-
-pair-scrambler+dispatcher	9	8/9	9/9	-	0	jsc-dispatcher (1)
-pair-scrambler+globals	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-pair-strings+dispatcher	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+pair-scrambler+dispatcher	9	9/9	9/9	-	0	-
+pair-scrambler+globals	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+pair-strings+dispatcher	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 pair-strings+globals	9	0/9	9/9	-	0	jsc-builtin-patched (9)
-pair-strings+minify	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-pair-strings+rename	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-pair-strings+scrambler	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+pair-strings+minify	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+pair-strings+rename	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+pair-strings+scrambler	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 preset-high	9	0/9	0/9	-	0	jsc-cff (18)
 preset-low	9	4/9	7/9	-	0	jsc-string-concealing (7)
 preset-medium	9	0/9	2/9	-	0	jsc-cff (16)
@@ -83,22 +83,22 @@ rename-globals	9	9/9	9/9	-	0	-
 rename-labels	9	9/9	9/9	-	0	-
 rename-variables	9	9/9	9/9	-	0	-
 rgf	9	9/9	9/9	-	0	-
-string-concealing	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-string-concealing-05	9	7/9	9/9	-	0	jsc-builtin-patched (2)
-string-custom-encoding	9	7/9	9/9	-	0	jsc-builtin-patched (2)
+string-concealing	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+string-concealing-05	9	8/9	9/9	-	0	jsc-builtin-patched (1)
+string-custom-encoding	9	8/9	9/9	-	0	jsc-builtin-patched (1)
 string-encoding	9	9/9	9/9	-	0	-
 string-splitting	9	9/9	9/9	-	0	-
 variable-masking	9	4/9	9/9	-	0	jsc-variable-masking (5)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
 jsc-cff	30	145	187	0	controlFlowFlattening's state-vector dispatcher (while (sum(states) !== end) switch (sum(states))) is not undone
-jsc-builtin-patched	15	37	37	0	safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
+jsc-builtin-patched	15	23	23	0	safe lane: the program may replace a built-in that the js-confuser machinery reads, so that machinery is left as written
 jsc-lock-kept	5	12	20	0	js-confuser's self-defending lock is kept when another option hides its pieces from the js-confuser pass, and the output would print the function it tests across lines, so the input is passed through unchanged
-jsc-dispatcher	5	6	7	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
-jsc-opaque-predicates	3	7	7	0	opaquePredicates' "key" in emptyFunction tests are not folded
 jsc-anti-debug	2	17	30	0	lock.antiDebug's debugger statements are kept
 jsc-duplicate-literals	2	6	6	0	duplicateLiteralsRemoval's literal array read by constant index is not inlined
+jsc-opaque-predicates	2	6	6	0	opaquePredicates' "key" in emptyFunction tests are not folded
 jsc-variable-masking	2	6	6	0	variableMasking's rest-array parameters (args[0], args.length = n) are not turned back into named parameters and locals
 jsc-flatten	2	2	3	0	flatten's (object, [params]) bodies and getter/setter scope objects are not inlined back
 jsc-cff-integrity	1	9	15	0	lock.integrity's hash check is kept when controlFlowFlattening hides it from the integrity pass
 jsc-string-concealing	1	5	7	0	stringConcealing's base91 decoders over one packed string (UTF-8 through TextDecoder, Buffer or a fallback picked from the global object) are not decoded
 jsc-cff-calculator	1	1	2	0	calculator's operator function is kept when controlFlowFlattening hides its calls from the helpers pass
+jsc-dispatcher	1	1	2	0	dispatcher's name/flag/return-type function table and payload variable are not inlined back
