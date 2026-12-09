@@ -1,5 +1,6 @@
 pub(crate) mod args;
 pub mod array;
+mod array_sort;
 mod charged;
 mod implicit;
 

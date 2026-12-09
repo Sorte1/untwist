@@ -1,6 +1,6 @@
 # fixture-glob	lane-glob (safe|unsafe)	check (runs|machinery|simplified|node)	xfail|allow	cause-key: reason
 # An xfail that passes fails the run: remove its line when the cause is fixed. cargo xtask obf-options --dir fixtures/afterpack --baseline fixtures/afterpack/BASELINE ranks the cause keys.
-light--strings-1.js	*	machinery	xfail	afterpack-light-sort: the non-ASCII string decoders sort with a comparator, which the evaluator does not model, so the envelope is kept
+light--strings-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
 light--classes-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
 light--control-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched
 light--mixed-1.js	safe	machinery	xfail	afterpack-light-aliased: the decoded program passes built-ins around as values, so the default lane cannot prove the decoders' built-ins unpatched

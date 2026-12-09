@@ -2,7 +2,8 @@ use untwist::{Options, Pipeline};
 use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
-const UNSAFE_CLEAN: [&str; 7] = [
+const UNSAFE_CLEAN: [&str; 8] = [
+    "strings",
     "greeting",
     "functions",
     "objects",
@@ -106,10 +107,9 @@ fn a_program_that_passes_built_ins_around_keeps_its_envelope_in_the_default_lane
 }
 
 #[test]
-fn ascii_strings_decode_beside_a_sorting_decoder_the_evaluator_cannot_run() {
+fn the_sorting_non_ascii_decoders_decode_under_unsafe() {
     let code = unsafe_lane(&light("strings"));
-    assert!(code.contains("\"lorem\""), "{code}");
-    assert!(code.contains("% 95"), "{code}");
+    assert!(code.contains("caf\u{e9} na\u{ef}ve fa\u{e7}ade"), "{code}");
 }
 
 #[test]

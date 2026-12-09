@@ -49,7 +49,7 @@ fn precharge_slots<'a>(
     Ok(held.max(projected))
 }
 
-fn replace_items<'a>(
+pub(super) fn replace_items<'a>(
     host: &mut dyn Host<'a>,
     obj: &ObjRef<'a>,
     next: Vec<Value<'a>>,
@@ -68,7 +68,7 @@ fn replace_items<'a>(
 }
 
 pub fn install<'a>(realm: &mut Realm<'a>, table: &mut NativeTable<'a>) {
-    let members: [(&str, NativeFn<'a>); 15] = [
+    let members: [(&str, NativeFn<'a>); 16] = [
         ("push", native_push),
         ("pop", native_pop),
         ("shift", native_shift),
@@ -84,6 +84,7 @@ pub fn install<'a>(realm: &mut Realm<'a>, table: &mut NativeTable<'a>) {
         ("filter", native_filter),
         ("forEach", native_for_each),
         ("reduce", native_reduce),
+        ("sort", super::array_sort::native_sort),
     ];
     let pure_members = ["slice", "concat", "join", "indexOf", "includes"];
     let locally_pure_members = ["reverse"];
