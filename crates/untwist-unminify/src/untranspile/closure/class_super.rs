@@ -102,6 +102,9 @@ pub fn parent_call<'k, 'a>(
     if call.optional || callee.optional || !is_this(call.arguments.first()) {
         return None;
     }
+    if arguments_touch_this(call) {
+        return None;
+    }
     if !is_parent(&callee.object, parent, scoping) {
         return None;
     }
@@ -289,6 +292,14 @@ fn touches(statements: &[Statement<'_>]) -> Touches {
         touches.visit_statement(statement);
     }
     touches
+}
+
+fn arguments_touch_this(call: &CallExpression<'_>) -> bool {
+    let mut touches = Touches::default();
+    for argument in call.arguments.iter().skip(1) {
+        touches.visit_argument(argument);
+    }
+    touches.this
 }
 
 pub fn returns_value(function: &Function<'_>) -> bool {

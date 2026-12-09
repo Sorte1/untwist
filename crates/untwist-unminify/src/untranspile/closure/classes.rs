@@ -7,9 +7,10 @@ use untwist_core::pass::Cx;
 
 use super::class_build;
 use super::class_facts::{self, Facts, Ref};
-use super::class_shape::{plain_function, Member, Shapes};
+use super::class_shape::{plain_function, Member, Names, Shapes};
 use super::class_strict::strict_neutral;
 use super::class_super::{self, parent_of, Parent, SuperPlan};
+use super::global::is_site;
 use super::runtime::{Role, Runtime};
 use crate::notes::UNTRANSPILE_CLOSURE_CLASS_KEPT;
 
@@ -157,6 +158,9 @@ impl Planner<'_, '_, '_, '_> {
         let mut end = def.at + 1;
         let mut inherits = 0;
         while let Some(member) = body.get(end).and_then(|it| self.shapes.member(it, symbol)) {
+            if member == Member::Inherits && end != def.at + 1 {
+                return None;
+            }
             inherits += usize::from(member == Member::Inherits);
             end += 1;
         }
@@ -164,10 +168,40 @@ impl Planner<'_, '_, '_, '_> {
         (inherits == wanted).then_some(end)
     }
 
+    fn names(&self, symbol: SymbolId) -> Option<Names> {
+        let def = *self.defs.get(&symbol)?;
+        let end = self.run_end(symbol, def)?;
+        let mut names = Names::default();
+        for statement in &self.program.body[def.at + 1..end] {
+            if let Some(member) = self.shapes.member(statement, symbol) {
+                self.shapes.note_names(statement, member, &mut names);
+            }
+        }
+        Some(names)
+    }
+
+    fn names_fit(&self, symbol: SymbolId, parent: Option<&Parent>) -> bool {
+        let Some(own) = self.names(symbol) else {
+            return false;
+        };
+        if own.clash(&own.accessors) {
+            return false;
+        }
+        match parent {
+            Some(Parent::Symbol(parent)) => self
+                .names(*parent)
+                .is_none_or(|inherited| !own.clash(&inherited.accessors)),
+            _ => true,
+        }
+    }
+
     fn parent_fits(&self, parent: Option<&Parent>, plan: SuperPlan, at: usize) -> bool {
         let Some(Parent::Symbol(parent)) = parent else {
             return true;
         };
+        if !constant(*parent, self.shapes.scoping) {
+            return false;
+        }
         let Some(&def) = self.defs.get(parent) else {
             return false;
         };
@@ -183,14 +217,19 @@ impl Planner<'_, '_, '_, '_> {
         let scoping = self.shapes.scoping;
         let def = *self.defs.get(&symbol)?;
         let ctor = function_of(&self.program.body[def.at], def)?;
-        if !constant(symbol, scoping) || !strict_neutral(ctor, scoping) {
+        let runtime = self.shapes.runtime;
+        let forwards = |callee: &Expression<'_>| {
+            construct.is_some_and(|key| is_site(callee, key, runtime, scoping))
+        };
+        let renamed = def.declarator.is_some() && ctor.id.is_some();
+        if renamed || !constant(symbol, scoping) || !strict_neutral(ctor, scoping, &forwards) {
             return None;
         }
         let end = self.run_end(symbol, def)?;
         let members_strict = self.program.body[def.at + 1..end]
             .iter()
             .flat_map(member_functions)
-            .all(|function| strict_neutral(function, scoping));
+            .all(|function| strict_neutral(function, scoping, &forwards));
         let parent = self.parents.get(&symbol).cloned();
         let super_plan = class_super::plan(
             ctor,
@@ -199,7 +238,10 @@ impl Planner<'_, '_, '_, '_> {
             self.shapes.runtime,
             scoping,
         )?;
-        (members_strict && self.parent_fits(parent.as_ref(), super_plan, def.at)).then_some(Plan {
+        let fits = members_strict
+            && self.parent_fits(parent.as_ref(), super_plan, def.at)
+            && self.names_fit(symbol, parent.as_ref());
+        fits.then_some(Plan {
             symbol,
             def,
             end,
@@ -332,6 +374,7 @@ fn keep_fitting(plans: Vec<Plan>, facts: &Facts) -> Vec<Plan> {
         .map(|plan| {
             !facts.called.contains(&plan.symbol)
                 && !facts.proto_written.contains(&plan.symbol)
+                && !matches!(&plan.parent, Some(Parent::Symbol(parent)) if facts.proto_written.contains(parent))
                 && !facts.listed.contains(&plan.symbol)
         })
         .collect();

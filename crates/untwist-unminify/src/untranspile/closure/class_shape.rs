@@ -16,6 +16,22 @@ pub enum Member {
     Accessors { is_static: bool },
 }
 
+#[derive(Default)]
+pub struct Names {
+    pub methods: Vec<(bool, Option<String>)>,
+    pub accessors: Vec<(bool, String)>,
+}
+
+impl Names {
+    pub fn clash(&self, accessors: &[(bool, String)]) -> bool {
+        self.methods.iter().any(|(is_static, name)| {
+            accessors.iter().any(|(accessor_static, accessor)| {
+                is_static == accessor_static && name.as_ref().is_none_or(|name| name == accessor)
+            })
+        })
+    }
+}
+
 pub struct Shapes<'r, 's> {
     pub runtime: &'r Runtime,
     pub inherits: &'r Key,
@@ -258,6 +274,39 @@ impl Shapes<'_, '_> {
                 Some((child.as_expression()?, parent.as_expression()?))
             }
             _ => None,
+        }
+    }
+
+    pub fn note_names(&self, statement: &Statement<'_>, member: Member, names: &mut Names) {
+        let Statement::ExpressionStatement(statement) = statement else {
+            return;
+        };
+        match (member, statement.expression.without_parentheses()) {
+            (Member::Method { is_static }, Expression::AssignmentExpression(assign)) => {
+                let name = match &assign.left {
+                    AssignmentTarget::StaticMemberExpression(member) => {
+                        Some(member.property.name.as_str().to_string())
+                    }
+                    AssignmentTarget::ComputedMemberExpression(member) => {
+                        static_key_name(&member.expression).map(str::to_string)
+                    }
+                    _ => None,
+                };
+                names.methods.push((is_static, name));
+            }
+            (Member::Accessors { is_static }, Expression::CallExpression(call)) => {
+                let Some(Argument::ObjectExpression(map)) = call.arguments.get(1) else {
+                    return;
+                };
+                for property in &map.properties {
+                    if let ObjectPropertyKind::ObjectProperty(property) = property {
+                        if let Some(name) = property_name(property) {
+                            names.accessors.push((is_static, name.to_string()));
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

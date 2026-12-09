@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
+use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
@@ -28,16 +29,40 @@ struct Frame {
 
 struct Strict<'s> {
     scoping: &'s Scoping,
+    forwards: &'s dyn Fn(&Expression<'_>) -> bool,
     frames: Vec<Frame>,
     nested_declarations: FxHashSet<Span>,
+    plain_arguments: FxHashSet<ReferenceId>,
     bad: bool,
 }
 
-pub fn strict_neutral(function: &Function<'_>, scoping: &Scoping) -> bool {
+fn arguments_reference(expression: &Expression<'_>, scoping: &Scoping) -> Option<ReferenceId> {
+    let Expression::Identifier(id) = expression.without_parentheses() else {
+        return None;
+    };
+    let reference = id.reference_id.get()?;
+    (id.name.as_str() == "arguments" && scoping.get_reference(reference).symbol_id().is_none())
+        .then_some(reference)
+}
+
+fn plain_index(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression.without_parentheses(),
+        Expression::NumericLiteral(_) | Expression::Identifier(_)
+    )
+}
+
+pub fn strict_neutral(
+    function: &Function<'_>,
+    scoping: &Scoping,
+    forwards: &dyn Fn(&Expression<'_>) -> bool,
+) -> bool {
     let mut strict = Strict {
         scoping,
+        forwards,
         frames: Vec::new(),
         nested_declarations: FxHashSet::default(),
+        plain_arguments: FxHashSet::default(),
         bad: false,
     };
     strict.visit_function(function, ScopeFlags::Function);
@@ -114,6 +139,9 @@ impl<'a> VisitJs<'a> for Strict<'_> {
         visit_unary_expression,
         visit_call_expression,
         visit_static_member_expression,
+        visit_computed_member_expression,
+        visit_simple_assignment_target,
+        visit_spread_element,
         visit_numeric_literal,
         visit_string_literal,
     );
@@ -159,6 +187,11 @@ impl<'a> VisitJs<'a> for Strict<'_> {
             .map(|reference| self.scoping.get_reference(reference));
         let resolved = reference.is_some_and(|reference| reference.symbol_id().is_some());
         if name == "arguments" && !resolved {
+            let plain = it
+                .reference_id
+                .get()
+                .is_some_and(|reference| self.plain_arguments.contains(&reference));
+            self.bad |= !plain || reference.is_none_or(|reference| reference.is_write());
             if let Some(frame) = self.frames.last_mut() {
                 frame.reads_arguments = true;
             }
@@ -188,7 +221,16 @@ impl<'a> VisitJs<'a> for Strict<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         let deletes_name = it.operator == UnaryOperator::Delete
-            && matches!(it.argument.without_parentheses(), Expression::Identifier(_));
+            && match it.argument.without_parentheses() {
+                Expression::Identifier(_) => true,
+                Expression::ComputedMemberExpression(member) => {
+                    arguments_reference(&member.object, self.scoping).is_some()
+                }
+                Expression::StaticMemberExpression(member) => {
+                    arguments_reference(&member.object, self.scoping).is_some()
+                }
+                _ => false,
+            };
         self.bad |= deletes_name;
         walk_js::walk_unary_expression(self, it);
     }
@@ -197,6 +239,22 @@ impl<'a> VisitJs<'a> for Strict<'_> {
         let direct_eval = matches!(it.callee.without_parentheses(),
             Expression::Identifier(id) if id.name.as_str() == "eval");
         self.bad |= direct_eval;
+        let applies = matches!(it.callee.without_parentheses(),
+            Expression::StaticMemberExpression(member) if member.property.name.as_str() == "apply");
+        if let (true, Some(Argument::Identifier(_))) = (applies, it.arguments.get(1)) {
+            let forwarded = it.arguments[1]
+                .as_expression()
+                .and_then(|argument| arguments_reference(argument, self.scoping));
+            self.plain_arguments.extend(forwarded);
+        }
+        if (self.forwards)(&it.callee) {
+            let forwarded = it
+                .arguments
+                .iter()
+                .filter_map(Argument::as_expression)
+                .filter_map(|argument| arguments_reference(argument, self.scoping));
+            self.plain_arguments.extend(forwarded);
+        }
         walk_js::walk_call_expression(self, it);
     }
 
@@ -205,7 +263,36 @@ impl<'a> VisitJs<'a> for Strict<'_> {
             && matches!(it.object.without_parentheses(),
                 Expression::Identifier(id) if id.name.as_str() == "arguments");
         self.bad |= frame_read;
+        if it.property.name.as_str() == "length" {
+            let read = arguments_reference(&it.object, self.scoping);
+            self.plain_arguments.extend(read);
+        }
         walk_js::walk_static_member_expression(self, it);
+    }
+
+    fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
+        if plain_index(&it.expression) {
+            let read = arguments_reference(&it.object, self.scoping);
+            self.plain_arguments.extend(read);
+        }
+        walk_js::walk_computed_member_expression(self, it);
+    }
+
+    fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+        let object = match it {
+            SimpleAssignmentTarget::ComputedMemberExpression(member) => Some(&member.object),
+            SimpleAssignmentTarget::StaticMemberExpression(member) => Some(&member.object),
+            _ => None,
+        };
+        self.bad |=
+            object.is_some_and(|object| arguments_reference(object, self.scoping).is_some());
+        walk_js::walk_simple_assignment_target(self, it);
+    }
+
+    fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
+        let spread = arguments_reference(&it.argument, self.scoping);
+        self.plain_arguments.extend(spread);
+        walk_js::walk_spread_element(self, it);
     }
 
     fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
