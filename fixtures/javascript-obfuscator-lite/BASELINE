@@ -1,8 +1,8 @@
 # javascript-obfuscator-lite option matrix baseline, written by cargo xtask obf-options --baseline
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
-assignment-junk	8	5/8	5/8	-	0	lite-assignment-junk (6)
-binary-expression	8	7/8	7/8	-	0	lite-binary-wrapper (2)
+assignment-junk	8	8/8	8/8	-	0	-
+binary-expression	8	8/8	8/8	-	0	-
 boolean-literal	8	8/8	8/8	-	0	-
 compact	8	0/8	0/8	-	0	lite-string-array (2), lite-zombie (14)
 control-flow	8	8/8	8/8	-	0	-
@@ -21,6 +21,4 @@ zombie-code	8	0/8	0/8	-	0	lite-zombie (16)
 lite-zombie	4	29	58	0	zombieCode's write-only var _N = ...; _N = ...; pairs are not removed
 lite-string-array	3	3	6	0	the top-level string array names a module as require(_0[i].split("").reverse().join("")), which the reach check cannot read, so it is not inlined
 lite-eval	1	4	4	0	safe lane: an eval(String.fromCharCode(...)) expression layer is kept, its site is not a shape the layer rules cover
-lite-assignment-junk	1	3	6	0	assignmentJunk's function () { return LITERAL; }() is not folded
-lite-binary-wrapper	1	1	2	0	binaryExpression's function (s, h) { return s OP h; }(a, b) is not inlined when an argument is not a constant
 lite-string-method	1	1	1	0	safe lane: a string-array read is the base of a method call ('2026-11-03'.match(...)) and the built-in scan cannot show String.prototype unpatched, so a missing method could print the read's text in its error and the array is not inlined

@@ -295,6 +295,11 @@
     "unsafe": false
   },
   {
+    "name": "inline-immediate-calls",
+    "stage": "cleanup",
+    "unsafe": false
+  },
+  {
     "name": "fold-pure-calls",
     "stage": "cleanup",
     "unsafe": false
