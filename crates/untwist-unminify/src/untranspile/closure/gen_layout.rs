@@ -152,7 +152,7 @@ impl Placer<'_> {
                 continue;
             };
             match self.graph.nodes.get(*ix)?.tail {
-                Tail::Exit(Exit::LeaveFinally(next)) if finally => {
+                Tail::Exit(Exit::LeaveFinally(next, _)) if finally => {
                     out.push(self.graph.node_of(next)?);
                 }
                 Tail::Exit(Exit::LeaveTry { next, .. }) if !finally => {
@@ -320,13 +320,34 @@ fn expected(layout: &Layout, place: &Place) -> Option<State> {
     Some(state)
 }
 
+fn finally_depth(layout: &Layout, ix: Ix) -> Option<u32> {
+    let place = layout.places.get(&ix)?;
+    let finals = place
+        .iter()
+        .filter(|(_, part)| *part == Part::Finally)
+        .count();
+    u32::try_from(finals.checked_sub(1)?).ok()
+}
+
+fn depth_fits(graph: &Graph, layout: &Layout, ix: Ix) -> bool {
+    let Some(node) = graph.nodes.get(ix) else {
+        return false;
+    };
+    match node.tail {
+        Tail::Exit(Exit::LeaveFinally(_, depth)) => finally_depth(layout, ix) == Some(depth),
+        _ => true,
+    }
+}
+
 fn leads_fit(graph: &Graph, layout: &Layout, ix: Ix) -> bool {
     let Some(node) = graph.nodes.get(ix) else {
         return false;
     };
     let lead_ok = match node.lead {
         Lead::Plain => !layout.handler_entry(ix) && layout.started_by(ix).is_none(),
-        Lead::Op(Op::EnterFinally { .. }) => layout.finally_of(ix).is_some(),
+        Lead::Op(Op::EnterFinally { depth, .. }) => {
+            layout.finally_of(ix).is_some() && finally_depth(layout, ix) == Some(depth)
+        }
         Lead::Op(_) => layout.started_by(ix).is_some(),
         Lead::Catch(..) => layout.catch_of(ix).is_some(),
     };
@@ -390,6 +411,6 @@ pub fn validate(graph: &Graph, layout: &Layout) -> bool {
                 .into_iter()
                 .all(|edge| jump(layout, *ix, edge).is_some())
         });
-        states && edges && leads_fit(graph, layout, *ix)
+        states && edges && leads_fit(graph, layout, *ix) && depth_fits(graph, layout, *ix)
     })
 }

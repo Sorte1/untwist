@@ -47,8 +47,8 @@ pub const UNTRANSPILE_CLOSURE_CLASS_KEPT: &str = "Closure Compiler classes kept 
 
 pub const UNTRANSPILE_CLOSURE_GENERATOR_KEPT: &str = "Closure Compiler generator or async state \
      machines kept: a program reads this, arguments or its context other than through the runtime's \
-     calls, jumps past a finally block, nests finally contexts, or an address does not keep the \
-     handlers a restored try statement would give it";
+     calls, jumps past a finally block, enters a finally block at a depth its place does not have, \
+     or an address does not keep the handlers a restored try statement would give it";
 
 pub const UNTRANSPILE_CLOSURE_LOOP_KEPT: &str = "Closure Compiler per-iteration loop objects \
      kept: the object is read or written other than through its properties and the closures it is \

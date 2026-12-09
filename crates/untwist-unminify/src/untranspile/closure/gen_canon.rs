@@ -281,7 +281,7 @@ impl<'a> Builder<'_, 'a, '_> {
             Exit::LeaveTry { next, catch } => {
                 self.goto(ix, Edge::LeaveTry(self.graph.node_of(next)?, catch))?
             }
-            Exit::LeaveFinally(next) => {
+            Exit::LeaveFinally(next, _) => {
                 jump(
                     self.layout,
                     ix,

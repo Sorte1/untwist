@@ -27,12 +27,13 @@ use super::gen_spine::{self, Ctx};
 use super::rest::{self, RestGate};
 use super::runtime::{Definition, Key, Role, Runtime, Trust};
 use super::template::{self, Strings, TemplateGate};
-use super::{gen_graph, gen_layout, gen_trace};
+use super::{async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_trace};
 
 const CREATE: &str = "generator.createGenerator";
 const ASYNC: &str = "asyncExecutePromiseGeneratorProgram";
 const GENERATOR_RUNTIME: &str = "generator.";
 const ASYNC_RUNTIME: &str = "asyncExecutePromiseGenerator";
+const WRAPPER_RUNTIME: &str = "AsyncGeneratorWrapper";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Flavor {
@@ -43,6 +44,7 @@ enum Flavor {
 struct Trusted {
     generator: bool,
     async_fn: bool,
+    async_generator: bool,
 }
 
 fn ready(runtime: &Runtime, definition: &Definition) -> bool {
@@ -243,6 +245,13 @@ struct Sites<'c, 'a, 'x, 'r> {
 }
 
 impl<'a> Sites<'_, 'a, '_, '_> {
+    fn async_generator(&mut self, function: &mut Function<'a>) {
+        if async_wrap::rewrite(function, self.root, self.cx).is_some() {
+            self.changes += 1;
+        }
+        self.changes += for_await::rewrite(function, self.root, self.cx);
+    }
+
     fn rewrite(&mut self, function: &mut Function<'a>) -> Option<()> {
         if self.accessors.contains(&function.span) {
             return None;
@@ -326,6 +335,9 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         if self.trusted.generator && self.rewrite(it).is_some() {
             self.changes += 1;
         }
+        if self.trusted.async_generator {
+            self.async_generator(it);
+        }
     }
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
@@ -386,6 +398,9 @@ pub fn convert<'a>(
     let trusted = Trusted {
         generator,
         async_fn: generator && trusted_prefix(runtime, ASYNC_RUNTIME),
+        async_generator: generator
+            && trusted_prefix(runtime, WRAPPER_RUNTIME)
+            && trusted_prefix(runtime, for_await_shape::MAKE),
     };
     let destructure = gate(runtime, lane.literal_only);
     let rest = runtime.usable(Role::RestArguments).map(|key| RestGate {
