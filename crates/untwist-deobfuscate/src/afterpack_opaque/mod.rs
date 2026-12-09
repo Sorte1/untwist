@@ -1,0 +1,136 @@
+mod numeric;
+mod plan;
+mod prelude;
+mod remove;
+mod settle;
+mod uses;
+
+use oxc_ast::ast::*;
+use oxc_ast_visit::VisitMut;
+use oxc_semantic::Scoping;
+use oxc_syntax::symbol::SymbolId;
+use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::pass::{Cx, Interest, Pass};
+use untwist_core::semantic::builtins::{
+    patched_by_another_input, scan_outside, Builtins, Reliance,
+};
+use untwist_core::semantic::{has_module_syntax, scope_hazard};
+
+use plan::Plan;
+use prelude::Prelude;
+use remove::Remove;
+use settle::Settle;
+
+pub const PASS: &str = "fold-afterpack-opaque";
+
+const GLOBAL_OBJECT: Reliance = Reliance {
+    roots: &[numeric::GLOBAL],
+    members: &[(numeric::GLOBAL, false, &[numeric::GLOBAL])],
+};
+
+#[derive(Default)]
+pub struct FoldAfterpackOpaque {
+    settled: bool,
+}
+
+pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
+    Box::new(FoldAfterpackOpaque::default())
+}
+
+fn names_the_global(scoping: &Scoping) -> bool {
+    scoping
+        .root_unresolved_references()
+        .contains_key(numeric::GLOBAL)
+}
+
+fn owners(preludes: &[Prelude]) -> FxHashMap<SymbolId, usize> {
+    preludes
+        .iter()
+        .enumerate()
+        .flat_map(|(index, prelude)| prelude.values.keys().map(move |symbol| (*symbol, index)))
+        .collect()
+}
+
+fn global_intact(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    module: bool,
+    preludes: &[Prelude],
+) -> bool {
+    let skipped: FxHashSet<_> = preludes
+        .iter()
+        .flat_map(|prelude| prelude.statements.iter().copied())
+        .collect();
+    scan_outside(program, scoping, module, &GLOBAL_OBJECT, &skipped) == Builtins::Intact
+}
+
+fn proven(program: &Program<'_>, scoping: &Scoping, mut preludes: Vec<Prelude>) -> Vec<Prelude> {
+    if patched_by_another_input(&GLOBAL_OBJECT) {
+        return Vec::new();
+    }
+    let module = has_module_syntax(program);
+    let first = (!module).then(|| prelude::runs_first(program)).flatten();
+    let all_first = preludes.iter().all(|prelude| Some(prelude.scope) == first);
+    if !all_first && !global_intact(program, scoping, module, &preludes) {
+        preludes.retain(|prelude| Some(prelude.scope) == first);
+    }
+    preludes
+}
+
+fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<Plan> {
+    let mut preludes = prelude::find(program, scoping);
+    if !unsafe_lane && !preludes.is_empty() {
+        preludes = proven(program, scoping, preludes);
+    }
+    if preludes.is_empty() {
+        return None;
+    }
+    let owners = owners(&preludes);
+    let pieces: Vec<_> = preludes.iter().map(|p| p.pieces.clone()).collect();
+    let uses = uses::scan(program, scoping, &owners, &pieces);
+    Some(plan::plan(&preludes, &uses, &owners))
+}
+
+fn rewrite<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>, plan: &Plan) -> usize {
+    let reads: FxHashMap<_, _> = plan.reads.iter().cloned().collect();
+    let wanted = reads.len();
+    let mut settle = Settle::new(cx, reads);
+    settle.visit_program(program);
+    let changes = settle.replaced + settle.folded;
+    if settle.replaced != wanted {
+        return changes;
+    }
+    let mut remove = Remove::new(cx, &plan.removed);
+    remove.visit_program(program);
+    changes + remove.changes
+}
+
+impl<'a> Pass<'a> for FoldAfterpackOpaque {
+    fn name(&self) -> &'static str {
+        PASS
+    }
+
+    fn interest(&self) -> Interest {
+        Interest::EXIT_PROGRAM
+    }
+
+    fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        if !names_the_global(cx.scoping()) || scope_hazard(cx.scoping()).is_some() {
+            return;
+        }
+        let Some(plan) = analyse(program, cx.scoping(), cx.opts.unsafe_transforms) else {
+            return;
+        };
+        let changes = rewrite(program, cx, &plan);
+        if changes == 0 {
+            return;
+        }
+        cx.changed_by(changes);
+        *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
+        cx.binding_moved();
+    }
+}

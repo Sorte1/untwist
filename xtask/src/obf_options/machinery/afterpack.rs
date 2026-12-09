@@ -9,7 +9,7 @@ use super::Found;
 const PRINTABLE_SPAN: f64 = 95.0;
 const GLOBAL: &str = "globalThis";
 
-pub const AFTERPACK: [&str; 7] = [
+pub const AFTERPACK: [&str; 8] = [
     "afterpack_coercion_chars",
     "afterpack_ascii_shift",
     "afterpack_global_params",
@@ -17,7 +17,10 @@ pub const AFTERPACK: [&str; 7] = [
     "afterpack_copy_chains",
     "afterpack_state_loops",
     "afterpack_mba",
+    "afterpack_opaque_values",
 ];
+
+const GLOBAL_CONSTANTS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 
 pub fn measure_into(source: &str, found: &mut Found) {
     let alloc = Allocator::default();
@@ -188,6 +191,19 @@ fn is_double_not(unary: &UnaryExpression) -> bool {
                 && matches!(inner.argument.without_parentheses(), Expression::UnaryExpression(_) | Expression::BinaryExpression(_)))
 }
 
+fn holds_global(expr: &Expression) -> bool {
+    match expr.without_parentheses() {
+        Expression::ConditionalExpression(conditional) => {
+            holds_global(&conditional.consequent) || holds_global(&conditional.alternate)
+        }
+        other => ident_name(other) == Some(GLOBAL),
+    }
+}
+
+fn is_opaque_value(member: &StaticMemberExpression) -> bool {
+    GLOBAL_CONSTANTS.contains(&member.property.name.as_str()) && holds_global(&member.object)
+}
+
 fn passes_global(call: &CallExpression) -> bool {
     matches!(
         call.callee.without_parentheses(),
@@ -238,6 +254,13 @@ impl<'a> Visit<'a> for Scan {
         walk::walk_while_statement(self, it);
     }
 
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if is_opaque_value(it) {
+            self.found.bump("afterpack_opaque_values");
+        }
+        walk::walk_static_member_expression(self, it);
+    }
+
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if is_double_not(it) {
             self.found.bump("afterpack_mba");
@@ -271,6 +294,11 @@ mod tests {
                 "afterpack_state_loops",
             ),
             ("f(~~(~~(h * h - h) & ~~1));", "afterpack_mba"),
+            ("var X = +globalThis.NaN & 7;", "afterpack_opaque_values"),
+            (
+                "var X = +(X === X ? 806 : globalThis).undefined | 0;",
+                "afterpack_opaque_values",
+            ),
             (
                 "f(((a, b) => (a = g(), b = a))());",
                 "afterpack_copy_chains",
