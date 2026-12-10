@@ -105,7 +105,7 @@ fn a_unit_whose_inputs_are_unchanged_replays_the_same_output() {
     );
 }
 
-const STALE_SEQUENCE: [&str; 3] = [IN_ORDER, IN_ORDER, REVERSED];
+const STALE_SEQUENCE: [&str; 2] = [IN_ORDER, REVERSED];
 
 #[test]
 fn a_key_without_the_call_arguments_replays_a_stale_unit() {
@@ -113,17 +113,37 @@ fn a_key_without_the_call_arguments_replays_a_stale_unit() {
     let (fresh, _) = rounds(&STALE_SEQUENCE, false, false);
     let (stale, hits) = rounds(&STALE_SEQUENCE, true, true);
     assert_eq!(hits, 1);
-    assert_eq!(stale[1], fresh[1]);
-    assert_ne!(stale[2], fresh[2]);
+    assert_eq!(stale[0], fresh[0]);
+    assert_ne!(stale[1], fresh[1]);
 }
 
 #[test]
-fn a_unit_decoded_once_is_not_replayed() {
+fn a_unit_that_reaches_the_floor_by_its_steps_is_kept_on_its_first_decode() {
     let _serial = serial();
-    let (kept, hits) = rounds(&[IN_ORDER, REVERSED, IN_ORDER], true, false);
-    let (fresh, _) = rounds(&[IN_ORDER, REVERSED, IN_ORDER], false, false);
+    let (kept, hits) = rounds(&[IN_ORDER, IN_ORDER], true, false);
+    let (fresh, _) = rounds(&[IN_ORDER, IN_ORDER], false, false);
+    assert_eq!(kept, fresh);
+    assert_eq!(hits, 1);
+}
+
+fn long_text_source() -> String {
+    let long = "x".repeat(600_000);
+    let array = format!("var h = ['1', '{long}', '3'];");
+    format!(
+        "{}{IN_ORDER}",
+        UNROTATED.replace("var h = ['1', '2', '3'];", &array)
+    )
+}
+
+#[test]
+fn a_first_decode_holding_more_than_the_byte_cap_is_not_kept() {
+    let _serial = serial();
+    let sources = vec![long_text_source(); 2];
+    let (kept, hits) = observed_rounds(&sources, true, Some(0));
+    let (fresh, _) = observed_rounds(&sources, false, Some(0));
     assert_eq!(kept, fresh);
     assert_eq!(hits, 0);
+    assert!(kept[1].0.contains("xxxx"), "the long text decodes");
 }
 
 const FAILING_FUEL: u64 = 200_000;
@@ -175,8 +195,12 @@ fn a_failed_unit_whose_inputs_are_unchanged_replays_its_failure_and_its_steps() 
 const MANY_CHEAP_CALLS: usize = 20_000;
 
 fn many_calls() -> String {
+    many_calls_from(0)
+}
+
+fn many_calls_from(first: usize) -> String {
     let calls: Vec<String> = (0..MANY_CHEAP_CALLS)
-        .map(|index| format!("__DECODE_0__(0x{:x})", index % 3))
+        .map(|index| format!("__DECODE_0__(0x{:x})", (index + first) % 3))
         .collect();
     format!("{UNROTATED}console['log']([{}]);", calls.join(", "))
 }
@@ -239,6 +263,16 @@ fn a_unit_with_many_cheap_calls_is_kept_at_the_default_floor_and_replayed_once()
     assert_eq!(kept, fresh);
     assert_eq!(hits, 1);
     assert!(kept[2].0.contains("\"3\""), "every call decodes");
+}
+
+#[test]
+fn a_unit_kept_through_its_calls_and_decoded_once_is_not_replayed() {
+    let _serial = serial();
+    let sources = vec![many_calls(), many_calls_from(1), many_calls()];
+    let (kept, hits) = observed_rounds(&sources, true, None);
+    let (fresh, _) = observed_rounds(&sources, false, None);
+    assert_eq!(kept, fresh);
+    assert_eq!(hits, 0);
 }
 
 #[test]

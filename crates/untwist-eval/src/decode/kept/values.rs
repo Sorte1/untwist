@@ -89,6 +89,16 @@ impl KeptValues {
             .sum()
     }
 
+    pub(super) fn held_bytes(&self) -> u64 {
+        self.kept
+            .iter()
+            .map(|kept| match kept {
+                Kept::Text(text) => (text.units.len() as u64).saturating_mul(2),
+                Kept::Plain(_) => 0,
+            })
+            .sum()
+    }
+
     pub(super) fn charged(self, ledger: Option<&Rc<HeapLedger>>) -> Vec<Option<Decoded>> {
         let values: Vec<Decoded> = self
             .kept
