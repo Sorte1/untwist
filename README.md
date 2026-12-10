@@ -344,7 +344,10 @@ the wrapper. For that scan only, AfterPack's built-in helpers (`((G) => ((rc) =>
 of an array literal as `new`, and `RegExp` of string literals as `new RegExp`: a program that
 writes the built-in after the helper captured it shows that write to the scan either way; the unsafe lane decodes them on its premise that the built-ins are not patched.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
-binding named `globalThis` exists and nothing assigns it.
+binding named `globalThis` exists and nothing assigns or deletes it, as a name or as a property of
+that parameter, of `this` or of `globalThis`. Decoding runs the decoders once per distinct call
+text, all calls of one envelope share one evaluation budget, and a call that exhausts it ends
+decoding for the calls after it.
 The medium and harder presets put that wrapper inside an arrow called without arguments and give
 the decoders extra numeric key parameters (`eH("I-zaKN)", 526465, 344619)`); once the opaque value
 and key below are folded, the arrow holds only the wrapper call, and both lanes decode and unwrap

@@ -1,11 +1,12 @@
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, Visit};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 
 const MAX_BRANCHES: usize = 256;
 
@@ -185,29 +186,21 @@ fn machine(statements: &[Statement<'_>], index: usize, scoping: &Scoping) -> Opt
     })
 }
 
-struct Finder<'s> {
-    scoping: &'s Scoping,
-    machines: Vec<Machine>,
-}
-
-impl<'a> Visit<'a> for Finder<'_> {
-    fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
+pub(super) fn find(program: &Program<'_>, scoping: &Scoping) -> Vec<Machine> {
+    let mut machines = Vec::new();
+    let mut statements = |it: &AVec<'_, Statement<'_>>| {
         for index in 0..it.len() {
             if candidate(&it[index]) {
-                if let Some(machine) = machine(it, index, self.scoping) {
-                    self.machines.push(machine);
+                if let Some(machine) = machine(it, index, scoping) {
+                    machines.push(machine);
                 }
             }
         }
-        walk::walk_statements(self, it);
-    }
-}
-
-pub(super) fn find(program: &Program<'_>, scoping: &Scoping) -> Vec<Machine> {
-    let mut finder = Finder {
-        scoping,
-        machines: Vec::new(),
     };
-    finder.visit_program(program);
-    finder.machines
+    Hooks {
+        statements: Some(&mut statements),
+        ..Hooks::default()
+    }
+    .visit_program(program);
+    machines
 }

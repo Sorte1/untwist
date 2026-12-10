@@ -312,6 +312,24 @@ unminify pass, on the program as the deobfuscate stage left it.
   `TypeError` (the same holds for the source Closure compiled). An async function whose
   parameters have defaults or patterns keeps its program: a native `async` function turns a
   throw while binding them into a rejection, where the lowered function throws at the call.
+  In `ADVANCED` output the runtime has no `$jscomp` namespace and its methods and fields are
+  renamed (`ctx.o(2)` for `jumpTo`, `ctx.i` read in place of `getNextAddressJsc()`). The pass
+  finds it by shape: the context constructor, the engine, the generator object,
+  `createGenerator` (also the copy Closure inlines for a single generator function, which names
+  that function itself), the async driver and every method assigned to the context's and the
+  engine's `prototype` must match a known fingerprint taken with property names as placeholders,
+  and the placeholders must bind to one name each across all of them (two roles never share a
+  name, a field never shares a method's name, and no placeholder takes a name the runtime uses
+  as is, such as `value` or `next`). Each role then comes from the method's body, not its name,
+  and the program's calls and the context's address and received-value reads are mapped to the
+  `SIMPLE` vocabulary before the reading above. Every runtime function must be bound once and
+  never written, the context and engine constructors must be read only by their own
+  `prototype` assignments and the runtime functions that build them, and every method assigned
+  to either `prototype` must be recognised; otherwise every generator keeps its state machine.
+  A program that reads another context field or calls a method with no restored meaning
+  (`jumpThroughFinallyBlocks`, `forIn`) keeps its own. Once no generator needs it, the renamed
+  runtime, its `prototype` assignments and Closure's `setPrototypeOf` probe are removed like
+  the rest of the runtime.
 - **Async generators and `for await` (`--unsafe` only).** A function whose body is only `return
   new $jscomp.AsyncGeneratorWrapper(function* () { … }())`, once the inner program is a
   `function*`, becomes `async function*` with the inner body: `yield new
@@ -330,8 +348,8 @@ unminify pass, on the program as the deobfuscate stage left it.
   error, which the restored loop does not). Both rest on the async premise above;
   the loop also assumes **`return` gives an object**, which native `for await` checks.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
-  there is no super call to restore), `ADVANCED` generators and async functions (the runtime is
-  renamed), async generators that delegate with `yield*`,
+  there is no super call to restore), `ADVANCED` async generators (their wrapper is renamed),
+  async generators that delegate with `yield*`,
   `$jscomp.asyncExecutePromiseGeneratorFunction`, nested or object destructuring, and helpers defined after the first user
   statement keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.

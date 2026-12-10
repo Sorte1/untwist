@@ -435,7 +435,8 @@ impl<'a> Builder<'_, '_, 'a, '_> {
             }
             Expression::LogicalExpression(logical)
                 if logical.operator != LogicalOperator::Coalesce
-                    && mentions(&logical.right, self.ctx) =>
+                    && (mentions(&logical.right, self.ctx)
+                        || self.ctx.address_test(&logical.left).is_some()) =>
             {
                 let then = self.expression_statement(&logical.right)?;
                 let negate = logical.operator == LogicalOperator::Or;

@@ -23,14 +23,15 @@ use super::super::structure_tidy::tidy;
 use super::chain::{callee_path, resolves_to};
 use super::destructure::{self, Gate};
 use super::gen_canon::{self, Closure, CtxReads};
+use super::gen_roles::{self, Roles};
 use super::gen_spine::{self, Ctx};
 use super::object_spread::{self, SpreadGate};
 use super::rest::{self, RestGate};
 use super::runtime::{Definition, Key, Role, Runtime, Trust};
 use super::template::{self, Strings, TemplateGate};
 use super::{
-    async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_trace, object_pattern,
-    param_pattern, template_tag,
+    async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_normal, gen_trace,
+    object_pattern, param_pattern, template_tag,
 };
 
 const CREATE: &str = "generator.createGenerator";
@@ -73,11 +74,11 @@ fn trusted_prefix(runtime: &Runtime, prefix: &str) -> bool {
 
 fn flavor_of(
     call: &CallExpression<'_>,
-    root: SymbolId,
+    root: Option<SymbolId>,
     trusted: &Trusted,
     scoping: &Scoping,
 ) -> Option<Flavor> {
-    match callee_path(&call.callee, root, scoping)?.as_str() {
+    match callee_path(&call.callee, root?, scoping)?.as_str() {
         CREATE if trusted.generator && call.arguments.len() == 2 => Some(Flavor::Generator),
         ASYNC if trusted.async_fn && call.arguments.len() == 1 => Some(Flavor::Async),
         _ => None,
@@ -126,9 +127,74 @@ struct Site<'k, 'a> {
     statements: &'k [Statement<'a>],
 }
 
+struct Callees<'r> {
+    root: Option<SymbolId>,
+    roles: Option<&'r Roles>,
+}
+
+fn plain_callee<'k, 'a>(callee: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+    match callee.without_parentheses() {
+        Expression::SequenceExpression(sequence) if sequence.expressions.len() == 2 => {
+            let [first, last] = sequence.expressions.as_slice() else {
+                return None;
+            };
+            matches!(first.without_parentheses(), Expression::NumericLiteral(_))
+                .then(|| last.without_parentheses())
+        }
+        other => Some(other),
+    }
+}
+
+fn own_symbol(function: &Function<'_>) -> Option<SymbolId> {
+    function.id.as_ref().and_then(|id| id.symbol_id.get())
+}
+
+fn advanced_flavor(
+    call: &CallExpression<'_>,
+    function: &Function<'_>,
+    roles: &Roles,
+    trusted: &Trusted,
+    scoping: &Scoping,
+) -> Option<Flavor> {
+    let Expression::Identifier(id) = plain_callee(&call.callee)? else {
+        return None;
+    };
+    let symbol = scoping.get_reference(id.reference_id.get()?).symbol_id()?;
+    let args = call.arguments.len();
+    let created =
+        roles.create == Some(symbol) && args == 2 && names_itself(function, call, scoping);
+    let fixed = args == 1
+        && roles.fixed.is_some_and(|(create, caller)| {
+            create == symbol
+                && own_symbol(function) == Some(caller)
+                && never_written(caller, scoping)
+        });
+    if trusted.generator && (created || fixed) {
+        return Some(Flavor::Generator);
+    }
+    (trusted.async_fn && roles.async_program == Some(symbol) && args == 1).then_some(Flavor::Async)
+}
+
+fn flavor_at(
+    call: &CallExpression<'_>,
+    function: &Function<'_>,
+    callees: &Callees<'_>,
+    trusted: &Trusted,
+    scoping: &Scoping,
+) -> Option<Flavor> {
+    if let Some(roles) = callees.roles {
+        return advanced_flavor(call, function, roles, trusted, scoping);
+    }
+    let flavor = flavor_of(call, callees.root, trusted, scoping)?;
+    if flavor == Flavor::Generator && !names_itself(function, call, scoping) {
+        return None;
+    }
+    Some(flavor)
+}
+
 fn site<'k, 'a>(
     function: &'k Function<'a>,
-    root: SymbolId,
+    callees: &Callees<'_>,
     trusted: &Trusted,
     scoping: &Scoping,
 ) -> Option<Site<'k, 'a>> {
@@ -136,10 +202,7 @@ fn site<'k, 'a>(
         return None;
     }
     let call = returned_call(function)?;
-    let flavor = flavor_of(call, root, trusted, scoping)?;
-    if flavor == Flavor::Generator && !names_itself(function, call, scoping) {
-        return None;
-    }
+    let flavor = flavor_at(call, function, callees, trusted, scoping)?;
     if flavor != Flavor::Generator && !plain_params(&function.params) {
         return None;
     }
@@ -249,7 +312,8 @@ pub struct Lane {
 
 struct Sites<'c, 'a, 'x, 'r> {
     cx: &'c mut Cx<'a, 'x>,
-    root: SymbolId,
+    root: Option<SymbolId>,
+    roles: Option<&'r Roles>,
     trusted: Trusted,
     destructure: Option<Gate<'r>>,
     rest: Option<RestGate<'r>>,
@@ -266,10 +330,13 @@ struct Sites<'c, 'a, 'x, 'r> {
 
 impl<'a> Sites<'_, 'a, '_, '_> {
     fn async_generator(&mut self, function: &mut Function<'a>) {
-        if async_wrap::rewrite(function, self.root, self.cx).is_some() {
+        let Some(root) = self.root else {
+            return;
+        };
+        if async_wrap::rewrite(function, root, self.cx).is_some() {
             self.changes += 1;
         }
-        self.changes += for_await::rewrite(function, self.root, self.cx);
+        self.changes += for_await::rewrite(function, root, self.cx);
     }
 
     fn rewrite(&mut self, function: &mut Function<'a>) -> Option<()> {
@@ -277,8 +344,27 @@ impl<'a> Sites<'_, 'a, '_, '_> {
             return None;
         }
         let scoping = self.cx.scoping();
-        let found = site(function, self.root, &self.trusted, scoping)?;
+        let callees = Callees {
+            root: self.root,
+            roles: self.roles,
+        };
+        let found = site(function, &callees, &self.trusted, scoping)?;
         let flavor = found.flavor;
+        let normal = match self.roles {
+            Some(roles) => gen_normal::normalized(found.statements, found.ctx, roles, self.cx),
+            None => None,
+        };
+        let found = match (&normal, self.roles) {
+            (Some(statements), _) => Site {
+                statements,
+                ..found
+            },
+            (None, Some(_)) => {
+                self.kept += 1;
+                return None;
+            }
+            (None, None) => found,
+        };
         let Some(statements) = emit(function, &found, self.cx) else {
             self.kept += 1;
             return None;
@@ -354,7 +440,8 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
                 self.changes += 1;
             }
         }
-        if self.trusted.generator && self.rewrite(it).is_some() {
+        let trusted = self.trusted.generator || self.trusted.async_fn;
+        if trusted && self.rewrite(it).is_some() {
             self.changes += 1;
         }
         if self.trusted.async_generator && !accessor {
@@ -419,22 +506,38 @@ fn gate<'r>(runtime: &'r Runtime, literal_only: bool) -> Option<Gate<'r>> {
     })
 }
 
-pub fn convert<'a>(
-    program: &mut Program<'a>,
-    runtime: &Runtime,
-    lane: &Lane,
-    cx: &mut Cx<'a, '_>,
-) -> usize {
-    let Some(root) = runtime.namespace else {
-        return 0;
-    };
+fn trusted_in(runtime: &Runtime, lane: &Lane) -> Trusted {
     let generator = lane.generators && trusted_prefix(runtime, GENERATOR_RUNTIME);
-    let trusted = Trusted {
+    Trusted {
         generator,
         async_fn: generator && trusted_prefix(runtime, ASYNC_RUNTIME),
         async_generator: generator
             && trusted_prefix(runtime, WRAPPER_RUNTIME)
             && trusted_prefix(runtime, for_await_shape::MAKE),
+    }
+}
+
+pub fn convert<'a>(
+    program: &mut Program<'a>,
+    runtime: &Runtime,
+    lane: &Lane,
+    registered: &mut Vec<Definition>,
+    cx: &mut Cx<'a, '_>,
+) -> usize {
+    let root = runtime.namespace;
+    let mut roles = (root.is_none() && lane.generators)
+        .then(|| gen_roles::identify(program, runtime, cx.scoping()))
+        .flatten();
+    if let Some(roles) = roles.as_mut() {
+        registered.append(&mut roles.definitions);
+    }
+    let trusted = match &roles {
+        Some(roles) => Trusted {
+            generator: roles.create.is_some() || roles.fixed.is_some(),
+            async_fn: roles.async_program.is_some(),
+            async_generator: false,
+        },
+        None => trusted_in(runtime, lane),
     };
     let destructure = gate(runtime, lane.literal_only);
     let rest = runtime.usable(Role::RestArguments).map(|key| RestGate {
@@ -459,6 +562,7 @@ pub fn convert<'a>(
     let mut sites = Sites {
         cx,
         root,
+        roles: roles.as_ref(),
         trusted,
         destructure,
         rest,

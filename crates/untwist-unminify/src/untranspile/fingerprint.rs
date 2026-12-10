@@ -15,6 +15,7 @@ const GLOBAL: u8 = 0xf0;
 const OWN: u8 = 0xf1;
 const LOCAL: u8 = 0xf2;
 const EXTERNAL: u8 = 0xf3;
+const NAME: u8 = 0xf4;
 const LOCAL_SLOTS: usize = 192;
 const EXTERNAL_SLOTS: usize = 8;
 
@@ -90,6 +91,7 @@ pub(crate) struct Printer<'s, 'w, 'r> {
     own_reads: u32,
     own_writes: u32,
     pub(crate) walk: Option<&'w mut Walk<'r, 's>>,
+    names: Option<Vec<String>>,
 }
 
 pub fn of_function(
@@ -114,6 +116,20 @@ pub fn of_expression(
     let mut printer = Printer::new(scoping, outer, own, cap);
     printer.visit_expression(expression);
     printer.finish()
+}
+
+pub fn of_function_renamed(
+    function: &Function<'_>,
+    own: Option<SymbolId>,
+    outer: ScopeId,
+    scoping: &Scoping,
+    cap: u32,
+) -> Option<(Print, Vec<String>)> {
+    let mut printer = Printer::new(scoping, outer, own, cap);
+    printer.names = Some(Vec::new());
+    printer.visit_function(function, ScopeFlags::Function);
+    let names = printer.names.take().unwrap_or_default();
+    printer.finish().map(|print| (print, names))
 }
 
 pub fn of_statement(
@@ -149,7 +165,22 @@ impl<'s, 'w, 'r> Printer<'s, 'w, 'r> {
             own_reads: 0,
             own_writes: 0,
             walk: None,
+            names: None,
         }
+    }
+
+    fn name(&mut self, name: &str) {
+        let Some(names) = self.names.as_mut() else {
+            return self.text(name);
+        };
+        let index = match names.iter().position(|seen| seen == name) {
+            Some(index) => index,
+            None => {
+                names.push(name.to_string());
+                names.len() - 1
+            }
+        };
+        self.slot(NAME, index);
     }
 
     fn finish(self) -> Option<Print> {
@@ -264,7 +295,7 @@ impl<'s, 'w, 'r> Printer<'s, 'w, 'r> {
         match kind {
             AstKind::IdentifierReference(it) => self.reference(it),
             AstKind::BindingIdentifier(it) => self.binding(it),
-            AstKind::IdentifierName(it) => self.text(it.name.as_str()),
+            AstKind::IdentifierName(it) => self.name(it.name.as_str()),
             AstKind::PrivateIdentifier(it) => self.text(it.name.as_str()),
             AstKind::StringLiteral(it) => self.bytes(it.value.as_bytes()),
             AstKind::NumericLiteral(it) => self.word(it.value.to_bits()),

@@ -1,8 +1,10 @@
+use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
+use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::print::expression_text;
@@ -24,15 +26,19 @@ pub(super) struct Plan {
     pub(super) globals: Vec<Span>,
 }
 
-struct Uses<'s> {
+struct Uses<'s, 'x> {
     scoping: &'s Scoping,
+    sandbox: &'s mut Sandbox<'x>,
     decoders: &'s [SymbolId],
     outer: &'s [SymbolId],
     global: SymbolId,
-    sites: Vec<(SymbolId, Span, String)>,
+    decoded: Vec<(Span, Const)>,
+    counted: FxHashMap<SymbolId, usize>,
     outer_used: bool,
     globals: Vec<Span>,
-    global_deleted: bool,
+    global_unbound: bool,
+    strict: bool,
+    this_global: bool,
 }
 
 fn call_text(callee: &str, call: &CallExpression<'_>) -> String {
@@ -54,14 +60,17 @@ fn literal_call(call: &CallExpression<'_>) -> bool {
         })
 }
 
-impl<'a> Visit<'a> for Uses<'_> {
+impl<'a> Visit<'a> for Uses<'_, '_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Expression::Identifier(callee) = &it.callee {
             let symbol = resolved_symbol(callee, self.scoping);
             if let Some(symbol) = symbol.filter(|s| self.decoders.contains(s)) {
                 if literal_call(it) {
-                    self.sites
-                        .push((symbol, it.span, call_text(callee.name.as_str(), it)));
+                    let key = call_text(callee.name.as_str(), it);
+                    if let Some(value) = self.sandbox.decode(callee.name.as_str(), it, &key) {
+                        self.decoded.push((it.span, value));
+                        *self.counted.entry(symbol).or_default() += 1;
+                    }
                 }
             }
         }
@@ -70,11 +79,56 @@ impl<'a> Visit<'a> for Uses<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Expression::Identifier(id) = it.argument.without_parentheses() {
-                self.global_deleted |= resolved_symbol(id, self.scoping) == Some(self.global);
-            }
+            self.global_unbound |= match it.argument.without_parentheses() {
+                Expression::Identifier(id) => {
+                    let symbol = resolved_symbol(id, self.scoping);
+                    symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
+                }
+                Expression::StaticMemberExpression(member) => {
+                    self.global_object(&member.object) && member.property.name == GLOBAL
+                }
+                Expression::ComputedMemberExpression(member) => {
+                    self.global_object(&member.object) && may_name_global(&member.expression)
+                }
+                _ => false,
+            };
         }
         walk::walk_unary_expression(self, it);
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        let outer = (self.strict, self.this_global);
+        (self.strict, self.this_global) = (true, false);
+        walk::walk_class(self, it);
+        (self.strict, self.this_global) = outer;
+    }
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        let outer = (self.strict, self.this_global);
+        self.strict |= it.has_use_strict_directive();
+        self.this_global = !self.strict;
+        walk::walk_function(self, it, flags);
+        (self.strict, self.this_global) = outer;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        let outer = self.strict;
+        self.strict |= it.has_use_strict_directive();
+        walk::walk_arrow_function_expression(self, it);
+        self.strict = outer;
+    }
+
+    fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+        self.global_unbound |= match it {
+            SimpleAssignmentTarget::StaticMemberExpression(member) => {
+                self.global_object(&member.object) && member.property.name == GLOBAL
+            }
+            SimpleAssignmentTarget::ComputedMemberExpression(member) => {
+                self.global_object(&member.object) && may_name_global(&member.expression)
+            }
+            _ => false,
+        };
+        walk::walk_simple_assignment_target(self, it);
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
@@ -86,6 +140,27 @@ impl<'a> Visit<'a> for Uses<'_> {
         }
         if symbol == self.global {
             self.globals.push(it.span);
+        }
+    }
+}
+
+fn may_name_global(key: &Expression<'_>) -> bool {
+    match key.without_parentheses() {
+        Expression::StringLiteral(literal) => literal.value == GLOBAL,
+        Expression::NumericLiteral(_) => false,
+        _ => true,
+    }
+}
+
+impl Uses<'_, '_> {
+    fn global_object(&self, expr: &Expression<'_>) -> bool {
+        match expr.without_parentheses() {
+            Expression::ThisExpression(_) => self.this_global,
+            Expression::Identifier(id) => {
+                let symbol = resolved_symbol(id, self.scoping);
+                symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
+            }
+            _ => false,
         }
     }
 }
@@ -114,26 +189,31 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
     {
         return None;
     }
+    let allocator = Allocator::default();
+    let mut sandbox = Sandbox::new(envelope, scoping, strict, &allocator)?;
     let mut uses = Uses {
         scoping,
+        sandbox: &mut sandbox,
         decoders: &envelope.decoder_params,
         outer: &envelope.outer_params,
         global: envelope.global_param,
-        sites: Vec::new(),
+        decoded: Vec::new(),
+        counted: FxHashMap::default(),
         outer_used: false,
         globals: Vec::new(),
-        global_deleted: false,
+        global_unbound: false,
+        strict,
+        this_global: true,
     };
     uses.visit_call_expression(envelope.global);
-    let sandbox = Sandbox::new(envelope, scoping, strict)?;
-    let mut decoded = Vec::with_capacity(uses.sites.len());
-    let mut counted: FxHashMap<SymbolId, usize> = FxHashMap::default();
-    for (symbol, span, call) in &uses.sites {
-        if let Some(value) = sandbox.decode(call) {
-            decoded.push((*span, value));
-            *counted.entry(*symbol).or_default() += 1;
-        }
-    }
+    let Uses {
+        decoded,
+        counted,
+        outer_used,
+        globals,
+        global_unbound,
+        ..
+    } = uses;
     if decoded.is_empty() {
         return None;
     }
@@ -141,12 +221,12 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
         counted.get(symbol).copied().unwrap_or(0)
             == scoping.get_resolved_reference_ids(*symbol).len()
     });
-    let unwrap = every_use_decoded && !uses.outer_used;
-    let global_free = !uses.global_deleted
+    let unwrap = every_use_decoded && !outer_used;
+    let global_free = !global_unbound
         && every_reference_read(scoping, envelope.global_param)
         && global_name_free(scoping);
     let globals = if unwrap && global_free {
-        uses.globals
+        globals
     } else {
         Vec::new()
     };

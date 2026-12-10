@@ -1,5 +1,5 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, Visit};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
@@ -8,6 +8,7 @@ use untwist_core::print::expression_text;
 
 use super::template::{self, bind, squeezed};
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 
 const FIRST_PARAMS: [&str; 4] = ["o", "cond", "init", "t"];
 
@@ -53,24 +54,33 @@ pub(super) struct Known {
     pub(super) declarators: FxHashMap<SymbolId, Span>,
 }
 
-struct Free<'s> {
-    scoping: &'s Scoping,
-    inside: Span,
+struct Free {
     names: FxHashMap<String, SymbolId>,
     global: bool,
 }
 
-impl<'a> Visit<'a> for Free<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        let Some(symbol) = resolved_symbol(it, self.scoping) else {
-            self.global = true;
+fn free(arrow: &ArrowFunctionExpression<'_>, scoping: &Scoping) -> Free {
+    let mut found = Free {
+        names: FxHashMap::default(),
+        global: false,
+    };
+    let inside = arrow.span;
+    let mut reference = |it: &IdentifierReference<'_>| {
+        let Some(symbol) = resolved_symbol(it, scoping) else {
+            found.global = true;
             return;
         };
-        let declared = self.scoping.symbol_span(symbol);
-        if !(self.inside.start <= declared.start && declared.end <= self.inside.end) {
-            self.names.insert(it.name.to_string(), symbol);
+        let declared = scoping.symbol_span(symbol);
+        if !(inside.start <= declared.start && declared.end <= inside.end) {
+            found.names.insert(it.name.to_string(), symbol);
         }
+    };
+    Hooks {
+        reference: Some(&mut reference),
+        ..Hooks::default()
     }
+    .visit_arrow_function_expression(arrow);
+    found
 }
 
 fn first_param<'k>(arrow: &'k ArrowFunctionExpression<'_>) -> Option<&'k str> {
@@ -161,13 +171,7 @@ impl Collect<'_> {
         let Some((kind, bound)) = kind_of(unwrapped(&text)) else {
             return;
         };
-        let mut free = Free {
-            scoping: self.scoping,
-            inside: arrow.span,
-            names: FxHashMap::default(),
-            global: false,
-        };
-        free.visit_arrow_function_expression(arrow);
+        let free = free(arrow, self.scoping);
         if free.global {
             return;
         }
@@ -178,17 +182,6 @@ impl Collect<'_> {
             bound,
             free: free.names,
         });
-    }
-}
-
-impl<'a> Visit<'a> for Collect<'_> {
-    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-        if it.kind == VariableDeclarationKind::Const {
-            for declarator in &it.declarations {
-                self.record(declarator);
-            }
-        }
-        walk::walk_variable_declaration(self, it);
     }
 }
 
@@ -234,7 +227,18 @@ pub(super) fn known(program: &Program<'_>, scoping: &Scoping) -> Known {
         known: Known::default(),
         pending: Vec::new(),
     };
-    collect.visit_program(program);
+    let mut declaration = |it: &VariableDeclaration<'_>| {
+        if it.kind == VariableDeclarationKind::Const {
+            for declarator in &it.declarations {
+                collect.record(declarator);
+            }
+        }
+    };
+    Hooks {
+        declaration: Some(&mut declaration),
+        ..Hooks::default()
+    }
+    .visit_program(program);
     let mut known = collect.known;
     known.settle(collect.pending);
     known

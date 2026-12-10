@@ -40,7 +40,8 @@ pub mod test_hooks;
 pub mod unmodelled;
 pub mod value;
 
+pub use interp::lexical::refuse_program_dead_zones;
 pub use interp::sink::{function_text, run_sink, SinkCallee, SinkOutcome, SinkRun, SinkScript};
 pub use interp::{
-    closed_script_value, closed_script_value_untouched, reprinted_script_value_untouched,
+    closed_script_value, closed_script_value_untouched, reprinted_script_run_checked, ClosedRun,
 };
