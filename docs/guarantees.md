@@ -57,6 +57,12 @@ The promise holds under these premises, which no rewrite checks:
 12. **The host clock reads a year from 0 to 9999.** node's `Date()` text then holds the same
     separators and `GMT` at fixed positions in every time zone, and a JSFuck letter read from them
     decodes ([layers](known-divergences/layers.md)).
+13. **No code reads the message of the error a property read of `null` or `undefined` throws.** A
+    Closure Compiler object pattern rebuilt from member reads (`var {a, b} = s` from
+    `var t = s, a = t.a, b = t.b`) throws the same `TypeError` at the same place, with
+    destructuring's text (`Cannot destructure property 'a' of 's' as it is null.`) where the member
+    read said `Cannot read properties of null (reading 'a')`
+    ([untranspile](known-divergences/untranspile.md)).
 
 Inside those premises the default lane also keeps:
 
@@ -112,12 +118,15 @@ README lists them in full; in short:
 - a value Closure Compiler destructures through `makeIterator` is iterable, nothing observes
   whether its iterator is closed early or how often its `next` is called once it is done, and the
   result that ends it has no `value` (a generator destructured past its last `yield` returns
-  nothing), so the run becomes an array pattern
+  nothing), so the run becomes an array pattern, and nothing observes whether an array pattern
+  closes its iterator before or after its last element's properties are read, so a Closure
+  Compiler object temporary that is that element nests into it
   ([untranspile](known-divergences/untranspile.md));
-- a function Closure Compiler calls with spread arguments has no own `apply`, no object it
-  spreads through `$jscomp.assign` has an own `__proto__` key, and an object it destructures with
-  a rest element has no getter among the keys the pattern names, so spread calls get array
-  spreads back and `$jscomp.assign` becomes object spread and rest
+- the `apply` of a value Closure Compiler calls with spread arguments, own or inherited, is
+  `Function.prototype.apply`, no object it spreads through `$jscomp.assign` has an own
+  `__proto__` key, and an object it destructures with a rest element has no getter among the keys
+  the pattern names, so spread calls get array spreads back and `$jscomp.assign` becomes object
+  spread and rest
   ([untranspile](known-divergences/untranspile.md));
 - a Closure Compiler generator object is not inspected, a value it delegates to with `yieldAll`
   is iterable, and an async function's code does not depend on how many microtask ticks an
