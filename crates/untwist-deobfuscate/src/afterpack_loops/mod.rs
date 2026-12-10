@@ -7,12 +7,14 @@ mod template;
 mod unused;
 
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, Visit, VisitMut};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::scope_hazard;
+
+use crate::hooked::Hooks;
 
 use helpers::Known;
 use rewrite::{call_of, Rewrite};
@@ -29,35 +31,25 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(RestoreAfterpackLoops::default())
 }
 
-struct Sites<'s> {
-    scoping: &'s Scoping,
-    known: &'s Known,
-    found: FxHashMap<Span, Site>,
-}
-
-impl<'a> Visit<'a> for Sites<'_> {
-    fn visit_statement(&mut self, it: &Statement<'a>) {
-        if let Some(call) = call_of(it) {
-            if let Some(site) = sites::site(call, self.known, self.scoping) {
-                self.found.insert(call.span, site);
-            }
-        }
-        walk::walk_statement(self, it);
-    }
-}
-
 fn sites(program: &Program<'_>, scoping: &Scoping) -> (FxHashMap<Span, Site>, Known) {
     let known = helpers::known(program, scoping);
+    let mut found = FxHashMap::default();
     if known.helpers.is_empty() {
-        return (FxHashMap::default(), known);
+        return (found, known);
     }
-    let mut sites = Sites {
-        scoping,
-        known: &known,
-        found: FxHashMap::default(),
+    let mut statement = |it: &Statement<'_>| {
+        if let Some(call) = call_of(it) {
+            if let Some(site) = sites::site(call, &known, scoping) {
+                found.insert(call.span, site);
+            }
+        }
     };
-    sites.visit_program(program);
-    (sites.found, known)
+    Hooks {
+        statement: Some(&mut statement),
+        ..Hooks::default()
+    }
+    .visit_program(program);
+    (found, known)
 }
 
 impl<'a> Pass<'a> for RestoreAfterpackLoops {
@@ -85,19 +77,13 @@ impl<'a> Pass<'a> for RestoreAfterpackLoops {
         if !cx.opts.unsafe_transforms && !proof::first_index_intact(program, cx.scoping()) {
             return;
         }
-        let mut rewrite = Rewrite::new(cx, found);
-        rewrite.visit_program(program);
-        if rewrite.changes == 0 {
+        let changes = Rewrite::new(cx, found).run(program);
+        if changes == 0 {
             return;
         }
         let spans = unused::unused(program, cx.scoping(), &known.declarators);
-        let mut drop = unused::Drop {
-            cx,
-            spans,
-            changes: 0,
-        };
-        drop.visit_program(program);
-        cx.changed_by(rewrite.changes + drop.changes);
+        let dropped = unused::drop(program, cx, &spans);
+        cx.changed_by(changes + dropped);
         *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
         cx.binding_moved();
     }

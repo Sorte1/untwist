@@ -1,6 +1,6 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_mut, VisitMut};
+use oxc_ast_visit::VisitMut;
 use oxc_span::{Span, SPAN};
 use rustc_hash::FxHashMap;
 use untwist_core::pass::Cx;
@@ -8,11 +8,12 @@ use untwist_core::pass::Cx;
 use super::helpers::{Kind, Sentinels};
 use super::settle::Settle;
 use super::sites::Site;
+use crate::hooked::HooksMut;
 
 pub(super) struct Rewrite<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
     sites: FxHashMap<Span, Site>,
-    pub(super) changes: usize,
+    changes: usize,
 }
 
 pub(super) fn call_of<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k CallExpression<'a>> {
@@ -274,8 +275,8 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
     }
 }
 
-impl<'a> VisitMut<'a> for Rewrite<'_, 'a, '_> {
-    fn visit_statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
+impl<'a> Rewrite<'_, 'a, '_> {
+    fn statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
         for statement in it.iter_mut() {
             let Some(site) = call_of(statement).and_then(|call| self.sites.remove(&call.span))
             else {
@@ -287,6 +288,15 @@ impl<'a> VisitMut<'a> for Rewrite<'_, 'a, '_> {
                 self.changes += 1;
             }
         }
-        walk_mut::walk_statements(self, it);
+    }
+
+    pub(super) fn run(mut self, program: &mut Program<'a>) -> usize {
+        let mut statements = |it: &mut AVec<'a, Statement<'a>>| self.statements(it);
+        HooksMut {
+            statements: Some(&mut statements),
+            ..HooksMut::default()
+        }
+        .visit_program(program);
+        self.changes
     }
 }
