@@ -53,6 +53,22 @@ fn drop_global_param(call: &mut CallExpression<'_>) {
     }
 }
 
+fn last_slot<'k, 'a>(slot: &'k mut Expression<'a>) -> Option<&'k mut Expression<'a>> {
+    let Expression::CallExpression(call) = slot.without_parentheses_mut() else {
+        return None;
+    };
+    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses_mut() else {
+        return None;
+    };
+    let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body else {
+        return None;
+    };
+    match body.statements.last_mut()? {
+        Statement::ExpressionStatement(statement) => Some(&mut statement.expression),
+        _ => None,
+    }
+}
+
 pub(super) fn unwrap<'a>(
     plan: &Plan,
     program: &mut Program<'a>,
@@ -62,11 +78,18 @@ pub(super) fn unwrap<'a>(
     else {
         return false;
     };
-    let Expression::CallExpression(outer) = statement.expression.without_parentheses_mut() else {
+    let mut slot: &mut Expression<'a> = &mut statement.expression;
+    for _ in 0..plan.kept {
+        let Some(next) = last_slot(slot) else {
+            return false;
+        };
+        slot = next;
+    }
+    let Expression::CallExpression(outer) = slot.without_parentheses_mut() else {
         return false;
     };
     let mut outer: &mut CallExpression<'a> = outer;
-    for _ in 0..plan.wrappers {
+    for _ in plan.kept..plan.wrappers {
         let Some(inner) = sole_call(outer) else {
             return false;
         };
@@ -79,7 +102,7 @@ pub(super) fn unwrap<'a>(
         drop_global_param(global);
     }
     let taken = global.take_in(allocator);
-    statement.expression = Expression::CallExpression(oxc_allocator::Box::new_in(taken, allocator));
+    *slot = Expression::CallExpression(oxc_allocator::Box::new_in(taken, allocator));
     true
 }
 

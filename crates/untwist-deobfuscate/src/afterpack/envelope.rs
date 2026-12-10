@@ -14,6 +14,7 @@ const MAX_WRAPPERS: usize = 4;
 pub(super) struct Envelope<'k, 'a> {
     pub(super) statement: usize,
     pub(super) wrappers: usize,
+    pub(super) kept: usize,
     pub(super) outer: &'k CallExpression<'a>,
     pub(super) outer_params: Vec<SymbolId>,
     pub(super) decoders: &'k CallExpression<'a>,
@@ -147,23 +148,59 @@ fn decoder_call<'k, 'a>(
     Some((params, global, param))
 }
 
-fn peeled<'k, 'a>(call: &'k CallExpression<'a>) -> Option<&'k CallExpression<'a>> {
-    let (arrow, params) = arrow_callee(call)?;
-    params.is_empty().then(|| sole_call(&arrow.body)).flatten()
+fn prelude_statement(statement: &Statement<'_>) -> bool {
+    matches!(
+        statement,
+        Statement::VariableDeclaration(_) | Statement::ExpressionStatement(_)
+    )
 }
 
-fn unwrapped<'k, 'a>(mut call: &'k CallExpression<'a>) -> (&'k CallExpression<'a>, usize) {
-    let mut wrappers = 0;
+fn peeled<'k, 'a>(call: &'k CallExpression<'a>) -> Option<(&'k CallExpression<'a>, bool)> {
+    let (arrow, params) = arrow_callee(call)?;
+    let ArrowFunctionBody::FunctionBody(body) = &arrow.body else {
+        return None;
+    };
+    if !params.is_empty() || !body.directives.is_empty() {
+        return None;
+    }
+    let (last, before) = body.statements.split_last()?;
+    let Statement::ExpressionStatement(statement) = last else {
+        return None;
+    };
+    let Expression::CallExpression(inner) = statement.expression.without_parentheses() else {
+        return None;
+    };
+    before
+        .iter()
+        .all(prelude_statement)
+        .then_some((inner, !before.is_empty()))
+}
+
+pub(super) struct Peeled<'k, 'a> {
+    pub(super) call: &'k CallExpression<'a>,
+    pub(super) wrappers: usize,
+    pub(super) kept: usize,
+}
+
+fn unwrapped<'k, 'a>(mut call: &'k CallExpression<'a>) -> Peeled<'k, 'a> {
+    let (mut wrappers, mut kept) = (0, 0);
     while wrappers < MAX_WRAPPERS {
         match peeled(call) {
-            Some(inner) => {
+            Some((inner, prelude)) => {
                 call = inner;
                 wrappers += 1;
+                if prelude {
+                    kept = wrappers;
+                }
             }
             None => break,
         }
     }
-    (call, wrappers)
+    Peeled {
+        call,
+        wrappers,
+        kept,
+    }
 }
 
 pub(super) fn may_unwrap_later(program: &Program<'_>) -> bool {
@@ -179,21 +216,21 @@ pub(super) fn may_unwrap_later(program: &Program<'_>) -> bool {
 fn wrapped<'k, 'a>(
     statement: &'k Statement<'a>,
     scoping: &Scoping,
-) -> Option<(&'k CallExpression<'a>, Vec<SymbolId>, usize)> {
+) -> Option<(Peeled<'k, 'a>, Vec<SymbolId>)> {
     let Statement::ExpressionStatement(statement) = statement else {
         return None;
     };
     let Expression::CallExpression(call) = statement.expression.without_parentheses() else {
         return None;
     };
-    let (outer, wrappers) = unwrapped(call);
-    let (_, params) = arrow_callee(outer)?;
-    let texts = outer.arguments.iter().all(|argument| {
+    let peeled = unwrapped(call);
+    let (_, params) = arrow_callee(peeled.call)?;
+    let texts = peeled.call.arguments.iter().all(|argument| {
         argument
             .as_expression()
             .is_some_and(|expr| !fresh_object(expr) && coercion_text(expr, scoping, 0))
     });
-    texts.then_some((outer, params, wrappers))
+    texts.then_some((peeled, params))
 }
 
 pub(super) fn find<'k, 'a>(
@@ -204,13 +241,15 @@ pub(super) fn find<'k, 'a>(
     if !before.iter().all(bare_declaration) {
         return None;
     }
-    let (outer, outer_params, wrappers) = wrapped(last, scoping)?;
+    let (peeled, outer_params) = wrapped(last, scoping)?;
+    let outer = peeled.call;
     let (arrow, _) = arrow_callee(outer)?;
     let decoders = sole_call(&arrow.body)?;
     let (decoder_params, global, global_param) = decoder_call(decoders, scoping)?;
     Some(Envelope {
         statement: before.len(),
-        wrappers,
+        wrappers: peeled.wrappers,
+        kept: peeled.kept,
         outer,
         outer_params,
         decoders,

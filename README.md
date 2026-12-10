@@ -352,6 +352,13 @@ The medium and harder presets put that wrapper inside an arrow called without ar
 the decoders extra numeric key parameters (`eH("I-zaKN)", 526465, 344619)`); once the opaque value
 and key below are folded, the arrow holds only the wrapper call, and both lanes decode and unwrap
 it the same way.
+When a read of the opaque value stays because the engine would print it (below), its statements stay
+in front of the wrapper call; both lanes then decode and unwrap the call in place behind them, and
+fold the opaque value once more with the strings decoded. A callee then counts as a function when
+it is a binding assigned a function once, by a statement that every read follows in the same
+statement list and function (a top-level binding only under `--unsafe`, when no other input names
+it and the global object is neither aliased nor written under its name), or, under `--unsafe`,
+`globalThis[k]` with `k` a constant string that names a callable built-in.
 AfterPack's medium preset opens a function with a counter and its incrementer
 (`let Fv = 0; const ug = () => Fv = Fv + 1 | 0;`) and routes values through arrow calls that copy
 them from parameter to parameter, stepping the counter between copies. Both lanes drop the steps
