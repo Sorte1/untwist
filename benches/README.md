@@ -55,6 +55,19 @@ gh run download <run id> -n stage-work-baseline -D /tmp/stage-work
 cp /tmp/stage-work/stage-work.tsv benches/stage-work.tsv   # commit it with the reason
 ```
 
+The same run also checks each stage against `benches/stage-work-release.tsv`, the counts at the
+last release tag, so growth that slips under 2% per pull request cannot add up: a stage fails
+when it has grown more than 5% (and more than 2 million instructions) since the release. Growth
+that is intended is accepted with a line in that file naming the stage, the extra percent, the
+pull request and the reason, tab-separated:
+
+```text
+waive	prepare	+3%	#700	js-confuser masked getters
+```
+
+Waivers for a stage add up. The release steps in `RELEASING.md` reset the file at each tag.
+A run with `--against` skips this check.
+
 To compare two local builds instead (needs `valgrind`):
 
 ```sh

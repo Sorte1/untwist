@@ -24,6 +24,10 @@ workflow (`.github/workflows/nightly.yml`) runs `obf-options` on the three matri
 Check that its last run on `main` passed before tagging. Each must end with 0 failed and
 0 unexpected-pass, and a `BASELINE` that moved is refreshed in its own PR.
 
+Right after the tag, start the next release's stage-work budget: copy `benches/stage-work.tsv`
+as it stands at the tag to `benches/stage-work-release.tsv` with a first line
+`# vX.Y.Z: benches/stage-work.tsv at the tag` and no `waive` lines, in its own PR.
+
 ## Steps
 
 ```sh
