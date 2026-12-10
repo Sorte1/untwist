@@ -25,6 +25,9 @@ const CALLABLE_BUILT_INS: [&str; 11] = [
     "TypeError",
 ];
 const NAMESPACES: [&str; 1] = ["Reflect"];
+const ARRAY_RESULTS: [&str; 7] = [
+    "concat", "filter", "flat", "flatMap", "map", "slice", "splice",
+];
 const ARRAY_METHODS: [&str; 22] = [
     "at",
     "concat",
@@ -286,14 +289,33 @@ impl<'s> Callee<'s> {
         }
     }
 
-    fn array_method(&self, member: &ComputedMemberExpression<'_>) -> Option<Bound> {
-        let array = matches!(
-            member.object.without_parentheses(),
-            Expression::ArrayExpression(_)
-        );
+    fn array_valued(&self, expr: &Expression<'_>, depth: u32) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        match expr.without_parentheses() {
+            Expression::ArrayExpression(_) => true,
+            Expression::CallExpression(call) if !call.optional => {
+                let Expression::ComputedMemberExpression(member) =
+                    call.callee.without_parentheses()
+                else {
+                    return false;
+                };
+                self.key_text(&member.expression)
+                    .is_some_and(|key| ARRAY_RESULTS.contains(&key))
+                    && self.array_method(member, depth + 1).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    fn array_method(&self, member: &ComputedMemberExpression<'_>, depth: u32) -> Option<Bound> {
         let key = self.key_text(&member.expression)?;
-        (self.built_ins_intact && array && !member.optional && ARRAY_METHODS.contains(&key))
-            .then_some(Bound::Callable)
+        (self.built_ins_intact
+            && !member.optional
+            && ARRAY_METHODS.contains(&key)
+            && self.array_valued(&member.object, depth + 1))
+        .then_some(Bound::Callable)
     }
 
     fn global_name(&self, expr: &Expression<'_>) -> Option<&'static str> {
@@ -327,7 +349,7 @@ impl<'s> Callee<'s> {
         }
         match reduced {
             Expression::Identifier(id) => self.symbol_bound(resolved_symbol(id, self.scoping)?),
-            Expression::ComputedMemberExpression(member) => self.array_method(member),
+            Expression::ComputedMemberExpression(member) => self.array_method(member, depth + 1),
             Expression::StaticMemberExpression(member) => {
                 match self.bound_of(&member.object, depth + 1)? {
                     Bound::BuiltIn(owner) if callable_member(owner, &member.property.name) => {

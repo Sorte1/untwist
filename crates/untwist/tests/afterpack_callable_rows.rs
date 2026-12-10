@@ -102,7 +102,7 @@ fn a_global_built_in_named_by_a_constant_key_is_callable_under_unsafe() {
 #[test]
 fn a_built_in_method_of_an_array_literal_is_callable_under_unsafe() {
     let source = format!(
-        "(() => {{ {OPQ} const I = \"map\"; console.log(String([k ^ 0, 1][I]((x) => x + 1))); }})();"
+        "(() => {{ {OPQ} const I = \"map\"; const J = \"join\"; console.log([k ^ 0, 1][I]((x) => x + 1)[J]()); }})();"
     );
     assert!(!unsafe_lane(&source).contains("k ^"));
     assert!(default_lane(&source).contains("k ^"));
