@@ -35,7 +35,11 @@ fn refusals() -> Vec<(String, String)> {
     vec![
         (
             "probe read again".to_string(),
-            tampered(EARLY, RUN, "var u=r,v=u.next().value,w=u.next().value;console.log(typeof t);"),
+            tampered(
+                EARLY,
+                RUN,
+                "var u=r,v=u.next().value,w=u.next().value;console.log(typeof t);",
+            ),
         ),
         (
             "other message".to_string(),
@@ -75,7 +79,11 @@ fn the_default_lane_keeps_an_inlined_make_iterator() {
 
 #[test]
 fn an_iterator_read_twice_keeps_its_steps_but_reads_natively() {
-    let text = tampered(EARLY, RUN, "var u=r,v=u.next().value,w=u.next().value;console.log(u===r);");
+    let text = tampered(
+        EARLY,
+        RUN,
+        "var u=r,v=u.next().value,w=u.next().value;console.log(u===r);",
+    );
     let code = transformed(true, &text);
     assert!(!code.contains("var [v, w]"), "{code}");
     assert!(code.contains("r = l[Symbol.iterator]();"), "{code}");
@@ -99,7 +107,11 @@ fn inlined_make_iterator_rows_run_like_node() {
         ("early return".to_string(), fixture(EARLY)),
         (
             "read twice".to_string(),
-            tampered(EARLY, RUN, "var u=r,v=u.next().value,w=u.next().value;console.log(u===r);"),
+            tampered(
+                EARLY,
+                RUN,
+                "var u=r,v=u.next().value,w=u.next().value;console.log(u===r);",
+            ),
         ),
     ];
     programs.extend(refusals());
