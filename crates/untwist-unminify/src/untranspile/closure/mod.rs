@@ -35,6 +35,7 @@ mod gen_spine;
 mod gen_trace;
 mod generators;
 mod global;
+mod inline_make;
 mod iterate;
 mod leading;
 mod loop_body;
@@ -268,6 +269,31 @@ fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: 
         .map_or(program.body.len(), |(at, _)| at)
 }
 
+const SYMBOL_RELIED_ON: Reliance = Reliance {
+    roots: &["Symbol", "String", "Error"],
+    members: &[],
+};
+
+fn inline_makes<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>) -> usize {
+    if !cx.opts.unsafe_transforms
+        || !inline_make::may_hold(program.source_text)
+        || has_with(cx.scoping())
+    {
+        return 0;
+    }
+    let verdict = scan_outside(
+        program,
+        cx.scoping(),
+        has_module_syntax(program),
+        &SYMBOL_RELIED_ON,
+        &FxHashSet::default(),
+    );
+    if !verdict.allows_unsafe() {
+        return 0;
+    }
+    inline_make::convert(program, cx)
+}
+
 struct Removal {
     spans: FxHashSet<Span>,
 }
@@ -333,8 +359,15 @@ fn remove_calls<'a>(program: &mut Program<'a>, spans: &FxHashSet<Span>, cx: &Cx<
 
 impl ClosureRuntime {
     fn run<'a>(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        let changes = self.with_runtime(program, cx) + inline_makes(program, cx);
+        if changes > 0 {
+            cx.changed_by(changes);
+        }
+    }
+
+    fn with_runtime<'a>(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> usize {
         let Some(mut runtime) = identify(program, cx.scoping()) else {
-            return;
+            return 0;
         };
         let calls = polyfill::calls(program, &runtime, cx.scoping());
         runtime.opaque_at = opaque_at(program, &runtime, &calls, cx.scoping());
@@ -393,9 +426,7 @@ impl ClosureRuntime {
                 .map_or(&none, |pending| &pending.removed);
             changes += sweep::sweep(program, &runtime, removed, cx);
         }
-        if changes > 0 {
-            cx.changed_by(changes);
-        }
+        changes
     }
 }
 
