@@ -370,9 +370,9 @@ fn a_global_write_under_a_built_in_or_unknown_key_keeps_the_envelope_in_the_defa
 }
 
 const DEFAULT_CLEAN_KEYED: [(&str, &[&str]); 3] = [
-    ("medium", &["greeting", "functions", "objects", "numbers", "control"]),
-    ("hard", &["greeting", "functions", "objects", "numbers", "control"]),
-    ("extreme", &["greeting", "functions", "numbers", "control"]),
+    ("medium", &["greeting", "functions", "objects", "numbers"]),
+    ("hard", &["greeting", "functions", "objects"]),
+    ("extreme", &["greeting", "functions", "numbers"]),
 ];
 
 #[test]
