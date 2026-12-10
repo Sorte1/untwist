@@ -25,6 +25,12 @@ mod for_await_shape;
 mod gen_canon;
 mod gen_graph;
 mod gen_layout;
+mod gen_normal;
+mod gen_pieces;
+mod gen_probe;
+mod gen_register;
+mod gen_roles;
+mod gen_shapes;
 mod gen_spine;
 mod gen_trace;
 mod generators;
@@ -362,7 +368,7 @@ impl ClosureRuntime {
                 generators: false,
                 literal_only: true,
             };
-            changes += generators::convert(program, &runtime, &lane, cx);
+            changes += generators::convert(program, &runtime, &lane, &mut Vec::new(), cx);
         }
         if !unsafe_transforms && loops_scanned.allows_safe(false) {
             changes += loop_objects::convert(program, cx);
@@ -373,8 +379,10 @@ impl ClosureRuntime {
                     generators: true,
                     literal_only: false,
                 };
-                changes += generators::convert(program, &runtime, &lane, cx);
+                let mut registered = Vec::new();
+                changes += generators::convert(program, &runtime, &lane, &mut registered, cx);
                 changes += classes::convert(program, &runtime, cx);
+                runtime.definitions.extend(registered);
             }
             changes += loop_objects::convert(program, cx);
             self.pending = iterate::prepare(program, &runtime, cx);
