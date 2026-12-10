@@ -9,6 +9,7 @@ use untwist_core::pass::Cx;
 
 use crate::bindings::resolved_symbol;
 use crate::hooked::{Hooks, HooksMut};
+use untwist_core::semantic::is_shared_global;
 
 fn used(
     program: &Program<'_>,
@@ -34,6 +35,11 @@ fn used(
     used
 }
 
+fn shared(symbol: SymbolId, scoping: &Scoping) -> bool {
+    scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
+        && is_shared_global(scoping.symbol_name(symbol))
+}
+
 pub(super) fn unused(
     program: &Program<'_>,
     scoping: &Scoping,
@@ -44,7 +50,7 @@ pub(super) fn unused(
         let used = used(program, scoping, candidates, &removed);
         let next: FxHashSet<Span> = candidates
             .iter()
-            .filter(|(symbol, _)| !used.contains(symbol))
+            .filter(|(symbol, _)| !used.contains(symbol) && !shared(**symbol, scoping))
             .map(|(_, span)| *span)
             .collect();
         if next.len() == removed.len() {

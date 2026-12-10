@@ -7,7 +7,7 @@ use untwist_core::pass::Cx;
 
 use super::helpers::{Kind, Sentinels};
 use super::settle::Settle;
-use super::sites::Site;
+use super::sites::{iterable_literal, Site, ITERATED};
 use crate::hooked::HooksMut;
 
 pub(super) struct Rewrite<'c, 'a, 'x> {
@@ -145,10 +145,37 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
             self.cx,
         );
         let body = self.step(step, sentinels)?;
-        Some(match kind {
-            Kind::EachIn => Statement::new_for_in_statement(span, left, object, body, self.cx),
-            _ => Statement::new_for_of_statement(span, false, left, object, body, self.cx),
-        })
+        if kind == Kind::EachIn {
+            return Some(Statement::new_for_in_statement(
+                span, left, object, body, self.cx,
+            ));
+        }
+        if iterable_literal(&object) {
+            return Some(Statement::new_for_of_statement(
+                span, false, left, object, body, self.cx,
+            ));
+        }
+        Some(self.held(span, object, left, body))
+    }
+
+    fn held(
+        &self,
+        span: Span,
+        object: Expression<'a>,
+        left: ForStatementLeft<'a>,
+        body: Statement<'a>,
+    ) -> Statement<'a> {
+        let pattern = BindingPattern::new_binding_identifier(SPAN, ITERATED, self.cx);
+        let holder = Statement::new_variable_declaration(
+            SPAN,
+            VariableDeclarationKind::Const,
+            self.declared(pattern, Some(object)),
+            false,
+            self.cx,
+        );
+        let read = Expression::new_identifier(SPAN, ITERATED, self.cx);
+        let looped = Statement::new_for_of_statement(span, false, left, read, body, self.cx);
+        self.block(vec![holder, looped])
     }
 
     fn looped(&self, call: CallExpression<'a>, sentinels: Sentinels) -> Option<Statement<'a>> {
