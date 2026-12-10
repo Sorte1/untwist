@@ -327,3 +327,68 @@ fn every_medium_hard_and_extreme_fixture_loses_its_envelope_under_unsafe() {
         }
     }
 }
+
+const GLOBAL_WRITE: &str = r#"((P) => {
+  ((G8) => {
+    ((Q) => {
+      WRITE;
+      Q.console.log(G8("gdkkn"), Q.note);
+    })(globalThis);
+  })((An) => An.split("").map((c) => P(c.charCodeAt(0) + 1)).join(""));
+})(""["constructor"]["fromCharCode"]);
+"#;
+
+fn global_write(write: &str) -> String {
+    GLOBAL_WRITE.replacen("WRITE", write, 1)
+}
+
+#[test]
+fn a_global_write_under_a_plain_key_decodes_in_the_default_lane() {
+    let source = global_write("Q.note = 1");
+    let code = default_lane(&source);
+    assert!(code.contains("\"hello\""), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let rows = [("plain-global-write.js".to_string(), source)];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_global_write_under_a_built_in_or_unknown_key_keeps_the_envelope_in_the_default_lane() {
+    for write in [
+        "Q.String = Q.String",
+        "Q[Q.note] = 1",
+        "Q.__proto__ = Q.__proto__",
+        "Q.self = Q",
+    ] {
+        let code = default_lane(&global_write(write));
+        assert!(code.contains("G8"), "{write}: {code}");
+    }
+}
+
+const DEFAULT_CLEAN_KEYED: [(&str, &[&str]); 3] = [
+    ("medium", &["greeting", "functions", "objects", "numbers", "control"]),
+    ("hard", &["greeting", "functions", "objects", "numbers", "control"]),
+    ("extreme", &["greeting", "functions", "numbers", "control"]),
+];
+
+#[test]
+fn keyed_fixtures_lose_their_envelope_and_loop_helpers_in_the_default_lane() {
+    for (name, programs) in DEFAULT_CLEAN_KEYED {
+        for (label, source) in preset(name) {
+            let clean = programs
+                .iter()
+                .any(|program| label.ends_with(&format!("{name}--{program}-1.js")));
+            if !clean {
+                continue;
+            }
+            let code = default_lane(&source);
+            let left = envelope_left(&code);
+            assert!(left.is_empty(), "{label} keeps {left:?}");
+            assert!(!code.contains("while (typeof"), "{label}: {code}");
+        }
+    }
+}
