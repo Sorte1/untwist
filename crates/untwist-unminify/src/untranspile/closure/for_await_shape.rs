@@ -1,9 +1,7 @@
 use oxc_ast::ast::*;
-use oxc_semantic::Scoping;
 use oxc_syntax::operator::{AssignmentOperator, LogicalOperator, UnaryOperator};
-use oxc_syntax::symbol::SymbolId;
 
-use super::chain::callee_path;
+use super::async_wrap::Paths;
 
 pub const MAKE: &str = "makeAsyncIterator";
 
@@ -111,8 +109,7 @@ struct Head<'k, 'a> {
 
 fn made<'k, 'a>(
     statement: &'k Statement<'a>,
-    root: SymbolId,
-    scoping: &Scoping,
+    paths: &Paths<'_>,
 ) -> Option<(&'k str, &'k Expression<'a>)> {
     let (iterator, call) = assignment(statement)?;
     let Expression::CallExpression(call) = call.without_parentheses() else {
@@ -121,22 +118,17 @@ fn made<'k, 'a>(
     let [source] = call.arguments.as_slice() else {
         return None;
     };
-    let made_ok =
-        !call.optional && callee_path(&call.callee, root, scoping).is_some_and(|path| path == MAKE);
+    let made_ok = !call.optional && paths.is_make(&call.callee);
     made_ok
         .then(|| Some((iterator, source.as_expression()?)))
         .flatten()
 }
 
-fn head<'k, 'a>(
-    block: &'k [Statement<'a>],
-    root: SymbolId,
-    scoping: &Scoping,
-) -> Option<Head<'k, 'a>> {
+fn head<'k, 'a>(block: &'k [Statement<'a>], paths: &Paths<'_>) -> Option<Head<'k, 'a>> {
     let [first, looped] = block else {
         return None;
     };
-    let (iterator, _) = made(first, root, scoping)?;
+    let (iterator, _) = made(first, paths)?;
     let (inner, looped) = match looped {
         Statement::LabeledStatement(labeled) => (Some(labeled.label.name.as_str()), &labeled.body),
         other => (None, other),
@@ -272,11 +264,7 @@ fn closes(finalizer: &[Statement<'_>], step: &str, iterator: &str, error: &str) 
         .then(|| closer.to_string())
 }
 
-pub fn found<'k, 'a>(
-    statement: &'k Statement<'a>,
-    root: SymbolId,
-    scoping: &Scoping,
-) -> Option<Found<'k, 'a>> {
+pub fn found<'k, 'a>(statement: &'k Statement<'a>, paths: &Paths<'_>) -> Option<Found<'k, 'a>> {
     let Statement::LabeledStatement(labeled) = statement else {
         return None;
     };
@@ -284,7 +272,7 @@ pub fn found<'k, 'a>(
         return None;
     };
     let label = labeled.label.name.as_str();
-    let head = head(&attempt.block.body, root, scoping)?;
+    let head = head(&attempt.block.body, paths)?;
     let (step, value) = steps(head.body, head.iterator, label)?;
     let (error, kept) = caught(attempt.handler.as_ref()?)?;
     let closer = closes(

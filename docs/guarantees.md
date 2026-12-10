@@ -125,8 +125,9 @@ README lists them in full; in short:
   `await` takes, so `$jscomp.generator` state machines and
   `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions (in
   `ADVANCED` output too, where the renamed runtime is recognised by its shape), and
-  the same holds for an async generator object, so `$jscomp.AsyncGeneratorWrapper` functions
-  become `async function*` and `makeAsyncIterator` loops `for await`
+  the same holds for an async generator object, so `$jscomp.AsyncGeneratorWrapper` functions (and
+  their renamed `ADVANCED` copies) become `async function*` and `makeAsyncIterator` loops
+  `for await`
   ([untranspile](known-divergences/untranspile.md));
 - every built-in an AfterPack string decoder reads when it runs is unpatched: the
   `String.fromCharCode`, `split`, `map`, `join` and `charCodeAt` its wrapper spells out, and any
