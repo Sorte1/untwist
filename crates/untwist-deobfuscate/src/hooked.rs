@@ -11,6 +11,7 @@ type Replace<'h, T> = Option<&'h mut dyn FnMut(&mut T) -> bool>;
 #[derive(Default)]
 pub(crate) struct Hooks<'h, 'a> {
     pub(crate) statement: Seen<'h, Statement<'a>>,
+    pub(crate) expression: Seen<'h, Expression<'a>>,
     pub(crate) statements: Seen<'h, AVec<'a, Statement<'a>>>,
     pub(crate) declaration: Seen<'h, VariableDeclaration<'a>>,
     pub(crate) declarator: Enter<'h, VariableDeclarator<'a>>,
@@ -28,6 +29,13 @@ impl<'a> Visit<'a> for Hooks<'_, 'a> {
             hook(it);
         }
         walk::walk_statement(self, it);
+    }
+
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        if let Some(hook) = self.expression.as_mut() {
+            hook(it);
+        }
+        walk::walk_expression(self, it);
     }
 
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {

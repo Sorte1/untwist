@@ -10,6 +10,7 @@ mod branch_reach;
 pub mod bridge;
 pub mod call_checks;
 mod callable;
+mod callable_facts;
 pub mod calls;
 mod constant_test;
 pub mod control_flow_object;

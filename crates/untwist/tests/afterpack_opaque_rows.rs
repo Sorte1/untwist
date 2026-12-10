@@ -331,15 +331,15 @@ fn a_read_the_engine_prints_as_an_intermediate_value_still_folds() {
 }
 
 #[test]
-fn a_key_read_inside_a_callee_keeps_its_prelude() {
+fn a_key_read_inside_a_callee_keeps_its_prelude_unless_unsafe_proves_the_callee() {
     let (_, source) = js_files_in("fixtures/afterpack")
         .into_iter()
         .find(|(label, _)| label.ends_with(KEY_IN_A_CALLEE[1]))
         .expect("the fixture");
-    for code in both_lanes(&source) {
-        assert!(code.contains("globalThis.NaN"), "{code}");
-        assert!(code.contains("|| area)("), "{code}");
-    }
+    let [default, unsafe_code] = both_lanes(&source);
+    assert!(default.contains("globalThis.NaN"), "{default}");
+    assert!(default.contains("|| area)("), "{default}");
+    assert!(!unsafe_code.contains("|| area)("), "{unsafe_code}");
 }
 
 #[test]

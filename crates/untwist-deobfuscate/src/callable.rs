@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::fold::{fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
+use crate::callable_facts::{self, Facts};
 
 const GLOBAL: &str = "globalThis";
 const MAX_DEPTH: u32 = 16;
@@ -24,6 +25,33 @@ const CALLABLE_BUILT_INS: [&str; 11] = [
     "TypeError",
 ];
 const NAMESPACES: [&str; 1] = ["Reflect"];
+const ARRAY_RESULTS: [&str; 7] = [
+    "concat", "filter", "flat", "flatMap", "map", "slice", "splice",
+];
+const ARRAY_METHODS: [&str; 22] = [
+    "at",
+    "concat",
+    "every",
+    "fill",
+    "filter",
+    "find",
+    "findIndex",
+    "flat",
+    "flatMap",
+    "forEach",
+    "includes",
+    "indexOf",
+    "join",
+    "lastIndexOf",
+    "map",
+    "reduce",
+    "reduceRight",
+    "reverse",
+    "slice",
+    "some",
+    "sort",
+    "splice",
+];
 const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
     (
         "Reflect",
@@ -66,6 +94,7 @@ pub(crate) struct Callee<'s> {
     built_ins_intact: bool,
     functions: FxHashSet<SymbolId>,
     bound: FxHashMap<SymbolId, Bound>,
+    facts: Facts,
 }
 
 enum Reduced<'k, 'a> {
@@ -123,6 +152,7 @@ impl<'s> Callee<'s> {
             built_ins_intact,
             functions: FxHashSet::default(),
             bound: FxHashMap::default(),
+            facts: callable_facts::facts(program, scoping, built_ins_intact),
         };
         let mut functions = Functions {
             found: FxHashSet::default(),
@@ -225,7 +255,10 @@ impl<'s> Callee<'s> {
                 let Expression::ArrayExpression(array) = member.object.without_parentheses() else {
                     return Some(Reduced::Expr(expr));
                 };
-                let index = index_of(&self.constant(&member.expression, next)?)?;
+                let Some(key) = self.constant(&member.expression, next) else {
+                    return Some(Reduced::Expr(expr));
+                };
+                let index = index_of(&key)?;
                 let element = array.elements.get(index)?.as_expression()?;
                 let plain = array
                     .elements
@@ -237,6 +270,54 @@ impl<'s> Callee<'s> {
         }
     }
 
+    fn is_global(&self, expr: &Expression<'_>) -> bool {
+        matches!(expr.without_parentheses(), Expression::Identifier(id)
+            if id.name == GLOBAL && resolved_symbol(id, self.scoping).is_none())
+    }
+
+    fn key_text<'k>(&'k self, key: &'k Expression<'_>) -> Option<&'k str> {
+        match key.without_parentheses() {
+            Expression::StringLiteral(text) => text.value.as_str(),
+            Expression::Identifier(id) => {
+                let symbol = resolved_symbol(id, self.scoping)?;
+                self.fixed(symbol)
+                    .then(|| self.facts.texts.get(&symbol))
+                    .flatten()
+                    .map(String::as_str)
+            }
+            _ => None,
+        }
+    }
+
+    fn array_valued(&self, expr: &Expression<'_>, depth: u32) -> bool {
+        if depth > MAX_DEPTH {
+            return false;
+        }
+        match expr.without_parentheses() {
+            Expression::ArrayExpression(_) => true,
+            Expression::CallExpression(call) if !call.optional => {
+                let Expression::ComputedMemberExpression(member) =
+                    call.callee.without_parentheses()
+                else {
+                    return false;
+                };
+                self.key_text(&member.expression)
+                    .is_some_and(|key| ARRAY_RESULTS.contains(&key))
+                    && self.array_method(member, depth + 1).is_some()
+            }
+            _ => false,
+        }
+    }
+
+    fn array_method(&self, member: &ComputedMemberExpression<'_>, depth: u32) -> Option<Bound> {
+        let key = self.key_text(&member.expression)?;
+        (self.built_ins_intact
+            && !member.optional
+            && ARRAY_METHODS.contains(&key)
+            && self.array_valued(&member.object, depth + 1))
+        .then_some(Bound::Callable)
+    }
+
     fn global_name(&self, expr: &Expression<'_>) -> Option<&'static str> {
         if !self.built_ins_intact {
             return None;
@@ -245,15 +326,12 @@ impl<'s> Callee<'s> {
             Expression::Identifier(id) if resolved_symbol(id, self.scoping).is_none() => {
                 built_in_name(id.name.as_str())
             }
-            Expression::StaticMemberExpression(member) => match member.object.without_parentheses()
-            {
-                Expression::Identifier(id)
-                    if id.name == GLOBAL && resolved_symbol(id, self.scoping).is_none() =>
-                {
-                    built_in_name(member.property.name.as_str())
-                }
-                _ => None,
-            },
+            Expression::StaticMemberExpression(member) if self.is_global(&member.object) => {
+                built_in_name(member.property.name.as_str())
+            }
+            Expression::ComputedMemberExpression(member) if self.is_global(&member.object) => {
+                built_in_name(self.key_text(&member.expression)?)
+            }
             _ => None,
         }
     }
@@ -271,6 +349,7 @@ impl<'s> Callee<'s> {
         }
         match reduced {
             Expression::Identifier(id) => self.symbol_bound(resolved_symbol(id, self.scoping)?),
+            Expression::ComputedMemberExpression(member) => self.array_method(member, depth + 1),
             Expression::StaticMemberExpression(member) => {
                 match self.bound_of(&member.object, depth + 1)? {
                     Bound::BuiltIn(owner) if callable_member(owner, &member.property.name) => {
@@ -285,7 +364,11 @@ impl<'s> Callee<'s> {
 
     fn symbol_bound(&self, symbol: SymbolId) -> Option<Bound> {
         if !self.fixed(symbol) {
-            return None;
+            return self
+                .facts
+                .assigned
+                .contains(&symbol)
+                .then_some(Bound::Callable);
         }
         let declared_function = self
             .scoping

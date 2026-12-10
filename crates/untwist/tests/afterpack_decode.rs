@@ -280,3 +280,50 @@ fn a_body_that_deletes_or_replaces_global_this_keeps_the_global_parameter() {
         node_equal_in_both(label, &source);
     }
 }
+
+const GATED: &str = r#"((P) => {
+  true ? (false ? 1 : ((G8) => {
+    ((Q) => {
+      Q.console.log(G8("gdkkn"));
+    })(globalThis);
+  }))(true ? ((An) => An.split("").map((c) => P(c.charCodeAt(0) + 1)).join("")) : 0) : 0;
+})(""["constructor"]["fromCharCode"]);
+"#;
+
+#[test]
+fn an_envelope_behind_literal_conditionals_decodes_under_unsafe() {
+    let code = unsafe_lane(GATED);
+    assert!(code.contains("\"hello\""), "{code}");
+    assert!(!code.contains("G8"), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let rows = [("gated-envelope.js".to_string(), GATED.to_string())];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_envelope_behind_a_runtime_test_is_kept() {
+    let source = GATED.replacen("true ? (false", "globalThis.go ? (false", 1);
+    let code = unsafe_lane(&source);
+    assert!(code.contains("G8"), "{code}");
+    for (from, to) in [
+        ("true ? ((An)", "globalThis.go ? ((An)"),
+        ("false ? 1 :", "globalThis.go ? 1 :"),
+    ] {
+        let code = unsafe_lane(&GATED.replacen(from, to, 1));
+        assert!(code.contains("G8"), "{code}");
+    }
+}
+
+#[test]
+fn every_medium_hard_and_extreme_fixture_loses_its_envelope_under_unsafe() {
+    for name in ["medium", "hard", "extreme"] {
+        for (label, source) in preset(name) {
+            let left = envelope_left(&unsafe_lane(&source));
+            assert!(left.is_empty(), "{label} keeps {left:?}");
+        }
+    }
+}

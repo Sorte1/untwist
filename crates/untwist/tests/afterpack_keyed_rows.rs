@@ -94,14 +94,14 @@ fn a_wrapper_that_takes_arguments_or_runs_more_keeps_the_decoders() {
 }
 
 #[test]
-fn a_key_read_in_a_callee_the_engine_prints_keeps_the_decoders() {
+fn a_key_read_in_a_callee_the_engine_prints_decodes_once_the_callee_is_proven() {
     let fixtures: Vec<_> = js_files_in("fixtures/afterpack")
         .into_iter()
         .filter(|(label, _)| KEY_IN_ERROR_TEXT.iter().any(|name| label.ends_with(name)))
         .collect();
     assert_eq!(fixtures.len(), KEY_IN_ERROR_TEXT.len());
     for (label, source) in &fixtures {
-        assert!(unsafe_lane(source).contains(DECODER), "{label}");
+        assert!(!unsafe_lane(source).contains(DECODER), "{label}");
     }
     let Some(node) = node_or_skip() else {
         return;
