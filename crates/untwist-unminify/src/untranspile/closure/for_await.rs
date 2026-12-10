@@ -4,11 +4,11 @@ use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::SPAN;
 use oxc_str::Ident;
 use oxc_syntax::scope::ScopeFlags;
-use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::pass::Cx;
 use untwist_core::visit_js::VisitJs;
 
+use super::async_wrap::{AsyncRuntime, Paths};
 use super::for_await_shape::{found, Names};
 
 #[derive(Default)]
@@ -84,7 +84,7 @@ struct Plan {
 }
 
 struct Rewrite<'w, 'c, 'a, 'x> {
-    root: SymbolId,
+    runtime: AsyncRuntime,
     whole: &'w Uses,
     cx: &'c Cx<'a, 'x>,
     changes: usize,
@@ -100,7 +100,8 @@ impl<'a> Rewrite<'_, '_, 'a, '_> {
     }
 
     fn plan(&self, statement: &Statement<'a>) -> Option<Plan> {
-        let shape = found(statement, self.root, self.cx.scoping())?;
+        let paths = Paths::new(self.runtime, self.cx.scoping());
+        let shape = found(statement, &paths)?;
         let inside = uses_of(std::slice::from_ref(statement));
         (distinct(&shape.names) && accounted(&shape.names, &inside, self.whole)).then_some(())?;
         let body = uses_of(shape.body);
@@ -228,7 +229,7 @@ impl<'a> VisitMut<'a> for Rewrite<'_, '_, 'a, '_> {
     }
 }
 
-pub fn rewrite<'a>(function: &mut Function<'a>, root: SymbolId, cx: &Cx<'a, '_>) -> usize {
+pub fn rewrite<'a>(function: &mut Function<'a>, runtime: AsyncRuntime, cx: &Cx<'a, '_>) -> usize {
     if !function.r#async {
         return 0;
     }
@@ -237,7 +238,7 @@ pub fn rewrite<'a>(function: &mut Function<'a>, root: SymbolId, cx: &Cx<'a, '_>)
     };
     let whole = uses_of(&body.statements);
     let mut rewrite = Rewrite {
-        root,
+        runtime,
         whole: &whole,
         cx,
         changes: 0,

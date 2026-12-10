@@ -3,6 +3,8 @@ use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::agen_roles::{self, InlineAsync, Wrapper};
+use super::agen_shapes;
 use super::gen_pieces::{self, Holder, Piece, Pieces};
 use super::gen_probe::{constant, probe, reads_in, Probe};
 use super::gen_register::definitions;
@@ -12,6 +14,8 @@ use super::gen_shapes::{
 use super::runtime::{Definition, Key, Role, Runtime};
 
 pub struct Roles {
+    pub inline: Option<InlineAsync>,
+    pub wrapper: Option<Wrapper>,
     pub create: Option<SymbolId>,
     pub fixed: Option<(SymbolId, SymbolId)>,
     pub async_program: Option<SymbolId>,
@@ -22,17 +26,26 @@ pub struct Roles {
 }
 
 #[derive(Clone, Default)]
-struct Unifier {
+pub(super) struct Unifier {
     props: FxHashMap<Prop, String>,
     taken: FxHashMap<String, Prop>,
 }
 
 fn literals() -> FxHashSet<&'static str> {
-    let tops = TOP.iter().flat_map(|shape| shape.names.iter());
-    let methods = [CONTEXT, ENGINE, FOR_IN]
+    let tops = [TOP, agen_shapes::TOP]
         .into_iter()
         .flatten()
-        .flat_map(|shape| shape.names.iter().chain(std::iter::once(&shape.own)));
+        .flat_map(|shape| shape.names.iter());
+    let methods = [
+        CONTEXT,
+        ENGINE,
+        FOR_IN,
+        agen_shapes::WRAPPER_METHODS,
+        agen_shapes::QUEUE_METHODS,
+    ]
+    .into_iter()
+    .flatten()
+    .flat_map(|shape| shape.names.iter().chain(std::iter::once(&shape.own)));
     tops.chain(methods)
         .filter_map(|name| match name {
             Name::L(text) => Some(*text),
@@ -61,7 +74,7 @@ impl Unifier {
         }
     }
 
-    fn fits(
+    pub(super) fn fits(
         &self,
         expected: &[Name],
         actual: &[String],
@@ -81,12 +94,12 @@ impl Unifier {
 
 pub struct Finder<'p, 'r, 's> {
     pub pieces: &'p Pieces,
-    runtime: &'r Runtime,
-    scoping: &'s Scoping,
+    pub(super) runtime: &'r Runtime,
+    pub(super) scoping: &'s Scoping,
     pub program: &'p Program<'p>,
-    literals: FxHashSet<&'static str>,
-    unifier: Unifier,
-    parts: FxHashMap<Part, SymbolId>,
+    pub(super) literals: FxHashSet<&'static str>,
+    pub(super) unifier: Unifier,
+    pub(super) parts: FxHashMap<Part, SymbolId>,
     caller: Option<SymbolId>,
     pub verified: Vec<&'p Piece>,
     pub probe: Option<Probe>,
@@ -105,7 +118,7 @@ impl<'p> Finder<'p, '_, '_> {
         }
     }
 
-    fn externals_fit(&self, piece: &Piece, expected: &[Part]) -> bool {
+    pub(super) fn externals_fit(&self, piece: &Piece, expected: &[Part]) -> bool {
         let found: Vec<SymbolId> = piece
             .print
             .external
@@ -179,7 +192,7 @@ impl<'p> Finder<'p, '_, '_> {
         Some(method)
     }
 
-    fn members(&mut self, owner: SymbolId, shapes: &[MethodShape]) -> Option<Members> {
+    pub(super) fn members(&mut self, owner: SymbolId, shapes: &[MethodShape]) -> Option<Members> {
         let mut events: Vec<(usize, Event<'p>)> = Vec::new();
         for piece in &self.pieces.pieces {
             if let Holder::Member(holder, name) = &piece.holder {
@@ -216,8 +229,13 @@ impl<'p> Finder<'p, '_, '_> {
         Some(members)
     }
 
-    fn referenced_only_here(&self, owner: SymbolId, members: &Members) -> bool {
-        let mut allowed = 0;
+    pub(super) fn referenced_only_here(
+        &self,
+        owner: SymbolId,
+        members: &Members,
+        extra: usize,
+    ) -> bool {
+        let mut allowed = extra;
         for (at, structural) in &members.statements {
             let Some(statement) = self.program.body.get(*at) else {
                 return false;
@@ -239,15 +257,15 @@ impl<'p> Finder<'p, '_, '_> {
         self.scoping.get_resolved_references(owner).count() == allowed
     }
 
-    fn prop(&self, prop: Prop) -> Option<&str> {
+    pub(super) fn prop(&self, prop: Prop) -> Option<&str> {
         self.unifier.props.get(&prop).map(String::as_str)
     }
 
-    fn method_is(&self, members: &Members, name: Option<&str>, method: Method) -> bool {
+    pub(super) fn method_is(&self, members: &Members, name: Option<&str>, method: Method) -> bool {
         name.and_then(|name| members.map.get(name).copied().flatten()) == Some(method)
     }
 
-    fn fields_free(&self, members: &Members, fields: &[Prop]) -> bool {
+    pub(super) fn fields_free(&self, members: &Members, fields: &[Prop]) -> bool {
         fields.iter().all(|field| {
             self.prop(*field)
                 .is_some_and(|name| !members.map.contains_key(name))
@@ -264,6 +282,16 @@ pub struct Members {
     pub owner: SymbolId,
     map: FxHashMap<String, Option<Method>>,
     pub statements: Vec<(usize, usize)>,
+}
+
+impl Members {
+    pub fn empty(owner: SymbolId) -> Self {
+        Members {
+            owner,
+            map: FxHashMap::default(),
+            statements: Vec::new(),
+        }
+    }
 }
 
 const CONTEXT_FIELDS: &[Prop] = &[
@@ -317,16 +345,25 @@ fn owners_sound(
     context: &Members,
     engine: &Members,
     for_in: Option<&Members>,
+    inlined: usize,
 ) -> bool {
-    let owned = |part: Part, members: &Members| {
+    let owned = |part: Part, members: &Members, extra: usize| {
         finder
             .parts
             .get(&part)
-            .is_some_and(|owner| finder.referenced_only_here(*owner, members))
+            .is_some_and(|owner| finder.referenced_only_here(*owner, members, extra))
     };
-    owned(Part::Context, context)
-        && owned(Part::Engine, engine)
-        && for_in.is_none_or(|members| owned(Part::ForInIter, members))
+    owned(Part::Context, context, 0)
+        && owned(Part::Engine, engine, inlined)
+        && for_in.is_none_or(|members| owned(Part::ForInIter, members, 0))
+}
+
+fn inline_async(finder: &Finder<'_, '_, '_>) -> Option<InlineAsync> {
+    Some(InlineAsync {
+        driver: *finder.parts.get(&Part::Driver)?,
+        generator: *finder.parts.get(&Part::Generator)?,
+        engine: *finder.parts.get(&Part::Engine)?,
+    })
 }
 
 fn usable(method: Method) -> bool {
@@ -359,11 +396,17 @@ pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> 
     };
     let context = owner_checked(&mut finder, Part::Context, CONTEXT)?;
     let engine = owner_checked(&mut finder, Part::Engine, ENGINE)?;
+    let inline = inline_async(&finder);
+    let mut owners: Vec<&Members> = vec![&context, &engine];
+    owners.extend(for_in.as_ref());
+    let skip = agen_roles::statement_indices(&finder, &owners);
+    let inlined = agen_roles::outside(&finder, inline, &[], &[], &skip).inlined;
     if !engine_sound(&finder, &context, &engine)
-        || !owners_sound(&finder, &context, &engine, for_in.as_ref())
+        || !owners_sound(&finder, &context, &engine, for_in.as_ref(), inlined)
     {
         return None;
     }
+    let found = agen_roles::wrapper(&mut finder, &owners, inline);
     let methods = context
         .map
         .iter()
@@ -378,9 +421,13 @@ pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> 
         .get(&Part::CreateFixed)
         .copied()
         .zip(finder.caller);
-    let definitions = definitions(&finder, &[&context, &engine], for_in.as_ref());
+    let mut registered: Vec<&Members> = vec![&context, &engine];
+    registered.extend(found.iter().flat_map(|found| found.members.iter()));
+    let definitions = definitions(&finder, &registered, for_in.as_ref());
     Some(Roles {
         definitions,
+        inline: inline.filter(|_| inlined > 0),
+        wrapper: found.as_ref().map(|found| found.wrapper),
         create: finder.parts.get(&Part::Create).copied(),
         fixed,
         async_program: finder.parts.get(&Part::AsyncProgram).copied(),

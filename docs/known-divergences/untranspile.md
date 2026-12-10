@@ -350,9 +350,22 @@ unminify pass, on the program as the deobfuscate stage left it.
   lowering (the lowering never clears its error record, so a second run rethrows the first run's
   error, which the restored loop does not). Both rest on the async premise above;
   the loop also assumes **`return` gives an object**, which native `for await` checks.
+  A function that runs other statements before `return new …Wrapper(…)` keeps them and returns
+  the inner function called as an `async function*` instead, so they still run at the call.
+  In `ADVANCED` output the wrapper, its action record, frame, queue node and queue (with
+  `first`, `drop` and `enqueue` on its `prototype`), the inlined frame runners and
+  `makeAsyncIterator` with its sync-iterator adapter are found by shape the same way as the
+  generator runtime: each must match a known fingerprint with its renamed fields as placeholders
+  bound once across all of them, the wrapper's `prototype` must hold exactly `next`, `return`
+  and `throw` and the queue's exactly `first`, `drop` and `enqueue`, and the action kinds are
+  Closure's numbers (`0` yields, `2` awaits, `1` delegates and keeps the wrapper). The wrapper
+  and the record may only be called with `new`, `makeAsyncIterator` only called, and every other
+  part read only by the runtime; otherwise every async generator keeps its wrapper. An async
+  function whose call Closure inlined (`driver(new Generator(new Engine(function (ctx) { … })))`)
+  becomes `async` like one that calls `asyncExecutePromiseGeneratorProgram`; the engine may be
+  read there too.
 - **Not restored yet.** `ADVANCED` classes (their constructors inline the parent's body, so
-  there is no super call to restore), `ADVANCED` async generators (their wrapper is renamed),
-  async generators that delegate with `yield*`,
+  there is no super call to restore), async generators that delegate with `yield*`,
   `$jscomp.asyncExecutePromiseGeneratorFunction`, nested or object destructuring, and helpers defined after the first user
   statement keep their helpers, and with them the runtime they read; the fixtures in
   `fixtures/closure/` list each one in `EXPECT`.

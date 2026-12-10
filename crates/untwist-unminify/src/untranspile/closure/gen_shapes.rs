@@ -28,6 +28,7 @@ pub enum Prop {
     ForInObject,
     ForInKeys,
     GetNext,
+    Named(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,7 @@ pub enum Part {
     SetProto,
     MakeIterator,
     ForInIter,
+    Named(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -77,6 +79,7 @@ pub enum Method {
     JumpThrough,
     ForIn,
     GetNext,
+    Named(&'static str),
 }
 
 impl Method {
@@ -100,6 +103,7 @@ impl Method {
             Method::JumpThrough => "jumpThroughFinallyBlocks",
             Method::ForIn => "forIn",
             Method::GetNext => "getNext",
+            Method::Named(name) => name,
         }
     }
 }
