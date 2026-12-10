@@ -57,11 +57,12 @@ fn settled(expression: &Expression<'_>, scoping: &Scoping) -> bool {
 }
 
 fn key_settled(key: &PropertyKey<'_>) -> bool {
-    match key {
-        PropertyKey::StaticIdentifier(_) | PropertyKey::PrivateIdentifier(_) => true,
-        PropertyKey::StringLiteral(_) | PropertyKey::NumericLiteral(_) => true,
-        _ => false,
-    }
+    matches!(
+        key,
+        PropertyKey::StaticIdentifier(_)
+            | PropertyKey::StringLiteral(_)
+            | PropertyKey::NumericLiteral(_)
+    )
 }
 
 fn plain_key(property: &ObjectProperty<'_>) -> bool {
