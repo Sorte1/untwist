@@ -1,4 +1,5 @@
 mod helpers;
+mod order;
 mod proof;
 mod rewrite;
 mod settle;
@@ -10,10 +11,11 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::scope_hazard;
 
+use crate::bindings::resolved_symbol;
 use crate::hooked::Hooks;
 
 use helpers::Known;
@@ -31,17 +33,42 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(RestoreAfterpackLoops::default())
 }
 
+fn declarators(
+    call: &CallExpression<'_>,
+    site: &Site,
+    known: &Known,
+    scoping: &Scoping,
+) -> Option<Vec<Span>> {
+    let Expression::Identifier(callee) = call.callee.without_parentheses() else {
+        return None;
+    };
+    let helper = resolved_symbol(callee, scoping)?;
+    let sentinels = site.sentinels;
+    [helper, sentinels.undefined, sentinels.skip, sentinels.stop]
+        .iter()
+        .map(|symbol| known.declarators.get(symbol).copied())
+        .collect()
+}
+
 fn sites(program: &Program<'_>, scoping: &Scoping) -> (FxHashMap<Span, Site>, Known) {
     let known = helpers::known(program, scoping);
     let mut found = FxHashMap::default();
     if known.helpers.is_empty() {
         return (found, known);
     }
+    let order = order::order(program, scoping);
+    let mut repeated = FxHashSet::default();
     let mut statement = |it: &Statement<'_>| {
-        if let Some(call) = call_of(it) {
-            if let Some(site) = sites::site(call, &known, scoping) {
-                found.insert(call.span, site);
-            }
+        let Some(call) = call_of(it) else {
+            return;
+        };
+        let Some(site) = sites::site(call, &known, scoping) else {
+            return;
+        };
+        let placed = declarators(call, &site, &known, scoping)
+            .is_some_and(|spans| order.initialised(call.span, &spans));
+        if placed && found.insert(call.span, site).is_some() {
+            repeated.insert(call.span);
         }
     };
     Hooks {
@@ -49,6 +76,7 @@ fn sites(program: &Program<'_>, scoping: &Scoping) -> (FxHashMap<Span, Site>, Kn
         ..Hooks::default()
     }
     .visit_program(program);
+    found.retain(|span, _| !repeated.contains(span));
     (found, known)
 }
 
