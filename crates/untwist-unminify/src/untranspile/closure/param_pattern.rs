@@ -1,9 +1,10 @@
 use oxc_allocator::{Box as ABox, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::AssignmentOperator;
-use oxc_syntax::scope::ScopeId;
+use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
@@ -43,6 +44,89 @@ fn targets(
         out.push(symbol_of(&rest.target, scope, scoping)?);
     }
     Some(out)
+}
+
+struct DefaultReads<'s> {
+    scope: ScopeId,
+    scoping: &'s Scoping,
+    ready: &'s FxHashSet<SymbolId>,
+    clear: bool,
+}
+
+impl<'a> Visit<'a> for DefaultReads<'_> {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let symbol = it
+            .reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id());
+        let local = symbol.is_some_and(|symbol| {
+            self.scoping.symbol_scope_id(symbol) == self.scope && !self.ready.contains(&symbol)
+        });
+        if local || it.name == "eval" {
+            self.clear = false;
+        }
+    }
+
+    fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {
+        self.clear = false;
+    }
+
+    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {
+        self.clear = false;
+    }
+
+    fn visit_class(&mut self, _it: &Class<'a>) {
+        self.clear = false;
+    }
+}
+
+fn reads_ready(
+    init: &Expression<'_>,
+    scope: ScopeId,
+    ready: &FxHashSet<SymbolId>,
+    scoping: &Scoping,
+) -> bool {
+    let mut reads = DefaultReads {
+        scope,
+        scoping,
+        ready,
+        clear: true,
+    };
+    reads.visit_expression(init);
+    reads.clear
+}
+
+fn earlier_params(params: &FormalParameters<'_>, param: usize) -> FxHashSet<SymbolId> {
+    params.items[..param]
+        .iter()
+        .filter_map(|item| match &item.pattern {
+            BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+            _ => None,
+        })
+        .collect()
+}
+
+fn defaults_ready(
+    pattern: &ArrayAssignmentTarget<'_>,
+    function: &Function<'_>,
+    param: usize,
+    scoping: &Scoping,
+) -> Option<bool> {
+    let scope = function.scope_id.get()?;
+    let mut ready = earlier_params(&function.params, param);
+    for element in pattern.elements.iter().flatten() {
+        let target = match element {
+            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(it) => {
+                if !reads_ready(&it.init, scope, &ready, scoping) {
+                    return Some(false);
+                }
+                &it.binding
+            }
+            other => other.as_assignment_target()?,
+        };
+        ready.insert(symbol_of(target, scope, scoping)?);
+    }
+    Some(true)
 }
 
 fn single(symbol: SymbolId, scoping: &Scoping) -> bool {
@@ -119,7 +203,8 @@ fn plan(function: &Function<'_>, scoping: &Scoping) -> Option<Lift> {
             .iter()
             .all(|symbol| *symbol == param_symbol || declared.contains(symbol))
         && declared.iter().all(|symbol| distinct.contains(symbol))
-        && distinct.iter().all(|symbol| single(*symbol, scoping));
+        && distinct.iter().all(|symbol| single(*symbol, scoping))
+        && defaults_ready(pattern, function, param, scoping)?;
     fits.then_some(Lift {
         param,
         declared,

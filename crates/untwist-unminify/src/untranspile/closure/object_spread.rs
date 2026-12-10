@@ -3,6 +3,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::UnaryOperator;
+use oxc_syntax::symbol::SymbolFlags;
 use untwist_core::pass::Cx;
 
 use super::global::is_site;
@@ -19,10 +20,15 @@ fn stable_identifier(id: &IdentifierReference<'_>, scoping: &Scoping) -> bool {
         .get()
         .and_then(|reference| scoping.get_reference(reference).symbol_id())
         .is_some_and(|symbol| {
-            scoping
-                .get_resolved_references(symbol)
-                .all(|reference| !reference.is_write())
+            initialised_early(scoping.symbol_flags(symbol))
+                && scoping
+                    .get_resolved_references(symbol)
+                    .all(|reference| !reference.is_write())
         })
+}
+
+fn initialised_early(flags: SymbolFlags) -> bool {
+    flags.is_function_scoped_declaration() || flags.is_function()
 }
 
 fn settled(expression: &Expression<'_>, scoping: &Scoping) -> bool {

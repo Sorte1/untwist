@@ -170,7 +170,10 @@ unminify pass, on the program as the deobfuscate stage left it.
   plain parameter as the function's first statement (`var d; [c, d] = c;`), `--unsafe` moves it
   into the parameter list (`function swap([c, d])`) if the function is not a generator, async,
   getter or setter, has plain distinct parameters, no `"use strict"` directive and no `arguments`
-  read, and the pattern's names are that parameter or variables declared only there.
+  read, the pattern's names are that parameter or variables declared only there, and every
+  default reads only outer bindings, earlier parameters and earlier names of the pattern (a
+  parameter list with a default gets its own scope, which does not see the body's functions and
+  variables) and makes no function or class.
 - **Inlined `makeIterator` (`--unsafe` only).** `ADVANCED` output may inline the helper at its
   one call: `var t = typeof Symbol != "undefined" && Symbol.iterator && x[Symbol.iterator]; if (t)
   r = t.call(x); else if (typeof x.length == "number") r = {next: …}; else throw Error(String(x)
@@ -185,21 +188,25 @@ unminify pass, on the program as the deobfuscate stage left it.
   temporary and member reads: `var t = src, x = t.x, u = t.y, why = u === void 0 ? 2 : u, ...`.
   A temporary that is never written, followed directly by declarators that read its properties
   (a static name, a string or number literal, or a declared binding as a computed key), becomes
-  one object pattern, nested where the temporary is the last binding of an earlier pattern;
+  one object pattern, nested where the temporary is the last binding of an earlier object pattern
+  (under `--unsafe` also of an array pattern: an array pattern closes its iterator before the
+  next declarator reads the element, a nested pattern reads it first);
   defaults come back when the default's temporary is read only by its test. When the temporary
   is also read elsewhere the pattern reads it (`var {x} = t`). Both lanes: the pattern makes the
   same reads in the same order. A pattern throws for a `null` or `undefined` source where the
-  member read throws, with another engine message, and an anonymous function default stays
+  member read throws, with another engine message (premise 13 of
+  [guarantees](../guarantees.md)), and an anonymous function default stays
   unnamed in the default lane (`f = (0, function () {})`). The default lane keeps a top-level
   temporary, which is a script binding, and its reads.
 - **Object spread and rest (`--unsafe` only).** `$jscomp.assign({}, a, b, {c: 1})` becomes
   `{...a, ...b, c: 1}` when every operand after the first is one a getter of an earlier operand
-  cannot change: a literal, a function, an array or object literal of those, or a binding that
-  is never written. An object literal operand with only plain `key: value` properties (no
+  cannot change: a literal, a function, an array or object literal of those, or a `var`,
+  parameter or function binding that is never written (a `let`, `const` or class binding may
+  still be in its dead zone, and its error must come before an earlier operand's getters run). An object literal operand with only plain `key: value` properties (no
   `__proto__`, no accessor or method) is written into the new object. A rest element comes back
   from Closure's copy and deletes: an object pattern (or the member reads it came from) followed
   by `var c = $jscomp.assign({}, src)`, one `delete c.key` per key the pattern reads, in its
-  order, and `var rest = c` becomes `var {a, b, ...rest} = src`, when `c` is read nowhere else.
+  order, and `var rest = c` (a `var`: a `let` or `const` rest keeps the copy) becomes `var {a, b, ...rest} = src`, when `c` is read nowhere else.
   `$jscomp.assign` is `Object.assign` on node. Assumptions: **no object spread through it has an
   own `__proto__` key** (`Object.assign` sets the new object's prototype with it, a spread
   defines a property), and **an object Closure destructures with a rest element has no getter
