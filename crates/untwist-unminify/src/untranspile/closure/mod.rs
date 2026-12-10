@@ -39,6 +39,8 @@ mod loops;
 mod mentions;
 mod namespace;
 mod object_pattern;
+mod object_rest;
+mod object_spread;
 mod param_pattern;
 mod polyfill;
 pub mod prints;

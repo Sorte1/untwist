@@ -14,6 +14,7 @@ pub enum Role {
     RestArguments,
     TemplateFirst,
     TemplateRaw,
+    Assign,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

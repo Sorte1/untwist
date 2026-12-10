@@ -58,11 +58,11 @@ fn parameter_and_nested_destructuring_need_no_iterator_helper() {
     assert!(!code.contains(MAKE), "{code}");
     assert!(code.contains("function swap([c, d])"), "{code}");
     assert!(
-        code.contains("[{ id, tags: [, second] }] = data.list"),
+        code.contains("var { list: [{ id, tags: [, second] }] } = data;"),
         "{code}"
     );
     assert!(
-        code.contains("var { x, y: why = 2, z: { deep } = { deep: \"d\" } } ="),
+        code.contains("var { x, y: why = 2, z: { deep } = { deep: \"d\" }"),
         "{code}"
     );
 }

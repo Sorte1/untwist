@@ -457,6 +457,7 @@ pub fn role_of_path(path: &str) -> Option<Role> {
         "getRestArguments" => Some(Role::RestArguments),
         "createTemplateTagFirstArg" => Some(Role::TemplateFirst),
         "createTemplateTagFirstArgWithRaw" => Some(Role::TemplateRaw),
+        "assign" => Some(Role::Assign),
         _ => None,
     }
 }

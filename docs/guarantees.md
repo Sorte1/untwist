@@ -114,6 +114,11 @@ README lists them in full; in short:
   result that ends it has no `value` (a generator destructured past its last `yield` returns
   nothing), so the run becomes an array pattern
   ([untranspile](known-divergences/untranspile.md));
+- a function Closure Compiler calls with spread arguments has no own `apply`, no object it
+  spreads through `$jscomp.assign` has an own `__proto__` key, and an object it destructures with
+  a rest element has no getter among the keys the pattern names, so spread calls get array
+  spreads back and `$jscomp.assign` becomes object spread and rest
+  ([untranspile](known-divergences/untranspile.md));
 - a Closure Compiler generator object is not inspected, a value it delegates to with `yieldAll`
   is iterable, and an async function's code does not depend on how many microtask ticks an
   `await` takes, so `$jscomp.generator` state machines and
