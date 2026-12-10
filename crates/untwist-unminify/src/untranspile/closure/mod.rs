@@ -16,9 +16,11 @@ mod chain;
 mod class_build;
 mod class_facts;
 mod class_props;
+mod class_roles;
 mod class_shape;
 mod class_strict;
 mod class_super;
+mod class_unlink;
 mod classes;
 mod destructure;
 mod escapes;
@@ -235,6 +237,21 @@ fn inline_makes<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>) -> usize {
     inline_make::convert(program, cx)
 }
 
+fn class_roles(runtime: &mut Runtime, program: &Program<'_>, scoping: &Scoping) -> String {
+    match class_roles::identify(program, runtime, scoping) {
+        Some(found) => {
+            for definition in found.definitions {
+                match runtime.find(&definition.key) {
+                    Some(at) => runtime.definitions[at] = definition,
+                    None => runtime.definitions.push(definition),
+                }
+            }
+            found.super_name
+        }
+        None => classes::SUPER_NAME.to_string(),
+    }
+}
+
 struct Removal {
     spans: FxHashSet<Span>,
 }
@@ -357,7 +374,8 @@ impl ClosureRuntime {
                 };
                 let mut registered = Vec::new();
                 changes += generators::convert(program, &runtime, &lane, &mut registered, cx);
-                changes += classes::convert(program, &runtime, cx);
+                let super_name = class_roles(&mut runtime, program, cx.scoping());
+                changes += classes::convert(program, &runtime, &super_name, cx);
                 runtime.definitions.extend(registered);
             }
             changes += loop_objects::convert(program, cx);

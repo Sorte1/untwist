@@ -286,6 +286,11 @@ pub const RENAMED: &[Renamed] = &[
         role: None,
         external: &[],
     },
+    Renamed {
+        hash: 0xb9edd8e72cfb1e8da1e79b5036dd3913,
+        role: Some(Role::Construct),
+        external: &[0x8fd10f438bbb30ffe860b415e78a7203],
+    },
 ];
 
 pub const FACTORIES: &[Factory] = &[
@@ -355,6 +360,11 @@ pub const FACTORIES: &[Factory] = &[
         target: "Reflect.construct",
         hash: 0xe0ed9d7928ed59207857a72384aa93af,
         external: &[],
+    },
+    Factory {
+        target: "Reflect.construct",
+        hash: 0x77976ab22ff9da867a4ec99783435dae,
+        external: &[0xb9edd8e72cfb1e8da1e79b5036dd3913],
     },
     Factory {
         target: "Set",
