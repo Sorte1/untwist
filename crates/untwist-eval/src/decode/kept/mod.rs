@@ -24,6 +24,8 @@ const KEEP_FROM_STEPS: u64 = 1 << 22;
 
 const CALL_STEPS: u64 = 1 << 8;
 
+const FIRST_KEEP_BYTES: u64 = 1 << 20;
+
 pub(crate) type UnitKey = [u8; 16];
 
 type MachineryDigest = [u8; 16];
@@ -133,6 +135,13 @@ enum Outcome {
 }
 
 impl Outcome {
+    fn held_bytes(&self) -> u64 {
+        match self {
+            Self::Values(values) => values.held_bytes(),
+            Self::Failed(_) => 0,
+        }
+    }
+
     fn of(start: &Start, evaluator: &InterpEvaluator, result: &UnitResult) -> Option<Self> {
         if !evaluator.thrown_calls.is_empty() {
             return None;
@@ -238,7 +247,8 @@ impl KeptUnits {
         }
         let again = !self.sighted.insert(Sighting::of(program, calls));
         let values = result.is_ok();
-        if values && !again {
+        let first = values && !again;
+        if first && spent < keep_from_steps() {
             return;
         }
         let Some(spend) = Spend::of(&start, evaluator, now) else {
@@ -247,6 +257,9 @@ impl KeptUnits {
         let Some(outcome) = Outcome::of(&start, evaluator, result) else {
             return;
         };
+        if first && outcome.held_bytes() > FIRST_KEEP_BYTES {
+            return;
+        }
         let key = early.unwrap_or_else(|| {
             unit_key(&start, &machinery_digest(program), calls, escaped_decoders)
         });

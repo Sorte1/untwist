@@ -3,7 +3,7 @@ use oxc_ast::ast::Expression;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_parser::{ParseOptions, Parser};
 use untwist_core::parse::SourceType;
-use untwist_core::semantic::builtins::{scan, Builtins, Reliance};
+use untwist_core::semantic::builtins::{intact, scan, Builtins, Reliance};
 use untwist_core::semantic::{build_scoping, has_module_syntax};
 
 const MATH_ROUND: Reliance = Reliance {
@@ -309,6 +309,12 @@ fn verdicts(source: &str, dialect: Dialect) -> Option<(Builtins, Builtins)> {
     let module = has_module_syntax(&parsed.program);
     let full = scan(&parsed.program, &sem.scoping, module, false, &MATH_ROUND).verdict;
     let writes = scan(&parsed.program, &sem.scoping, module, true, &MATH_ROUND).verdict;
+    let first_look = intact(&parsed.program, &sem.scoping, module, &MATH_ROUND);
+    assert_eq!(
+        first_look,
+        full == Builtins::Intact,
+        "the first look and the full scan disagree on {source}"
+    );
     Some((full, writes))
 }
 
@@ -408,4 +414,17 @@ fn every_shape_parses_in_most_positions() {
         }
     }
     assert!(thin.is_empty(), "{}", thin.join("\n"));
+}
+
+#[test]
+fn the_first_look_agrees_with_the_full_scan_on_a_harmless_payload() {
+    let mut checked = 0;
+    for shape in SHAPES.iter().filter(|shape| shape.shape.contains("SLOT")) {
+        for context in CONTEXTS {
+            if verdicts(&fill(shape, context, "0"), shape.dialect).is_some() {
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 0);
 }
