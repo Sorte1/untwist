@@ -351,7 +351,10 @@ decoding for the calls after it.
 The medium and harder presets put that wrapper inside an arrow called without arguments and give
 the decoders extra numeric key parameters (`eH("I-zaKN)", 526465, 344619)`); once the opaque value
 and key below are folded, the arrow holds only the wrapper call, and both lanes decode and unwrap
-it the same way.
+it the same way. The folded opaque tests leave conditionals with literal tests around that call, its
+callee and single decoders (`true ? (false ? 656 : (bM, SI) => {...})(..., true ? (U6) => ... : 0) : 0`);
+both lanes read such a conditional as the branch its boolean or number test takes, and drop it with
+the wrapper. A test that is not a literal keeps the wrapper.
 When a read of the opaque value stays because the engine would print it (below), its statements stay
 in front of the wrapper call; both lanes then decode and unwrap the call in place behind them, and
 fold the opaque value once more with the strings decoded. A callee then counts as a function when

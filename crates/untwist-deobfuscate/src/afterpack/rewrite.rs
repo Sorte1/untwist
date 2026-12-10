@@ -7,6 +7,7 @@ use untwist_core::ast_util::edit::ExprEdits;
 use untwist_core::pass::Cx;
 use untwist_eval::fold::{const_to_expression, Const};
 
+use super::envelope::literal_truth;
 use super::plan::Plan;
 
 const GLOBAL: &str = "globalThis";
@@ -31,23 +32,49 @@ pub(super) fn edits<'a>(
 }
 
 fn sole_call<'k, 'a>(call: &'k mut CallExpression<'a>) -> Option<&'k mut CallExpression<'a>> {
-    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses_mut() else {
-        return None;
-    };
+    let arrow = selected_arrow(&mut call.callee)?;
     let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body else {
         return None;
     };
     let [Statement::ExpressionStatement(statement)] = body.statements.as_mut_slice() else {
         return None;
     };
-    match statement.expression.without_parentheses_mut() {
-        Expression::CallExpression(inner) => Some(inner),
-        _ => None,
+    selected(&mut statement.expression)
+}
+
+fn taken_mut<'k, 'a>(
+    conditional: &'k mut ConditionalExpression<'a>,
+) -> Option<&'k mut Expression<'a>> {
+    Some(match literal_truth(&conditional.test)? {
+        true => &mut conditional.consequent,
+        false => &mut conditional.alternate,
+    })
+}
+
+fn selected_arrow<'k, 'a>(
+    mut expr: &'k mut Expression<'a>,
+) -> Option<&'k mut ArrowFunctionExpression<'a>> {
+    loop {
+        match expr.without_parentheses_mut() {
+            Expression::ArrowFunctionExpression(arrow) => return Some(arrow),
+            Expression::ConditionalExpression(conditional) => expr = taken_mut(conditional)?,
+            _ => return None,
+        }
+    }
+}
+
+fn selected<'k, 'a>(mut expr: &'k mut Expression<'a>) -> Option<&'k mut CallExpression<'a>> {
+    loop {
+        match expr.without_parentheses_mut() {
+            Expression::CallExpression(call) => return Some(call),
+            Expression::ConditionalExpression(conditional) => expr = taken_mut(conditional)?,
+            _ => return None,
+        }
     }
 }
 
 fn drop_global_param(call: &mut CallExpression<'_>) {
-    if let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses_mut() {
+    if let Some(arrow) = selected_arrow(&mut call.callee) {
         arrow.params.items.clear();
         call.arguments.clear();
     }

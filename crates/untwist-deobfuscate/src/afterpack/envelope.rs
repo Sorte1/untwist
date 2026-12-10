@@ -33,8 +33,45 @@ fn sole_call<'k, 'a>(body: &'k ArrowFunctionBody<'a>) -> Option<&'k CallExpressi
     let [Statement::ExpressionStatement(statement)] = body.statements.as_slice() else {
         return None;
     };
-    match statement.expression.without_parentheses() {
+    selected(&statement.expression, 0)
+}
+
+pub(super) fn literal_truth(test: &Expression<'_>) -> Option<bool> {
+    match test.without_parentheses() {
+        Expression::BooleanLiteral(literal) => Some(literal.value),
+        Expression::NumericLiteral(literal) => {
+            Some(literal.value != 0.0 && !literal.value.is_nan())
+        }
+        _ => None,
+    }
+}
+
+fn taken<'k, 'a>(conditional: &'k ConditionalExpression<'a>) -> Option<&'k Expression<'a>> {
+    Some(match literal_truth(&conditional.test)? {
+        true => &conditional.consequent,
+        false => &conditional.alternate,
+    })
+}
+
+fn selected_arrow<'k, 'a>(
+    expr: &'k Expression<'a>,
+    depth: u32,
+) -> Option<&'k ArrowFunctionExpression<'a>> {
+    match expr.without_parentheses() {
+        Expression::ArrowFunctionExpression(arrow) => Some(arrow),
+        Expression::ConditionalExpression(conditional) if depth < MAX_DEPTH => {
+            selected_arrow(taken(conditional)?, depth + 1)
+        }
+        _ => None,
+    }
+}
+
+fn selected<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> Option<&'k CallExpression<'a>> {
+    match expr.without_parentheses() {
         Expression::CallExpression(call) => Some(call),
+        Expression::ConditionalExpression(conditional) if depth < MAX_DEPTH => {
+            selected(taken(conditional)?, depth + 1)
+        }
         _ => None,
     }
 }
@@ -42,9 +79,7 @@ fn sole_call<'k, 'a>(body: &'k ArrowFunctionBody<'a>) -> Option<&'k CallExpressi
 fn arrow_callee<'k, 'a>(
     call: &'k CallExpression<'a>,
 ) -> Option<(&'k ArrowFunctionExpression<'a>, Vec<SymbolId>)> {
-    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses() else {
-        return None;
-    };
+    let arrow = selected_arrow(&call.callee, 0)?;
     if arrow.r#async || call.optional {
         return None;
     }
@@ -138,9 +173,12 @@ fn decoder_call<'k, 'a>(
     scoping: &Scoping,
 ) -> Option<(Vec<SymbolId>, &'k CallExpression<'a>, SymbolId)> {
     let (arrow, params) = arrow_callee(call)?;
-    let decoders = call.arguments.iter().all(
-        |argument| matches!(argument, Argument::ArrowFunctionExpression(arrow) if !arrow.r#async),
-    );
+    let decoders = call.arguments.iter().all(|argument| {
+        argument
+            .as_expression()
+            .and_then(|expr| selected_arrow(expr, 0))
+            .is_some_and(|arrow| !arrow.r#async)
+    });
     if !decoders || params.is_empty() {
         return None;
     }
