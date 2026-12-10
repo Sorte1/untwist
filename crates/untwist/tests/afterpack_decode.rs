@@ -318,33 +318,12 @@ fn an_envelope_behind_a_runtime_test_is_kept() {
     }
 }
 
-const UNSAFE_CLEAN_KEYED: [(&str, &[&str]); 3] = [
-    (
-        "medium",
-        &[
-            "greeting",
-            "functions",
-            "objects",
-            "numbers",
-            "strings",
-            "classes",
-        ],
-    ),
-    ("hard", &["greeting", "functions", "objects"]),
-    ("extreme", &["greeting", "functions", "objects", "numbers"]),
-];
-
 #[test]
-fn keyed_fixtures_lose_their_envelope_under_unsafe() {
-    for (name, programs) in UNSAFE_CLEAN_KEYED {
+fn every_medium_hard_and_extreme_fixture_loses_its_envelope_under_unsafe() {
+    for name in ["medium", "hard", "extreme"] {
         for (label, source) in preset(name) {
-            let clean = programs
-                .iter()
-                .any(|program| label.ends_with(&format!("{name}--{program}-1.js")));
-            if clean {
-                let left = envelope_left(&unsafe_lane(&source));
-                assert!(left.is_empty(), "{label} keeps {left:?}");
-            }
+            let left = envelope_left(&unsafe_lane(&source));
+            assert!(left.is_empty(), "{label} keeps {left:?}");
         }
     }
 }
