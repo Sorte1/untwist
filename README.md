@@ -343,6 +343,12 @@ the wrapper. For that scan only, AfterPack's built-in helpers (`((G) => ((rc) =>
 && G.construct))(globalThis.Reflect)`) are read as the built-in they forward to, `Reflect.construct`
 of an array literal as `new`, and `RegExp` of string literals as `new RegExp`: a program that
 writes the built-in after the helper captured it shows that write to the scan either way; the unsafe lane decodes them on its premise that the built-ins are not patched.
+The decoders read nothing but their parameters and their own locals, so in that scan a write to
+the global object counts only under a key that names a built-in, a global-object alias
+(`window`, `self`, ...), `__proto__`, or a key it cannot read; `globalThis.greet = greet` does
+not keep the strings. The scan also reads a constant whose value is a decoded string through
+literal conditionals, `0 || x` and `(0, x)` as that string, `[x][0]` and `([x] || [n])[0]` as `x`,
+and `true ? a : b`, `0 || x` and `1 && x` as the operand they take.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
 binding named `globalThis` exists and nothing assigns or deletes it, as a name or as a property of
 that parameter, of `this` or of `globalThis`. Decoding runs the decoders once per distinct call
@@ -405,7 +411,8 @@ statement up to them must run no code), when the moved arrows name `yield` or `a
 label, or when the `next` arrow of a counted loop makes a closure. A `for-of` over anything but an
 array or string literal iterates a `const o` holding the value, so a value that is not iterable
 still reports `o is not iterable`; a top-level helper or sentinel that another input names is not
-dropped. The default lane needs the built-in scan to prove that nothing writes
+dropped. A helper bound as `(0, (t) => ...)`, which the default lane keeps so the
+arrow does not take the binding's name, is recognised the same way. The default lane needs the built-in scan to prove that nothing writes
 index 0 of `Array.prototype` or `Object.prototype`, so `U` is `undefined`; as for the decoders,
 that scan reads AfterPack's built-in helpers as the built-ins they forward to, and also reads a
 `const` bound to a string literal as that string. The unsafe lane takes it from its premise that

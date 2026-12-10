@@ -1,6 +1,6 @@
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
-use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
+use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 
 use crate::bindings::resolved_symbol;
@@ -44,6 +44,34 @@ pub(super) fn literal_truth(test: &Expression<'_>) -> Option<bool> {
         }
         _ => None,
     }
+}
+
+fn literal(expr: &Expression<'_>) -> bool {
+    literal_truth(expr).is_some()
+}
+
+pub(super) fn chosen<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> &'k Expression<'a> {
+    if depth >= MAX_DEPTH {
+        return expr;
+    }
+    let inner = expr.without_parentheses();
+    let next = match inner {
+        Expression::ConditionalExpression(conditional) => taken(conditional),
+        Expression::LogicalExpression(logical) => {
+            match (logical.operator, literal_truth(&logical.left)) {
+                (LogicalOperator::Or, Some(false)) | (LogicalOperator::And, Some(true)) => {
+                    Some(&logical.right)
+                }
+                _ => None,
+            }
+        }
+        Expression::SequenceExpression(sequence) => match sequence.expressions.split_last() {
+            Some((last, before)) if before.iter().all(literal) => Some(last),
+            _ => None,
+        },
+        _ => None,
+    };
+    next.map_or(inner, |next| chosen(next, depth + 1))
 }
 
 fn taken<'k, 'a>(conditional: &'k ConditionalExpression<'a>) -> Option<&'k Expression<'a>> {

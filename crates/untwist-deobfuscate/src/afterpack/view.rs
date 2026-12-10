@@ -9,19 +9,41 @@ use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use untwist_core::semantic::build_scoping;
-use untwist_core::semantic::builtins::{unpatched_in_every_input, Reliance};
+use untwist_core::semantic::builtins::{unpatched_in_every_input, Members, Reliance};
 use untwist_eval::fold::Const;
 
+use super::envelope::chosen;
 use super::helpers;
 use super::plan::Plan;
 use super::rewrite::{apply_edits, edits, unwrap};
 use crate::bindings::resolved_symbol;
 
+const GLOBAL: &str = "globalThis";
+const GLOBAL_KEYS: [&str; 8] = [
+    "globalThis",
+    "window",
+    "self",
+    "global",
+    "top",
+    "parent",
+    "frames",
+    "__proto__",
+];
+
+fn global_keys() -> &'static [&'static str] {
+    static KEYS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    KEYS.get_or_init(|| {
+        let roots = untwist_eval::builtins::all_root_names().iter().copied();
+        roots.chain(GLOBAL_KEYS).collect()
+    })
+}
+
 fn every_builtin() -> &'static Reliance {
+    static MEMBERS: OnceLock<[Members; 1]> = OnceLock::new();
     static RELIANCE: OnceLock<Reliance> = OnceLock::new();
     RELIANCE.get_or_init(|| Reliance {
         roots: untwist_eval::builtins::all_root_names(),
-        members: &[],
+        members: MEMBERS.get_or_init(|| [(GLOBAL, false, global_keys())]),
     })
 }
 
@@ -36,9 +58,12 @@ impl<'a> Visit<'a> for Keys<'_> {
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
         if it.kind == VariableDeclarationKind::Const {
             for declarator in &it.declarations {
-                let (BindingPattern::BindingIdentifier(id), Some(Expression::CallExpression(call))) =
+                let (BindingPattern::BindingIdentifier(id), Some(init)) =
                     (&declarator.id, &declarator.init)
                 else {
+                    continue;
+                };
+                let Expression::CallExpression(call) = chosen(init, 0) else {
                     continue;
                 };
                 if let (Some(symbol), Some(value)) =

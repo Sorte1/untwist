@@ -277,6 +277,8 @@ fn constructed<'a>(
 
 enum Mode<'s, 'a> {
     Substitute(&'s str, &'s Expression<'a>),
+    Select,
+    Unbox,
     Inline,
     Forward(&'s FxHashMap<String, Forwarder<'a>>),
     Construct,
@@ -289,6 +291,84 @@ struct Rewrite<'s, 'a> {
     changed: bool,
 }
 
+fn falsy(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::BooleanLiteral(literal) => !literal.value,
+        Expression::NumericLiteral(literal) => literal.value == 0.0 || literal.value.is_nan(),
+        Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::And => {
+            falsy(&logical.left)
+        }
+        _ => false,
+    }
+}
+
+fn boxed<'k, 'a>(object: &'k mut Expression<'a>) -> Option<&'k mut ArrayExpression<'a>> {
+    match object.without_parentheses_mut() {
+        Expression::ArrayExpression(array) => Some(array),
+        Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::Or => {
+            if falsy(&logical.left) {
+                return boxed(&mut logical.right);
+            }
+            match logical.left.without_parentheses_mut() {
+                Expression::ArrayExpression(array) => Some(array),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn truth(expr: &Expression<'_>) -> Option<bool> {
+    match expr.without_parentheses() {
+        Expression::BooleanLiteral(literal) => Some(literal.value),
+        Expression::NumericLiteral(literal) => {
+            Some(literal.value != 0.0 && !literal.value.is_nan())
+        }
+        _ => None,
+    }
+}
+
+fn selected<'a>(it: &mut Expression<'a>, builder: &AstBuilder<'a>) -> Option<Expression<'a>> {
+    match it.without_parentheses_mut() {
+        Expression::ConditionalExpression(conditional) => {
+            let taken = match truth(&conditional.test)? {
+                true => &mut conditional.consequent,
+                false => &mut conditional.alternate,
+            };
+            Some(taken.take_in(builder))
+        }
+        Expression::LogicalExpression(logical) => {
+            let left = truth(&logical.left)?;
+            let keeps_left = match logical.operator {
+                LogicalOperator::Or => left,
+                LogicalOperator::And => !left,
+                LogicalOperator::Coalesce => true,
+            };
+            let kept = match keeps_left {
+                true => &mut logical.left,
+                false => &mut logical.right,
+            };
+            Some(kept.take_in(builder))
+        }
+        _ => None,
+    }
+}
+
+fn unboxed<'a>(it: &mut Expression<'a>, builder: &AstBuilder<'a>) -> Option<Expression<'a>> {
+    let Expression::ComputedMemberExpression(member) = it else {
+        return None;
+    };
+    let zero = matches!(&member.expression, Expression::NumericLiteral(n) if n.value == 0.0);
+    if member.optional || !zero {
+        return None;
+    }
+    let array = boxed(&mut member.object)?;
+    let [element] = array.elements.as_mut_slice() else {
+        return None;
+    };
+    Some(element.as_expression_mut()?.take_in(builder))
+}
+
 impl<'a> VisitMut<'a> for Rewrite<'_, 'a> {
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         if let Mode::Substitute(name, with) = self.mode {
@@ -298,11 +378,25 @@ impl<'a> VisitMut<'a> for Rewrite<'_, 'a> {
             }
         }
         walk_mut::walk_expression(self, it);
+        if matches!(self.mode, Mode::Select) {
+            if let Some(kept) = selected(it, &self.builder) {
+                *it = kept;
+                self.changed = true;
+            }
+            return;
+        }
+        if matches!(self.mode, Mode::Unbox) {
+            if let Some(element) = unboxed(it, &self.builder) {
+                *it = element;
+                self.changed = true;
+            }
+            return;
+        }
         let Expression::CallExpression(call) = it else {
             return;
         };
         let replaced = match &self.mode {
-            Mode::Substitute(..) => None,
+            Mode::Substitute(..) | Mode::Select | Mode::Unbox => None,
             Mode::Inline => inlined(call, self.alloc),
             Mode::Forward(found) => {
                 forwarded(call, found, self.alloc, &self.builder);
@@ -332,6 +426,8 @@ pub(crate) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
     if binding_counts(program).contains_key(GLOBAL) {
         return;
     }
+    rewrite(program, alloc, Mode::Select);
+    rewrite(program, alloc, Mode::Unbox);
     for _ in 0..ROUNDS {
         if !rewrite(program, alloc, Mode::Inline) {
             break;

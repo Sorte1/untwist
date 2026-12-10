@@ -122,6 +122,23 @@ fn fresh(expr: &Expression<'_>) -> bool {
     matches!(expr.without_parentheses(), Expression::ObjectExpression(object) if object.properties.is_empty())
 }
 
+fn comma_last<'k, 'a>(init: &'k Expression<'a>) -> &'k Expression<'a> {
+    let inner = init.without_parentheses();
+    let Expression::SequenceExpression(sequence) = inner else {
+        return inner;
+    };
+    match sequence.expressions.split_last() {
+        Some((last, before))
+            if before
+                .iter()
+                .all(|e| matches!(e.without_parentheses(), Expression::NumericLiteral(_))) =>
+        {
+            last.without_parentheses()
+        }
+        _ => inner,
+    }
+}
+
 fn helper_arrow<'k, 'a>(init: &'k Expression<'a>) -> Option<&'k ArrowFunctionExpression<'a>> {
     let Expression::ArrowFunctionExpression(arrow) = init.without_parentheses() else {
         return None;
@@ -163,10 +180,11 @@ impl Collect<'_> {
             self.known.declarators.insert(symbol, declarator.span);
             return;
         }
+        let init = comma_last(init);
         let Some(arrow) = helper_arrow(init) else {
             return;
         };
-        let text = squeezed(&expression_text(init.without_parentheses()));
+        let text = squeezed(&expression_text(init));
         let text = template::unboxed(&text);
         let Some((kind, bound)) = kind_of(unwrapped(&text)) else {
             return;
