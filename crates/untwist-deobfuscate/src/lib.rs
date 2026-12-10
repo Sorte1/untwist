@@ -30,6 +30,7 @@ mod exits;
 mod flag_home;
 pub mod fold_chains;
 pub mod fused;
+mod hooked;
 pub mod immediate_calls;
 mod inert_trees;
 mod inert_vars;

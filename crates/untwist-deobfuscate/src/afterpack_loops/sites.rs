@@ -1,51 +1,18 @@
+use std::cell::Cell;
+
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, Visit};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
-use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 
 use super::helpers::{Helper, Kind, Known, Sentinels, Value};
 use super::settle::settles;
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 
 pub(super) struct Site {
     pub(super) kind: Kind,
     pub(super) sentinels: Sentinels,
-}
-
-#[derive(Default)]
-struct BodyFacts {
-    returns: usize,
-    hoists: bool,
-}
-
-impl<'a> Visit<'a> for BodyFacts {
-    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
-        self.returns += 1;
-        walk::walk_return_statement(self, it);
-    }
-
-    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-        self.hoists |= it.kind == VariableDeclarationKind::Var;
-        walk::walk_variable_declaration(self, it);
-    }
-
-    fn visit_function(&mut self, it: &Function<'a>, _flags: ScopeFlags) {
-        self.hoists |= it.is_declaration();
-    }
-
-    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
-}
-
-struct NameUse<'n> {
-    name: &'n str,
-    found: bool,
-}
-
-impl<'a> Visit<'a> for NameUse<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.found |= it.name.as_str() == self.name;
-    }
 }
 
 pub(super) fn arrow<'k, 'a>(argument: &'k Argument<'a>) -> Option<&'k ArrowFunctionExpression<'a>> {
@@ -78,9 +45,38 @@ fn read_only(symbol: SymbolId, scoping: &Scoping) -> bool {
 }
 
 fn names(expr: &Expression<'_>, name: &str) -> bool {
-    let mut uses = NameUse { name, found: false };
-    uses.visit_expression(expr);
-    uses.found
+    let mut found = false;
+    let mut reference = |it: &IdentifierReference<'_>| found |= it.name.as_str() == name;
+    Hooks {
+        reference: Some(&mut reference),
+        ..Hooks::default()
+    }
+    .visit_expression(expr);
+    found
+}
+
+fn returns_or_hoists(statements: &[Statement<'_>]) -> bool {
+    let found = Cell::new(false);
+    let mut ret = |_: &ReturnStatement<'_>| found.set(true);
+    let mut declaration = |it: &VariableDeclaration<'_>| {
+        found.set(found.get() || it.kind == VariableDeclarationKind::Var);
+    };
+    let mut function = |it: &Function<'_>| {
+        found.set(found.get() || it.is_declaration());
+        false
+    };
+    let mut arrow = |_: &ArrowFunctionExpression<'_>| false;
+    let mut hooks = Hooks {
+        ret: Some(&mut ret),
+        declaration: Some(&mut declaration),
+        function: Some(&mut function),
+        arrow: Some(&mut arrow),
+        ..Hooks::default()
+    };
+    for statement in statements {
+        hooks.visit_statement(statement);
+    }
+    found.get()
 }
 
 pub(super) fn expression_body<'k, 'a>(
@@ -106,15 +102,10 @@ fn step_settles(
     let Statement::ReturnStatement(ret) = last else {
         return false;
     };
-    let mut facts = BodyFacts::default();
-    for statement in before {
-        facts.visit_statement(statement);
-    }
     let directives = !function.directives.is_empty();
     let value = ret.argument.as_ref();
     !directives
-        && facts.returns == 0
-        && !facts.hoists
+        && !returns_or_hoists(before)
         && value.is_some_and(|v| settles(v, sentinels, scoping))
 }
 

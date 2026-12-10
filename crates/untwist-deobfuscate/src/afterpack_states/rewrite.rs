@@ -1,16 +1,17 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_mut, VisitMut};
+use oxc_ast_visit::VisitMut;
 use oxc_span::{GetSpan, Span};
 use rustc_hash::FxHashMap;
 use untwist_core::pass::Cx;
 
 use super::machine::{assignment, Machine};
+use crate::hooked::HooksMut;
 
 pub(super) struct Rewrite<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
     orders: FxHashMap<Span, Vec<usize>>,
-    pub(super) changes: usize,
+    changes: usize,
 }
 
 fn stripped(mut expr: Expression<'_>) -> Expression<'_> {
@@ -111,19 +112,29 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
     }
 }
 
-impl<'a> VisitMut<'a> for Rewrite<'_, 'a, '_> {
-    fn visit_statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
-        if it.iter().any(|statement| self.planned(statement)) {
-            let taken = it.take_in(self.cx);
-            for statement in taken {
-                match statement {
-                    Statement::WhileStatement(looped) if self.planned_loop(&looped) => {
-                        self.unrolled(looped.unbox(), it);
-                    }
-                    other => it.push(other),
+impl<'a> Rewrite<'_, 'a, '_> {
+    fn statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
+        if !it.iter().any(|statement| self.planned(statement)) {
+            return;
+        }
+        let taken = it.take_in(self.cx);
+        for statement in taken {
+            match statement {
+                Statement::WhileStatement(looped) if self.planned_loop(&looped) => {
+                    self.unrolled(looped.unbox(), it);
                 }
+                other => it.push(other),
             }
         }
-        walk_mut::walk_statements(self, it);
+    }
+
+    pub(super) fn run(mut self, program: &mut Program<'a>) -> usize {
+        let mut statements = |it: &mut AVec<'a, Statement<'a>>| self.statements(it);
+        HooksMut {
+            statements: Some(&mut statements),
+            ..HooksMut::default()
+        }
+        .visit_program(program);
+        self.changes
     }
 }

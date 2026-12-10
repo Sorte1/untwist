@@ -2,7 +2,6 @@ mod machine;
 mod rewrite;
 
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitMut;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::scope_hazard;
 
@@ -40,12 +39,11 @@ impl<'a> Pass<'a> for UnflattenAfterpackStates {
         if machines.is_empty() {
             return;
         }
-        let mut rewrite = Rewrite::new(cx, machines);
-        rewrite.visit_program(program);
-        if rewrite.changes == 0 {
+        let changes = Rewrite::new(cx, machines).run(program);
+        if changes == 0 {
             return;
         }
-        cx.changed_by(rewrite.changes);
+        cx.changed_by(changes);
         *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
         cx.binding_moved();
     }
