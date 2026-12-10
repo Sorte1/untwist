@@ -157,11 +157,11 @@ fn chains(statements: &[Statement<'_>], spent: &Spent, segment: Segment) -> Vec<
         .min(statements.len());
     let mut out = Vec::new();
     let mut current = Vec::new();
-    for at in from.at..last {
+    for (at, statement) in statements.iter().enumerate().take(last).skip(from.at) {
         if spent.lines.contains(&at) {
             continue;
         }
-        let Statement::VariableDeclaration(declaration) = &statements[at] else {
+        let Statement::VariableDeclaration(declaration) = statement else {
             out.push(std::mem::take(&mut current));
             continue;
         };
