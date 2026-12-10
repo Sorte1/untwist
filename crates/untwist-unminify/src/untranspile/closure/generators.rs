@@ -20,6 +20,7 @@ use super::super::machine_emit::Emitter;
 use super::super::machine_read;
 use super::super::structure;
 use super::super::structure_tidy::tidy;
+use super::async_wrap::AsyncRuntime;
 use super::chain::{callee_path, resolves_to};
 use super::destructure::{self, Gate};
 use super::gen_canon::{self, Closure, CtxReads};
@@ -175,6 +176,14 @@ fn advanced_flavor(
     (trusted.async_fn && roles.async_program == Some(symbol) && args == 1).then_some(Flavor::Async)
 }
 
+fn inline_program<'k, 'a>(
+    call: &'k CallExpression<'a>,
+    callees: &Callees<'_>,
+    scoping: &Scoping,
+) -> Option<&'k Expression<'a>> {
+    callees.roles?.inline?.program(call, scoping)
+}
+
 fn flavor_at(
     call: &CallExpression<'_>,
     function: &Function<'_>,
@@ -202,11 +211,18 @@ fn site<'k, 'a>(
         return None;
     }
     let call = returned_call(function)?;
-    let flavor = flavor_at(call, function, callees, trusted, scoping)?;
+    let inlined = inline_program(call, callees, scoping).filter(|_| trusted.async_fn);
+    let flavor = match inlined {
+        Some(_) => Flavor::Async,
+        None => flavor_at(call, function, callees, trusted, scoping)?,
+    };
     if flavor != Flavor::Generator && !plain_params(&function.params) {
         return None;
     }
-    let program = call.arguments.last()?.as_expression()?;
+    let program = match inlined {
+        Some(program) => program,
+        None => call.arguments.last()?.as_expression()?,
+    };
     if !matches!(
         program.without_parentheses(),
         Expression::FunctionExpression(_)
@@ -329,14 +345,22 @@ struct Sites<'c, 'a, 'x, 'r> {
 }
 
 impl<'a> Sites<'_, 'a, '_, '_> {
+    fn async_runtime(&self) -> Option<AsyncRuntime> {
+        match (self.roles.and_then(|roles| roles.wrapper), self.root) {
+            (Some(wrapper), _) => Some(AsyncRuntime::Renamed(wrapper)),
+            (None, Some(root)) => Some(AsyncRuntime::Paths(root)),
+            (None, None) => None,
+        }
+    }
+
     fn async_generator(&mut self, function: &mut Function<'a>) {
-        let Some(root) = self.root else {
+        let Some(runtime) = self.async_runtime() else {
             return;
         };
-        if async_wrap::rewrite(function, root, self.cx).is_some() {
+        if async_wrap::rewrite(function, runtime, self.cx).is_some() {
             self.changes += 1;
         }
-        self.changes += for_await::rewrite(function, root, self.cx);
+        self.changes += for_await::rewrite(function, runtime, self.cx);
     }
 
     fn rewrite(&mut self, function: &mut Function<'a>) -> Option<()> {
@@ -534,8 +558,8 @@ pub fn convert<'a>(
     let trusted = match &roles {
         Some(roles) => Trusted {
             generator: roles.create.is_some() || roles.fixed.is_some(),
-            async_fn: roles.async_program.is_some(),
-            async_generator: false,
+            async_fn: roles.async_program.is_some() || roles.inline.is_some(),
+            async_generator: roles.wrapper.is_some(),
         },
         None => trusted_in(runtime, lane),
     };

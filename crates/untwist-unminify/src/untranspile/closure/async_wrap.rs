@@ -7,12 +7,23 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
-use super::chain::{member_path, path_of};
+use super::agen_roles::Wrapper;
+use super::chain::{callee_path, member_path, path_of, resolves_to};
+use super::for_await;
 
 const WRAPPER: &str = "AsyncGeneratorWrapper";
 const RECORD: &str = "AsyncGeneratorWrapper$ActionRecord";
 const AWAIT: &str = "AsyncGeneratorWrapper$ActionEnum.AWAIT_VALUE";
 const YIELD: &str = "AsyncGeneratorWrapper$ActionEnum.YIELD_VALUE";
+const MAKE: &str = "makeAsyncIterator";
+const YIELD_VALUE: f64 = 0.0;
+const AWAIT_VALUE: f64 = 2.0;
+
+#[derive(Clone, Copy)]
+pub enum AsyncRuntime {
+    Paths(SymbolId),
+    Renamed(Wrapper),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Action {
@@ -20,32 +31,77 @@ enum Action {
     Yield,
 }
 
-struct Paths<'s> {
-    root: SymbolId,
+pub struct Paths<'s> {
+    runtime: AsyncRuntime,
     scoping: &'s Scoping,
 }
 
-impl Paths<'_> {
-    fn is(&self, expression: &Expression<'_>, path: &str) -> bool {
-        path_of(expression, self.root, self.scoping).is_some_and(|found| found == path)
+fn is_symbol(expression: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> bool {
+    matches!(expression.without_parentheses(), Expression::Identifier(id) if resolves_to(id, symbol, scoping))
+}
+
+impl<'s> Paths<'s> {
+    pub fn new(runtime: AsyncRuntime, scoping: &'s Scoping) -> Self {
+        Paths { runtime, scoping }
+    }
+
+    fn is(
+        &self,
+        expression: &Expression<'_>,
+        path: &str,
+        symbol: fn(&Wrapper) -> SymbolId,
+    ) -> bool {
+        match self.runtime {
+            AsyncRuntime::Paths(root) => {
+                path_of(expression, root, self.scoping).is_some_and(|found| found == path)
+            }
+            AsyncRuntime::Renamed(wrapper) => is_symbol(expression, symbol(&wrapper), self.scoping),
+        }
+    }
+
+    pub fn is_make(&self, callee: &Expression<'_>) -> bool {
+        match self.runtime {
+            AsyncRuntime::Paths(root) => {
+                callee_path(callee, root, self.scoping).is_some_and(|path| path == MAKE)
+            }
+            AsyncRuntime::Renamed(wrapper) => is_symbol(callee, wrapper.make, self.scoping),
+        }
+    }
+
+    fn kind(&self, kind: &Argument<'_>) -> Option<Action> {
+        match (self.runtime, kind) {
+            (AsyncRuntime::Paths(root), Argument::StaticMemberExpression(kind)) => {
+                match member_path(kind, root, self.scoping)?.as_str() {
+                    AWAIT => Some(Action::Await),
+                    YIELD => Some(Action::Yield),
+                    _ => None,
+                }
+            }
+            (AsyncRuntime::Renamed(_), Argument::NumericLiteral(kind)) => {
+                if kind.value == AWAIT_VALUE {
+                    Some(Action::Await)
+                } else if kind.value == YIELD_VALUE {
+                    Some(Action::Yield)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        }
     }
 
     fn action(&self, expression: &Expression<'_>) -> Option<Action> {
         let Expression::NewExpression(record) = expression.without_parentheses() else {
             return None;
         };
-        if !self.is(&record.callee, RECORD) {
+        if !self.is(&record.callee, RECORD, |wrapper| wrapper.record) {
             return None;
         }
-        let [Argument::StaticMemberExpression(kind), value] = record.arguments.as_slice() else {
+        let [kind, value] = record.arguments.as_slice() else {
             return None;
         };
         value.as_expression()?;
-        match member_path(kind, self.root, self.scoping)?.as_str() {
-            AWAIT => Some(Action::Await),
-            YIELD => Some(Action::Yield),
-            _ => None,
-        }
+        self.kind(kind)
     }
 }
 
@@ -205,12 +261,15 @@ impl<'a> VisitMut<'a> for Actions<'_, '_, '_, 'a, '_> {
     }
 }
 
-fn wrapped<'k, 'a>(function: &'k Function<'a>, paths: &Paths<'_>) -> Option<&'k Function<'a>> {
+fn wrapped<'k, 'a>(
+    function: &'k Function<'a>,
+    paths: &Paths<'_>,
+) -> Option<(&'k Function<'a>, bool)> {
     if function.generator || function.r#async {
         return None;
     }
     let body = function.body.as_ref()?;
-    let [Statement::ReturnStatement(ret)] = body.statements.as_slice() else {
+    let (Statement::ReturnStatement(ret), prefix) = body.statements.split_last()? else {
         return None;
     };
     let Expression::NewExpression(wrapper) = ret.argument.as_ref()?.without_parentheses() else {
@@ -219,7 +278,10 @@ fn wrapped<'k, 'a>(function: &'k Function<'a>, paths: &Paths<'_>) -> Option<&'k 
     let [Argument::CallExpression(call)] = wrapper.arguments.as_slice() else {
         return None;
     };
-    if !paths.is(&wrapper.callee, WRAPPER) || call.optional || !call.arguments.is_empty() {
+    if !paths.is(&wrapper.callee, WRAPPER, |wrapper| wrapper.wrapper)
+        || call.optional
+        || !call.arguments.is_empty()
+    {
         return None;
     }
     let Expression::FunctionExpression(inner) = call.callee.without_parentheses() else {
@@ -234,7 +296,7 @@ fn wrapped<'k, 'a>(function: &'k Function<'a>, paths: &Paths<'_>) -> Option<&'k 
             .as_ref()
             .is_some_and(|body| body.directives.is_empty())
         && body.directives.is_empty();
-    plain.then_some(inner)
+    plain.then_some((inner, !prefix.is_empty()))
 }
 
 fn checked(inner: &Function<'_>, paths: &Paths<'_>) -> bool {
@@ -250,12 +312,17 @@ fn checked(inner: &Function<'_>, paths: &Paths<'_>) -> bool {
     !checks.bad
 }
 
-fn inner_mut<'k, 'a>(function: &'k mut Function<'a>) -> Option<&'k mut Function<'a>> {
+fn wrapper_mut<'k, 'a>(function: &'k mut Function<'a>) -> Option<&'k mut Expression<'a>> {
     let body = function.body.as_mut()?;
-    let Some(Statement::ReturnStatement(ret)) = body.statements.first_mut() else {
+    let Some(Statement::ReturnStatement(ret)) = body.statements.last_mut() else {
         return None;
     };
-    let Some(Expression::NewExpression(wrapper)) = ret.argument.as_mut() else {
+    let argument = ret.argument.as_mut()?;
+    matches!(argument, Expression::NewExpression(_)).then_some(argument)
+}
+
+fn call_mut<'k, 'a>(wrapper: &'k mut Expression<'a>) -> Option<&'k mut Function<'a>> {
+    let Expression::NewExpression(wrapper) = wrapper else {
         return None;
     };
     let Some(Argument::CallExpression(call)) = wrapper.arguments.first_mut() else {
@@ -271,19 +338,30 @@ fn inner_mut<'k, 'a>(function: &'k mut Function<'a>) -> Option<&'k mut Function<
     }
 }
 
-pub fn rewrite<'a>(function: &mut Function<'a>, root: SymbolId, cx: &Cx<'a, '_>) -> Option<()> {
-    let paths = Paths {
-        root,
-        scoping: cx.scoping(),
-    };
-    let inner = wrapped(function, &paths)?;
+pub fn rewrite<'a>(
+    function: &mut Function<'a>,
+    runtime: AsyncRuntime,
+    cx: &Cx<'a, '_>,
+) -> Option<()> {
+    let paths = Paths::new(runtime, cx.scoping());
+    let (inner, prefixed) = wrapped(function, &paths)?;
     checked(inner, &paths).then_some(())?;
-    let inner = inner_mut(function)?;
-    let mut statements = inner.body.as_mut()?.statements.take_in(cx);
+    let wrapper = wrapper_mut(function)?;
+    let inner = call_mut(wrapper)?;
     let mut actions = Actions { paths: &paths, cx };
-    for statement in statements.iter_mut() {
+    for statement in inner.body.as_mut()?.statements.iter_mut() {
         actions.visit_statement(statement);
     }
+    if prefixed {
+        inner.r#async = true;
+        for_await::rewrite(inner, runtime, cx);
+        let Expression::NewExpression(mut made) = wrapper.take_in(cx) else {
+            return None;
+        };
+        *wrapper = Expression::try_from(made.arguments.pop()?).ok()?;
+        return Some(());
+    }
+    let statements = inner.body.as_mut()?.statements.take_in(cx);
     let body = function.body.as_mut()?;
     body.statements = statements;
     function.generator = true;

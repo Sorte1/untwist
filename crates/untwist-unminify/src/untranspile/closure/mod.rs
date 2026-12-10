@@ -9,6 +9,8 @@ use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
 use untwist_core::semantic::has_module_syntax;
 
 mod advanced;
+mod agen_roles;
+mod agen_shapes;
 mod async_wrap;
 mod chain;
 mod class_build;

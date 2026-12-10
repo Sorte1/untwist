@@ -21,6 +21,7 @@ const GLOBAL: &str = "globalThis";
 pub(super) struct Plan {
     pub(super) statement: usize,
     pub(super) wrappers: usize,
+    pub(super) kept: usize,
     pub(super) decoded: Vec<(Span, Const)>,
     pub(super) unwrap: bool,
     pub(super) globals: Vec<Span>,
@@ -233,6 +234,7 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
     Some(Plan {
         statement: envelope.statement,
         wrappers: envelope.wrappers,
+        kept: envelope.kept,
         decoded,
         unwrap,
         globals,

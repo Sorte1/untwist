@@ -45,6 +45,8 @@ const GLOBAL_OBJECT: Reliance = Reliance {
 #[derive(Default)]
 pub struct FoldAfterpackOpaque {
     settled: bool,
+    before_decode: bool,
+    rerun: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -122,6 +124,20 @@ fn rewrite<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>, plan: &Plan) -> u
     changes + remove.changes
 }
 
+impl FoldAfterpackOpaque {
+    fn runs_now(&mut self) -> bool {
+        let decoded = crate::afterpack::decoded();
+        if !self.settled {
+            self.settled = true;
+            self.before_decode = !decoded;
+            return true;
+        }
+        let again = self.before_decode && decoded && !self.rerun;
+        self.rerun |= again;
+        again
+    }
+}
+
 impl<'a> Pass<'a> for FoldAfterpackOpaque {
     fn name(&self) -> &'static str {
         PASS
@@ -132,10 +148,9 @@ impl<'a> Pass<'a> for FoldAfterpackOpaque {
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if self.settled {
+        if !self.runs_now() {
             return;
         }
-        self.settled = true;
         if !names_the_global(cx.scoping()) || scope_hazard(cx.scoping()).is_some() {
             return;
         }
