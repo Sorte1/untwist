@@ -363,10 +363,15 @@ The same function then computes an opaque value from `globalThis.undefined`, `Na
 cannot be changed, so when the leading statements of the function are only such arithmetic, both
 lanes compute the values, write them for every later read when nothing outside those statements
 assigns the names, and drop the statements. Both lanes need the global `globalThis`, not a binding
-of that name; the default lane also needs the function to be called as the program's first
+of that name; the default lane also needs the function to be an arrow called as the program's first
 statement after bare declarations, or the built-in scan to prove that nothing in the program can
 replace the global `globalThis`; the unsafe lane takes that from its premise that the built-ins are
-not patched.
+not patched. A parameter, `arguments` or a name a sloppy block function may overwrite is never
+taken for such a value. Engine error messages print the source text of a callee, a `new` target
+and an iterated value (`m is not a function`), so both lanes keep a read there, and the statements
+it needs, unless the call provably reaches a function: one declared or bound to a function
+literal, or, in the unsafe lane, a built-in such as `RegExp` or `Reflect.construct`. The counter
+steps above stay in such a callee for the same reason.
 With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states

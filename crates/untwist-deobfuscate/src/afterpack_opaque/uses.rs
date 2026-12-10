@@ -7,10 +7,13 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::prelude::{piece_of, Piece};
 use crate::bindings::resolved_symbol;
+use crate::error_text::ErrorText;
+use untwist_core::semantic::AnnexBWrites;
 
 pub(super) struct Read {
     pub(super) span: Span,
     pub(super) piece: Option<usize>,
+    pub(super) printed: bool,
 }
 
 #[derive(Default)]
@@ -38,6 +41,10 @@ impl<'a> Visit<'a> for Scan<'_> {
         let Some((symbol, prelude)) = self.symbol(it) else {
             return;
         };
+        if it.span.is_empty() {
+            self.uses.stray.insert(symbol);
+            return;
+        }
         let piece = piece_of(&self.pieces[prelude], it.span);
         let written = it
             .reference_id
@@ -52,6 +59,7 @@ impl<'a> Visit<'a> for Scan<'_> {
         self.uses.reads.entry(symbol).or_default().push(Read {
             span: it.span,
             piece,
+            printed: false,
         });
     }
 
@@ -64,6 +72,14 @@ impl<'a> Visit<'a> for Scan<'_> {
             }
         }
         walk::walk_unary_expression(self, it);
+    }
+}
+
+impl Uses {
+    pub(super) fn mark_printed(&mut self, printed: &ErrorText) {
+        for read in self.reads.values_mut().flatten() {
+            read.printed = printed.prints(read.span);
+        }
     }
 }
 
@@ -80,5 +96,9 @@ pub(super) fn scan(
         uses: Uses::default(),
     };
     scan.visit_program(program);
+    let writes = AnnexBWrites::of(program, scoping);
+    scan.uses
+        .stray
+        .extend(owners.keys().filter(|symbol| writes.may_write(**symbol)));
     scan.uses
 }

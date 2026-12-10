@@ -2,8 +2,11 @@ use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
+use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+
+use crate::error_text::ErrorText;
 
 pub(super) fn step_of(expr: &Expression<'_>, scoping: &Scoping) -> Option<SymbolId> {
     let Expression::CallExpression(call) = expr.without_parentheses() else {
@@ -29,6 +32,7 @@ pub(super) fn statement_step(statement: &Statement<'_>, scoping: &Scoping) -> Op
 
 struct Sites<'s> {
     scoping: &'s Scoping,
+    printed: &'s ErrorText,
     wanted: &'s FxHashSet<SymbolId>,
     found: FxHashMap<SymbolId, usize>,
 }
@@ -51,7 +55,10 @@ impl<'a> Visit<'a> for Sites<'_> {
 
     fn visit_sequence_expression(&mut self, it: &SequenceExpression<'a>) {
         if let Some((_, leading)) = it.expressions.split_last() {
-            for expr in leading {
+            for expr in leading
+                .iter()
+                .filter(|expr| !self.printed.prints(expr.span()))
+            {
                 self.count(step_of(expr, self.scoping));
             }
         }
@@ -63,9 +70,11 @@ pub(super) fn removable(
     program: &Program<'_>,
     scoping: &Scoping,
     wanted: &FxHashSet<SymbolId>,
+    printed: &ErrorText,
 ) -> FxHashSet<SymbolId> {
     let mut sites = Sites {
         scoping,
+        printed,
         wanted,
         found: FxHashMap::default(),
     };

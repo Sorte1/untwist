@@ -7,6 +7,7 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Counter {
+    pub(super) count: SymbolId,
     pub(super) step: SymbolId,
     pub(super) declarators: [Span; 2],
 }
@@ -144,8 +145,11 @@ pub(super) fn find(
         && scoping
             .get_resolved_references(step)
             .all(|reference| reference.is_read() && !reference.is_write());
-    counted.then(|| Counter {
+    let declarators = [first.span(), second.span()];
+    let usable = declarators.iter().all(|span| !span.is_empty());
+    (counted && usable).then_some(Counter {
+        count,
         step,
-        declarators: [first.span(), second.span()],
+        declarators,
     })
 }

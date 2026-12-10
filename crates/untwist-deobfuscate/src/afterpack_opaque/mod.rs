@@ -16,6 +16,8 @@ use untwist_core::semantic::builtins::{
 };
 use untwist_core::semantic::{has_module_syntax, scope_hazard};
 
+use crate::callable::Callee;
+use crate::error_text::ErrorText;
 use plan::Plan;
 use prelude::Prelude;
 use remove::Remove;
@@ -99,8 +101,11 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     }
     let owners = owners(&preludes);
     let pieces: Vec<_> = preludes.iter().map(|p| p.pieces.clone()).collect();
-    let uses = uses::scan(program, scoping, &owners, &pieces);
-    Some(plan::plan(&preludes, &uses, &owners))
+    let mut uses = uses::scan(program, scoping, &owners, &pieces);
+    let folded = plan::foldable(&preludes, &uses);
+    let callee = Callee::new(program, scoping, &folded, unsafe_lane);
+    uses.mark_printed(&ErrorText::of(program, &callee));
+    Some(plan::plan(&preludes, &uses, &owners, folded))
 }
 
 fn rewrite<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>, plan: &Plan) -> usize {

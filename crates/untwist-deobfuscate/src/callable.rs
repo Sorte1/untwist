@@ -1,0 +1,445 @@
+use oxc_ast::ast::*;
+use oxc_ast_visit::{walk, Visit};
+use oxc_semantic::Scoping;
+use oxc_syntax::operator::LogicalOperator;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
+use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_eval::fold::{fold_binary, fold_unary, Const};
+
+use crate::bindings::resolved_symbol;
+
+const GLOBAL: &str = "globalThis";
+const MAX_DEPTH: u32 = 16;
+const CALLABLE_BUILT_INS: [&str; 11] = [
+    "Array",
+    "Boolean",
+    "Date",
+    "Error",
+    "Function",
+    "Number",
+    "Object",
+    "RegExp",
+    "String",
+    "Symbol",
+    "TypeError",
+];
+const NAMESPACES: [&str; 1] = ["Reflect"];
+const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
+    (
+        "Reflect",
+        &[
+            "apply",
+            "construct",
+            "defineProperty",
+            "get",
+            "getPrototypeOf",
+            "has",
+            "ownKeys",
+            "set",
+            "setPrototypeOf",
+        ],
+    ),
+    (
+        "Object",
+        &[
+            "assign",
+            "create",
+            "defineProperty",
+            "freeze",
+            "getPrototypeOf",
+            "keys",
+            "setPrototypeOf",
+        ],
+    ),
+    ("String", &["fromCharCode"]),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Bound {
+    Callable,
+    BuiltIn(&'static str),
+}
+
+pub(crate) struct Callee<'s> {
+    scoping: &'s Scoping,
+    values: &'s FxHashMap<SymbolId, Const>,
+    built_ins_intact: bool,
+    functions: FxHashSet<SymbolId>,
+    bound: FxHashMap<SymbolId, Bound>,
+}
+
+enum Reduced<'k, 'a> {
+    Value,
+    Expr(&'k Expression<'a>),
+}
+
+fn truthy(value: &Const) -> bool {
+    match value {
+        Const::Num(number) => *number != 0.0 && !number.is_nan(),
+        Const::Str(text) => !text.is_empty(),
+        Const::Bool(flag) => *flag,
+        Const::Null | Const::Undefined => false,
+    }
+}
+
+fn is_function(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
+    )
+}
+
+fn built_in_name(name: &str) -> Option<&'static str> {
+    CALLABLE_BUILT_INS
+        .iter()
+        .chain(NAMESPACES.iter())
+        .find(|known| **known == name)
+        .copied()
+}
+
+fn callable_member(object: &str, member: &str) -> bool {
+    CALLABLE_MEMBERS
+        .iter()
+        .any(|(owner, members)| *owner == object && members.contains(&member))
+}
+
+fn index_of(value: &Const) -> Option<usize> {
+    match value {
+        Const::Num(number) if *number >= 0.0 && number.fract() == 0.0 => Some(*number as usize),
+        _ => None,
+    }
+}
+
+impl<'s> Callee<'s> {
+    pub(crate) fn new(
+        program: &Program<'_>,
+        scoping: &'s Scoping,
+        values: &'s FxHashMap<SymbolId, Const>,
+        built_ins_intact: bool,
+    ) -> Self {
+        let mut callee = Callee {
+            scoping,
+            values,
+            built_ins_intact,
+            functions: FxHashSet::default(),
+            bound: FxHashMap::default(),
+        };
+        let mut functions = Functions {
+            found: FxHashSet::default(),
+            parameters: FxHashMap::default(),
+        };
+        functions.visit_program(program);
+        callee.functions = functions.found;
+        let mut parameters = Parameters {
+            callee,
+            functions: functions.parameters,
+            calls: FxHashMap::default(),
+            passed: FxHashMap::default(),
+        };
+        parameters.visit_program(program);
+        parameters.settle()
+    }
+
+    fn fixed(&self, symbol: SymbolId) -> bool {
+        self.scoping.symbol_redeclarations(symbol).is_empty()
+            && self
+                .scoping
+                .get_resolved_references(symbol)
+                .all(|reference| !reference.is_write())
+    }
+
+    fn constant(&self, expr: &Expression<'_>, depth: u32) -> Option<Const> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match expr.without_parentheses() {
+            Expression::NumericLiteral(literal) => Some(Const::Num(literal.value)),
+            Expression::BooleanLiteral(literal) => Some(Const::Bool(literal.value)),
+            Expression::Identifier(id) => {
+                let symbol = resolved_symbol(id, self.scoping)?;
+                self.values.get(&symbol).cloned()
+            }
+            Expression::UnaryExpression(unary) => {
+                fold_unary(unary.operator, &self.constant(&unary.argument, depth + 1)?)
+            }
+            Expression::LogicalExpression(logical) => {
+                let left = self.constant(&logical.left, depth + 1)?;
+                let short = match logical.operator {
+                    LogicalOperator::And => !truthy(&left),
+                    LogicalOperator::Or => truthy(&left),
+                    LogicalOperator::Coalesce => !matches!(left, Const::Null | Const::Undefined),
+                };
+                match short {
+                    true => Some(left),
+                    false => self.constant(&logical.right, depth + 1),
+                }
+            }
+            Expression::BinaryExpression(binary) => fold_binary(
+                binary.operator,
+                &self.constant(&binary.left, depth + 1)?,
+                &self.constant(&binary.right, depth + 1)?,
+            ),
+            _ => None,
+        }
+    }
+
+    fn truthy_object(&self, expr: &Expression<'_>, depth: u32) -> bool {
+        matches!(
+            self.bound_of(expr, depth),
+            Some(Bound::BuiltIn(_)) | Some(Bound::Callable)
+        )
+    }
+
+    fn reduce<'k, 'a>(&self, expr: &'k Expression<'a>, depth: u32) -> Option<Reduced<'k, 'a>> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        if self.constant(expr, depth).is_some() {
+            return Some(Reduced::Value);
+        }
+        let next = depth + 1;
+        match expr.without_parentheses() {
+            Expression::SequenceExpression(sequence) => {
+                self.reduce(sequence.expressions.last()?, next)
+            }
+            Expression::LogicalExpression(logical) => {
+                let left = match self.constant(&logical.left, next) {
+                    Some(value) => truthy(&value),
+                    None if self.truthy_object(&logical.left, next) => true,
+                    None => return Some(Reduced::Expr(expr)),
+                };
+                match (logical.operator, left) {
+                    (LogicalOperator::Or, false) | (LogicalOperator::And, true) => {
+                        self.reduce(&logical.right, next)
+                    }
+                    _ => self.reduce(&logical.left, next),
+                }
+            }
+            Expression::ConditionalExpression(conditional) => {
+                match truthy(&self.constant(&conditional.test, next)?) {
+                    true => self.reduce(&conditional.consequent, next),
+                    false => self.reduce(&conditional.alternate, next),
+                }
+            }
+            Expression::ComputedMemberExpression(member) => {
+                let Expression::ArrayExpression(array) = member.object.without_parentheses() else {
+                    return Some(Reduced::Expr(expr));
+                };
+                let index = index_of(&self.constant(&member.expression, next)?)?;
+                let element = array.elements.get(index)?.as_expression()?;
+                let plain = array
+                    .elements
+                    .iter()
+                    .all(|element| element.as_expression().is_some());
+                plain.then(|| self.reduce(element, next)).flatten()
+            }
+            _ => Some(Reduced::Expr(expr)),
+        }
+    }
+
+    fn global_name(&self, expr: &Expression<'_>) -> Option<&'static str> {
+        if !self.built_ins_intact {
+            return None;
+        }
+        match expr {
+            Expression::Identifier(id) if resolved_symbol(id, self.scoping).is_none() => {
+                built_in_name(id.name.as_str())
+            }
+            Expression::StaticMemberExpression(member) => match member.object.without_parentheses()
+            {
+                Expression::Identifier(id)
+                    if id.name == GLOBAL && resolved_symbol(id, self.scoping).is_none() =>
+                {
+                    built_in_name(member.property.name.as_str())
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    fn bound_of(&self, expr: &Expression<'_>, depth: u32) -> Option<Bound> {
+        let Reduced::Expr(reduced) = self.reduce(expr, depth)? else {
+            return None;
+        };
+        let reduced = reduced.without_parentheses();
+        if is_function(reduced) {
+            return Some(Bound::Callable);
+        }
+        if let Some(name) = self.global_name(reduced) {
+            return Some(Bound::BuiltIn(name));
+        }
+        match reduced {
+            Expression::Identifier(id) => self.symbol_bound(resolved_symbol(id, self.scoping)?),
+            Expression::StaticMemberExpression(member) => {
+                match self.bound_of(&member.object, depth + 1)? {
+                    Bound::BuiltIn(owner) if callable_member(owner, &member.property.name) => {
+                        Some(Bound::Callable)
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn symbol_bound(&self, symbol: SymbolId) -> Option<Bound> {
+        if !self.fixed(symbol) {
+            return None;
+        }
+        let declared_function = self
+            .scoping
+            .symbol_flags(symbol)
+            .contains(SymbolFlags::Function);
+        if declared_function || self.functions.contains(&symbol) {
+            return Some(Bound::Callable);
+        }
+        self.bound.get(&symbol).copied()
+    }
+
+    pub(crate) fn callable(&self, expr: &Expression<'_>) -> bool {
+        match self.bound_of(expr, 0) {
+            Some(Bound::Callable) => true,
+            Some(Bound::BuiltIn(name)) => CALLABLE_BUILT_INS.contains(&name),
+            None => false,
+        }
+    }
+}
+
+fn parameter_symbols(params: &FormalParameters<'_>) -> Vec<Option<SymbolId>> {
+    params
+        .items
+        .iter()
+        .map(
+            |param| match (&param.pattern, param.initializer.is_none()) {
+                (BindingPattern::BindingIdentifier(id), true) => id.symbol_id.get(),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+fn arrow_parameters(expr: &Expression<'_>) -> Option<Vec<Option<SymbolId>>> {
+    match expr.without_parentheses() {
+        Expression::ArrowFunctionExpression(arrow) => Some(parameter_symbols(&arrow.params)),
+        _ => None,
+    }
+}
+
+struct Functions {
+    found: FxHashSet<SymbolId>,
+    parameters: FxHashMap<SymbolId, Vec<Option<SymbolId>>>,
+}
+
+impl<'a> Visit<'a> for Functions {
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind == VariableDeclarationKind::Const {
+            for declarator in &it.declarations {
+                let symbol = match &declarator.id {
+                    BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+                    _ => None,
+                };
+                let Some((symbol, init)) = symbol.zip(declarator.init.as_ref()) else {
+                    continue;
+                };
+                if is_function(init) {
+                    self.found.insert(symbol);
+                }
+                if let Some(parameters) = arrow_parameters(init) {
+                    self.parameters.insert(symbol, parameters);
+                }
+            }
+        }
+        walk::walk_variable_declaration(self, it);
+    }
+}
+
+struct Parameters<'s> {
+    callee: Callee<'s>,
+    functions: FxHashMap<SymbolId, Vec<Option<SymbolId>>>,
+    calls: FxHashMap<SymbolId, usize>,
+    passed: FxHashMap<SymbolId, Option<Bound>>,
+}
+
+impl<'s> Parameters<'s> {
+    fn bind(&mut self, symbols: &[Option<SymbolId>], arguments: &[Argument<'_>]) {
+        for (index, symbol) in symbols.iter().enumerate() {
+            let Some(symbol) = symbol else {
+                continue;
+            };
+            let bound = arguments
+                .get(index)
+                .and_then(Argument::as_expression)
+                .and_then(|argument| self.callee.bound_of(argument, 0));
+            self.passed
+                .entry(*symbol)
+                .and_modify(|known| {
+                    if *known != bound {
+                        *known = None;
+                    }
+                })
+                .or_insert(bound);
+        }
+    }
+
+    fn called(&mut self, call: &CallExpression<'_>) {
+        let Expression::Identifier(id) = &call.callee else {
+            return;
+        };
+        let Some(symbol) = resolved_symbol(id, self.callee.scoping) else {
+            return;
+        };
+        let Some(symbols) = self.functions.get(&symbol).cloned() else {
+            return;
+        };
+        *self.calls.entry(symbol).or_default() += 1;
+        self.bind(&symbols, &call.arguments);
+    }
+
+    fn settle(mut self) -> Callee<'s> {
+        for (function, symbols) in &self.functions {
+            let every_use_called = self.calls.get(function).copied().unwrap_or(0)
+                == self
+                    .callee
+                    .scoping
+                    .get_resolved_reference_ids(*function)
+                    .len();
+            if !every_use_called || !self.callee.fixed(*function) {
+                continue;
+            }
+            for symbol in symbols.iter().flatten() {
+                if let Some(Some(bound)) = self.passed.get(symbol) {
+                    self.callee.bound.entry(*symbol).or_insert(*bound);
+                }
+            }
+        }
+        self.callee
+    }
+}
+
+impl<'a> Visit<'a> for Parameters<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        let spread = it
+            .arguments
+            .iter()
+            .any(|argument| argument.as_expression().is_none());
+        if !spread {
+            if let Expression::ArrowFunctionExpression(arrow) = it.callee.without_parentheses() {
+                for (param, argument) in arrow.params.items.iter().zip(&it.arguments) {
+                    let symbol = match (&param.pattern, param.initializer.is_none()) {
+                        (BindingPattern::BindingIdentifier(id), true) => id.symbol_id.get(),
+                        _ => None,
+                    };
+                    let bound = argument
+                        .as_expression()
+                        .and_then(|argument| self.callee.bound_of(argument, 0));
+                    if let (Some(symbol), Some(bound)) = (symbol, bound) {
+                        self.callee.bound.insert(symbol, bound);
+                    }
+                }
+            }
+            self.called(it);
+        }
+        walk::walk_call_expression(self, it);
+    }
+}

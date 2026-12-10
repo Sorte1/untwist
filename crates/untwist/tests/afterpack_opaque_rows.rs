@@ -3,6 +3,8 @@ use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const GLOBAL: &str = "globalThis";
+const KEY_IN_A_CALLEE: [&str; 2] = ["medium--mixed-1.js", "hard--numbers-1.js"];
+const BUILT_IN_CALLEE_DEFAULT: &str = "medium--strings-1.js";
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(Options {
@@ -219,7 +221,15 @@ fn medium_fixtures_lose_their_opaque_values() {
         .collect();
     assert_eq!(fixtures.len(), 24);
     for (label, source) in fixtures {
-        for code in both_lanes(&source) {
+        if KEY_IN_A_CALLEE.iter().any(|name| label.ends_with(name)) {
+            continue;
+        }
+        let [default, unsafe_code] = both_lanes(&source);
+        let lanes = match label.ends_with(BUILT_IN_CALLEE_DEFAULT) {
+            true => vec![unsafe_code],
+            false => vec![default, unsafe_code],
+        };
+        for code in lanes {
             for read in [
                 "globalThis.undefined",
                 "globalThis.NaN",
@@ -229,4 +239,132 @@ fn medium_fixtures_lose_their_opaque_values() {
             }
         }
     }
+}
+
+#[test]
+fn parameters_and_arguments_are_not_read_as_undefined() {
+    let rows = [
+        (
+            "plain-parameter.js",
+            "function clamp(x){var y=x|0,big=globalThis.Infinity;return y>100?big:y;}\
+             console.log(clamp(7),clamp(500));",
+        ),
+        (
+            "rest-parameter.js",
+            "function f(...x){var y=+globalThis.undefined>>>4,z=x+y;return z;}console.log(f(1,2));",
+        ),
+        (
+            "destructured-parameter.js",
+            "function f({x}){var y=x|0,n=+globalThis.NaN|0,z=y+n;return z;}console.log(f({x:9}));",
+        ),
+        (
+            "defaulted-parameter.js",
+            "function f(x=3){var y=x|0,n=+globalThis.NaN|0,z=y+n;return z;}console.log(f(),f(4));",
+        ),
+        (
+            "arrow-parameter.js",
+            "const f=x=>{var y=x|0,n=+globalThis.NaN|0,z=y+n;return z;};console.log(f(6));",
+        ),
+        (
+            "let-prelude.js",
+            "function f(x){let y=x|0,n=+globalThis.NaN|0,z=y+n;return z;}console.log(f(5));",
+        ),
+        (
+            "var-arguments.js",
+            "(function(){var arguments;var i=+globalThis.undefined>>>4,n=!arguments+i;\
+             console.log(n);})(1);",
+        ),
+    ];
+    for (label, source) in rows {
+        node_equal(label, source);
+    }
+}
+
+#[test]
+fn an_annex_b_block_function_writes_the_prelude_name() {
+    let source = "(function(){var i=+globalThis.undefined>>>4,m=i+5;var before=m;\
+                  {function m(){}}console.log(before,m,typeof m);})();";
+    for code in both_lanes(source) {
+        assert!(code.contains("typeof m"), "{code}");
+    }
+    node_equal("annex-b-prelude.js", source);
+}
+
+#[test]
+fn a_function_expression_called_again_keeps_its_global_reads() {
+    let named = "(function f(){var i=+globalThis.undefined>>>4,m=i+5;console.log(m);\
+                 if(!this.done){this.done=true;this.globalThis={undefined:64};f();}})();";
+    let callee = "var again;(function(){again=arguments.callee;\
+                  var i=+globalThis.undefined>>>4,m=i+5;console.log(m);})();\
+                  (function(){this.globalThis={undefined:64};})();again();";
+    for (label, source) in [
+        ("reentered-named.js", named),
+        ("reentered-callee.js", callee),
+    ] {
+        node_equal_in(label, source, &[("default", &default_lane)]);
+    }
+}
+
+#[test]
+fn reads_the_engine_names_in_error_text_keep_their_binding() {
+    let source = wrapped(
+        "var i=+globalThis.undefined>>>4,m=i+5,o={};\
+         const t=f=>{try{f();}catch(e){console.log(e.message);}};\
+         t(()=>m());t(()=>new m());t(()=>{for(const z of m){}});t(()=>[...m]);\
+         t(()=>{const [a]=m;});t(()=>o[m^5]());t(()=>m.foo());t(()=>m`a`);\
+         console.log(m+1);",
+    );
+    node_equal("error-text.js", &source);
+}
+
+#[test]
+fn a_read_the_engine_prints_as_an_intermediate_value_still_folds() {
+    let source = wrapped(
+        "var i=+globalThis.undefined>>>4,m=i+5,o={f:()=>1};\
+         const t=f=>{try{f();}catch(e){console.log(e.message);}};\
+         t(()=>o[m===5?\"f\":\"g\"]());",
+    );
+    for code in both_lanes(&source) {
+        assert!(!code.contains(GLOBAL), "{code}");
+    }
+    node_equal("intermediate-value.js", &source);
+}
+
+#[test]
+fn a_key_read_inside_a_callee_keeps_its_prelude() {
+    let (_, source) = js_files_in("fixtures/afterpack")
+        .into_iter()
+        .find(|(label, _)| label.ends_with(KEY_IN_A_CALLEE[1]))
+        .expect("the fixture");
+    for code in both_lanes(&source) {
+        assert!(code.contains("globalThis.NaN"), "{code}");
+        assert!(code.contains("|| area)("), "{code}");
+    }
+}
+
+#[test]
+fn a_callee_that_is_provably_a_function_still_folds() {
+    let source = wrapped(
+        "var i=+globalThis.undefined>>>4,m=i+5,x=3;function f(){return \"f\";}\
+         const t=g=>{try{console.log(g());}catch(e){console.log(e.message);}};\
+         t(()=>(m^5||f)());t(()=>(m,f)());t(()=>[m^5||f][0]());t(()=>(m^5||x)());",
+    );
+    for code in both_lanes(&source) {
+        assert!(code.contains("m ^ 5 || x"), "{code}");
+        assert!(!code.contains("m ^ 5 || f"), "{code}");
+    }
+    node_equal("callable-callee.js", &source);
+}
+
+#[test]
+fn a_callee_parameter_every_call_binds_to_a_function_still_folds() {
+    let source = wrapped(
+        "var i=+globalThis.undefined>>>4,m=i+5;\
+         const each=(o,step)=>{for(const k in o){const s=(m^5||step)(k);if(s)return s;}return 0;};\
+         console.log(each({a:1},(k)=>k+\"!\"));",
+    );
+    for code in both_lanes(&source) {
+        assert!(!code.contains(GLOBAL), "{code}");
+    }
+    node_equal("bound-step.js", &source);
 }

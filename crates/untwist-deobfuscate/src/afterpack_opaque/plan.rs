@@ -15,7 +15,7 @@ fn literal(value: &Const) -> bool {
     matches!(value, Const::Num(number) if number.is_finite())
 }
 
-fn foldable(preludes: &[Prelude], uses: &Uses) -> FxHashMap<SymbolId, Const> {
+pub(super) fn foldable(preludes: &[Prelude], uses: &Uses) -> FxHashMap<SymbolId, Const> {
     preludes
         .iter()
         .flat_map(|prelude| prelude.values.iter())
@@ -46,7 +46,16 @@ fn removable(
     preludes: &[Prelude],
     owners: &FxHashMap<SymbolId, usize>,
 ) -> FxHashSet<SymbolId> {
-    let mut removable: FxHashSet<SymbolId> = folded.keys().copied().collect();
+    let mut removable: FxHashSet<SymbolId> = folded
+        .keys()
+        .copied()
+        .filter(|symbol| {
+            !uses
+                .reads
+                .get(symbol)
+                .is_some_and(|reads| reads.iter().any(|read| read.printed))
+        })
+        .collect();
     loop {
         let doomed: Vec<SymbolId> = kept_readers(uses, &removable, preludes, owners)
             .filter(|symbol| removable.contains(symbol))
@@ -60,8 +69,12 @@ fn removable(
     }
 }
 
-pub(super) fn plan(preludes: &[Prelude], uses: &Uses, owners: &FxHashMap<SymbolId, usize>) -> Plan {
-    let folded = foldable(preludes, uses);
+pub(super) fn plan(
+    preludes: &[Prelude],
+    uses: &Uses,
+    owners: &FxHashMap<SymbolId, usize>,
+    folded: FxHashMap<SymbolId, Const>,
+) -> Plan {
     let removable = removable(&folded, uses, preludes, owners);
     let reads = uses
         .reads
@@ -70,7 +83,7 @@ pub(super) fn plan(preludes: &[Prelude], uses: &Uses, owners: &FxHashMap<SymbolI
         .flat_map(|(value, reads)| {
             reads
                 .iter()
-                .filter(|read| read.piece.is_none())
+                .filter(|read| read.piece.is_none() && !read.printed)
                 .map(|read| (read.span, value.clone()))
         })
         .collect();

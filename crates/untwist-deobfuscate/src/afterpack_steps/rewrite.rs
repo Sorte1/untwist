@@ -8,6 +8,7 @@ use untwist_core::pass::Cx;
 
 use super::copies;
 use super::sites::{statement_step, step_of};
+use crate::error_text::ErrorText;
 
 #[derive(Clone, Copy)]
 enum Position {
@@ -50,10 +51,11 @@ pub(super) struct Rewrite<'c, 'a, 'x> {
     pub(super) collapse: bool,
     pub(super) changes: usize,
     position: Option<Position>,
+    printed: ErrorText,
 }
 
 impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
-    pub(super) fn new(cx: &'c Cx<'a, 'x>, collapse: bool) -> Self {
+    pub(super) fn new(cx: &'c Cx<'a, 'x>, collapse: bool, printed: ErrorText) -> Self {
         Rewrite {
             cx,
             steps: FxHashSet::default(),
@@ -61,6 +63,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
             collapse,
             changes: 0,
             position: None,
+            printed,
         }
     }
 
@@ -90,6 +93,9 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
         let Expression::CallExpression(call) = it else {
             return;
         };
+        if self.printed.prints(call.span) {
+            return;
+        }
         let cx = self.cx;
         let kept = |value: &Expression<'a>| cx.loses_name(value);
         let Some(reals) = copies::collapse(call, cx.allocator(), &kept) else {
@@ -103,7 +109,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
         let Expression::SequenceExpression(sequence) = it else {
             return;
         };
-        if sequence.expressions.len() != 1 {
+        if sequence.expressions.len() != 1 || self.printed.prints(sequence.span) {
             return;
         }
         let only = sequence.expressions.pop().expect("one value");

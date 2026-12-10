@@ -58,12 +58,16 @@ impl Walk<'_> {
         (!reads_blocked).then(|| self.numeric.plain(expr)).flatten()
     }
 
-    fn define(&mut self, symbol: SymbolId, value: Const, span: Span) {
+    fn define(&mut self, symbol: SymbolId, value: Const, span: Span) -> Step {
+        if span.is_empty() {
+            return Step::Stop;
+        }
         self.numeric.values.insert(symbol, value);
         self.pieces.push(Piece {
             span,
             defines: symbol,
         });
+        Step::Next
     }
 
     fn declarator(&mut self, kind: VariableDeclarationKind, it: &VariableDeclarator<'_>) -> Step {
@@ -84,10 +88,7 @@ impl Walk<'_> {
             return Step::Next;
         }
         match self.value(init) {
-            Some(value) => {
-                self.define(symbol, value, it.span);
-                Step::Next
-            }
+            Some(value) => self.define(symbol, value, it.span),
             None => Step::Stop,
         }
     }
@@ -113,9 +114,11 @@ impl Walk<'_> {
         }
         match self.value(&assignment.right) {
             Some(value) => {
-                self.define(symbol, value, statement.span);
-                self.statements.push(statement.span);
-                Step::Next
+                let step = self.define(symbol, value, statement.span);
+                if let Step::Next = step {
+                    self.statements.push(statement.span);
+                }
+                step
             }
             None => Step::Stop,
         }
@@ -166,11 +169,17 @@ fn mentions_any(expr: &Expression<'_>, scoping: &Scoping, symbols: &FxHashSet<Sy
     mentions.hit
 }
 
-fn collect(statements: &[Statement<'_>], scoping: &Scoping, scope: ScopeId) -> Option<Prelude> {
+fn collect(
+    statements: &[Statement<'_>],
+    scoping: &Scoping,
+    scope: ScopeId,
+    params: Span,
+) -> Option<Prelude> {
     let mut walk = Walk {
         numeric: Numeric {
             scoping,
             scope,
+            params,
             values: FxHashMap::default(),
             touched_global: Cell::new(false),
         },
@@ -198,9 +207,9 @@ struct Collector<'s> {
 }
 
 impl Collector<'_> {
-    fn body(&mut self, body: &FunctionBody<'_>, scope: Option<ScopeId>) {
+    fn body(&mut self, body: &FunctionBody<'_>, scope: Option<ScopeId>, params: Span) {
         if let Some(prelude) =
-            scope.and_then(|scope| collect(&body.statements, self.scoping, scope))
+            scope.and_then(|scope| collect(&body.statements, self.scoping, scope, params))
         {
             self.found.push(prelude);
         }
@@ -210,14 +219,14 @@ impl Collector<'_> {
 impl<'a> Visit<'a> for Collector<'_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if let Some(body) = &it.body {
-            self.body(body, it.scope_id.get());
+            self.body(body, it.scope_id.get(), it.params.span);
         }
         walk::walk_function(self, it, flags);
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         if let Some(body) = it.get_function_body() {
-            self.body(body, it.scope_id.get());
+            self.body(body, it.scope_id.get(), it.params.span);
         }
         walk::walk_arrow_function_expression(self, it);
     }
@@ -233,9 +242,9 @@ pub(super) fn find(program: &Program<'_>, scoping: &Scoping) -> Vec<Prelude> {
 }
 
 pub(super) fn piece_of(pieces: &[Piece], span: Span) -> Option<usize> {
-    pieces
-        .iter()
-        .position(|piece| piece.span.start <= span.start && span.end <= piece.span.end)
+    let after = pieces.partition_point(|piece| piece.span.start <= span.start);
+    let index = after.checked_sub(1)?;
+    (span.end <= pieces[index].span.end).then_some(index)
 }
 
 fn is_bare(statement: &Statement<'_>) -> bool {
@@ -262,9 +271,6 @@ fn called_scope(statement: &Statement<'_>) -> Option<ScopeId> {
     }
     match call.callee.without_parentheses() {
         Expression::ArrowFunctionExpression(arrow) => arrow.scope_id.get(),
-        Expression::FunctionExpression(function) if !function.generator && !function.r#async => {
-            function.scope_id.get()
-        }
         _ => None,
     }
 }
