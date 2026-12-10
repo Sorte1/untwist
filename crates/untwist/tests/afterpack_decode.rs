@@ -257,3 +257,26 @@ fn a_decoder_reading_function_source_text_is_not_decoded() {
         assert!(code.contains("G8(\"len=\")"), "{code}");
     }
 }
+
+#[test]
+fn a_body_that_deletes_or_replaces_global_this_keeps_the_global_parameter() {
+    let decoder = "An=>An.split(\"\").map(c=>P(c.charCodeAt(0)+1)).join(\"\")";
+    let bodies = [
+        ("delete-global-this.js", "delete globalThis;Q.console.log(G8(\"gdkkn\"));"),
+        (
+            "replace-global-this.js",
+            "Q.globalThis={console:{log(){Q.console.log(\"hijacked\");}}};Q.console.log(G8(\"gdkkn\"));",
+        ),
+        (
+            "replace-computed.js",
+            "const k=\"global\"+\"This\";Q[k]={console:{log(){}}};Q.console.log(G8(\"gdkkn\"));",
+        ),
+    ];
+    for (label, body) in bodies {
+        let source = light_envelope(body, decoder);
+        let code = unsafe_lane(&source);
+        assert!(code.contains("\"hello\""), "{code}");
+        assert!(!code.contains("globalThis.console"), "{code}");
+        node_equal_in_both(label, &source);
+    }
+}
