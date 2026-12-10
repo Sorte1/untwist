@@ -103,10 +103,12 @@ impl Unpatched {
             return;
         }
         let module = has_module_syntax(program);
-        self.verdict = scan(program, cx.scoping(), module, false, self.reliance).verdict;
-        if self.verdict == Builtins::Intact {
-            cx.walk_whole_round();
+        if !intact(program, cx.scoping(), module, self.reliance) {
+            self.verdict = Builtins::Written;
+            return;
         }
+        self.verdict = Builtins::Intact;
+        cx.walk_whole_round();
     }
 
     pub fn holds(&mut self, cx: &mut Cx<'_, '_>) -> bool {
