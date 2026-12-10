@@ -55,6 +55,61 @@ fn names(expr: &Expression<'_>, name: &str) -> bool {
     found
 }
 
+const CONTEXT_NAMES: [&str; 2] = ["yield", "await"];
+pub(super) const ITERATED: &str = "o";
+
+fn moves_unsafely(call: &CallExpression<'_>) -> bool {
+    let found = Cell::new(false);
+    let mut reference = |it: &IdentifierReference<'_>| {
+        found.set(found.get() || CONTEXT_NAMES.contains(&it.name.as_str()))
+    };
+    let mut binding = |it: &BindingIdentifier<'_>| {
+        found.set(found.get() || CONTEXT_NAMES.contains(&it.name.as_str()))
+    };
+    let mut statement = |it: &Statement<'_>| {
+        found.set(found.get() || matches!(it, Statement::LabeledStatement(_)));
+    };
+    let mut hooks = Hooks {
+        reference: Some(&mut reference),
+        binding: Some(&mut binding),
+        statement: Some(&mut statement),
+        ..Hooks::default()
+    };
+    hooks.visit_arguments(&call.arguments);
+    found.get()
+}
+
+fn makes_closures(expr: &Expression<'_>) -> bool {
+    let found = Cell::new(false);
+    let mut function = |_: &Function<'_>| {
+        found.set(true);
+        false
+    };
+    let mut arrow = |_: &ArrowFunctionExpression<'_>| {
+        found.set(true);
+        false
+    };
+    let mut class = |_: &Class<'_>| {
+        found.set(true);
+        false
+    };
+    Hooks {
+        function: Some(&mut function),
+        arrow: Some(&mut arrow),
+        class: Some(&mut class),
+        ..Hooks::default()
+    }
+    .visit_expression(expr);
+    found.get()
+}
+
+pub(super) fn iterable_literal(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::ArrayExpression(_) | Expression::StringLiteral(_)
+    )
+}
+
 fn returns_or_hoists(statements: &[Statement<'_>]) -> bool {
     let found = Cell::new(false);
     let mut ret = |_: &ReturnStatement<'_>| found.set(true);
@@ -115,7 +170,7 @@ fn bound_step(arrow: &ArrowFunctionExpression<'_>, scoping: &Scoping) -> Option<
     read_only(symbol, scoping).then(|| id.name.to_string())
 }
 
-fn each(call: &CallExpression<'_>, sentinels: &Sentinels, scoping: &Scoping) -> bool {
+fn each(call: &CallExpression<'_>, kind: Kind, sentinels: &Sentinels, scoping: &Scoping) -> bool {
     let [object, step] = call.arguments.as_slice() else {
         return false;
     };
@@ -125,7 +180,14 @@ fn each(call: &CallExpression<'_>, sentinels: &Sentinels, scoping: &Scoping) -> 
     let Some(name) = bound_step(step, scoping) else {
         return false;
     };
-    !names(object, &name) && step_settles(step, sentinels, scoping)
+    let held = kind == Kind::EachIn
+        || iterable_literal(object)
+        || (name != ITERATED
+            && !names(object, ITERATED)
+            && !call.arguments[1]
+                .as_expression()
+                .is_some_and(|step| names(step, ITERATED)));
+    held && !names(object, &name) && step_settles(step, sentinels, scoping)
 }
 
 fn looped(call: &CallExpression<'_>, sentinels: &Sentinels, scoping: &Scoping) -> bool {
@@ -165,7 +227,7 @@ fn counted(call: &CallExpression<'_>, sentinels: &Sentinels, scoping: &Scoping) 
     let same = names_of.iter().all(|name| *name == names_of[0]);
     same && !names(init, &names_of[0])
         && expression_body(test).is_some()
-        && expression_body(next).is_some()
+        && expression_body(next).is_some_and(|next| !makes_closures(next))
         && step_settles(step, sentinels, scoping)
 }
 
@@ -336,7 +398,7 @@ pub(super) fn site(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) 
     let Expression::Identifier(callee) = call.callee.without_parentheses() else {
         return None;
     };
-    if call.optional {
+    if call.optional || moves_unsafely(call) {
         return None;
     }
     let Helper { kind, sentinels } = *known.helpers.get(&resolved_symbol(callee, scoping)?)?;
@@ -346,7 +408,7 @@ pub(super) fn site(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) 
         _ => return None,
     };
     let fits = match kind {
-        Kind::EachOf | Kind::EachIn => each(call, &sentinels, scoping),
+        Kind::EachOf | Kind::EachIn => each(call, kind, &sentinels, scoping),
         Kind::While => looped(call, &sentinels, scoping),
         Kind::For => counted(call, &sentinels, scoping),
         Kind::Trampoline => true,

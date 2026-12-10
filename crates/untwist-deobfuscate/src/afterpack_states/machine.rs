@@ -4,6 +4,7 @@ use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bindings::resolved_symbol;
 use crate::hooked::Hooks;
@@ -158,7 +159,12 @@ pub(super) fn candidate(statement: &Statement<'_>) -> bool {
         && assignment(&looped.body).is_some()
 }
 
-fn machine(statements: &[Statement<'_>], index: usize, scoping: &Scoping) -> Option<Machine> {
+fn machine(
+    statements: &[Statement<'_>],
+    index: usize,
+    scoping: &Scoping,
+    parameters: &FxHashSet<SymbolId>,
+) -> Option<Machine> {
     let Statement::WhileStatement(looped) = &statements[index] else {
         return None;
     };
@@ -171,7 +177,7 @@ fn machine(statements: &[Statement<'_>], index: usize, scoping: &Scoping) -> Opt
     if resolved_symbol(target, scoping) != Some(symbol) {
         return None;
     }
-    if scoping.symbol_scope_id(symbol) == scoping.root_scope_id() {
+    if scoping.symbol_scope_id(symbol) == scoping.root_scope_id() || parameters.contains(&symbol) {
         return None;
     }
     let chain = chain(&assignment.right, symbol, scoping)?;
@@ -186,12 +192,42 @@ fn machine(statements: &[Statement<'_>], index: usize, scoping: &Scoping) -> Opt
     })
 }
 
+fn parameters(program: &Program<'_>) -> FxHashSet<SymbolId> {
+    let mut found = FxHashSet::default();
+    let mut function = |it: &Function<'_>| {
+        for item in &it.params.items {
+            if let BindingPattern::BindingIdentifier(id) = &item.pattern {
+                found.extend(id.symbol_id.get());
+            }
+        }
+        true
+    };
+    Hooks {
+        function: Some(&mut function),
+        ..Hooks::default()
+    }
+    .visit_program(program);
+    found
+}
+
+fn unique(machines: Vec<Machine>) -> Vec<Machine> {
+    let mut seen: FxHashMap<Span, usize> = FxHashMap::default();
+    for machine in &machines {
+        *seen.entry(machine.looped).or_default() += 1;
+    }
+    machines
+        .into_iter()
+        .filter(|machine| seen.get(&machine.looped) == Some(&1))
+        .collect()
+}
+
 pub(super) fn find(program: &Program<'_>, scoping: &Scoping) -> Vec<Machine> {
+    let parameters = parameters(program);
     let mut machines = Vec::new();
     let mut statements = |it: &AVec<'_, Statement<'_>>| {
         for index in 0..it.len() {
             if candidate(&it[index]) {
-                if let Some(machine) = machine(it, index, scoping) {
+                if let Some(machine) = machine(it, index, scoping, &parameters) {
                     machines.push(machine);
                 }
             }
@@ -202,5 +238,5 @@ pub(super) fn find(program: &Program<'_>, scoping: &Scoping) -> Vec<Machine> {
         ..Hooks::default()
     }
     .visit_program(program);
-    machines
+    unique(machines)
 }

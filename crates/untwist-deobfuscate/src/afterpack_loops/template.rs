@@ -15,7 +15,31 @@ fn word(byte: u8) -> bool {
 }
 
 pub(super) fn squeezed(text: &str) -> String {
-    text.chars().filter(|c| !c.is_whitespace()).collect()
+    let mut out = String::with_capacity(text.len());
+    let mut quote: Option<char> = None;
+    let mut escaped = false;
+    for c in text.chars() {
+        match quote {
+            Some(open) => {
+                out.push(c);
+                if escaped {
+                    escaped = false;
+                } else if c == '\\' {
+                    escaped = true;
+                } else if c == open {
+                    quote = None;
+                }
+            }
+            None if c.is_whitespace() => {}
+            None => {
+                if matches!(c, '"' | '\'' | '`') {
+                    quote = Some(c);
+                }
+                out.push(c);
+            }
+        }
+    }
+    out
 }
 
 pub(super) fn bind(template: &str, text: &str) -> Option<FxHashMap<u8, String>> {
@@ -84,6 +108,15 @@ pub(super) fn unboxed(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn squeezing_keeps_the_spaces_inside_a_string() {
+        assert_eq!(
+            squeezed("const g = \"func tion\";"),
+            "constg=\"func tion\";"
+        );
+        assert_eq!(squeezed("a = 'x \\' y' ;"), "a='x \\' y';");
+    }
 
     #[test]
     fn a_boxed_read_of_a_name_with_a_numeric_default_is_the_name() {

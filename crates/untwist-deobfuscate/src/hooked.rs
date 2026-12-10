@@ -15,9 +15,11 @@ pub(crate) struct Hooks<'h, 'a> {
     pub(crate) declaration: Seen<'h, VariableDeclaration<'a>>,
     pub(crate) declarator: Enter<'h, VariableDeclarator<'a>>,
     pub(crate) reference: Seen<'h, IdentifierReference<'a>>,
+    pub(crate) binding: Seen<'h, BindingIdentifier<'a>>,
     pub(crate) ret: Seen<'h, ReturnStatement<'a>>,
     pub(crate) function: Enter<'h, Function<'a>>,
     pub(crate) arrow: Enter<'h, ArrowFunctionExpression<'a>>,
+    pub(crate) class: Enter<'h, Class<'a>>,
 }
 
 impl<'a> Visit<'a> for Hooks<'_, 'a> {
@@ -51,6 +53,18 @@ impl<'a> Visit<'a> for Hooks<'_, 'a> {
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
         if let Some(hook) = self.reference.as_mut() {
             hook(it);
+        }
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if let Some(hook) = self.binding.as_mut() {
+            hook(it);
+        }
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        if self.class.as_mut().is_none_or(|hook| hook(it)) {
+            walk::walk_class(self, it);
         }
     }
 

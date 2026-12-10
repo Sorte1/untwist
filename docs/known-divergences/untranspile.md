@@ -174,6 +174,16 @@ unminify pass, on the program as the deobfuscate stage left it.
   default reads only outer bindings, earlier parameters and earlier names of the pattern (a
   parameter list with a default gets its own scope, which does not see the body's functions and
   variables) and makes no function or class.
+- **Inlined `makeIterator` (`--unsafe` only).** `ADVANCED` output may inline the helper at its
+  one call: `var t = typeof Symbol != "undefined" && Symbol.iterator && x[Symbol.iterator]; if (t)
+  r = t.call(x); else if (typeof x.length == "number") r = {next: …}; else throw Error(String(x)
+  + " is not an iterable or ArrayLike");`. When `t` is read only by that `if`, `r` is written only
+  there, and the program has no `with` and leaves `Symbol`, `String` and `Error` alone, the `if`
+  becomes `r = x[Symbol.iterator]();`, and when it is followed by `var u = r, a = u.next().value,
+  b = u.next().value;` with `r` and `u` read nowhere else, the whole run becomes `var [a, b] =
+  x;`. Both rest on the destructuring assumptions above: the value is iterable (the array-like
+  branch never runs), nothing observes whether the iterator is closed, and the result that ends
+  it has no value.
 - **Object destructuring.** Closure lowers `var {x, y: why = 2, z: {deep} = {}} = src` to a
   temporary and member reads: `var t = src, x = t.x, u = t.y, why = u === void 0 ? 2 : u, ...`.
   A temporary that is never written, followed directly by declarators that read its properties

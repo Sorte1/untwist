@@ -379,7 +379,8 @@ With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states
 run when the state starts at a number, every branch ends in a number, no state is reached twice and
-nothing but the loop reads or writes the state, which is a `let` or `var` inside a function; they
+nothing but the loop reads or writes the state, which is a `let` or `var` inside a function and
+not one of its parameters (`arguments` would see it); they
 look once, and only in a program whose opaque value they have just folded.
 The same presets write loops as calls of helpers that run a step arrow until it returns a sentinel
 (`const U = [][0], C = {}, B = {}`; `for`, `while`, `do`, `for-in` and `for-of` helpers) or as a
@@ -388,7 +389,13 @@ helper or the dispatcher is recognised exactly, the cleanup stage (once, and onl
 whose AfterPack strings or opaque value were just undone) writes the loop back with
 `continue` for `C` and `break` for `B`, when every value the step returns is one of the sentinels,
 it writes no parameter and declares no `var` or function, and drops the helpers and sentinels
-nothing reads any more. The default lane needs the built-in scan to prove that nothing writes
+nothing reads any more. A call is kept when it may run before the helper and sentinels are
+initialised (it must come after their declarations, and when it sits in a nested function every
+statement up to them must run no code), when the moved arrows name `yield` or `await` or hold a
+label, or when the `next` arrow of a counted loop makes a closure. A `for-of` over anything but an
+array or string literal iterates a `const o` holding the value, so a value that is not iterable
+still reports `o is not iterable`; a top-level helper or sentinel that another input names is not
+dropped. The default lane needs the built-in scan to prove that nothing writes
 index 0 of `Array.prototype` or `Object.prototype`, so `U` is `undefined`; as for the decoders,
 that scan reads AfterPack's built-in helpers as the built-ins they forward to, and also reads a
 `const` bound to a string literal as that string. The unsafe lane takes it from its premise that

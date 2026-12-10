@@ -1,0 +1,175 @@
+use std::cell::RefCell;
+
+use oxc_allocator::Vec as AVec;
+use oxc_ast::ast::*;
+use oxc_ast_visit::Visit;
+use oxc_semantic::Scoping;
+use oxc_span::{GetSpan, Span};
+use rustc_hash::FxHashMap;
+
+use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
+
+const MAX_DEPTH: u32 = 32;
+
+struct List {
+    spans: Vec<Span>,
+    inert: usize,
+}
+
+pub(super) struct Order {
+    lists: Vec<List>,
+    placed: FxHashMap<Span, (usize, usize)>,
+    functions: Vec<Span>,
+}
+
+fn inert(expr: &Expression<'_>, depth: u32) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let next = depth + 1;
+    match expr.without_parentheses() {
+        Expression::NumericLiteral(_)
+        | Expression::StringLiteral(_)
+        | Expression::BooleanLiteral(_)
+        | Expression::NullLiteral(_)
+        | Expression::FunctionExpression(_)
+        | Expression::ArrowFunctionExpression(_) => true,
+        Expression::ArrayExpression(array) => array.elements.is_empty(),
+        Expression::ObjectExpression(object) => object.properties.is_empty(),
+        Expression::ComputedMemberExpression(member) => {
+            !member.optional
+                && matches!(member.object.without_parentheses(), Expression::ArrayExpression(array) if array.elements.is_empty())
+                && matches!(member.expression, Expression::NumericLiteral(_))
+        }
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.iter().all(|e| inert(e, next))
+        }
+        Expression::LogicalExpression(logical) => {
+            inert(&logical.left, next) && inert(&logical.right, next)
+        }
+        Expression::UnaryExpression(unary) => {
+            unary.operator != UnaryOperator::Delete
+                && matches!(
+                    unary.argument.without_parentheses(),
+                    Expression::NumericLiteral(_) | Expression::BooleanLiteral(_)
+                )
+        }
+        _ => false,
+    }
+}
+
+fn inert_declaration(declaration: &VariableDeclaration<'_>) -> bool {
+    declaration.declarations.iter().all(|declarator| {
+        matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+            && declarator.init.as_ref().is_none_or(|init| inert(init, 0))
+    })
+}
+
+fn inert_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
+    match statement {
+        Statement::EmptyStatement(_) | Statement::FunctionDeclaration(_) => true,
+        Statement::VariableDeclaration(declaration) => inert_declaration(declaration),
+        Statement::ExpressionStatement(statement) => {
+            let Expression::AssignmentExpression(assignment) =
+                statement.expression.without_parentheses()
+            else {
+                return false;
+            };
+            let local = matches!(&assignment.left, AssignmentTarget::AssignmentTargetIdentifier(id)
+                if resolved_symbol(id, scoping).is_some());
+            assignment.operator == AssignmentOperator::Assign
+                && local
+                && inert(&assignment.right, 0)
+        }
+        _ => false,
+    }
+}
+
+impl Order {
+    fn record(&mut self, statements: &AVec<'_, Statement<'_>>, scoping: &Scoping) {
+        let index = self.lists.len();
+        let inert = statements
+            .iter()
+            .take_while(|statement| inert_statement(statement, scoping))
+            .count();
+        for (position, statement) in statements.iter().enumerate() {
+            if let Statement::VariableDeclaration(declaration) = statement {
+                for declarator in &declaration.declarations {
+                    self.placed.insert(declarator.span, (index, position));
+                }
+            }
+        }
+        self.lists.push(List {
+            spans: statements.iter().map(GetSpan::span).collect(),
+            inert,
+        });
+    }
+
+    fn nested(&self, list: &List, site: Span) -> bool {
+        let Some(first) = list.spans.first() else {
+            return true;
+        };
+        self.functions.iter().any(|function| {
+            first.start <= function.start
+                && function.start <= site.start
+                && site.end <= function.end
+        })
+    }
+
+    pub(super) fn initialised(&self, site: Span, declarators: &[Span]) -> bool {
+        let mut places = declarators.iter().map(|span| self.placed.get(span));
+        let Some(Some(&(list, mut last))) = places.next() else {
+            return false;
+        };
+        for place in places {
+            let Some(&(other, position)) = place else {
+                return false;
+            };
+            if other != list {
+                return false;
+            }
+            last = last.max(position);
+        }
+        let list = &self.lists[list];
+        let after = list
+            .spans
+            .get(last)
+            .is_some_and(|span| span.end <= site.start);
+        after && (list.inert > last || !self.nested(list, site))
+    }
+}
+
+pub(super) fn order(program: &Program<'_>, scoping: &Scoping) -> Order {
+    let mut order = Order {
+        lists: Vec::new(),
+        placed: FxHashMap::default(),
+        functions: Vec::new(),
+    };
+    let functions = RefCell::new(Vec::new());
+    {
+        let mut statements = |it: &AVec<'_, Statement<'_>>| order.record(it, scoping);
+        let mut function = |it: &Function<'_>| {
+            functions.borrow_mut().push(it.span);
+            true
+        };
+        let mut arrow = |it: &ArrowFunctionExpression<'_>| {
+            functions.borrow_mut().push(it.span);
+            true
+        };
+        let mut class = |it: &Class<'_>| {
+            functions.borrow_mut().push(it.span);
+            true
+        };
+        Hooks {
+            statements: Some(&mut statements),
+            function: Some(&mut function),
+            arrow: Some(&mut arrow),
+            class: Some(&mut class),
+            ..Hooks::default()
+        }
+        .visit_program(program);
+    }
+    order.functions = functions.into_inner();
+    order
+}
