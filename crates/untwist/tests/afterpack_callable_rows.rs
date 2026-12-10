@@ -98,3 +98,13 @@ fn a_global_built_in_named_by_a_constant_key_is_callable_under_unsafe() {
     assert!(default_lane(&source).contains("k ^"));
     node_equal("constant-key.js", &source);
 }
+
+#[test]
+fn a_built_in_method_of_an_array_literal_is_callable_under_unsafe() {
+    let source = format!(
+        "(() => {{ {OPQ} const I = \"map\"; console.log(String([k ^ 0, 1][I]((x) => x + 1))); }})();"
+    );
+    assert!(!unsafe_lane(&source).contains("k ^"));
+    assert!(default_lane(&source).contains("k ^"));
+    node_equal("array-method.js", &source);
+}

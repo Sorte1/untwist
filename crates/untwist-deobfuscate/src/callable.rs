@@ -25,6 +25,30 @@ const CALLABLE_BUILT_INS: [&str; 11] = [
     "TypeError",
 ];
 const NAMESPACES: [&str; 1] = ["Reflect"];
+const ARRAY_METHODS: [&str; 22] = [
+    "at",
+    "concat",
+    "every",
+    "fill",
+    "filter",
+    "find",
+    "findIndex",
+    "flat",
+    "flatMap",
+    "forEach",
+    "includes",
+    "indexOf",
+    "join",
+    "lastIndexOf",
+    "map",
+    "reduce",
+    "reduceRight",
+    "reverse",
+    "slice",
+    "some",
+    "sort",
+    "splice",
+];
 const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
     (
         "Reflect",
@@ -228,7 +252,10 @@ impl<'s> Callee<'s> {
                 let Expression::ArrayExpression(array) = member.object.without_parentheses() else {
                     return Some(Reduced::Expr(expr));
                 };
-                let index = index_of(&self.constant(&member.expression, next)?)?;
+                let Some(key) = self.constant(&member.expression, next) else {
+                    return Some(Reduced::Expr(expr));
+                };
+                let index = index_of(&key)?;
                 let element = array.elements.get(index)?.as_expression()?;
                 let plain = array
                     .elements
@@ -257,6 +284,16 @@ impl<'s> Callee<'s> {
             }
             _ => None,
         }
+    }
+
+    fn array_method(&self, member: &ComputedMemberExpression<'_>) -> Option<Bound> {
+        let array = matches!(
+            member.object.without_parentheses(),
+            Expression::ArrayExpression(_)
+        );
+        let key = self.key_text(&member.expression)?;
+        (self.built_ins_intact && array && !member.optional && ARRAY_METHODS.contains(&key))
+            .then_some(Bound::Callable)
     }
 
     fn global_name(&self, expr: &Expression<'_>) -> Option<&'static str> {
@@ -290,6 +327,7 @@ impl<'s> Callee<'s> {
         }
         match reduced {
             Expression::Identifier(id) => self.symbol_bound(resolved_symbol(id, self.scoping)?),
+            Expression::ComputedMemberExpression(member) => self.array_method(member),
             Expression::StaticMemberExpression(member) => {
                 match self.bound_of(&member.object, depth + 1)? {
                     Bound::BuiltIn(owner) if callable_member(owner, &member.property.name) => {
