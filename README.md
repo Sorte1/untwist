@@ -351,7 +351,9 @@ literal conditionals, `0 || x` and `(0, x)` as that string, `[x][0]` and `([x] |
 and `true ? a : b`, `0 || x` and `1 && x` as the operand they take.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
 binding named `globalThis` exists and nothing assigns or deletes it, as a name or as a property of
-that parameter, of `this` or of `globalThis`. Decoding runs the decoders once per distinct call
+that parameter, of `this` or of `globalThis`. The parameter is written as `globalThis` in a
+failing callee too, so an engine message may quote `globalThis.note` where the input's quotes
+`Q.note` ([deobfuscate](docs/known-divergences/deobfuscate.md)). Decoding runs the decoders once per distinct call
 text, all calls of one envelope share one evaluation budget, and a call that exhausts it ends
 decoding for the calls after it.
 The medium and harder presets put that wrapper inside an arrow called without arguments and give
@@ -365,8 +367,14 @@ When a read of the opaque value stays because the engine would print it (below),
 in front of the wrapper call; both lanes then decode and unwrap the call in place behind them, and
 fold the opaque value once more with the strings decoded. A callee then counts as a function when
 it is a binding assigned a function once, by a statement that every read follows in the same
-statement list and function (a top-level binding only under `--unsafe`, when no other input names
-it and the global object is neither aliased nor written under its name), or, under `--unsafe`,
+statement list and function, when no declaration writes it too (an initialiser, a `for-in` or
+`for-of` head, a pattern) and it is not a parameter of a sloppy function with simple parameters,
+which `arguments` may write (a top-level binding only under `--unsafe`, when no other input names
+it, nothing writes the global object under its name or under a key the scan cannot read, and the
+global object appears only as the object of a member that is not one of its own aliases:
+`globalThis`, `window`, `self`, `global`, `this` where it may be the global object, read as a
+value or through `.globalThis`, `.window`, `.self`, `.global`, `.frames`, `.parent` or `.top`,
+keeps the read), or, under `--unsafe`,
 `globalThis[k]` with `k` a constant string that names a callable built-in.
 AfterPack's medium preset opens a function with a counter and its incrementer
 (`let Fv = 0; const ug = () => Fv = Fv + 1 | 0;`) and routes values through arrow calls that copy
@@ -386,8 +394,9 @@ of that name; the default lane also needs the function to be an arrow called as 
 statement after bare declarations, or the built-in scan to prove that nothing in the program can
 replace the global `globalThis`; the unsafe lane takes that from its premise that the built-ins are
 not patched. A parameter, `arguments` or a name a sloppy block function may overwrite is never
-taken for such a value. Engine error messages print the source text of a callee, a `new` target
-and an iterated value (`m is not a function`), so both lanes keep a read there, and the statements
+taken for such a value. Engine error messages print the source text of a callee, a `new` target,
+an iterated value and the source of an array or object pattern (`m is not a function`,
+`Cannot destructure property 'a' of 'm' as it is undefined.`), so both lanes keep a read there, and the statements
 it needs, unless the call provably reaches a function: one declared or bound to a function
 literal, or, in the unsafe lane, a built-in such as `RegExp` or `Reflect.construct`. The counter
 steps above stay in such a callee for the same reason.
@@ -406,8 +415,10 @@ whose AfterPack strings or opaque value were just undone) writes the loop back w
 `continue` for `C` and `break` for `B`, when every value the step returns is one of the sentinels,
 it writes no parameter and declares no `var` or function, and drops the helpers and sentinels
 nothing reads any more. A call is kept when it may run before the helper and sentinels are
-initialised (it must come after their declarations, and when it sits in a nested function every
-statement up to them must run no code), when the moved arrows name `yield` or `await` or hold a
+initialised (it must come after their declarations and inside the statement list that holds them,
+so not in a later `switch` case, and when it sits in a nested function every statement up to them
+must run no code and so throw nothing: an assignment there counts only when its target is a `var`,
+a parameter or a `let` declared before it in that list), when the moved arrows name `yield` or `await` or hold a
 label, or when the `next` arrow of a counted loop makes a closure. A `for-of` over anything but an
 array or string literal iterates a `const o` holding the value, so a value that is not iterable
 still reports `o is not iterable`; a top-level helper or sentinel that another input names is not

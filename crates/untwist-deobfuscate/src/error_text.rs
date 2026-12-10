@@ -33,12 +33,18 @@ struct Scan<'c, 's> {
     spans: FxHashSet<Span>,
 }
 
-fn iterates(pattern: &BindingPattern<'_>) -> bool {
-    matches!(pattern, BindingPattern::ArrayPattern(_))
+fn destructures(pattern: &BindingPattern<'_>) -> bool {
+    matches!(
+        pattern,
+        BindingPattern::ArrayPattern(_) | BindingPattern::ObjectPattern(_)
+    )
 }
 
-fn iterates_target(target: &AssignmentTarget<'_>) -> bool {
-    matches!(target, AssignmentTarget::ArrayAssignmentTarget(_))
+fn destructures_target(target: &AssignmentTarget<'_>) -> bool {
+    matches!(
+        target,
+        AssignmentTarget::ArrayAssignmentTarget(_) | AssignmentTarget::ObjectAssignmentTarget(_)
+    )
 }
 
 impl<'a> Scan<'_, '_> {
@@ -125,29 +131,29 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         self.visit_binding_pattern(&it.id);
         if let Some(init) = &it.init {
-            self.visit_maybe_printed(init, iterates(&it.id));
+            self.visit_maybe_printed(init, destructures(&it.id));
         }
     }
 
     fn visit_assignment_pattern(&mut self, it: &AssignmentPattern<'a>) {
         self.visit_binding_pattern(&it.left);
-        self.visit_maybe_printed(&it.right, iterates(&it.left));
+        self.visit_maybe_printed(&it.right, destructures(&it.left));
     }
 
     fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
         self.visit_binding_pattern(&it.pattern);
         if let Some(initializer) = &it.initializer {
-            self.visit_maybe_printed(initializer, iterates(&it.pattern));
+            self.visit_maybe_printed(initializer, destructures(&it.pattern));
         }
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         self.visit_assignment_target(&it.left);
-        self.visit_maybe_printed(&it.right, iterates_target(&it.left));
+        self.visit_maybe_printed(&it.right, destructures_target(&it.left));
     }
 
     fn visit_assignment_target_with_default(&mut self, it: &AssignmentTargetWithDefault<'a>) {
         self.visit_assignment_target(&it.binding);
-        self.visit_maybe_printed(&it.init, iterates_target(&it.binding));
+        self.visit_maybe_printed(&it.init, destructures_target(&it.binding));
     }
 }

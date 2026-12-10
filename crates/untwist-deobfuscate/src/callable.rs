@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
@@ -95,8 +97,10 @@ pub(crate) struct Callee<'s> {
     functions: FxHashSet<SymbolId>,
     bound: FxHashMap<SymbolId, Bound>,
     facts: Facts,
+    fixed: RefCell<FxHashMap<SymbolId, bool>>,
 }
 
+#[derive(Clone, Copy)]
 enum Reduced<'k, 'a> {
     Value,
     Expr(&'k Expression<'a>),
@@ -153,6 +157,7 @@ impl<'s> Callee<'s> {
             functions: FxHashSet::default(),
             bound: FxHashMap::default(),
             facts: callable_facts::facts(program, scoping, built_ins_intact),
+            fixed: RefCell::default(),
         };
         let mut functions = Functions {
             found: FxHashSet::default(),
@@ -171,6 +176,15 @@ impl<'s> Callee<'s> {
     }
 
     fn fixed(&self, symbol: SymbolId) -> bool {
+        if let Some(&known) = self.fixed.borrow().get(&symbol) {
+            return known;
+        }
+        let known = self.unwritten(symbol);
+        self.fixed.borrow_mut().insert(symbol, known);
+        known
+    }
+
+    fn unwritten(&self, symbol: SymbolId) -> bool {
         self.scoping.symbol_redeclarations(symbol).is_empty()
             && self
                 .scoping
@@ -213,13 +227,6 @@ impl<'s> Callee<'s> {
         }
     }
 
-    fn truthy_object(&self, expr: &Expression<'_>, depth: u32) -> bool {
-        matches!(
-            self.bound_of(expr, depth),
-            Some(Bound::BuiltIn(_)) | Some(Bound::Callable)
-        )
-    }
-
     fn reduce<'k, 'a>(&self, expr: &'k Expression<'a>, depth: u32) -> Option<Reduced<'k, 'a>> {
         if depth > MAX_DEPTH {
             return None;
@@ -232,19 +239,7 @@ impl<'s> Callee<'s> {
             Expression::SequenceExpression(sequence) => {
                 self.reduce(sequence.expressions.last()?, next)
             }
-            Expression::LogicalExpression(logical) => {
-                let left = match self.constant(&logical.left, next) {
-                    Some(value) => truthy(&value),
-                    None if self.truthy_object(&logical.left, next) => true,
-                    None => return Some(Reduced::Expr(expr)),
-                };
-                match (logical.operator, left) {
-                    (LogicalOperator::Or, false) | (LogicalOperator::And, true) => {
-                        self.reduce(&logical.right, next)
-                    }
-                    _ => self.reduce(&logical.left, next),
-                }
-            }
+            Expression::LogicalExpression(logical) => self.reduce_logical(expr, logical, next),
             Expression::ConditionalExpression(conditional) => {
                 match truthy(&self.constant(&conditional.test, next)?) {
                     true => self.reduce(&conditional.consequent, next),
@@ -267,6 +262,34 @@ impl<'s> Callee<'s> {
                 plain.then(|| self.reduce(element, next)).flatten()
             }
             _ => Some(Reduced::Expr(expr)),
+        }
+    }
+
+    fn reduce_logical<'k, 'a>(
+        &self,
+        expr: &'k Expression<'a>,
+        logical: &'k LogicalExpression<'a>,
+        next: u32,
+    ) -> Option<Reduced<'k, 'a>> {
+        let takes_right = |left: bool| {
+            matches!(
+                (logical.operator, left),
+                (LogicalOperator::Or, false) | (LogicalOperator::And, true)
+            )
+        };
+        if let Some(value) = self.constant(&logical.left, next) {
+            return match takes_right(truthy(&value)) {
+                true => self.reduce(&logical.right, next),
+                false => self.reduce(&logical.left, next),
+            };
+        }
+        let reduced = self.reduce(&logical.left, next);
+        if self.reduced_bound(reduced, next).is_none() {
+            return Some(Reduced::Expr(expr));
+        }
+        match takes_right(true) {
+            true => self.reduce(&logical.right, next),
+            false => reduced,
         }
     }
 
@@ -337,7 +360,11 @@ impl<'s> Callee<'s> {
     }
 
     fn bound_of(&self, expr: &Expression<'_>, depth: u32) -> Option<Bound> {
-        let Reduced::Expr(reduced) = self.reduce(expr, depth)? else {
+        self.reduced_bound(self.reduce(expr, depth), depth)
+    }
+
+    fn reduced_bound(&self, reduced: Option<Reduced<'_, '_>>, depth: u32) -> Option<Bound> {
+        let Reduced::Expr(reduced) = reduced? else {
             return None;
         };
         let reduced = reduced.without_parentheses();

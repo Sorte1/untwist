@@ -63,6 +63,11 @@ The promise holds under these premises, which no rewrite checks:
     destructuring's text (`Cannot destructure property 'a' of 's' as it is null.`) where the member
     read said `Cannot read properties of null (reading 'a')`
     ([untranspile](known-divergences/untranspile.md)).
+14. **No code depends on how an engine message spells AfterPack's global-object parameter.** Both
+    lanes write `globalThis` for the parameter AfterPack's wrapper binds to `globalThis`, so a
+    failing call's message may read `globalThis.note is not a function` where the input's reads
+    `Q.note is not a function`. Only the quoted name differs: the same error type is thrown at the
+    same point, after the same effects ([deobfuscate](known-divergences/deobfuscate.md)).
 
 Inside those premises the default lane also keeps:
 
@@ -143,6 +148,11 @@ README lists them in full; in short:
   `String.fromCharCode`, `split`, `map`, `join` and `charCodeAt` its wrapper spells out, and any
   other its body reaches (`sort`, `reduce`, `concat`, `push`, `slice`, a `String` or `Array`
   method, `Math`), so their calls decode although the program may pass built-ins around as values;
+- a classic script's top-level binding that AfterPack's callee proof reads (a binding assigned a
+  function once) is written through the global object only in the ways that proof's scan sees:
+  not through a host property or call that returns the global object (`document.defaultView`,
+  `frames[0].parent`, `opener`), nor through code text run as global code (`Function`, an
+  indirect `eval`, a timer string);
 - the global `globalThis` still names the global object, so AfterPack's opaque value and key fold
   to numbers, and `decode-afterpack-strings` writes `globalThis` for the wrapper's global-object
   parameter, although the program may reach the global object through a value the scan does not
