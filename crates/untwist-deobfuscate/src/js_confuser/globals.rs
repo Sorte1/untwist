@@ -114,6 +114,7 @@ fn getters(
 ) -> Vec<Getter> {
     super::root::body(program)
         .iter()
+        .filter(|statement| declared_function(statement).is_some())
         .filter(|statement| matches_get_global(statement, names))
         .filter_map(declared_function)
         .filter(|(symbol, function)| {

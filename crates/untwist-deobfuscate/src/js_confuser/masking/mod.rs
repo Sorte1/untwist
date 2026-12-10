@@ -16,7 +16,7 @@ use untwist_core::semantic::{build_scoping, has_module_syntax, may_call_eval};
 
 use self::copied::uncopy_rests;
 use self::rewrite::{fresh_names, Unmasker};
-use self::shape::{masked, Masked};
+use self::shape::{masked, may_be_masked, Masked};
 use self::sites::{site, Arg};
 use super::ast::Ctx;
 use super::cff::root_body;
@@ -323,7 +323,46 @@ fn collector<'s>(
     }
 }
 
+struct Probe<'s> {
+    cx: Ctx<'s>,
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for Probe<'_> {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if self.found {
+            return;
+        }
+        if let (false, Some(body)) = (it.r#async || it.generator, &it.body) {
+            self.found = may_be_masked(&self.cx, (&it.params, body));
+        }
+        walk_js::walk_function(self, it, flags);
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        if self.found {
+            return;
+        }
+        if let (false, ArrowFunctionBody::FunctionBody(body)) = (it.r#async, &it.body) {
+            self.found = may_be_masked(&self.cx, (&it.params, body));
+        }
+        walk_js::walk_arrow_function_expression(self, it);
+    }
+}
+
+fn may_mask(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let mut probe = Probe {
+        cx: Ctx { scoping },
+        found: false,
+    };
+    probe.visit_program(program);
+    probe.found
+}
+
 fn collect(program: &Program<'_>, scoping: &Scoping) -> Vec<Masked> {
+    if !may_mask(program, scoping) {
+        return Vec::new();
+    }
     let refs = scan(program, scoping);
     let literals = root_literals(root_body(program), &refs, scoping);
     let literals = literals.as_ref().map(|(s, v)| (*s, v.as_slice()));
@@ -448,7 +487,37 @@ pub(in crate::js_confuser) fn unmask<'a>(program: &mut Program<'a>, cx: &mut Cx<
 
 #[cfg(test)]
 mod tests {
-    use super::rest_function_hint;
+    use super::{may_mask, rest_function_hint};
+
+    fn probed(source: &str) -> bool {
+        let alloc = oxc_allocator::Allocator::default();
+        let parsed = untwist_core::parse::parse_program(&alloc, source);
+        let scoping = untwist_core::semantic::build_scoping(&parsed.program).scoping;
+        may_mask(&parsed.program, &scoping)
+    }
+
+    #[test]
+    fn the_probe_passes_a_rest_list_read_only_through_its_slots() {
+        assert!(probed("function f(...a){a.length=2;return a[0]+a[1]}"));
+        assert!(probed("var g=(...a)=>{return a[0]};"));
+    }
+
+    #[test]
+    fn the_probe_passes_slots_whose_keys_need_the_literal_array() {
+        assert!(probed(
+            "var L=[0,1];function f(...a){return a[L[0]]+a[L[1]]}"
+        ));
+    }
+
+    #[test]
+    fn the_probe_skips_a_rest_list_that_is_passed_on_or_read_optionally() {
+        assert!(!probed("function f(...a){return g(...a)}"));
+        assert!(!probed("function f(...a){return a?.[0]}"));
+        assert!(!probed("function f(...a){return a[g(1)+'e'](h)}"));
+        assert!(!probed("function f(...a){return a[L[i]]}"));
+        assert!(!probed("function f(b,...a){return a[0]}"));
+        assert!(!probed("async function f(...a){return a[0]}"));
+    }
 
     #[test]
     fn only_a_rest_parameter_list_before_a_body_hints_at_masking() {

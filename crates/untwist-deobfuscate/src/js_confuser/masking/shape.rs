@@ -39,6 +39,7 @@ struct Uses<'c, 's> {
     reads_new_target: bool,
     called: Vec<Span>,
     bad: bool,
+    probe: bool,
 }
 
 type Lens<'c, 's> = (&'c Ctx<'s>, Option<(SymbolId, &'c [Const])>);
@@ -67,6 +68,21 @@ pub(super) fn resolved(expr: &Expression<'_>, (cx, literals): Lens<'_, '_>) -> O
             }
         }
         _ => None,
+    }
+}
+
+fn may_resolve(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::UnaryExpression(u)
+            if u.operator == oxc_syntax::operator::UnaryOperator::UnaryNegation =>
+        {
+            may_resolve(&u.argument)
+        }
+        Expression::ComputedMemberExpression(m) if !m.optional => {
+            matches!(m.object.without_parentheses(), Expression::Identifier(_))
+                && matches!(literal_value(&m.expression), Some(Const::Num(n)) if n.fract() == 0.0 && n >= 0.0)
+        }
+        _ => false,
     }
 }
 
@@ -123,6 +139,10 @@ impl<'a> VisitJs<'a> for Uses<'_, '_> {
             return;
         }
         let value = resolved(&it.expression, (self.cx, self.literals));
+        if value.is_none() && self.probe && !it.optional && may_resolve(&it.expression) {
+            self.slots.push((it.span, 0, self.declared_depth > 0));
+            return;
+        }
         self.member(it.span, value, it.optional);
     }
 
@@ -232,11 +252,11 @@ fn local_without_length(body: &FunctionBody<'_>, slots: &[(Span, u32, bool)], in
     })
 }
 
-pub(super) fn masked(
-    (cx, literals): Lens<'_, '_>,
+fn uses_of<'c, 's>(
+    (cx, literals): Lens<'c, 's>,
     (params, body): (&FormalParameters<'_>, &FunctionBody<'_>),
-    span: Span,
-) -> Option<Masked> {
+    probe: bool,
+) -> Option<Uses<'c, 's>> {
     let rest = rest_symbol(params)?;
     if !body.directives.is_empty() {
         return None;
@@ -254,12 +274,28 @@ pub(super) fn masked(
         reads_new_target: false,
         called: Vec::new(),
         bad: false,
+        probe,
     };
     uses.visit_function_body(body);
     let references = cx.scoping.get_resolved_reference_ids(rest).len();
-    if uses.bad || uses.slots.is_empty() || references != uses.slots.len() + uses.lengths.len() {
-        return None;
-    }
+    let fits =
+        !uses.bad && !uses.slots.is_empty() && references == uses.slots.len() + uses.lengths.len();
+    fits.then_some(uses)
+}
+
+pub(super) fn may_be_masked(
+    cx: &Ctx<'_>,
+    function: (&FormalParameters<'_>, &FunctionBody<'_>),
+) -> bool {
+    uses_of((cx, None), function, true).is_some()
+}
+
+pub(super) fn masked(
+    (cx, literals): Lens<'_, '_>,
+    (params, body): (&FormalParameters<'_>, &FunctionBody<'_>),
+    span: Span,
+) -> Option<Masked> {
+    let uses = uses_of((cx, literals), (params, body), false)?;
     let mut indices: Vec<u32> = uses.slots.iter().map(|s| s.1).collect();
     indices.sort_unstable();
     indices.dedup();
