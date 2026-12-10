@@ -1,0 +1,100 @@
+use untwist::{Options, Pipeline};
+use untwist_testing::node_rows::{self, node_or_skip, Mode};
+
+const OPQ: &str = "var k = +globalThis.NaN & 7;";
+
+fn lane(source: &str, unsafe_transforms: bool) -> String {
+    Pipeline::new(Options {
+        unsafe_transforms,
+        ..Options::default()
+    })
+    .run(source)
+    .code()
+    .to_string()
+}
+
+fn default_lane(source: &str) -> String {
+    lane(source, false)
+}
+
+fn unsafe_lane(source: &str) -> String {
+    lane(source, true)
+}
+
+fn node_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let rows = [(label.to_string(), source.to_string())];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn local(body: &str) -> String {
+    format!("(() => {{ {OPQ} let f; {body} }})();")
+}
+
+#[test]
+fn a_binding_assigned_a_function_once_before_the_call_is_callable() {
+    let source = local("f = function (a) { return a + 1; }; console.log((k ^ 0 || f)(1));");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("k ^"), "{code}");
+    }
+    node_equal("assigned-once.js", &source);
+}
+
+#[test]
+fn a_call_before_the_assignment_keeps_the_printed_read() {
+    let source = local(
+        "try { (k ^ 0 || f)(1); } catch (e) { console.log(e.message); } f = function (a) { return a; };",
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("k ^"), "{code}");
+    }
+    node_equal("call-before.js", &source);
+}
+
+#[test]
+fn a_function_assigned_only_on_one_branch_keeps_the_printed_read() {
+    let source = local(
+        "if (globalThis.go) { f = function (a) { return a; }; } \
+         try { (k ^ 0 || f)(1); } catch (e) { console.log(e.message); }",
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("k ^"), "{code}");
+    }
+    node_equal("branch.js", &source);
+}
+
+#[test]
+fn a_top_level_binding_written_through_the_global_object_keeps_the_printed_read() {
+    let source = format!(
+        "var f; (() => {{ {OPQ} f = function (a) {{ return a; }}; globalThis.f = 5; \
+         try {{ (k ^ 0 || f)(1); }} catch (e) {{ console.log(e.message); }} }})();"
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("k ^"), "{code}");
+    }
+    node_equal("global-write.js", &source);
+}
+
+#[test]
+fn a_top_level_binding_assigned_once_is_callable_under_unsafe_only() {
+    let source = format!(
+        "var f; (() => {{ {OPQ} f = function (a) {{ return a + 1; }}; globalThis.f = f; console.log((k ^ 0 || f)(1)); }})();"
+    );
+    assert!(!unsafe_lane(&source).contains("k ^"));
+    assert!(default_lane(&source).contains("k ^"));
+    node_equal("top-level.js", &source);
+}
+
+#[test]
+fn a_global_built_in_named_by_a_constant_key_is_callable_under_unsafe() {
+    let source = format!(
+        "(() => {{ {OPQ} const I = \"String\"; console.log((k ^ 0, globalThis[I])(42)); }})();"
+    );
+    assert!(!unsafe_lane(&source).contains("k ^"));
+    assert!(default_lane(&source).contains("k ^"));
+    node_equal("constant-key.js", &source);
+}
