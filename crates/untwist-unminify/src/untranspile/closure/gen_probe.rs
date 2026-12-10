@@ -48,11 +48,36 @@ fn probe_of(
                 && fingerprint::of_statement(statement, scoping.root_scope_id(), scoping, CAP)
                     .is_some_and(|print| prints::inert(print.hash))
         })?;
-    Some(Probe {
-        alias: symbol,
-        source,
-        at,
-    })
+    let statement = program.body.get(at)?;
+    declared_in(statement)
+        .iter()
+        .all(|declared| {
+            reads_in(statement, *declared, scoping)
+                == scoping.get_resolved_reference_ids(*declared).len()
+        })
+        .then_some(Probe {
+            alias: symbol,
+            source,
+            at,
+        })
+}
+
+struct Declared {
+    found: Vec<SymbolId>,
+}
+
+impl<'a> VisitJs<'a> for Declared {
+    untwist_core::hooks!(visit_binding_identifier);
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.found.extend(it.symbol_id.get());
+    }
+}
+
+fn declared_in(statement: &Statement<'_>) -> Vec<SymbolId> {
+    let mut declared = Declared { found: Vec::new() };
+    declared.visit_statement(statement);
+    declared.found
 }
 
 pub fn probe(

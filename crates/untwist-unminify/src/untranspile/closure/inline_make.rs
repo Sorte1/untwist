@@ -4,6 +4,7 @@ use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
+use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
 
@@ -333,7 +334,11 @@ fn site_at(statements: &[Statement<'_>], probe: usize, scoping: &Scoping) -> Opt
     let (probe_symbol, source) = probe_at(statements.get(probe)?, scoping)?;
     let holder = guard_of(statements.get(probe + 1)?, probe_symbol, source, scoping)?;
     let distinct = source != holder && source != probe_symbol;
-    if !distinct || !used(probe_symbol, 2, 0, scoping) || !holder_writes(holder, scoping) {
+    if !distinct
+        || written_by_another_function(source, scoping)
+        || !used(probe_symbol, 2, 0, scoping)
+        || !holder_writes(holder, scoping)
+    {
         return None;
     }
     let run = run_of(statements, probe + 2, holder, scoping).filter(|run| {
@@ -347,6 +352,21 @@ fn site_at(statements: &[Statement<'_>], probe: usize, scoping: &Scoping) -> Opt
         run: run.map(|run| (probe + 2, run.end)),
         holder,
     })
+}
+
+fn function_of(scope: ScopeId, scoping: &Scoping) -> ScopeId {
+    scoping
+        .scope_ancestors(scope)
+        .find(|ancestor| scoping.scope_flags(*ancestor).is_function())
+        .unwrap_or_else(|| scoping.root_scope_id())
+}
+
+fn written_by_another_function(symbol: SymbolId, scoping: &Scoping) -> bool {
+    let home = function_of(scoping.symbol_scope_id(symbol), scoping);
+    scoping
+        .get_resolved_references(symbol)
+        .filter(|reference| reference.is_write())
+        .any(|reference| function_of(reference.scope_id(), scoping) != home)
 }
 
 fn holder_writes(holder: SymbolId, scoping: &Scoping) -> bool {

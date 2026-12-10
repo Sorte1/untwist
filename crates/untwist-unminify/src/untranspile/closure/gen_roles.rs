@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::semantic::is_shared_global;
 
 use super::agen_roles::{self, InlineAsync, Wrapper};
 use super::agen_shapes;
@@ -54,12 +55,31 @@ fn literals() -> FxHashSet<&'static str> {
         .collect()
 }
 
+const OBJECT_MEMBERS: &[&str] = &[
+    "constructor",
+    "toString",
+    "toLocaleString",
+    "valueOf",
+    "hasOwnProperty",
+    "isPrototypeOf",
+    "propertyIsEnumerable",
+    "__proto__",
+    "__defineGetter__",
+    "__defineSetter__",
+    "__lookupGetter__",
+    "__lookupSetter__",
+];
+
+pub(super) fn inherited(name: &str) -> bool {
+    OBJECT_MEMBERS.contains(&name)
+}
+
 impl Unifier {
     fn bind(&mut self, prop: Prop, actual: &str, literals: &FxHashSet<&str>) -> bool {
         if let Some(bound) = self.props.get(&prop) {
             return bound == actual;
         }
-        if literals.contains(actual) || self.taken.contains_key(actual) {
+        if literals.contains(actual) || self.taken.contains_key(actual) || inherited(actual) {
             return false;
         }
         self.props.insert(prop, actual.to_string());
@@ -220,8 +240,8 @@ impl<'p> Finder<'p, '_, '_> {
                     members.statements.push((at, 1));
                 }
                 Event::Alias(name, from) => {
-                    let method = members.map.get(from).copied().flatten();
-                    members.map.insert(name.clone(), method);
+                    let method = members.map.get(from).copied().flatten()?;
+                    members.map.insert(name.clone(), Some(method));
                     members.statements.push((at, 2));
                 }
             }
@@ -331,6 +351,7 @@ fn engine_sound(finder: &Finder<'_, '_, '_>, context: &Members, engine: &Members
     finder.method_is(context, next, Method::Next)
         && finder.method_is(context, throw, Method::Throw)
         && finder.method_is(context, Some("return"), Method::Return)
+        && finder.method_is(context, Some("yield"), Method::Yield)
         && finder.method_is(engine, next, Method::Next)
         && finder.method_is(engine, throw, Method::Throw)
         && finder.fields_free(context, CONTEXT_FIELDS)
@@ -373,6 +394,15 @@ fn usable(method: Method) -> bool {
     )
 }
 
+fn named_elsewhere(finder: &Finder<'_, '_, '_>) -> bool {
+    let tops = finder.verified.iter().map(|piece| match piece.holder {
+        Holder::Top(symbol) => symbol,
+        Holder::Member(owner, _) => owner,
+    });
+    tops.chain(finder.parts.values().copied())
+        .any(|symbol| is_shared_global(finder.scoping.symbol_name(symbol)))
+}
+
 pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> Option<Roles> {
     let pieces = gen_pieces::collect(program, runtime.opaque_at, scoping);
     let mut finder = Finder {
@@ -407,6 +437,9 @@ pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> 
         return None;
     }
     let found = agen_roles::wrapper(&mut finder, &owners, inline);
+    if named_elsewhere(&finder) {
+        return None;
+    }
     let methods = context
         .map
         .iter()

@@ -183,7 +183,10 @@ unminify pass, on the program as the deobfuscate stage left it.
   b = u.next().value;` with `r` and `u` read nowhere else, the whole run becomes `var [a, b] =
   x;`. Both rest on the destructuring assumptions above: the value is iterable (the array-like
   branch never runs), nothing observes whether the iterator is closed, and the result that ends
-  it has no value.
+  it has no value. They also assume the iterator method's `call` is `Function.prototype.call`
+  (Closure's `t.call(x)` would run an own `call`), and they read `x` once where Closure reads it
+  twice, so a site whose `x` is written inside another function (a getter could run that write
+  between the two reads) is kept.
 - **Object destructuring.** Closure lowers `var {x, y: why = 2, z: {deep} = {}} = src` to a
   temporary and member reads: `var t = src, x = t.x, u = t.y, why = u === void 0 ? 2 : u, ...`.
   A temporary that is never written, followed directly by declarators that read its properties
