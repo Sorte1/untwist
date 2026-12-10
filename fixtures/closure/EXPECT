@@ -58,6 +58,4 @@ simple-es5--object-spread-rest-1.js	safe	machinery	xfail	closure-prelude: the de
 simple-es5--object-spread-rest-1.js	unsafe	machinery	xfail	closure-object: the object rest and spread helpers ($jscomp.assign, owns, toObject) are not restored
 simple-es5--params-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
 simple-es5--spread-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--spread-1.js	unsafe	machinery	xfail	closure-rest-template: getRestArguments and the template-object helpers are not restored
 simple-es5--template-literals-1.js	safe	machinery	xfail	closure-prelude: the default lane keeps the $jscomp runtime definitions: they are script-level bindings, and only --unsafe removes the ones nothing reads
-simple-es5--template-literals-1.js	unsafe	machinery	xfail	closure-rest-template: getRestArguments and the template-object helpers are not restored

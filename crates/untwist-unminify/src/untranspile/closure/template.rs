@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
 
 use super::global::{is_site, is_user};
-use super::runtime::{Key, Runtime};
+use super::runtime::{Key, Role, Runtime};
 
 pub struct TemplateGate<'r> {
     pub runtime: &'r Runtime,
@@ -264,4 +264,52 @@ pub fn tagged<'a>(
     let tag = call.callee.take_in(cx);
     *expression = Expression::new_tagged_template_expression(SPAN, tag, None, quasi, cx);
     Some(symbol)
+}
+
+fn ready_key(runtime: &Runtime, role: Role, at: usize) -> Option<Key> {
+    let (key, ready) = runtime.role(role)?;
+    (ready <= at).then(|| key.clone())
+}
+
+pub fn template_temps(
+    statement: &Statement<'_>,
+    at: usize,
+    runtime: &Runtime,
+    scoping: &Scoping,
+) -> bool {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return false;
+    };
+    let gate = TemplateGate {
+        runtime,
+        first: ready_key(runtime, Role::TemplateFirst, at),
+        raw: ready_key(runtime, Role::TemplateRaw, at),
+    };
+    declaration.kind == VariableDeclarationKind::Var
+        && declaration.declarations.iter().all(|declarator| {
+            matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+                && declarator
+                    .init
+                    .as_ref()
+                    .is_some_and(|init| literal_strings(init, &gate, scoping))
+        })
+}
+
+fn literal_strings(
+    expression: &Expression<'_>,
+    gate: &TemplateGate<'_>,
+    scoping: &Scoping,
+) -> bool {
+    let first = helper(expression, gate.first.as_ref(), gate, scoping)
+        .is_some_and(|arguments| arguments.len() == 1);
+    let raw = helper(expression, gate.raw.as_ref(), gate, scoping)
+        .is_some_and(|arguments| arguments.len() == 2);
+    let Expression::CallExpression(call) = expression.without_parentheses() else {
+        return false;
+    };
+    (first || raw)
+        && call
+            .arguments
+            .iter()
+            .all(|argument| argument.as_expression().and_then(texts).is_some())
 }

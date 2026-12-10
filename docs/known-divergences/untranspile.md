@@ -121,8 +121,10 @@ unminify pass, on the program as the deobfuscate stage left it.
 - **Order.** The runtime is trusted for a rewrite only when it is defined before the first
   statement that may run other code: anything but the runtime itself, function declarations,
   `var`s of functions or of another binding, methods assigned to a declared function's
-  `prototype`, Closure's own `setPrototypeOf` probe, and polyfill registrations of the two kinds
-  below.
+  `prototype`, Closure's own `setPrototypeOf` probe, polyfill registrations of the two kinds
+  below, and `var`s of template objects made by the trusted template helpers from arrays of
+  string literals (Closure declares them before the rest of its runtime, so a helper such as
+  `getRestArguments` defined after them is still usable).
 - **`$jscomp.global` becomes `globalThis`** (default lane). Closure computes it from
   `globalThis` when node has it, which node 22 always does. Not when the program declares
   `globalThis`.
@@ -141,10 +143,13 @@ unminify pass, on the program as the deobfuscate stage left it.
   becomes `for (var v of x) { … }` when the body starts with `var v = step.value` (or a fresh
   `const` binding replaces every `step.value` read, none inside a nested function) and `it` and
   `step` are used nowhere else. `[].concat($jscomp.arrayFromIterable(a), [1])` becomes
-  `[...a, 1]`. Assumptions: **the value is iterable** (`makeIterator` also walks an array-like
+  `[...a, 1]`, and the argument list of a spread call, `f.apply(t,
+  $jscomp.arrayFromIterable(a))`, becomes `f.apply(t, [...a])`. Assumptions: **the value is iterable** (`makeIterator` also walks an array-like
   object by index), **`next()` does not throw** (the helper then calls `return`), **a `return`
   result is an object**, and **an array spread through `arrayFromIterable` has no holes and the
-  default iterator** (`concat` keeps holes and reads `Symbol.isConcatSpreadable`).
+  default iterator** (`concat` keeps holes and reads `Symbol.isConcatSpreadable`), and **`apply`
+  is `Function.prototype.apply`** (the helper hands an array over as it is, so only `apply`'s own
+  copy of the arguments is seen).
 - **Array destructuring.** `var it = $jscomp.makeIterator(x), a = it.next().value; it.next();
   var t = it.next().value, b = t === void 0 ? 10 : t, rest = $jscomp.arrayFromIterator(it);`
   becomes `var [a, , b = 10, ...rest] = x;`, and the same run of assignments (`m =

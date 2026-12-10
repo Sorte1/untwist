@@ -134,7 +134,13 @@ fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
     None
 }
 
-fn inert(statement: &Statement<'_>, at: usize, runtime: &Runtime, calls: &[Call]) -> bool {
+fn inert(
+    statement: &Statement<'_>,
+    at: usize,
+    runtime: &Runtime,
+    calls: &[Call],
+    scoping: &Scoping,
+) -> bool {
     if matches!(
         statement,
         Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_)
@@ -143,6 +149,9 @@ fn inert(statement: &Statement<'_>, at: usize, runtime: &Runtime, calls: &[Call]
     }
     if let Some(call) = calls.iter().find(|call| call.at == at) {
         return call.inert();
+    }
+    if template::template_temps(statement, at, runtime, scoping) {
+        return true;
     }
     let known = runtime.is_definition_at(at)
         && runtime
@@ -245,7 +254,7 @@ fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: 
         .iter()
         .enumerate()
         .find(|(at, statement)| {
-            !inert(statement, *at, runtime, calls)
+            !inert(statement, *at, runtime, calls, scoping)
                 && (runtime.namespace.is_some() || !known_statement(statement, scoping))
         })
         .map_or(program.body.len(), |(at, _)| at)
