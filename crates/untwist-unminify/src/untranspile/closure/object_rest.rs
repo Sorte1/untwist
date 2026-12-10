@@ -4,7 +4,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 
 use super::chain::resolves_to;
-use super::object_pattern::{decl, stable, Pos};
+use super::object_pattern::{decl, stable, Pos, Spent};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum KeyId<'k> {
@@ -123,31 +123,34 @@ fn delete_statement<'k>(
     }
 }
 
-fn last_in_statement(statements: &[Statement<'_>], pos: Pos) -> bool {
-    matches!(statements.get(pos.at), Some(Statement::VariableDeclaration(declaration))
-        if declaration.declarations.len() == pos.index + 1)
+fn is_var_line(statements: &[Statement<'_>], at: usize) -> bool {
+    matches!(statements.get(at), Some(Statement::VariableDeclaration(declaration))
+        if declaration.kind == VariableDeclarationKind::Var)
 }
 
 fn split_tail(
     statements: &[Statement<'_>],
+    spent: &Spent,
     copy_at: Pos,
     copy: SymbolId,
     keys: &[KeyId<'_>],
     scoping: &Scoping,
 ) -> Option<(Pos, Vec<usize>)> {
-    if !last_in_statement(statements, copy_at) {
+    if !spent.last_live(statements, copy_at) {
         return None;
     }
-    let first = copy_at.at + 1;
-    let lines: Vec<usize> = (first..first + keys.len()).collect();
+    let mut following =
+        (copy_at.at + 1..statements.len()).filter(|at| spent.line_live(statements, *at));
+    let lines: Vec<usize> = following.by_ref().take(keys.len()).collect();
     let found: Vec<_> = lines
         .iter()
-        .map(|at| delete_statement(statements.get(*at)?, copy, scoping))
+        .map(|at| delete_statement(&statements[*at], copy, scoping))
         .collect();
-    let rest = Pos {
-        at: first + keys.len(),
-        index: 0,
-    };
+    let rest_at = following.next()?;
+    if !is_var_line(statements, rest_at) {
+        return None;
+    }
+    let rest = spent.first_live(statements, rest_at)?;
     let target = decl(statements, rest)?;
     let init = target.init.as_ref()?;
     (keys_match(&found, keys) && is_symbol(init, copy, scoping)).then_some((rest, lines))
@@ -156,6 +159,7 @@ fn split_tail(
 pub fn tail(
     statements: &[Statement<'_>],
     scoping: &Scoping,
+    spent: &Spent,
     next: &[Pos],
     source: SymbolId,
     keys: &[KeyId<'_>],
@@ -179,7 +183,8 @@ pub fn tail(
             decl(statements, *rest).is_some_and(|target| in_sequence(target, symbol, keys, scoping))
         })
         .map(|rest| (rest, Vec::new()));
-    let (rest, lines) = joined.or_else(|| split_tail(statements, copy, symbol, keys, scoping))?;
+    let (rest, lines) =
+        joined.or_else(|| split_tail(statements, spent, copy, symbol, keys, scoping))?;
     let target = decl(statements, rest)?;
     matches!(target.id, BindingPattern::BindingIdentifier(_)).then_some(Tail {
         copy,

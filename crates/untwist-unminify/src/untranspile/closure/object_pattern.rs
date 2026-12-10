@@ -6,12 +6,15 @@ use oxc_str::Ident;
 use oxc_syntax::identifier::is_identifier_name;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
 
 use super::chain::resolves_to;
 use super::object_rest::{member_key, tail, Tail};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+const SEGMENT_BUDGET: usize = 1 << 21;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Pos {
     pub at: usize,
     pub index: usize,
@@ -37,18 +40,145 @@ struct Plan {
     tail: Option<Tail>,
 }
 
-fn chains(statements: &[Statement<'_>]) -> Vec<Vec<Pos>> {
+#[derive(Default)]
+pub struct Spent {
+    decls: FxHashSet<Pos>,
+    lines: FxHashSet<usize>,
+}
+
+impl Spent {
+    pub fn live(&self, pos: Pos) -> bool {
+        !self.decls.contains(&pos)
+    }
+
+    pub fn line_live(&self, statements: &[Statement<'_>], at: usize) -> bool {
+        if self.lines.contains(&at) {
+            return false;
+        }
+        match statements.get(at) {
+            Some(Statement::VariableDeclaration(declaration)) => {
+                (0..declaration.declarations.len()).any(|index| self.live(Pos { at, index }))
+            }
+            Some(_) => true,
+            None => false,
+        }
+    }
+
+    pub fn first_live(&self, statements: &[Statement<'_>], at: usize) -> Option<Pos> {
+        let Some(Statement::VariableDeclaration(declaration)) = statements.get(at) else {
+            return None;
+        };
+        (0..declaration.declarations.len())
+            .map(|index| Pos { at, index })
+            .find(|pos| self.live(*pos))
+    }
+
+    pub fn last_live(&self, statements: &[Statement<'_>], pos: Pos) -> bool {
+        let Some(Statement::VariableDeclaration(declaration)) = statements.get(pos.at) else {
+            return false;
+        };
+        (pos.index + 1..declaration.declarations.len())
+            .all(|index| !self.live(Pos { at: pos.at, index }))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Segment {
+    from: Pos,
+    to: Option<Pos>,
+}
+
+fn is_var(statement: &Statement<'_>) -> bool {
+    matches!(statement, Statement::VariableDeclaration(declaration)
+        if declaration.kind == VariableDeclarationKind::Var)
+}
+
+fn is_delete_line(statement: &Statement<'_>) -> bool {
+    matches!(statement, Statement::ExpressionStatement(it)
+        if matches!(it.expression.without_parentheses(), Expression::UnaryExpression(unary)
+            if unary.operator == UnaryOperator::Delete))
+}
+
+fn joins(init: Option<&Expression<'_>>) -> bool {
+    matches!(
+        init.map(Expression::without_parentheses),
+        Some(
+            Expression::StaticMemberExpression(_)
+                | Expression::ComputedMemberExpression(_)
+                | Expression::ConditionalExpression(_)
+                | Expression::ObjectExpression(_)
+                | Expression::SequenceExpression(_)
+        )
+    )
+}
+
+fn cuts(statements: &[Statement<'_>]) -> Vec<Pos> {
+    let mut out = Vec::new();
+    let mut after_delete = false;
+    let mut in_chain = false;
+    for (at, statement) in statements.iter().enumerate() {
+        let Statement::VariableDeclaration(declaration) = statement else {
+            after_delete = is_delete_line(statement);
+            in_chain = false;
+            continue;
+        };
+        if !is_var(statement) {
+            after_delete = false;
+            in_chain = false;
+            continue;
+        }
+        for (index, found) in declaration.declarations.iter().enumerate() {
+            let cut = !after_delete && (!in_chain || !joins(found.init.as_ref()));
+            if cut {
+                out.push(Pos { at, index });
+            }
+            in_chain = true;
+        }
+    }
+    out
+}
+
+fn segments(statements: &[Statement<'_>]) -> Vec<Segment> {
+    let starts = cuts(statements);
+    starts
+        .iter()
+        .enumerate()
+        .map(|(at, from)| Segment {
+            from: *from,
+            to: starts.get(at + 1).copied(),
+        })
+        .collect()
+}
+
+fn chains(statements: &[Statement<'_>], spent: &Spent, segment: Segment) -> Vec<Vec<Pos>> {
+    let Segment { from, to } = segment;
+    let last = to
+        .map_or(statements.len(), |to| to.at + 1)
+        .min(statements.len());
     let mut out = Vec::new();
     let mut current = Vec::new();
-    for (at, statement) in statements.iter().enumerate() {
-        match statement {
-            Statement::VariableDeclaration(declaration)
-                if declaration.kind == VariableDeclarationKind::Var =>
-            {
-                current.extend((0..declaration.declarations.len()).map(|index| Pos { at, index }));
-            }
-            _ => out.push(std::mem::take(&mut current)),
+    for at in from.at..last {
+        if spent.lines.contains(&at) {
+            continue;
         }
+        let Statement::VariableDeclaration(declaration) = &statements[at] else {
+            out.push(std::mem::take(&mut current));
+            continue;
+        };
+        if declaration.kind != VariableDeclarationKind::Var {
+            out.push(std::mem::take(&mut current));
+            continue;
+        }
+        let first = if at == from.at { from.index } else { 0 };
+        let end = match to {
+            Some(to) if to.at == at => to.index,
+            _ => declaration.declarations.len(),
+        };
+        current.extend(
+            (first..end)
+                .map(|index| Pos { at, index })
+                .filter(|pos| spent.live(*pos)),
+        );
     }
     out.push(current);
     out.retain(|chain| chain.len() > 1);
@@ -75,16 +205,21 @@ fn decl_mut<'k, 'a>(
     }
 }
 
-fn last_leaf<'k>(pattern: &'k BindingPattern<'_>) -> Option<&'k BindingIdentifier<'k>> {
+fn last_leaf<'k>(
+    pattern: &'k BindingPattern<'_>,
+    through_arrays: bool,
+) -> Option<&'k BindingIdentifier<'k>> {
     match pattern {
         BindingPattern::BindingIdentifier(id) => Some(id),
-        BindingPattern::ArrayPattern(array) if array.rest.is_none() => {
-            last_leaf(array.elements.last()?.as_ref()?)
+        BindingPattern::ArrayPattern(array) if through_arrays && array.rest.is_none() => {
+            last_leaf(array.elements.last()?.as_ref()?, through_arrays)
         }
         BindingPattern::ObjectPattern(object) if object.rest.is_none() => {
-            last_leaf(&object.properties.last()?.value)
+            last_leaf(&object.properties.last()?.value, through_arrays)
         }
-        BindingPattern::AssignmentPattern(assignment) => last_leaf(&assignment.left),
+        BindingPattern::AssignmentPattern(assignment) => {
+            last_leaf(&assignment.left, through_arrays)
+        }
         _ => None,
     }
 }
@@ -156,6 +291,7 @@ fn defaults(init: Option<&Expression<'_>>, temp: SymbolId, scoping: &Scoping) ->
 struct Matcher<'k, 'a, 's> {
     statements: &'k [Statement<'a>],
     scoping: &'s Scoping,
+    spent: &'s Spent,
     unsafe_lane: bool,
 }
 
@@ -195,7 +331,7 @@ impl Matcher<'_, '_, '_> {
     }
 
     fn source(&self, found: &VariableDeclarator<'_>) -> Option<(SymbolId, bool)> {
-        let symbol = last_leaf(&found.id)?.symbol_id.get()?;
+        let symbol = last_leaf(&found.id, self.unsafe_lane)?.symbol_id.get()?;
         if !stable(symbol, self.scoping) {
             return None;
         }
@@ -232,6 +368,7 @@ impl Matcher<'_, '_, '_> {
         tail(
             self.statements,
             self.scoping,
+            self.spent,
             chain.get(used..)?,
             source,
             &keys,
@@ -266,13 +403,8 @@ impl Matcher<'_, '_, '_> {
     }
 }
 
-fn first_plan(statements: &[Statement<'_>], scoping: &Scoping, unsafe_lane: bool) -> Option<Plan> {
-    let matcher = Matcher {
-        statements,
-        scoping,
-        unsafe_lane,
-    };
-    let plans: Vec<Plan> = chains(statements)
+fn first_plan(chains: &[Vec<Pos>], matcher: &Matcher<'_, '_, '_>) -> Option<Plan> {
+    let plans: Vec<Plan> = chains
         .iter()
         .flat_map(|chain| (0..chain.len()).filter_map(|start| matcher.plan_at(chain, start)))
         .collect();
@@ -341,7 +473,12 @@ fn consumed(plan: &Plan) -> Vec<Pos> {
     out
 }
 
-fn apply<'a>(statements: &mut AVec<'a, Statement<'a>>, plan: &Plan, cx: &Cx<'a, '_>) -> Option<()> {
+fn apply<'a>(
+    statements: &mut AVec<'a, Statement<'a>>,
+    plan: &Plan,
+    spent: &mut Spent,
+    cx: &Cx<'a, '_>,
+) -> Option<()> {
     let mut properties = AVec::new_in(cx);
     for pick in &plan.picks {
         properties.push(property(statements, *pick, cx)?);
@@ -368,29 +505,77 @@ fn apply<'a>(statements: &mut AVec<'a, Statement<'a>>, plan: &Plan, cx: &Cx<'a, 
         first.id = pattern;
         first.init = Some(Expression::new_identifier(SPAN, name, cx));
     }
-    let gone = consumed(plan);
+    spent.decls.extend(consumed(plan));
+    if let Some(found) = &plan.tail {
+        spent.lines.extend(found.statements.iter().copied());
+    }
+    Some(())
+}
+
+fn compact(statements: &mut AVec<'_, Statement<'_>>, spent: &Spent) {
     for (at, statement) in statements.iter_mut().enumerate() {
         if let Statement::VariableDeclaration(declaration) = statement {
             let mut index = 0;
             declaration.declarations.retain(|_| {
-                let keep = !gone.contains(&Pos { at, index });
+                let keep = spent.live(Pos { at, index });
                 index += 1;
                 keep
             });
         }
     }
-    let lines = plan
-        .tail
-        .as_ref()
-        .map_or(&[][..], |found| found.statements.as_slice());
     let mut at = 0;
     statements.retain(|statement| {
         let emptied = matches!(statement, Statement::VariableDeclaration(declaration) if declaration.declarations.is_empty());
-        let keep = !emptied && !lines.contains(&at);
+        let keep = !emptied && !spent.lines.contains(&at);
         at += 1;
         keep
     });
-    Some(())
+}
+
+struct Settled {
+    changes: usize,
+    failed: bool,
+}
+
+fn settle<'a>(
+    statements: &mut AVec<'a, Statement<'a>>,
+    segment: Segment,
+    spent: &mut Spent,
+    unsafe_lane: bool,
+    cx: &Cx<'a, '_>,
+) -> Settled {
+    let mut changes = 0;
+    let mut work = 0;
+    loop {
+        let found = chains(statements, spent, segment);
+        let size: usize = found.iter().map(Vec::len).sum();
+        work += size;
+        if changes > 0 && work > SEGMENT_BUDGET {
+            return Settled {
+                changes,
+                failed: false,
+            };
+        }
+        let matcher = Matcher {
+            statements,
+            scoping: cx.scoping(),
+            spent,
+            unsafe_lane,
+        };
+        let Some(plan) = first_plan(&found, &matcher) else {
+            return Settled {
+                changes,
+                failed: false,
+            };
+        };
+        if apply(statements, &plan, spent, cx).is_none() {
+            return Settled {
+                changes,
+                failed: true,
+            };
+        }
+        changes += 1;
+    }
 }
 
 pub fn rewrite_list<'a>(
@@ -398,12 +583,17 @@ pub fn rewrite_list<'a>(
     unsafe_lane: bool,
     cx: &Cx<'a, '_>,
 ) -> usize {
+    let mut spent = Spent::default();
     let mut changes = 0;
-    while let Some(plan) = first_plan(statements, cx.scoping(), unsafe_lane) {
-        if apply(statements, &plan, cx).is_none() {
+    for segment in segments(statements) {
+        let settled = settle(statements, segment, &mut spent, unsafe_lane, cx);
+        changes += settled.changes;
+        if settled.failed {
             break;
         }
-        changes += 1;
+    }
+    if changes > 0 {
+        compact(statements, &spent);
     }
     changes
 }
