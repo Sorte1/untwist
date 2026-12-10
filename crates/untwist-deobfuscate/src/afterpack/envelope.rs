@@ -205,9 +205,7 @@ fn peeled<'k, 'a>(call: &'k CallExpression<'a>) -> Option<(&'k CallExpression<'a
     let Statement::ExpressionStatement(statement) = last else {
         return None;
     };
-    let Expression::CallExpression(inner) = statement.expression.without_parentheses() else {
-        return None;
-    };
+    let inner = selected(&statement.expression, 0)?;
     before
         .iter()
         .all(prelude_statement)

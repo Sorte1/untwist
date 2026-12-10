@@ -81,12 +81,8 @@ fn drop_global_param(call: &mut CallExpression<'_>) {
 }
 
 fn last_slot<'k, 'a>(slot: &'k mut Expression<'a>) -> Option<&'k mut Expression<'a>> {
-    let Expression::CallExpression(call) = slot.without_parentheses_mut() else {
-        return None;
-    };
-    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses_mut() else {
-        return None;
-    };
+    let call = selected(slot)?;
+    let arrow = selected_arrow(&mut call.callee)?;
     let ArrowFunctionBody::FunctionBody(body) = &mut arrow.body else {
         return None;
     };
@@ -112,7 +108,7 @@ pub(super) fn unwrap<'a>(
         };
         slot = next;
     }
-    let Expression::CallExpression(outer) = slot.without_parentheses_mut() else {
+    let Some(outer) = selected(slot) else {
         return false;
     };
     let mut outer: &mut CallExpression<'a> = outer;
