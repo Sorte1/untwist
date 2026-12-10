@@ -355,3 +355,16 @@ fn a_callee_that_is_provably_a_function_still_folds() {
     }
     node_equal("callable-callee.js", &source);
 }
+
+#[test]
+fn a_callee_parameter_every_call_binds_to_a_function_still_folds() {
+    let source = wrapped(
+        "var i=+globalThis.undefined>>>4,m=i+5;\
+         const each=(o,step)=>{for(const k in o){const s=(m^5||step)(k);if(s)return s;}return 0;};\
+         console.log(each({a:1},(k)=>k+\"!\"));",
+    );
+    for code in both_lanes(&source) {
+        assert!(!code.contains(GLOBAL), "{code}");
+    }
+    node_equal("bound-step.js", &source);
+}

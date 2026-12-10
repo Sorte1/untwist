@@ -126,12 +126,18 @@ impl<'s> Callee<'s> {
         };
         let mut functions = Functions {
             found: FxHashSet::default(),
+            parameters: FxHashMap::default(),
         };
         functions.visit_program(program);
         callee.functions = functions.found;
-        let mut parameters = Parameters { callee };
+        let mut parameters = Parameters {
+            callee,
+            functions: functions.parameters,
+            calls: FxHashMap::default(),
+            passed: FxHashMap::default(),
+        };
         parameters.visit_program(program);
-        parameters.callee
+        parameters.settle()
     }
 
     fn fixed(&self, symbol: SymbolId) -> bool {
@@ -300,8 +306,29 @@ impl<'s> Callee<'s> {
     }
 }
 
+fn parameter_symbols(params: &FormalParameters<'_>) -> Vec<Option<SymbolId>> {
+    params
+        .items
+        .iter()
+        .map(
+            |param| match (&param.pattern, param.initializer.is_none()) {
+                (BindingPattern::BindingIdentifier(id), true) => id.symbol_id.get(),
+                _ => None,
+            },
+        )
+        .collect()
+}
+
+fn arrow_parameters(expr: &Expression<'_>) -> Option<Vec<Option<SymbolId>>> {
+    match expr.without_parentheses() {
+        Expression::ArrowFunctionExpression(arrow) => Some(parameter_symbols(&arrow.params)),
+        _ => None,
+    }
+}
+
 struct Functions {
     found: FxHashSet<SymbolId>,
+    parameters: FxHashMap<SymbolId, Vec<Option<SymbolId>>>,
 }
 
 impl<'a> Visit<'a> for Functions {
@@ -312,9 +339,14 @@ impl<'a> Visit<'a> for Functions {
                     BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
                     _ => None,
                 };
-                let function = declarator.init.as_ref().is_some_and(is_function);
-                if let (Some(symbol), true) = (symbol, function) {
+                let Some((symbol, init)) = symbol.zip(declarator.init.as_ref()) else {
+                    continue;
+                };
+                if is_function(init) {
                     self.found.insert(symbol);
+                }
+                if let Some(parameters) = arrow_parameters(init) {
+                    self.parameters.insert(symbol, parameters);
                 }
             }
         }
@@ -324,6 +356,65 @@ impl<'a> Visit<'a> for Functions {
 
 struct Parameters<'s> {
     callee: Callee<'s>,
+    functions: FxHashMap<SymbolId, Vec<Option<SymbolId>>>,
+    calls: FxHashMap<SymbolId, usize>,
+    passed: FxHashMap<SymbolId, Option<Bound>>,
+}
+
+impl<'s> Parameters<'s> {
+    fn bind(&mut self, symbols: &[Option<SymbolId>], arguments: &[Argument<'_>]) {
+        for (index, symbol) in symbols.iter().enumerate() {
+            let Some(symbol) = symbol else {
+                continue;
+            };
+            let bound = arguments
+                .get(index)
+                .and_then(Argument::as_expression)
+                .and_then(|argument| self.callee.bound_of(argument, 0));
+            self.passed
+                .entry(*symbol)
+                .and_modify(|known| {
+                    if *known != bound {
+                        *known = None;
+                    }
+                })
+                .or_insert(bound);
+        }
+    }
+
+    fn called(&mut self, call: &CallExpression<'_>) {
+        let Expression::Identifier(id) = &call.callee else {
+            return;
+        };
+        let Some(symbol) = resolved_symbol(id, self.callee.scoping) else {
+            return;
+        };
+        let Some(symbols) = self.functions.get(&symbol).cloned() else {
+            return;
+        };
+        *self.calls.entry(symbol).or_default() += 1;
+        self.bind(&symbols, &call.arguments);
+    }
+
+    fn settle(mut self) -> Callee<'s> {
+        for (function, symbols) in &self.functions {
+            let every_use_called = self.calls.get(function).copied().unwrap_or(0)
+                == self
+                    .callee
+                    .scoping
+                    .get_resolved_reference_ids(*function)
+                    .len();
+            if !every_use_called || !self.callee.fixed(*function) {
+                continue;
+            }
+            for symbol in symbols.iter().flatten() {
+                if let Some(Some(bound)) = self.passed.get(symbol) {
+                    self.callee.bound.entry(*symbol).or_insert(*bound);
+                }
+            }
+        }
+        self.callee
+    }
 }
 
 impl<'a> Visit<'a> for Parameters<'_> {
@@ -332,21 +423,22 @@ impl<'a> Visit<'a> for Parameters<'_> {
             .arguments
             .iter()
             .any(|argument| argument.as_expression().is_none());
-        if let (Expression::ArrowFunctionExpression(arrow), false) =
-            (it.callee.without_parentheses(), spread)
-        {
-            for (param, argument) in arrow.params.items.iter().zip(&it.arguments) {
-                let symbol = match (&param.pattern, param.initializer.is_none()) {
-                    (BindingPattern::BindingIdentifier(id), true) => id.symbol_id.get(),
-                    _ => None,
-                };
-                let bound = argument
-                    .as_expression()
-                    .and_then(|argument| self.callee.bound_of(argument, 0));
-                if let (Some(symbol), Some(bound)) = (symbol, bound) {
-                    self.callee.bound.insert(symbol, bound);
+        if !spread {
+            if let Expression::ArrowFunctionExpression(arrow) = it.callee.without_parentheses() {
+                for (param, argument) in arrow.params.items.iter().zip(&it.arguments) {
+                    let symbol = match (&param.pattern, param.initializer.is_none()) {
+                        (BindingPattern::BindingIdentifier(id), true) => id.symbol_id.get(),
+                        _ => None,
+                    };
+                    let bound = argument
+                        .as_expression()
+                        .and_then(|argument| self.callee.bound_of(argument, 0));
+                    if let (Some(symbol), Some(bound)) = (symbol, bound) {
+                        self.callee.bound.insert(symbol, bound);
+                    }
                 }
             }
+            self.called(it);
         }
         walk::walk_call_expression(self, it);
     }
