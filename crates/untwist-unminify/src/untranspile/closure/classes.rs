@@ -10,11 +10,12 @@ use super::class_facts::{self, Facts, Ref};
 use super::class_shape::{plain_function, Member, Names, Shapes};
 use super::class_strict::strict_neutral;
 use super::class_super::{self, parent_of, Parent, SuperPlan};
+use super::class_unlink;
 use super::global::is_site;
 use super::runtime::{Role, Runtime};
 use crate::notes::UNTRANSPILE_CLOSURE_CLASS_KEPT;
 
-const SUPER_NAME: &str = "superClass_";
+pub const SUPER_NAME: &str = "superClass_";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Def {
@@ -395,11 +396,16 @@ fn keep_fitting(plans: Vec<Plan>, facts: &Facts) -> Vec<Plan> {
         .collect()
 }
 
-pub fn convert<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a, '_>) -> usize {
+pub fn convert<'a>(
+    program: &mut Program<'a>,
+    runtime: &Runtime,
+    super_name: &str,
+    cx: &mut Cx<'a, '_>,
+) -> usize {
     let Some(inherits) = runtime.usable(Role::Inherits) else {
         return 0;
     };
-    let plans = {
+    let (plans, links, candidates) = {
         let scoping = cx.scoping();
         let shapes = Shapes {
             runtime,
@@ -435,16 +441,18 @@ pub fn convert<'a>(program: &mut Program<'a>, runtime: &Runtime, cx: &mut Cx<'a,
             .filter_map(|symbol| planner.plan(*symbol, construct))
             .collect();
         let skipped = runtime.trusted_spans().into_iter().collect();
-        let facts = class_facts::gather(program, &candidates, &skipped, SUPER_NAME, scoping);
+        let facts = class_facts::gather(program, &candidates, &skipped, super_name, scoping);
         let plans = if facts.enumerates || facts.super_read {
             Vec::new()
         } else {
             keep_fitting(plans, &facts)
         };
-        if plans.len() < candidates.len() {
-            cx.note(UNTRANSPILE_CLOSURE_CLASS_KEPT, None);
-        }
-        plans
+        let converted = plans.iter().map(|plan| plan.symbol).collect();
+        let links = class_unlink::kept_links(program, &planner.shapes, &converted, super_name);
+        (plans, links, candidates.len())
     };
-    class_build::apply(program, &plans, cx)
+    if plans.len() < candidates {
+        cx.note(UNTRANSPILE_CLOSURE_CLASS_KEPT, None);
+    }
+    class_build::apply(program, &plans, cx) + class_unlink::apply(program, &links, super_name, cx)
 }

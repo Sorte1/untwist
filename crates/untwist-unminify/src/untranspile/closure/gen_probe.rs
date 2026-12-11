@@ -23,7 +23,7 @@ pub fn constant(symbol: SymbolId, scoping: &Scoping) -> bool {
             .all(|reference| !reference.is_write())
 }
 
-fn probe_of(
+pub(super) fn probe_of(
     symbol: SymbolId,
     program: &Program<'_>,
     runtime: &Runtime,

@@ -298,7 +298,21 @@ unminify pass, on the program as the deobfuscate stage left it.
     is never constructed with an undefined message (`this.message = a.message` then makes an own
     `undefined`, `super` leaves the inherited `""`).
   `fixtures/closure/simple-es5--class-identity-1.js` calls its classes without `new` and lists
-  their keys with `for…in`; it keeps its classes.
+  their keys with `for…in`; it keeps its classes. A kept subclass's `$jscomp.inherits(C, P)`
+  call becomes the four statements `inherits` runs: `C.prototype = Object.create(P.prototype);
+  C.prototype.constructor = C; Object.setPrototypeOf(C, P); C.superClass_ = P.prototype;`, so the
+  runtime goes once nothing else reads it. This assumes, beyond the unsafe lane's premise that
+  `Object.create` and `Object.setPrototypeOf` are the unpatched built-ins, that they exist (Closure
+  falls back to a `__proto__` copy or a key-by-key copy when they do not). A program that declares
+  its own top-level `Object` keeps the call.
+  `ADVANCED` output renames the runtime: `inherits` is recognised by its shape (a function
+  fingerprinted with its property names as placeholders: `prototype`, `constructor`,
+  `defineProperties`, `getOwnPropertyDescriptor`, `defineProperty` and one more name that is none
+  of these, the renamed `superClass_`, which then takes `superClass_`'s place in the checks
+  above), reading the trusted `objectCreate` copy and the alias of Closure's `setPrototypeOf`
+  probe; exactly one function may have that shape, else every class is kept. The renamed
+  `construct` (a `var` holding the IIFE that picks `Reflect.construct`) and its `Reflect.construct`
+  polyfill registration are recognised by their exact fingerprints.
 - **Generators and async functions (`--unsafe` only).** A `SIMPLE` function whose body is
   `var` declarations and then `return $jscomp.generator.createGenerator(f, function (ctx) { … })`,
   where `f` is the function's own name and is never written, becomes `function* f`, and one that

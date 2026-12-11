@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use untwist::{Options, Pipeline};
+use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 fn fixture(name: &str) -> String {
     let path: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -172,6 +173,54 @@ fn a_function_declaration_used_before_its_definition_stays_hoisted() {
 fn classes_called_without_new_and_listed_keep_their_constructors() {
     let code = transformed(true, &fixture(IDENTITY));
     assert!(code.contains("var Shape = function"), "{code}");
+}
+
+const UNLINKED: &str = "Square.prototype = Object.create(Shape.prototype);\nSquare.prototype.constructor = Square;\nObject.setPrototypeOf(Square, Shape);\nSquare.superClass_ = Shape.prototype;";
+
+#[test]
+fn a_kept_class_link_becomes_the_statements_inherits_runs() {
+    let code = transformed(true, &fixture(IDENTITY));
+    assert!(code.contains(UNLINKED), "{code}");
+    assert!(!code.contains("$jscomp."), "{code}");
+}
+
+fn object_declared() -> String {
+    format!("var Object = globalThis.Object;\n{}", fixture(IDENTITY))
+}
+
+#[test]
+fn a_program_declaring_object_keeps_the_inherits_call() {
+    let code = transformed(true, &object_declared());
+    assert!(code.contains("$jscomp.inherits(Square, Shape);"), "{code}");
+    assert!(!code.contains("Object.setPrototypeOf(Square"), "{code}");
+}
+
+#[test]
+fn the_default_lane_keeps_a_kept_class_link() {
+    let code = transformed(false, &fixture(IDENTITY));
+    assert!(code.contains("$jscomp.inherits(Square, Shape);"), "{code}");
+}
+
+#[test]
+fn kept_class_links_run_like_node() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let programs = vec![
+        ("class identity".to_string(), fixture(IDENTITY)),
+        ("object declared".to_string(), object_declared()),
+        (
+            "superClass_ read".to_string(),
+            format!(
+                "{}\nconsole.log(Square.superClass_ === Shape.prototype);",
+                fixture(IDENTITY)
+            ),
+        ),
+    ];
+    let run_unsafe = |text: &str| transformed(true, text);
+    let modes: [Mode<'_>; 1] = [("unsafe", &run_unsafe)];
+    let wrong = node_rows::mismatches(&node, &programs, &modes);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
