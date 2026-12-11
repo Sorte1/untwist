@@ -49,6 +49,10 @@ impl HeapLedger {
         self.limit
     }
 
+    pub(crate) fn restore_peak(&self, peak: u64) {
+        self.peak.set(peak);
+    }
+
     pub fn raise_peak(&self, peak: u64) {
         if peak > self.peak.get() {
             self.peak.set(peak);

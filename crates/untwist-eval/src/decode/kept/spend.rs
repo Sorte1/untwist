@@ -92,6 +92,14 @@ pub(super) struct Spend {
     searches: usize,
     hits: usize,
     peak: Peak,
+    held: bool,
+}
+
+fn shifted(searches: usize, hits: usize, stores: usize) -> Option<(usize, usize)> {
+    if crate::mutants::held_counts_unshifted() {
+        return Some((searches, hits));
+    }
+    Some((searches.checked_sub(stores)?, hits.saturating_add(stores)))
 }
 
 impl Spend {
@@ -111,7 +119,43 @@ impl Spend {
             searches: now.searches.saturating_sub(start.memo.searches),
             hits: now.hits.saturating_sub(start.memo.hits),
             peak: Peak::of(start.peak, end)?,
+            held: false,
         })
+    }
+
+    pub(super) fn held(
+        start: &Start,
+        evaluator: &InterpEvaluator,
+        now: MemoCounters,
+    ) -> Option<Self> {
+        let stores = now
+            .stored
+            .checked_sub(start.memo.stored)
+            .filter(|stores| *stores > 0)?;
+        let (searches, hits) = shifted(
+            now.searches.saturating_sub(start.memo.searches),
+            now.hits.saturating_sub(start.memo.hits),
+            stores,
+        )?;
+        let end = evaluator.heap.as_ref().map(|ledger| ledger.peak());
+        Peak::of(start.peak, end)?;
+        Some(Self {
+            from: start.budget,
+            to: evaluator.budget,
+            stored: now.stored,
+            searches,
+            hits,
+            peak: end.map_or(Peak::Untracked, Peak::Within),
+            held: true,
+        })
+    }
+
+    pub(super) fn is_held(&self) -> bool {
+        self.held
+    }
+
+    pub(super) fn into_held(self) -> Self {
+        Self { held: true, ..self }
     }
 
     pub(super) fn replays_from(&self, start: &Start, now: MemoCounters) -> bool {
@@ -126,6 +170,7 @@ impl Spend {
             result,
             searches: self.searches,
             hits: self.hits,
+            held: self.held,
         }
     }
 

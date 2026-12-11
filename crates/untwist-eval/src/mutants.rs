@@ -109,3 +109,8 @@ switch!(
     leave_memoised_calls_unrepeated_for_tests,
     calls_unrepeated
 );
+switch!(
+    HELD_COUNTS_UNSHIFTED,
+    replay_held_units_unshifted_for_tests,
+    held_counts_unshifted
+);

@@ -85,6 +85,23 @@ impl RotationMemo {
         }
     }
 
+    pub(crate) fn restore_counted(&mut self, counters: MemoCounters) {
+        self.searches = counters.searches;
+        self.hits = counters.hits;
+    }
+
+    pub fn hold_units(&mut self, holding: bool) {
+        self.units.hold(holding);
+    }
+
+    pub fn keep_held_units(&mut self) {
+        self.units.keep_held();
+    }
+
+    pub fn drop_held_units(&mut self) {
+        self.units.drop_held();
+    }
+
     pub(crate) fn add_counted(&mut self, searches: usize, hits: usize) {
         self.searches += searches;
         self.hits += hits;

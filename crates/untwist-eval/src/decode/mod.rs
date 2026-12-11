@@ -38,6 +38,9 @@ pub use dead_terms::{
 #[cfg(feature = "test-hooks")]
 pub use dead_terms::{set_recipe_mode_for_tests, RecipeMode};
 use entries::Prepared;
+pub use kept::audit_held_units_for_tests;
+#[cfg(feature = "test-hooks")]
+pub use kept::held_replays_for_tests;
 pub(crate) use kept::KeptUnits;
 #[cfg(feature = "test-hooks")]
 pub(crate) use kept::{set_arguments_unkeyed, set_keep_from_steps, set_keeping};
@@ -663,10 +666,8 @@ impl InterpEvaluator {
         let start = kept::Start::of(self, memo.counters());
         let unit = (program, calls, escaped_decoders);
         let early = memo.units.early_key(&start, unit);
-        let now = memo.counters();
-        if let Some(kept) = early.and_then(|key| memo.units.replay(&key, (&start, now), self)) {
-            memo.add_counted(kept.searches, kept.hits);
-            return kept.result;
+        if let Some(result) = self.replayed(early.as_ref(), &start, unit, memo) {
+            return result;
         }
         #[cfg(feature = "test-hooks")]
         let mark = crate::test_hooks::UnitMark::decode(self, memo);
@@ -682,6 +683,35 @@ impl InterpEvaluator {
         let now = memo.counters();
         memo.units.keep((early, start), (unit, now), self, &result);
         result
+    }
+
+    fn replayed<'a>(
+        &mut self,
+        early: Option<&kept::UnitKey>,
+        start: &kept::Start,
+        (program, calls, escaped_decoders): kept::Unit<'_, 'a>,
+        memo: &mut RotationMemo,
+    ) -> Option<EvalResult<Vec<Option<Decoded>>>> {
+        let key = early?;
+        let now = memo.counters();
+        let fresh = (kept::auditing() && memo.units.replays_held(key, (start, now))).then(|| {
+            kept::Fresh::of(self, memo, |fresh, memo| {
+                let result = fresh.decode_unit(program, calls, memo, escaped_decoders);
+                result.map(|values| {
+                    values
+                        .into_iter()
+                        .map(|value| value.map(Decoded::of))
+                        .collect()
+                })
+            })
+        });
+        let kept = memo.units.replay(key, (start, now), self)?;
+        memo.add_counted(kept.searches, kept.hits);
+        kept::note_replay(&kept);
+        if let Some(fresh) = fresh.filter(|_| kept.held) {
+            fresh.check(self, &kept);
+        }
+        Some(kept.result)
     }
 
     fn decode_unit<'a>(
