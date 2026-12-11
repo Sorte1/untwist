@@ -5,6 +5,7 @@ use oxc_traverse::{Ancestor, TraverseCtx};
 use untwist_core::semantic::is_hoisted_block_function;
 
 use crate::bindings::resolved_symbol;
+use crate::callable_methods::{delegates, has, result, Kind};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
@@ -19,6 +20,7 @@ struct Walk {
     text: bool,
     known_method: bool,
     array: bool,
+    result: Option<Kind>,
     unsafe_lane: bool,
     pending: Option<Slot>,
 }
@@ -31,17 +33,20 @@ enum Step {
 impl Walk {
     fn operand(&mut self, ancestor: &Ancestor<'_, '_>) {
         self.nested = true;
-        self.known_method = is_known_method(ancestor, self.text, self.array);
+        let method = known_method(ancestor, self.text, self.array);
+        self.known_method = method.is_some();
+        self.result = method.flatten();
         self.text = self.text && stays_text(ancestor);
         self.array = self.unsafe_lane && matches!(ancestor, Ancestor::ArrayExpressionElements(_));
     }
 
-    fn resume(&mut self, pending: Slot) -> Step {
+    fn resume(&mut self, pending: Slot, result: Option<Kind>) -> Step {
         self.pending = Some(pending);
         self.nested = true;
-        self.text = false;
+        self.text = result == Some(Kind::Text);
+        self.array = result == Some(Kind::List);
         self.known_method = false;
-        self.array = false;
+        self.result = None;
         Step::Continue
     }
 
@@ -49,12 +54,12 @@ impl Walk {
         let found = match ancestor {
             Ancestor::CallExpressionCallee(_) if self.known_method => {
                 let pending = self.pending.unwrap_or(Slot::Plain);
-                return self.resume(pending);
+                return self.resume(pending, self.result);
             }
             Ancestor::CallExpressionCallee(_) | Ancestor::TaggedTemplateExpressionTag(_)
                 if !self.nested =>
             {
-                return self.resume(Slot::Called);
+                return self.resume(Slot::Called, None);
             }
             Ancestor::CallExpressionCallee(_) | Ancestor::TaggedTemplateExpressionTag(_) => {
                 Slot::Called
@@ -81,6 +86,7 @@ pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_la
         text: unsafe_lane && is_text(folded),
         known_method: false,
         array: false,
+        result: None,
         unsafe_lane,
         pending: None,
     };
@@ -124,13 +130,20 @@ fn stays_text(ancestor: &Ancestor<'_, '_>) -> bool {
     }
 }
 
-fn is_known_method(ancestor: &Ancestor<'_, '_>, text: bool, array: bool) -> bool {
-    use crate::callable_methods::{has, Kind};
+fn known_method(ancestor: &Ancestor<'_, '_>, text: bool, array: bool) -> Option<Option<Kind>> {
     let Ancestor::StaticMemberExpressionObject(parent) = ancestor else {
-        return false;
+        return None;
     };
     let name = parent.property().name.as_str();
-    (text && has(Kind::Text, name)) || (array && has(Kind::List, name))
+    let kind = match (
+        text && has(Kind::Text, name),
+        array && has(Kind::List, name),
+    ) {
+        (true, _) => Kind::Text,
+        (_, true) => Kind::List,
+        _ => return None,
+    };
+    Some((!delegates(name)).then(|| result(kind, name)).flatten())
 }
 
 fn prints_operand(ancestor: &Ancestor<'_, '_>) -> bool {

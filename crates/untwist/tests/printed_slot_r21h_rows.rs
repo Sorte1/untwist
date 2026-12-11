@@ -129,6 +129,10 @@ fn an_exempt_method_call_keeps_its_receiver_when_its_result_is_printed() {
         "var {q} = (1 ? \"b\" : \"c\").at(7);",
         "(1 ? \"b\" : \"c\").match(/z/)();",
         "new ((1 ? \"b\" : \"c\").trim());",
+        "[(1 ? u : v)].map(F).join(\",\")();",
+        "[...\"ab\".match((1 ? /z/ : v))];",
+        "[...(1 ? \"b\" : \"c\").match(/z/)];",
+        "(1 ? \"b\" : \"c\").trim().c();",
     ]);
 }
 
@@ -137,6 +141,9 @@ fn an_exempt_method_call_whose_result_is_not_printed_still_folds_under_unsafe() 
     for line in [
         "[(1 ? u : v)].map(F);",
         "(1 ? \"b\" : \"c\").trim().length;",
+        "[(1 ? u : v)].map(F).join(\",\");",
+        "(1 ? \"b\" : \"c\").trim().toUpperCase().c;",
+        "var [q] = [(1 ? u : v)].filter(F);",
     ] {
         let code = unsafe_lane(&caught(line));
         assert!(!code.contains("1 ?"), "{line}\n{code}");

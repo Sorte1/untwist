@@ -426,7 +426,8 @@ a printed member key, operand or array, so no lane folds it either, under the sa
 unpatched, still folds one inside a string that calls a `String` method (`(a ? "x" : "y").includes(c)`)
 or inside an array literal that is iterated, destructured or calls an `Array` method, since none of
 those can throw there, unless the method call's result is itself called, constructed, iterated or
-destructured, which prints the call.
+destructured, which prints the call (another such method of the string or array it returns,
+as in `[a ? x : y].map(f).join(",")`, is still fine).
 With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states
