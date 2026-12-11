@@ -286,9 +286,11 @@ struct EvalSites<'s> {
 
 impl<'a> Visit<'a> for EvalSites<'_> {
     fn enter_scope(&mut self, _flags: ScopeFlags, scope_id: &Cell<Option<ScopeId>>) {
-        if let Some(scope) = scope_id.get() {
-            self.scopes.push(scope);
-        }
+        let scope = scope_id
+            .get()
+            .or_else(|| self.scopes.last().copied())
+            .unwrap_or(self.scoping.root_scope_id());
+        self.scopes.push(scope);
     }
 
     fn leave_scope(&mut self) {

@@ -281,3 +281,28 @@ fn eval_may_be_called_directly_however_the_name_is_bound() {
         assert_eq!(may_call_eval(&sem.scoping), expected, "{source}");
     }
 }
+
+#[test]
+fn an_unscoped_arrow_does_not_move_a_later_eval_out_of_its_function() {
+    let alloc = Allocator::default();
+    let p = parse_program(&alloc, "function f() { (() => 1); eval(s); }");
+    let sem = build_scoping(&p.program);
+    let Statement::FunctionDeclaration(function) = &p.program.body[0] else {
+        panic!("expected a function");
+    };
+    let Some(Statement::ExpressionStatement(first)) = function
+        .body
+        .as_ref()
+        .and_then(|body| body.statements.first())
+    else {
+        panic!("expected an expression statement");
+    };
+    let oxc_ast::ast::Expression::ArrowFunctionExpression(arrow) =
+        first.expression.without_parentheses()
+    else {
+        panic!("expected an arrow");
+    };
+    arrow.scope_id.set(None);
+    let sites = untwist_core::semantic::open_eval_sites(&p.program, &sem.scoping);
+    assert_eq!(sites, vec![function.scope_id.get().unwrap()]);
+}
