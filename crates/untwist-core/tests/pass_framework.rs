@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use oxc_allocator::{Allocator, GetAllocator, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_span::{GetSpan, Span};
+use oxc_span::{GetSpan, Span, SPAN};
 use untwist_core::parse::parse_program;
 use untwist_core::pass::{
     note_survives_retraction, run_to_fixpoint, Cx, Interest, IterationTiming, Note, NoteKind, Pass,
@@ -717,7 +717,7 @@ impl<'a> Pass<'a> for PrependsParsedFunction {
 }
 
 #[test]
-fn a_body_whose_program_hook_left_unscoped_nodes_is_walked_only_after_a_rebuild() {
+fn a_body_whose_program_hook_left_unscoped_nodes_is_walked() {
     let (out, report) = run(
         "var a = !0;",
         vec![
@@ -727,5 +727,104 @@ fn a_body_whose_program_hook_left_unscoped_nodes_is_walked_only_after_a_rebuild(
         PassOptions::default(),
     );
     assert_eq!(out, "function added() {\n  return 1;\n}\nvar a = true;");
+    assert!(report.converged());
+}
+
+fn unscoped_block<'a>(statement: Statement<'a>, cx: &Cx<'a, '_>) -> Statement<'a> {
+    let body = AVec::from_iter_in([statement], cx);
+    Statement::new_block_statement(SPAN, body, cx)
+}
+
+struct WrapsFirstThenMarksOnce {
+    armed: bool,
+}
+impl<'a> Pass<'a> for WrapsFirstThenMarksOnce {
+    fn name(&self) -> &'static str {
+        "wraps-first-then-marks-once"
+    }
+    fn interest(&self) -> Interest {
+        Interest::ENTER_PROGRAM
+            .union(Interest::EXIT_PROGRAM)
+            .union(Interest::EXIT_EXPRESSION)
+    }
+    fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        if !program.body.is_empty() && !matches!(program.body[0], Statement::BlockStatement(_)) {
+            let first = program.body.remove(0);
+            let wrapped = unscoped_block(first, cx);
+            program.body.insert(0, wrapped);
+            self.armed = true;
+            cx.changed();
+        }
+    }
+    fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
+        if !self.armed {
+            return;
+        }
+        let Expression::NumericLiteral(n) = &*expr else {
+            return;
+        };
+        if n.value != 7.0 {
+            return;
+        }
+        let span = n.span;
+        *expr = Expression::new_numeric_literal(span, 8.0, None, NumberBase::Decimal, cx);
+        cx.changed();
+    }
+    fn exit_program(&mut self, _program: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {
+        self.armed = false;
+    }
+}
+
+#[test]
+fn a_scopeless_block_from_a_program_hook_does_not_stop_the_walk_after_it() {
+    let (out, report) = run(
+        "f();\nfor (;;) { g(7); }",
+        vec![Box::new(WrapsFirstThenMarksOnce { armed: false })],
+        PassOptions::default(),
+    );
+    assert_eq!(out, "{\n  f();\n}\nfor (;;) {\n  g(8);\n}");
+    assert!(report.converged());
+}
+
+struct WrapsCallsOnEnter {
+    wrapped: Vec<Span>,
+}
+impl<'a> Pass<'a> for WrapsCallsOnEnter {
+    fn name(&self) -> &'static str {
+        "wraps-calls-on-enter"
+    }
+    fn interest(&self) -> Interest {
+        Interest::ENTER_STATEMENT
+    }
+    fn enter_statement(&mut self, statement: &mut Statement<'a>, cx: &mut Cx<'a, '_>) {
+        let Statement::ExpressionStatement(expression) = &*statement else {
+            return;
+        };
+        if !matches!(expression.expression, Expression::CallExpression(_)) {
+            return;
+        }
+        if self.wrapped.contains(&expression.span) {
+            return;
+        }
+        self.wrapped.push(expression.span);
+        let taken = std::mem::replace(statement, Statement::new_empty_statement(SPAN, cx));
+        *statement = unscoped_block(taken, cx);
+        cx.changed();
+    }
+}
+
+#[test]
+fn a_scopeless_block_from_an_enter_hook_is_walked_with_a_scope() {
+    let (out, report) = run(
+        "f(!0);\ng();",
+        vec![
+            Box::new(WrapsCallsOnEnter {
+                wrapped: Vec::new(),
+            }),
+            Box::new(NotZeroToTrue),
+        ],
+        PassOptions::default(),
+    );
+    assert_eq!(out, "{\n  f(true);\n}\n{\n  g();\n}");
     assert!(report.converged());
 }

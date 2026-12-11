@@ -126,6 +126,7 @@ macro_rules! listed {
 
 impl<'a> Traverse<'a, ()> for Tracking<'_, 'a> {
     program_hooks!(tracking);
+    crate::pass::group::fresh::fresh_scopes!();
 
     forwarded! {
         enter_expression / tracked_enter_expression(Expression<'a>);

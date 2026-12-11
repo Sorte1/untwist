@@ -102,6 +102,7 @@ impl<'a> PassGroup<'a> {
 
 impl<'a> Traverse<'a, ()> for Nested<'_, 'a> {
     super::walk::node_hooks!(false, nested);
+    super::fresh::fresh_scopes!();
 
     fn enter_statements(
         &mut self,
@@ -141,6 +142,7 @@ fn cascaded<'s, 'a>(cascading: &'s mut Cascading<'_, 'a>) -> &'s mut PassGroup<'
 
 impl<'a> Traverse<'a, ()> for Cascading<'_, 'a> {
     super::walk::node_hooks!(false, cascaded);
+    super::fresh::fresh_scopes!();
     super::walk::program_hooks!(cascaded);
 
     fn enter_statements(
