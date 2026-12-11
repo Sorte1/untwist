@@ -1,6 +1,8 @@
 pub mod analysis;
 mod flags;
 mod limits;
+#[cfg(any(target_arch = "wasm32", test))]
+mod mem;
 pub mod report;
 mod stdio;
 
