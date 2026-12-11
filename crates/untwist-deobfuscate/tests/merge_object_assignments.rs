@@ -749,6 +749,41 @@ fn the_unsafe_lane_refuses_a_symbol_key_it_cannot_prove_fresh() {
     }
 }
 
+const A_WELL_KNOWN_SYMBOL_RUN: &str = "function f(a) {\n  const obj = {};\n  obj[Symbol.iterator] = function () {\n    return g(a);\n  };\n  obj.b = 3;\n  return obj;\n}\nlog(f(1));";
+
+#[test]
+fn the_unsafe_lane_merges_a_well_known_symbol_key() {
+    let alloc = Allocator::default();
+    let out = run_unsafe_lane(&alloc, A_WELL_KNOWN_SYMBOL_RUN);
+    assert!(out.contains("[Symbol.iterator]: function"), "{out}");
+    assert!(out.contains("b: 3"), "{out}");
+    let (safe, _) = run_superset(&alloc, A_WELL_KNOWN_SYMBOL_RUN);
+    assert!(safe.contains("obj[Symbol.iterator] = function"), "{safe}");
+}
+
+#[test]
+fn a_symbol_method_that_names_the_object_stops_the_run() {
+    let alloc = Allocator::default();
+    let source = "function f(a) {\n  const obj = {};\n  obj[Symbol.iterator] = function () {\n    return g(obj);\n  };\n  return obj;\n}\nlog(f(1));";
+    let out = run_unsafe_lane(&alloc, source);
+    assert!(out.contains("obj[Symbol.iterator] = function"), "{out}");
+}
+
+#[test]
+fn the_unsafe_lane_refuses_a_symbol_member_it_cannot_trust() {
+    for source in [
+        "function f(Symbol) {\n  const obj = {};\n  obj[Symbol.iterator] = 1;\n  return obj;\n}\nlog(f(g));",
+        "Symbol = g;\nconst obj = {};\nobj[Symbol.iterator] = 1;\nlog(obj);",
+        "const obj = {};\nobj[Symbol[k]] = 1;\nlog(obj);",
+        "const obj = {};\nobj[Symbol.iterator.description] = 1;\nlog(obj);",
+        "const obj = {};\nobj[Symbol?.iterator] = 1;\nlog(obj);",
+    ] {
+        let alloc = Allocator::default();
+        let out = run_unsafe_lane(&alloc, source);
+        assert!(out.contains("obj[Symbol"), "{source} -> {out}");
+    }
+}
+
 #[test]
 fn the_default_refuses_a_computed_key_it_cannot_resolve_to_a_safe_literal() {
     for (source, kept) in [
