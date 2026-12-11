@@ -12,6 +12,7 @@ use super::aliased::{
 use super::aliased_flows::{merge_names, string_array, string_object, written_after_init, Target};
 
 const BUDGET_STRIDE: usize = 1 << 10;
+pub(super) const SOLVE_CHUNK: usize = 1 << 8;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Read {
@@ -48,6 +49,14 @@ impl Work {
         self.queued[at] = false;
         self.popped += 1;
         Some(at)
+    }
+
+    fn take(&mut self) -> Result<usize, Drained> {
+        let at = self.next().ok_or(Drained::Empty)?;
+        if self.over_budget() {
+            return Err(Drained::OverBudget);
+        }
+        Ok(at)
     }
 
     fn over_budget(&self) -> bool {
@@ -186,27 +195,63 @@ fn lose_everything(aliases: &mut BuiltinAliases<'_>, flows: &[Flow<'_>]) {
     aliases.this_bits = ANY;
 }
 
+enum Drained {
+    Empty,
+    OverBudget,
+}
+
+fn drain_bits(
+    aliases: &mut BuiltinAliases<'_>,
+    work: &mut Work,
+    flows: &[Flow<'_>],
+    chunk: usize,
+) -> Drained {
+    loop {
+        if let Some(drained) = bits_chunk(aliases, work, flows, chunk.max(1)) {
+            return drained;
+        }
+    }
+}
+
+#[inline(never)]
+fn bits_chunk(
+    aliases: &mut BuiltinAliases<'_>,
+    work: &mut Work,
+    flows: &[Flow<'_>],
+    chunk: usize,
+) -> Option<Drained> {
+    for _ in 0..chunk {
+        let at = match work.take() {
+            Ok(at) => at,
+            Err(drained) => return Some(drained),
+        };
+        solve_flow_bits(aliases, work, at, &flows[at]);
+    }
+    None
+}
+
+fn solve_flow_bits(aliases: &mut BuiltinAliases<'_>, work: &mut Work, at: usize, flow: &Flow<'_>) {
+    let value = evaluate(aliases, work, at, || flow_value(aliases, flow));
+    if value == 0 {
+        return;
+    }
+    match merge_flow(aliases, &flow.0, value) {
+        Woken::Nothing => {}
+        Woken::One(read) => work.wake(read),
+        Woken::All => work.wake_all(),
+    }
+}
+
 pub(super) fn solve_bits(
     aliases: &mut BuiltinAliases<'_>,
     flows: &[Flow<'_>],
     installs: &[Install<'_>],
+    chunk: usize,
 ) {
     let mut work = Work::all(flows.len());
     loop {
-        while let Some(at) = work.next() {
-            if work.over_budget() {
-                return lose_everything(aliases, flows);
-            }
-            let flow = &flows[at];
-            let value = evaluate(aliases, &mut work, at, || flow_value(aliases, flow));
-            if value == 0 {
-                continue;
-            }
-            match merge_flow(aliases, &flow.0, value) {
-                Woken::Nothing => {}
-                Woken::One(read) => work.wake(read),
-                Woken::All => work.wake_all(),
-            }
+        if let Drained::OverBudget = drain_bits(aliases, &mut work, flows, chunk) {
+            return lose_everything(aliases, flows);
         }
         if !install_this(aliases, installs) {
             return;
@@ -282,6 +327,7 @@ pub(super) fn solve_strings(
     aliases: &mut BuiltinAliases<'_>,
     flows: &[Flow<'_>],
     (arrays, escaped): (&[ArrayInit<'_>], &FxHashSet<SymbolId>),
+    chunk: usize,
 ) {
     let arrays: Vec<&ArrayInit<'_>> = arrays
         .iter()
@@ -290,15 +336,43 @@ pub(super) fn solve_strings(
         })
         .collect();
     let mut work = Work::all(arrays.len() + flows.len());
-    while let Some(at) = work.next() {
-        if work.over_budget() {
-            return lose_strings(aliases, flows);
-        }
-        match arrays.get(at) {
-            Some(array) => solve_table(aliases, &mut work, at, array),
-            None => solve_string_flow(aliases, &mut work, at, &flows[at - arrays.len()]),
+    let pending = (arrays.as_slice(), flows);
+    if let Drained::OverBudget = drain_strings(aliases, &mut work, pending, chunk) {
+        lose_strings(aliases, flows);
+    }
+}
+
+fn drain_strings(
+    aliases: &mut BuiltinAliases<'_>,
+    work: &mut Work,
+    pending: (&[&ArrayInit<'_>], &[Flow<'_>]),
+    chunk: usize,
+) -> Drained {
+    loop {
+        if let Some(drained) = strings_chunk(aliases, work, pending, chunk.max(1)) {
+            return drained;
         }
     }
+}
+
+#[inline(never)]
+fn strings_chunk(
+    aliases: &mut BuiltinAliases<'_>,
+    work: &mut Work,
+    (arrays, flows): (&[&ArrayInit<'_>], &[Flow<'_>]),
+    chunk: usize,
+) -> Option<Drained> {
+    for _ in 0..chunk {
+        let at = match work.take() {
+            Ok(at) => at,
+            Err(drained) => return Some(drained),
+        };
+        match arrays.get(at) {
+            Some(array) => solve_table(aliases, work, at, array),
+            None => solve_string_flow(aliases, work, at, &flows[at - arrays.len()]),
+        }
+    }
+    None
 }
 
 fn lose_strings(aliases: &mut BuiltinAliases<'_>, flows: &[Flow<'_>]) {

@@ -8,7 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
 
 use super::aliased::{is_definer, member_name, BuiltinAliases, DEFINER, GETTER_DEFINER, LOST};
-use super::aliased_solve::{solve_bits, solve_strings};
+use super::aliased_solve::{solve_bits, solve_strings, SOLVE_CHUNK};
 use crate::stamp::{decoder_index, string_array_unit};
 
 #[derive(Clone, Copy)]
@@ -734,6 +734,15 @@ pub fn builtin_aliases<'s>(
     scoping: &'s Scoping,
     decoded: FxHashMap<Span, Rc<str>>,
 ) -> BuiltinAliases<'s> {
+    builtin_aliases_in_chunks(program, scoping, decoded, SOLVE_CHUNK)
+}
+
+pub(super) fn builtin_aliases_in_chunks<'s>(
+    program: &Program<'_>,
+    scoping: &'s Scoping,
+    decoded: FxHashMap<Span, Rc<str>>,
+    chunk: usize,
+) -> BuiltinAliases<'s> {
     let mut scan = FlowScan {
         scoping,
         decoded: &decoded,
@@ -811,8 +820,8 @@ pub fn builtin_aliases<'s>(
     aliases
         .unknown_strings
         .extend(aliases.values.keys().copied());
-    solve_strings(&mut aliases, &flows, (&array_inits, &escaped));
-    solve_bits(&mut aliases, &flows, &installs);
+    solve_strings(&mut aliases, &flows, (&array_inits, &escaped), chunk);
+    solve_bits(&mut aliases, &flows, &installs, chunk);
     let definer_bits = DEFINER | GETTER_DEFINER | LOST;
     aliases.function_methods_written |= function_method_values
         .iter()

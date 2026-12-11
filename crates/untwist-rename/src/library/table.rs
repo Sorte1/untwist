@@ -428,6 +428,10 @@ impl Table {
     }
 
     pub fn parse(text: &str) -> Option<Self> {
+        Self::parse_in_chunks(text, ROW_CHUNK)
+    }
+
+    fn parse_in_chunks(text: &str, chunk: usize) -> Option<Self> {
         let mut lines = TextLines { rest: text };
         let mut header = lines.next()?.split('\t');
         if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
@@ -448,19 +452,42 @@ impl Table {
         let list_lines: Vec<&str> = lines.by_ref().take(lists_count).collect();
         let lists = Lists::from_lines(&list_lines);
         let rows_count = count(lines.next(), "#rows")?;
-        let mut rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
-        for line in lines.take(rows_count) {
-            let row = parse_row(line)?;
-            rows.push(match (row.role, checked) {
-                (Role::Complete, false) => Row {
-                    role: Role::Module,
-                    ..row
-                },
-                _ => row,
-            });
-        }
+        let rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
+        let rows = parse_rows(lines.take(rows_count), rows, (checked, chunk))?;
         Some(Self::assemble(strings, lists, rows))
     }
+}
+
+fn parse_rows<'t>(
+    mut lines: impl Iterator<Item = &'t str>,
+    mut rows: Vec<Row>,
+    (checked, chunk): (bool, usize),
+) -> Option<Vec<Row>> {
+    while parse_row_chunk(&mut lines, &mut rows, checked, chunk.max(1))? {}
+    Some(rows)
+}
+
+#[inline(never)]
+fn parse_row_chunk<'t>(
+    lines: &mut impl Iterator<Item = &'t str>,
+    rows: &mut Vec<Row>,
+    checked: bool,
+    chunk: usize,
+) -> Option<bool> {
+    for _ in 0..chunk {
+        let Some(line) = lines.next() else {
+            return Some(false);
+        };
+        let row = parse_row(line)?;
+        rows.push(match (row.role, checked) {
+            (Role::Complete, false) => Row {
+                role: Role::Module,
+                ..row
+            },
+            _ => row,
+        });
+    }
+    Some(true)
 }
 
 fn list_order<'r>(rows: impl Iterator<Item = &'r Row>, count: usize) -> Vec<u32> {
@@ -531,6 +558,7 @@ fn parse_row(line: &str) -> Option<Row> {
 }
 
 const MIN_ROW_BYTES: usize = 40;
+const ROW_CHUNK: usize = 1 << 10;
 pub const INFLATED_LIMIT: usize = 256 << 20;
 const GZIP_HEADER: usize = 10;
 const GZIP_TRAILER: usize = 8;
@@ -711,5 +739,63 @@ mod tests {
         };
         let text = Table::from_rows(&[row]).write("t");
         assert!(text.starts_with(&format!("{HEADER}\t{FORMAT}\tt\n")));
+    }
+
+    fn sized_table(count: usize) -> String {
+        let rows: Vec<RowData> = (0..count as u64)
+            .map(|exact| grouped_row(exact, "a.js", "f", &["x"], Role::Complete))
+            .collect();
+        Table::from_rows(&rows).write("pkg")
+    }
+
+    fn parsed_in(text: &str, chunk: usize) -> Option<(Vec<RowData>, String)> {
+        let table = Table::parse_in_chunks(text, chunk)?;
+        Some((read_back(&table), table.write("pkg")))
+    }
+
+    fn assert_chunk_free(text: &str) {
+        let whole = parsed_in(text, usize::MAX);
+        for chunk in [1, 2, ROW_CHUNK - 1, ROW_CHUNK, ROW_CHUNK + 1] {
+            assert_eq!(parsed_in(text, chunk), whole, "chunk {chunk}");
+        }
+    }
+
+    fn boundary_counts() -> [usize; 5] {
+        [0, 1, ROW_CHUNK - 1, ROW_CHUNK, ROW_CHUNK + 1]
+    }
+
+    #[test]
+    fn rows_around_the_chunk_size_parse_the_same() {
+        for count in boundary_counts() {
+            let text = sized_table(count);
+            assert_eq!(
+                parsed_in(&text, ROW_CHUNK).map(|(rows, _)| rows.len()),
+                Some(count)
+            );
+            assert_chunk_free(&text);
+            let unmarked = text.replacen(&format!("\t{COMPLETE_CHECKED}"), "", 1);
+            assert_chunk_free(&unmarked);
+        }
+    }
+
+    #[test]
+    fn a_bad_or_missing_row_at_the_chunk_boundary_refuses_the_same() {
+        let text = sized_table(ROW_CHUNK + 2);
+        let header = text
+            .lines()
+            .position(|line| line.starts_with("#rows"))
+            .unwrap_or(0);
+        for bad in boundary_counts() {
+            let broken: Vec<&str> = text
+                .lines()
+                .enumerate()
+                .map(|(at, line)| if at == header + 1 + bad { "bad" } else { line })
+                .collect();
+            let broken = broken.join("\n");
+            assert_eq!(parsed_in(&broken, ROW_CHUNK), None, "bad row {bad}");
+            assert_chunk_free(&broken);
+            let cut: Vec<&str> = text.lines().take(header + 1 + bad).collect();
+            assert_chunk_free(&cut.join("\n"));
+        }
     }
 }

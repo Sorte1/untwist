@@ -137,7 +137,9 @@ impl Scanner<'_> {
         let mut hot = self.hot();
         let source = self.source;
         let stop = loop {
-            if let Err(stop) = self.step(source, &mut hot) {
+            let (next, window) = self.code_window(source, hot);
+            hot = next;
+            if let Err(stop) = window {
                 break stop;
             }
         };
@@ -147,6 +149,23 @@ impl Scanner<'_> {
             Stop::Leave => Ok(false),
             Stop::End => Ok(true),
         }
+    }
+
+    #[inline(never)]
+    fn code_window(&mut self, source: &[u8], mut hot: Hot) -> (Hot, Step) {
+        let end = hot
+            .position
+            .saturating_add(self.code_window.max(1))
+            .min(source.len());
+        while hot.position < end {
+            if let Err(stop) = self.step(source, &mut hot) {
+                return (hot, Err(stop));
+            }
+        }
+        if hot.position >= source.len() {
+            return (hot, Err(Stop::End));
+        }
+        (hot, Ok(()))
     }
 
     #[inline(always)]
