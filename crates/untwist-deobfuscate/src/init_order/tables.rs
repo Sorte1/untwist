@@ -52,9 +52,14 @@ impl SpanSlots {
         self.spans.len()
     }
 
-    #[cfg(debug_assertions)]
     pub(super) fn spans(&self) -> &[Span] {
         &self.spans
+    }
+
+    pub(super) fn shrink_to_fit(&mut self) {
+        let Self { spans, table } = self;
+        spans.shrink_to_fit();
+        table.shrink_to_fit(|stored| spans.get(at(*stored)).map_or(0, |span| span_hash(*span)));
     }
 
     #[inline(always)]
@@ -82,7 +87,7 @@ impl SpanSlots {
     }
 }
 
-#[derive(Clone, Copy, Hash)]
+#[derive(Clone, Copy, Hash, PartialEq)]
 pub(super) struct Site {
     pub(super) frame: u32,
     #[cfg(test)]
@@ -122,7 +127,6 @@ impl Sites {
         self.records.len()
     }
 
-    #[cfg(debug_assertions)]
     pub(super) fn content(&self) -> (&[Site], &[u32]) {
         (&self.records, &self.first)
     }

@@ -20,11 +20,13 @@ use crate::mutants::early_read_guards_dropped;
 use crate::notes;
 use tables::{at, id, some, Site, Sites, SpanSlots};
 
-pub use kept::{clear_kept_order, pass_done};
+pub use kept::{audit_orders_for_tests, clear_kept_order, pass_done};
 pub(crate) use kept::{
     lend_order, lend_order_and_readonly_uses, lend_order_with, note_overflow, sharing_mark,
     LentOrder,
 };
+#[cfg(feature = "test-hooks")]
+pub use kept::{order_reuses_for_tests, stale_order_marks_for_tests};
 pub(crate) use local::read_before_local_declaration;
 
 const REACHABILITY_BUDGET: usize = 4096;
@@ -35,7 +37,7 @@ pub struct DeclarationSlot {
     index: u32,
 }
 
-#[derive(Hash)]
+#[derive(Hash, PartialEq)]
 struct Frame {
     list: u32,
     index: u32,
@@ -44,21 +46,21 @@ struct Frame {
     parent: u32,
 }
 
-#[derive(Clone, Copy, Hash)]
+#[derive(Clone, Copy, Hash, PartialEq)]
 enum ValueOwner {
     Anonymous,
     Binding { symbol: SymbolId, hoisted: bool },
     Opaque,
 }
 
-#[derive(Hash)]
+#[derive(Hash, PartialEq)]
 struct FunctionValue {
     owner: ValueOwner,
     outer: u32,
     frame: u32,
 }
 
-#[derive(Hash)]
+#[derive(Hash, PartialEq)]
 struct StatementList {
     start: u32,
     leading_inert: u32,
@@ -163,20 +165,37 @@ impl InitOrder {
         self.exhausted.get()
     }
 
-    pub(crate) fn reusable(&mut self) -> bool {
+    pub(crate) fn prepare_for_reuse(&mut self) {
         self.sites.forget_span_index();
-        true
     }
 
-    pub(crate) fn lean_for_reuse(&mut self) -> bool {
+    pub(crate) fn trim_for_reuse(&mut self) {
+        if !self.lean() {
+            self.frames.shrink_to_fit();
+            self.lists.shrink_to_fit();
+            self.slots.shrink_to_fit();
+            self.values.shrink_to_fit();
+        }
+        self.sites.forget_span_index();
+    }
+
+    fn lean(&self) -> bool {
         let lengths = self.lengths();
         let fits = |requested: usize, len: usize| len <= requested && requested <= with_slack(len);
-        let lean = fits(self.requested.frames, lengths.frames)
+        fits(self.requested.frames, lengths.frames)
             && fits(self.requested.lists, lengths.lists)
             && fits(self.requested.slots, lengths.slots)
-            && fits(self.requested.values, lengths.values);
-        self.sites.forget_span_index();
-        lean
+            && fits(self.requested.values, lengths.values)
+    }
+
+    fn same_facts(&self, other: &Self) -> bool {
+        self.frames == other.frames
+            && self.lists == other.lists
+            && self.slots.spans() == other.slots.spans()
+            && self.sites.content() == other.sites.content()
+            && self.values == other.values
+            && self.hazard == other.hazard
+            && self.reentrant == other.reentrant
     }
 
     fn lengths(&self) -> ScanLengths {
