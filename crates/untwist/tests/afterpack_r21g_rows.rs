@@ -228,3 +228,66 @@ fn a_conditional_that_picks_a_function_still_folds_as_a_callee() {
     }
     node_equal("callable-conditional.js", &source);
 }
+
+#[test]
+fn a_logical_in_a_printed_position_keeps_its_text() {
+    for (statement, kept) in [
+        ("(0 || u)();", "||"),
+        ("(1 && u)();", "&&"),
+        ("(1 || u)();", "||"),
+        ("(K || u)();", "||"),
+        ("new (0 || u)();", "||"),
+        ("(0 || u)``;", "||"),
+        ("[...(1 && u)];", "&&"),
+        ("(0 || o).x();", "||"),
+        ("o[0 || \"b\"]();", "||"),
+        ("const { a } = (0 || u);", "||"),
+        ("({ a } = (1 && u));", "&&"),
+        ("for (const x of (0 || u));", "||"),
+        ("(0 || (0 ? 1 : u))();", " ? "),
+        ("((o && 1) && u)();", "&& 1"),
+        ("new (1 ? () => 1 : u)();", " ? "),
+        ("new (0 || async function () {})();", "||"),
+    ] {
+        let source = wrapped(&format!(
+            "var u, o = {{}}, a; try {{ {statement} }} catch (e) {{ console.log(e.message); }}"
+        ));
+        for code in both_lanes(&source) {
+            assert!(code.contains(kept), "{statement}\n{code}");
+        }
+        node_equal("printed-logical.js", &source);
+    }
+}
+
+#[test]
+fn a_logical_that_picks_a_function_still_folds_as_a_callee() {
+    let source = wrapped(
+        "function g() { console.log(\"g\"); } (0 || g)(); (1 && function () { console.log(\"h\"); })(); \
+         new (0 || function () { console.log(\"n\"); })(); var u; console.log((0 || u) === u);",
+    );
+    for code in both_lanes(&source) {
+        assert!(!code.contains("||") && !code.contains("&&"), "{code}");
+    }
+    node_equal("callable-logical.js", &source);
+}
+
+#[test]
+fn a_strict_function_that_writes_global_this_through_its_this_keeps_the_parameter() {
+    for (writer, call) in [
+        ("Q.w = function () { \"use strict\"; this.globalThis = { console: Q.console, tag: \"fake\" }; };", "Q.w();"),
+        ("Q.w = function () { \"use strict\"; delete this.globalThis; };", "Q.w();"),
+        ("Q.w = function () { \"use strict\"; this[\"globalThis\"] = { console: Q.console, tag: \"fake\" }; };", "Q[\"w\"]();"),
+        ("Q.w = function () { \"use strict\"; this.globalThis = { console: Q.console, tag: \"fake\" }; };", "globalThis.w``;"),
+        ("Q.w = class { static m() { this.globalThis = { console: Q.console, tag: \"fake\" }; } }.m;", "Q.w();"),
+        ("var w = function () { \"use strict\"; this.globalThis = { console: Q.console, tag: \"fake\" }; };", "w.call(Q);"),
+    ] {
+        let source = enveloped(&format!(
+            "{writer} {call} try {{ Q.console.log(G8(\"gdkkn\"), Q.tag, typeof Q.Array); }} \
+             catch (e) {{ Q.console.log(e.message); }}"
+        ));
+        for code in both_lanes(&source) {
+            assert!(code.contains("(globalThis)"), "{writer} {call}\n{code}");
+        }
+        node_equal("strict-global-member.js", &source);
+    }
+}
