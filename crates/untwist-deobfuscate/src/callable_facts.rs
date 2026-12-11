@@ -9,6 +9,11 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::is_shared_global;
 
+use oxc_syntax::operator::LogicalOperator;
+use untwist_eval::fold::{fold_binary, fold_unary, Const};
+
+use crate::callable::truthy;
+
 use crate::bindings::resolved_symbol;
 use crate::callable_globals::GlobalWrites;
 use crate::hooked::Hooks;
@@ -201,7 +206,74 @@ impl Seen {
     }
 }
 
-pub(crate) fn facts(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Facts {
+const MAX_DEPTH: u32 = 16;
+
+fn constant_value(
+    expr: &Expression<'_>,
+    decoded: Option<&FxHashMap<Span, Const>>,
+    depth: u32,
+) -> Option<Const> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let next = depth + 1;
+    match expr.without_parentheses() {
+        Expression::StringLiteral(text) => {
+            text.value.as_str().map(|text| Const::Str(text.to_string()))
+        }
+        Expression::NumericLiteral(number) => Some(Const::Num(number.value)),
+        Expression::BooleanLiteral(flag) => Some(Const::Bool(flag.value)),
+        Expression::CallExpression(call) => decoded?.get(&call.span).cloned(),
+        Expression::UnaryExpression(unary) => fold_unary(
+            unary.operator,
+            &constant_value(&unary.argument, decoded, next)?,
+        ),
+        Expression::BinaryExpression(binary) => fold_binary(
+            binary.operator,
+            &constant_value(&binary.left, decoded, next)?,
+            &constant_value(&binary.right, decoded, next)?,
+        ),
+        Expression::LogicalExpression(logical) => {
+            let left = constant_value(&logical.left, decoded, next)?;
+            let short = match logical.operator {
+                LogicalOperator::And => !truthy(&left),
+                LogicalOperator::Or => truthy(&left),
+                LogicalOperator::Coalesce => !matches!(left, Const::Null | Const::Undefined),
+            };
+            match short {
+                true => Some(left),
+                false => constant_value(&logical.right, decoded, next),
+            }
+        }
+        Expression::SequenceExpression(sequence) => {
+            constant_value(sequence.expressions.last()?, decoded, next)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            match truthy(&constant_value(&conditional.test, decoded, next)?) {
+                true => constant_value(&conditional.consequent, decoded, next),
+                false => constant_value(&conditional.alternate, decoded, next),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn constant_text(
+    init: &Expression<'_>,
+    decoded: Option<&FxHashMap<Span, Const>>,
+) -> Option<String> {
+    match constant_value(init, decoded, 0)? {
+        Const::Str(text) => Some(text),
+        _ => None,
+    }
+}
+
+pub(crate) fn facts(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    unsafe_lane: bool,
+    decoded: Option<&FxHashMap<Span, Const>>,
+) -> Facts {
     let seen = RefCell::new(Seen::default());
     {
         let mut declaration = |it: &VariableDeclaration<'_>| {
@@ -210,14 +282,15 @@ pub(crate) fn facts(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool)
                 return;
             }
             for declarator in &it.declarations {
-                if let (
-                    BindingPattern::BindingIdentifier(id),
-                    Some(Expression::StringLiteral(text)),
-                ) = (&declarator.id, &declarator.init)
+                let (BindingPattern::BindingIdentifier(id), Some(init)) =
+                    (&declarator.id, &declarator.init)
+                else {
+                    continue;
+                };
+                if let (Some(symbol), Some(value)) =
+                    (id.symbol_id.get(), constant_text(init, decoded))
                 {
-                    if let (Some(symbol), Some(value)) = (id.symbol_id.get(), text.value.as_str()) {
-                        seen.borrow_mut().texts.insert(symbol, value.to_string());
-                    }
+                    seen.borrow_mut().texts.insert(symbol, value);
                 }
             }
         };

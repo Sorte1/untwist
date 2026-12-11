@@ -12,6 +12,7 @@ pub mod call_checks;
 mod callable;
 mod callable_facts;
 mod callable_globals;
+mod callable_methods;
 pub mod calls;
 mod constant_test;
 pub mod control_flow_object;

@@ -351,7 +351,15 @@ literal conditionals, `0 || x` and `(0, x)` as that string, `[x][0]` and `([x] |
 and `true ? a : b`, `0 || x` and `1 && x` as the operand they take.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
 binding named `globalThis` exists and nothing assigns or deletes it, as a name or as a property of
-that parameter, of `this` or of `globalThis`. The parameter is written as `globalThis` in a
+that parameter, of `this` or of `globalThis`. Engine messages print the source of a callee that is
+not provably a function, a `new` target, a tag, a spread or iterated value and a destructured
+source (`G8(...) is not a function`), so a decoder call there stays a call, and the wrapper with
+it, unless every call whose printed callee holds it provably reaches a function: a method that
+`String.prototype` or `Array.prototype` has (`padStart`, `split`, `map`, `join`, ...), named by a
+constant key, on a decoded string, a string or array literal, or the result of such a call whose
+type is known (`[1, G8("x")][G8("map")](f)[G8("join")](",")`). The default lane relies on the
+built-in scan that already gates the decode; a callback the method rejects is reported by value
+(`number 5 is not a function`), not by source. The parameter is written as `globalThis` in a
 failing callee too, so an engine message may quote `globalThis.note` where the input's quotes
 `Q.note` ([deobfuscate](docs/known-divergences/deobfuscate.md)). Decoding runs the decoders once per distinct call
 text, all calls of one envelope share one evaluation budget, and a call that exhausts it ends
