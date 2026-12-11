@@ -9,7 +9,7 @@ use crate::common::{self, Convert};
 use crate::notes;
 
 pub const PASS: &str = "jsx";
-const PRAGMA: &str = "createElement";
+pub(crate) const PRAGMA: &str = "createElement";
 
 #[derive(Default)]
 pub struct Jsx {
