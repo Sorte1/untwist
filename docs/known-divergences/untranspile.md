@@ -382,9 +382,15 @@ unminify pass, on the program as the deobfuscate stage left it.
   new $jscomp.AsyncGeneratorWrapper(function* () { … }())`, once the inner program is a
   `function*`, becomes `async function*` with the inner body: `yield new
   $jscomp.AsyncGeneratorWrapper$ActionRecord(AWAIT_VALUE, v)` becomes `await v` and `…(YIELD_VALUE,
-  v)` becomes `yield v`. The inner function must take no parameters, read no `this`, `arguments`
-  or `new.target` and yield nothing else; `YIELD_STAR` keeps the wrapper, and so does a getter
-  or setter that returns the wrapper. Because a native `yield v` and `return v` await `v` and the
+  v)` becomes `yield v`, `…(YIELD_STAR, x)` becomes `yield* x`, and a returned `…(YIELD_VALUE, v)`
+  becomes `return v`. The inner function must take no parameters, read no `this`, `arguments`
+  or `new.target` and yield nothing else; a getter or setter that returns the wrapper keeps it.
+  The wrapper delegates like native `yield*` (through `makeAsyncIterator`, forwarding `next`,
+  `return` and `throw`, closing the delegate when `throw` is missing), but it ends the delegation
+  only on `done === true` and calls a `return` or `throw` it finds with `in`, where native
+  `yield*` takes any truthy `done` and skips a method that is `undefined`; so `yield* x` assumes
+  **a value an async generator delegates to gives results whose `done` is a boolean, and holds
+  no `return` or `throw` that is not a function**. Because a native `yield v` and `return v` await `v` and the
   wrapper does not, every yielded value and every returned value must be one that cannot be a
   thenable: a literal, an operator result, a template, an array literal or an object literal
   with plain keys and no `then`. In an async function or

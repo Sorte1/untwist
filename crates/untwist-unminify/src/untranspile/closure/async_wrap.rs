@@ -15,8 +15,10 @@ const WRAPPER: &str = "AsyncGeneratorWrapper";
 const RECORD: &str = "AsyncGeneratorWrapper$ActionRecord";
 const AWAIT: &str = "AsyncGeneratorWrapper$ActionEnum.AWAIT_VALUE";
 const YIELD: &str = "AsyncGeneratorWrapper$ActionEnum.YIELD_VALUE";
+const DELEGATE: &str = "AsyncGeneratorWrapper$ActionEnum.YIELD_STAR";
 const MAKE: &str = "makeAsyncIterator";
 const YIELD_VALUE: f64 = 0.0;
+const YIELD_STAR: f64 = 1.0;
 const AWAIT_VALUE: f64 = 2.0;
 
 #[derive(Clone, Copy)]
@@ -29,6 +31,7 @@ pub enum AsyncRuntime {
 enum Action {
     Await,
     Yield,
+    Delegate,
 }
 
 pub struct Paths<'s> {
@@ -74,6 +77,7 @@ impl<'s> Paths<'s> {
                 match member_path(kind, root, self.scoping)?.as_str() {
                     AWAIT => Some(Action::Await),
                     YIELD => Some(Action::Yield),
+                    DELEGATE => Some(Action::Delegate),
                     _ => None,
                 }
             }
@@ -82,6 +86,8 @@ impl<'s> Paths<'s> {
                     Some(Action::Await)
                 } else if kind.value == YIELD_VALUE {
                     Some(Action::Yield)
+                } else if kind.value == YIELD_STAR {
+                    Some(Action::Delegate)
                 } else {
                     None
                 }
@@ -194,7 +200,7 @@ impl<'a> VisitJs<'a> for Checks<'_, '_> {
             self.bad |= it
                 .argument
                 .as_ref()
-                .is_some_and(|value| !non_thenable(value));
+                .is_some_and(|value| !self.settled_return(value));
         }
         walk_js::walk_return_statement(self, it);
     }
@@ -223,6 +229,15 @@ impl<'a> VisitJs<'a> for Checks<'_, '_> {
     }
 }
 
+impl Checks<'_, '_> {
+    fn settled_return(&self, value: &Expression<'_>) -> bool {
+        if self.paths.action(value) == Some(Action::Yield) {
+            return record_value(value).is_some_and(non_thenable);
+        }
+        non_thenable(value)
+    }
+}
+
 struct Actions<'p, 's, 'c, 'a, 'x> {
     paths: &'p Paths<'s>,
     cx: &'c Cx<'a, 'x>,
@@ -230,6 +245,24 @@ struct Actions<'p, 's, 'c, 'a, 'x> {
 
 impl<'a> VisitMut<'a> for Actions<'_, '_, '_, 'a, '_> {
     fn visit_function(&mut self, _it: &mut Function<'a>, _flags: ScopeFlags) {}
+
+    fn visit_return_statement(&mut self, it: &mut ReturnStatement<'a>) {
+        walk_mut::walk_return_statement(self, it);
+        let returned = it
+            .argument
+            .as_ref()
+            .and_then(|value| self.paths.action(value));
+        if returned != Some(Action::Yield) {
+            return;
+        }
+        let Some(Expression::NewExpression(mut record)) = it.argument.take() else {
+            return;
+        };
+        it.argument = record
+            .arguments
+            .pop()
+            .and_then(|value| Expression::try_from(value).ok());
+    }
 
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
@@ -257,6 +290,7 @@ impl<'a> VisitMut<'a> for Actions<'_, '_, '_, 'a, '_> {
         *it = match action {
             Action::Await => Expression::new_await_expression(span, value, self.cx),
             Action::Yield => Expression::new_yield_expression(span, false, Some(value), self.cx),
+            Action::Delegate => Expression::new_yield_expression(span, true, Some(value), self.cx),
         };
     }
 }
