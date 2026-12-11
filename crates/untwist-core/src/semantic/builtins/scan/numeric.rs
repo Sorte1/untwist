@@ -7,7 +7,6 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::aliases::GlobalAliases;
 use super::reach::{key_of, Key};
 use super::GLOBAL_OBJECTS;
 use crate::host_globals::{is_host_global, is_host_global_property};
@@ -133,6 +132,37 @@ fn is_led(
     }
 }
 
+pub(super) fn reads_bindings(expression: &Expression<'_>) -> bool {
+    let expression = expression.without_parentheses();
+    if matches!(key_of(expression), Key::Other) {
+        return false;
+    }
+    match expression {
+        Expression::BinaryExpression(binary) => {
+            binary.operator == BinaryOperator::Addition
+                && (reads_bindings(&binary.left) || reads_bindings(&binary.right))
+        }
+        Expression::Identifier(_) => true,
+        Expression::AssignmentExpression(assignment) => match assignment.operator {
+            AssignmentOperator::Assign => reads_bindings(&assignment.right),
+            AssignmentOperator::Addition => true,
+            _ => false,
+        },
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.last().is_some_and(reads_bindings)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            reads_bindings(&conditional.consequent) || reads_bindings(&conditional.alternate)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn is_harmless_shape(expression: &Expression<'_>, scoping: &Scoping) -> bool {
+    let none = NumericBindings::default();
+    is_led(expression, scoping, &none, &none)
+}
+
 pub(super) fn is_harmless_key(
     expression: &Expression<'_>,
     scoping: &Scoping,
@@ -158,7 +188,7 @@ enum Event {
 
 struct Gather<'s> {
     scoping: &'s Scoping,
-    aliases: &'s GlobalAliases,
+    aliases: &'s dyn Fn(SymbolId) -> bool,
     module: bool,
     shapes: Shapes<'s>,
     bindings: FxHashMap<SymbolId, usize>,
@@ -239,7 +269,7 @@ fn has_simple_params(function: &Function<'_>) -> bool {
 }
 
 impl<'s> Gather<'s> {
-    fn new(scoping: &'s Scoping, aliases: &'s GlobalAliases, module: bool) -> Self {
+    fn new(scoping: &'s Scoping, aliases: &'s dyn Fn(SymbolId) -> bool, module: bool) -> Self {
         Self {
             scoping,
             aliases,
@@ -303,7 +333,7 @@ impl<'s> Gather<'s> {
         match object.without_parentheses() {
             Expression::ThisExpression(_) => true,
             Expression::Identifier(id) => match reference_symbol(id, self.scoping) {
-                Some(symbol) => self.aliases.contains(&symbol),
+                Some(symbol) => (self.aliases)(symbol),
                 None => GLOBAL_OBJECTS.contains(&id.name.as_str()),
             },
             _ => false,
@@ -568,7 +598,7 @@ pub(super) fn key_bindings(
     program: &Program<'_>,
     scoping: &Scoping,
     (module, local_top): (bool, bool),
-    aliases: &GlobalAliases,
+    aliases: &dyn Fn(SymbolId) -> bool,
 ) -> KeyBindings {
     let annex_b = AnnexBWrites::of(program, scoping);
     let mut gathered = Gather::new(scoping, aliases, module);
