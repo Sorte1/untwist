@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
@@ -108,10 +108,14 @@ fn since_release(root: &Path, rows: &Rows) -> Result<Vec<String>> {
     let text =
         std::fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
     let release = Release::decode(&text)?;
+    let (now, then) = release.shared(rows);
     println!(
         "since the last release (limit +{RELEASE_TOLERANCE_PERCENT}% per stage plus waivers):\n{}",
-        table(&totals(rows), &totals(&release.rows))
+        table(&totals(&now), &totals(&then))
     );
+    for note in release.unmatched(rows) {
+        println!("{note}");
+    }
     Ok(release.regressions(rows))
 }
 
@@ -139,7 +143,11 @@ fn waiver(line: &str) -> Result<Waiver> {
         .trim_end_matches('%')
         .parse()
         .with_context(|| format!("bad percent in {RELEASE}: {line}"))?;
-    if !pr.starts_with('#') || pr.len() < 2 || reason.trim().is_empty() || percent <= 0.0 {
+    if !pr.starts_with('#')
+        || pr.len() < 2
+        || reason.trim().is_empty()
+        || !(percent.is_finite() && percent > 0.0)
+    {
         bail!(
             "a waiver in {RELEASE} names a stage, a positive percent, a #PR and a reason: {line}"
         );
@@ -170,8 +178,27 @@ impl Release {
         (RELEASE_TOLERANCE_PERCENT + extra, prs)
     }
 
+    fn shared(&self, rows: &Rows) -> (Rows, Rows) {
+        (
+            only_keys_of(rows, &self.rows),
+            only_keys_of(&self.rows, rows),
+        )
+    }
+
+    fn unmatched(&self, rows: &Rows) -> Vec<String> {
+        let (now, then) = (fixtures(rows), fixtures(&self.rows));
+        let added = now.difference(&then).map(|(path, lane)| {
+            format!("fixture {path} {lane}: not in {RELEASE}, left out of the release comparison")
+        });
+        let removed = then.difference(&now).map(|(path, lane)| {
+            format!("fixture {path} {lane}: in {RELEASE} but no longer measured, left out of the release comparison")
+        });
+        added.chain(removed).collect()
+    }
+
     fn regressions(&self, rows: &Rows) -> Vec<String> {
-        let (now, then) = (totals(rows), totals(&self.rows));
+        let (rows, then_rows) = self.shared(rows);
+        let (now, then) = (totals(&rows), totals(&then_rows));
         now.iter()
             .filter_map(|(stage, &count)| {
                 let base = *then.get(stage)?;
@@ -182,12 +209,25 @@ impl Release {
                         "stage {stage}: {base} -> {count} instructions since the last release ({:+.1}%, limit +{limit:.1}%{}){}; add a waiver line to {RELEASE} naming the PR if the growth is intended",
                         percent(count, base),
                         waived_by(&prs),
-                        worst_input(rows, &self.rows, stage)
+                        worst_input(&rows, &then_rows, stage)
                     )
                 })
             })
             .collect()
     }
+}
+
+fn only_keys_of(rows: &Rows, other: &Rows) -> Rows {
+    rows.iter()
+        .filter(|(key, _)| other.contains_key(*key))
+        .map(|(key, &count)| (key.clone(), count))
+        .collect()
+}
+
+fn fixtures(rows: &Rows) -> BTreeSet<(&str, &str)> {
+    rows.keys()
+        .map(|(path, lane, _)| (path.as_str(), lane.as_str()))
+        .collect()
 }
 
 fn waived_by(prs: &[&str]) -> String {
@@ -500,6 +540,51 @@ mod tests {
         assert!(Release::decode("waive\tprepare\t3\t700\twhy\n").is_err());
         assert!(Release::decode("waive\tprepare\t3\t#700\t\n").is_err());
         assert!(Release::decode("waive\tprepare\t3\t#700\n").is_err());
+    }
+
+    #[test]
+    fn a_waiver_percent_that_is_not_finite_and_positive_is_refused() {
+        for percent in ["+NaN%", "+inf%", "+1e400%", "-inf%", "0%", "-3%"] {
+            let line = format!("waive\tprepare\t{percent}\t#1\tx\n");
+            assert!(Release::decode(&line).is_err(), "{percent}");
+        }
+    }
+
+    #[test]
+    fn a_fixture_added_since_the_release_does_not_count_as_growth() {
+        let then = encode(&rows(&[("a.js", "prepare", 100_000_000)]));
+        let now = rows(&[
+            ("a.js", "prepare", 100_000_000),
+            ("b.js", "prepare", 50_000_000),
+        ]);
+        let release = release(&then, "");
+        assert!(release.regressions(&now).is_empty());
+        assert_eq!(
+            release.unmatched(&now),
+            vec![format!(
+                "fixture b.js default: not in {RELEASE}, left out of the release comparison"
+            )]
+        );
+    }
+
+    #[test]
+    fn a_fixture_removed_since_the_release_does_not_hide_growth() {
+        let then = encode(&rows(&[
+            ("a.js", "prepare", 100_000_000),
+            ("b.js", "prepare", 100_000_000),
+        ]));
+        let now = rows(&[("a.js", "prepare", 150_000_000)]);
+        let release = release(&then, "");
+        let failures = release.regressions(&now);
+        assert_eq!(failures.len(), 1, "{failures:?}");
+        assert!(
+            failures[0].contains("100000000 -> 150000000"),
+            "{failures:?}"
+        );
+        assert_eq!(
+            release.unmatched(&now),
+            vec![format!("fixture b.js default: in {RELEASE} but no longer measured, left out of the release comparison")]
+        );
     }
 
     #[test]
