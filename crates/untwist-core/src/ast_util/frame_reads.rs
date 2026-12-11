@@ -30,6 +30,7 @@ const CODE_REACHING_MEMBERS: [&str; 5] = [
     "compileFunction",
 ];
 const TEXT_MODULE_SCHEMES: [&str; 2] = ["data:", "blob:"];
+const SETTERS_MEMO: &str = "frame_reads::prototype_setters";
 
 #[derive(Default)]
 struct PrototypeSetters {
@@ -371,6 +372,14 @@ impl<'a> VisitJs<'a> for FrameReads<'_> {
     }
 }
 
+fn spells_prototype_setters(program: &Program<'_>) -> bool {
+    crate::pass::memo::remembered(SETTERS_MEMO, program, || {
+        let mut setters = PrototypeSetters::default();
+        setters.visit_program(program);
+        setters.found
+    })
+}
+
 fn scan(
     program: &Program<'_>,
     scoping: &Scoping,
@@ -378,13 +387,10 @@ fn scan(
     code_text: bool,
     trusts_literals: bool,
 ) -> bool {
-    let mut setters = PrototypeSetters::default();
-    if trusts_literals {
-        setters.visit_program(program);
-    }
+    let prototype_set = !trusts_literals || spells_prototype_setters(program);
     let mut reads = FrameReads {
         names,
-        prototype_set: setters.found || !trusts_literals,
+        prototype_set,
         code_text,
         scoping,
         found: false,

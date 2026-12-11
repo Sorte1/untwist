@@ -36,7 +36,7 @@ use crate::mutants::wrapper_guards_dropped;
 use crate::notes;
 use crate::proof::{has_with_statement, refuse_annex_b_bindings};
 use crate::root_reach::reached_roots;
-use crate::stamp::{find_stamped_named, is_unedited, original_name, DynamicScopes};
+use crate::stamp::{find_stamped_named_remembered, is_unedited, original_name, DynamicScopes};
 use crate::units::MachineryDepth;
 use crate::wrapper_calls::inline_function_wrappers;
 use crate::wrapper_immediate::inline_immediate_wrappers;
@@ -329,7 +329,7 @@ struct DecoderTargets<'a> {
 }
 
 fn decoder_targets<'a>(program: &Program<'_>, cx: &Cx<'a, '_>) -> DecoderTargets<'a> {
-    let stamped = find_stamped_named(program, cx.scoping(), is_unedited(cx));
+    let stamped = find_stamped_named_remembered(program, cx.scoping(), is_unedited(cx));
     let mut targets: FxHashMap<SymbolId, Ident<'a>> = FxHashMap::default();
     let mut homes: FxHashMap<SymbolId, Span> = FxHashMap::default();
     let mut functions: FxHashMap<SymbolId, &Function<'_>> = FxHashMap::default();

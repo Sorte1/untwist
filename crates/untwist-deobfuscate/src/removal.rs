@@ -24,8 +24,8 @@ use crate::mutants::{decoder_name_watch_dropped, unsealed_rotators_removed};
 use crate::notes;
 use crate::proof::rotator_sealed;
 use crate::stamp::{
-    find_stamped, find_stamped_named, is_unedited, original_name, string_array_name, Stamped,
-    StampedFn,
+    find_stamped, find_stamped_named_remembered, is_unedited, original_name, string_array_name,
+    Stamped, StampedFn,
 };
 use crate::units::MachineryDepth;
 use untwist_core::ast_util::search::statement_at;
@@ -751,7 +751,7 @@ impl RemoveDecoderMachinery {
     }
 
     fn removable(&self, program: &Program<'_>, cx: &mut Cx<'_, '_>) -> Vec<Span> {
-        let stamped = find_stamped_named(program, cx.scoping(), is_unedited(cx));
+        let stamped = find_stamped_named_remembered(program, cx.scoping(), is_unedited(cx));
         let owned = Owned::of(&stamped);
         let mut units = units_owned(program, Some(cx.scoping()), &stamped, &owned);
         seal_rotators(program, cx.scoping(), &owned, &mut units);

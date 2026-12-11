@@ -16,6 +16,11 @@ use untwist_core::semantic::{declaring_block, program_is_strict, ScopeOwners};
 
 use crate::notes;
 
+mod remembered;
+
+pub use remembered::find_stamped_remembered;
+use remembered::Remembered;
+
 pub use untwist_core::machinery_name::{
     decoder_index, is_machinery_name, may_name_machinery, string_array_unit, STRING_ARRAY_NAME,
 };
@@ -245,32 +250,56 @@ struct Collector<'p> {
     arrays: Vec<StampedFn<'p>>,
     decoders: Vec<StampedFn<'p>>,
     incomplete: bool,
+    taken: Vec<(usize, Span)>,
+}
+
+fn address(statement: &Statement<'_>) -> usize {
+    std::ptr::from_ref(statement).addr()
+}
+
+impl<'p> Collector<'p> {
+    fn take(&mut self, statement: &'p Statement<'p>) -> bool {
+        let Some(declaration) = var_function_or_declaration(statement) else {
+            if declared_name(statement).is_some_and(is_machinery_name) {
+                self.incomplete = true;
+            }
+            return false;
+        };
+        let make = |number| StampedFn {
+            name: declaration.name,
+            number,
+            statement: statement.span(),
+            function: declaration.function,
+            symbol: declaration_symbol(statement),
+        };
+        if let Some(unit) = string_array_unit(declaration.name) {
+            self.arrays.push(make(unit));
+        } else if let Some(index) = decoder_index(declaration.name) {
+            self.decoders.push(make(index));
+        } else {
+            return false;
+        }
+        self.taken.push((address(statement), statement.span()));
+        true
+    }
+
+    fn finish(self, program: &Program<'_>) -> Stamped<'p> {
+        Stamped {
+            arrays: ordered(self.arrays),
+            decoders: ordered(self.decoders),
+            incomplete: self.incomplete,
+            top_level: TopLevel {
+                sorted: top_level_sorted(program),
+                strict: program_is_strict(program),
+            },
+        }
+    }
 }
 
 impl<'p> VisitJs<'p> for Collector<'p> {
     fn visit_statement(&mut self, it: &Statement<'p>) {
         let statement: &'p Statement<'p> = self.alloc(it);
-        match var_function_or_declaration(statement) {
-            Some(declaration) => {
-                let make = |number| StampedFn {
-                    name: declaration.name,
-                    number,
-                    statement: statement.span(),
-                    function: declaration.function,
-                    symbol: declaration_symbol(statement),
-                };
-                if let Some(unit) = string_array_unit(declaration.name) {
-                    self.arrays.push(make(unit));
-                } else if let Some(index) = decoder_index(declaration.name) {
-                    self.decoders.push(make(index));
-                }
-            }
-            None => {
-                if declared_name(statement).is_some_and(is_machinery_name) {
-                    self.incomplete = true;
-                }
-            }
-        }
+        self.take(statement);
         walk_js::walk_statement(self, it);
     }
 }
@@ -301,18 +330,32 @@ pub fn find_stamped_named<'p>(
     find_stamped(program)
 }
 
+pub fn find_stamped_named_remembered<'p>(
+    program: &'p Program<'p>,
+    scoping: &Scoping,
+    unedited: bool,
+) -> Stamped<'p> {
+    if !unedited {
+        return find_stamped(program);
+    }
+    if !binds_machinery_name(scoping) {
+        return Stamped::default();
+    }
+    find_stamped_remembered(program)
+}
+
 pub fn find_stamped<'p>(program: &'p Program<'p>) -> Stamped<'p> {
+    collected(program).0
+}
+
+fn collected<'p>(program: &'p Program<'p>) -> (Stamped<'p>, Remembered) {
     let mut collector = Collector::default();
     collector.visit_program(program);
-    Stamped {
-        arrays: ordered(collector.arrays),
-        decoders: ordered(collector.decoders),
+    let remembered = Remembered {
+        statements: std::mem::take(&mut collector.taken),
         incomplete: collector.incomplete,
-        top_level: TopLevel {
-            sorted: top_level_sorted(program),
-            strict: program_is_strict(program),
-        },
-    }
+    };
+    (collector.finish(program), remembered)
 }
 
 fn top_level_sorted(program: &Program<'_>) -> bool {
