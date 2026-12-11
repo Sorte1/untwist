@@ -4,9 +4,11 @@ use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
-use oxc_syntax::scope::ScopeId;
+use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::class_shape::global_named;
 
@@ -330,12 +332,18 @@ fn probe_at(statement: &Statement<'_>, scoping: &Scoping) -> Option<(SymbolId, S
     Some((binding(last)?, symbol_of(source, scoping)?))
 }
 
-fn site_at(statements: &[Statement<'_>], probe: usize, scoping: &Scoping) -> Option<Site> {
+fn site_at(
+    statements: &[Statement<'_>],
+    probe: usize,
+    guards: &Guards,
+    scoping: &Scoping,
+) -> Option<Site> {
     let (probe_symbol, source) = probe_at(statements.get(probe)?, scoping)?;
     let holder = guard_of(statements.get(probe + 1)?, probe_symbol, source, scoping)?;
     let distinct = source != holder && source != probe_symbol;
     if !distinct
         || written_by_another_function(source, scoping)
+        || guards.foreign(source, scoping)
         || !used(probe_symbol, 2, 0, scoping)
         || !holder_writes(holder, scoping)
     {
@@ -367,6 +375,89 @@ fn written_by_another_function(symbol: SymbolId, scoping: &Scoping) -> bool {
         .get_resolved_references(symbol)
         .filter(|reference| reference.is_write())
         .any(|reference| function_of(reference.scope_id(), scoping) != home)
+}
+
+#[derive(Default)]
+struct Guards {
+    class_written: FxHashSet<SymbolId>,
+    argument_users: FxHashSet<ScopeId>,
+}
+
+impl Guards {
+    fn foreign(&self, symbol: SymbolId, scoping: &Scoping) -> bool {
+        let home = function_of(scoping.symbol_scope_id(symbol), scoping);
+        self.class_written.contains(&symbol) || self.argument_users.contains(&home)
+    }
+}
+
+struct GuardScan<'s> {
+    scoping: &'s Scoping,
+    guards: Guards,
+    functions: Vec<ScopeId>,
+    classes: usize,
+}
+
+impl GuardScan<'_> {
+    fn note_arguments(&mut self, it: &IdentifierReference<'_>) {
+        let unresolved = it
+            .reference_id
+            .get()
+            .is_none_or(|reference| self.scoping.get_reference(reference).symbol_id().is_none());
+        if it.name == "arguments" && unresolved {
+            let home = self
+                .functions
+                .last()
+                .copied()
+                .unwrap_or_else(|| self.scoping.root_scope_id());
+            self.guards.argument_users.insert(home);
+        }
+    }
+
+    fn note_class_write(&mut self, it: &IdentifierReference<'_>) {
+        let Some(reference) = it.reference_id.get() else {
+            return;
+        };
+        let reference = self.scoping.get_reference(reference);
+        if let Some(symbol) = reference.symbol_id().filter(|_| reference.is_write()) {
+            self.guards.class_written.insert(symbol);
+        }
+    }
+}
+
+impl<'a> VisitJs<'a> for GuardScan<'_> {
+    untwist_core::hooks!(visit_function, visit_class, visit_identifier_reference);
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        let pushed = it.scope_id.get().map(|scope| self.functions.push(scope));
+        walk_js::walk_function(self, it, flags);
+        if pushed.is_some() {
+            self.functions.pop();
+        }
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        self.classes += 1;
+        walk_js::walk_class(self, it);
+        self.classes -= 1;
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.note_arguments(it);
+        if self.classes > 0 {
+            self.note_class_write(it);
+        }
+    }
+}
+
+fn guards_of(program: &Program<'_>, scoping: &Scoping) -> Guards {
+    let mut scan = GuardScan {
+        scoping,
+        guards: Guards::default(),
+        functions: Vec::new(),
+        classes: 0,
+    };
+    scan.visit_program(program);
+    scan.guards
 }
 
 fn holder_writes(holder: SymbolId, scoping: &Scoping) -> bool {
@@ -523,12 +614,16 @@ fn apply<'a>(statements: &mut AVec<'a, Statement<'a>>, site: &Site, cx: &Cx<'a, 
     }
 }
 
-fn rewrite_list<'a>(statements: &mut AVec<'a, Statement<'a>>, cx: &Cx<'a, '_>) -> usize {
+fn rewrite_list<'a>(
+    statements: &mut AVec<'a, Statement<'a>>,
+    guards: &Guards,
+    cx: &Cx<'a, '_>,
+) -> usize {
     let mut changes = 0;
     loop {
         let scoping = cx.scoping();
         let found = (0..statements.len())
-            .filter_map(|at| site_at(statements, at, scoping))
+            .filter_map(|at| site_at(statements, at, guards, scoping))
             .find(|site| site.run.is_none() || holder_at(statements, site.holder).is_some());
         let Some(site) = found else {
             break;
@@ -543,13 +638,14 @@ fn rewrite_list<'a>(statements: &mut AVec<'a, Statement<'a>>, cx: &Cx<'a, '_>) -
 
 struct Lists<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
+    guards: Guards,
     changes: usize,
 }
 
 impl<'a> VisitMut<'a> for Lists<'_, 'a, '_> {
     fn visit_statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
         walk_mut::walk_statements(self, it);
-        self.changes += rewrite_list(it, self.cx);
+        self.changes += rewrite_list(it, &self.guards, self.cx);
     }
 }
 
@@ -558,7 +654,12 @@ pub fn may_hold(source: &str) -> bool {
 }
 
 pub fn convert<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>) -> usize {
-    let mut lists = Lists { cx, changes: 0 };
+    let guards = guards_of(program, cx.scoping());
+    let mut lists = Lists {
+        cx,
+        guards,
+        changes: 0,
+    };
     lists.visit_program(program);
     lists.changes
 }

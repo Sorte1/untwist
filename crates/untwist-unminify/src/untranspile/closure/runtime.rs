@@ -17,7 +17,7 @@ pub enum Role {
     Assign,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     Path(String),
     Symbol(SymbolId),

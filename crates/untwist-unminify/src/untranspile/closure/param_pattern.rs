@@ -133,6 +133,10 @@ fn single(symbol: SymbolId, scoping: &Scoping) -> bool {
     scoping.symbol_redeclarations(symbol).is_empty()
 }
 
+fn only_read_once(symbol: SymbolId, scoping: &Scoping) -> bool {
+    scoping.get_resolved_reference_ids(symbol).len() == 1
+}
+
 fn param_index(params: &FormalParameters<'_>, symbol: SymbolId) -> Option<usize> {
     params.items.iter().position(|item| {
         matches!(&item.pattern, BindingPattern::BindingIdentifier(id) if id.symbol_id.get() == Some(symbol))
@@ -204,6 +208,7 @@ fn plan(function: &Function<'_>, scoping: &Scoping) -> Option<Lift> {
             .all(|symbol| *symbol == param_symbol || declared.contains(symbol))
         && declared.iter().all(|symbol| distinct.contains(symbol))
         && distinct.iter().all(|symbol| single(*symbol, scoping))
+        && (distinct.contains(&param_symbol) || only_read_once(param_symbol, scoping))
         && defaults_ready(pattern, function, param, scoping)?;
     fits.then_some(Lift {
         param,
