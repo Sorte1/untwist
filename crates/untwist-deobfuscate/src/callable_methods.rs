@@ -57,6 +57,12 @@ const LIST_OTHER: [&str; 12] = [
     "push",
 ];
 
+const DELEGATING: [&str; 4] = ["match", "replace", "replaceAll", "split"];
+
+pub(crate) fn delegates(method: &str) -> bool {
+    DELEGATING.contains(&method)
+}
+
 pub(crate) fn has(kind: Kind, method: &str) -> bool {
     let lists: [&[&str]; 3] = match kind {
         Kind::Text => [&TEXT_TO_TEXT, &TEXT_TO_LIST, &TEXT_OTHER],

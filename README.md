@@ -357,7 +357,12 @@ source (`G8(...) is not a function`), so a decoder call there stays a call, and 
 it, unless every call whose printed callee holds it provably reaches a function: a method that
 `String.prototype` or `Array.prototype` has (`padStart`, `split`, `map`, `join`, ...), named by a
 constant key, on a decoded string, a string or array literal, or the result of such a call whose
-type is known (`[1, G8("x")][G8("map")](f)[G8("join")](",")`). The default lane relies on the
+type is known (`[1, G8("x")][G8("map")](f)[G8("join")](",")`); `split`, `match`, `replace` and
+`replaceAll` have a known type only when their first argument is absent, a string, a regex literal
+or a `RegExp` made from strings by AfterPack's forwarding wrapper
+(`((rc) => (p, f) => rc(p, f))(globalThis.RegExp)`, also boxed or behind opaque tests, which this
+proof reads with the opaque values the fold below proves), since another value may take the call
+over through `Symbol.split`, `Symbol.match`, `Symbol.replace` or an own `exec`. The default lane relies on the
 built-in scan that already gates the decode; a callback the method rejects is reported by value
 (`number 5 is not a function`), not by source. The parameter is written as `globalThis` in a
 failing callee too, so an engine message may quote `globalThis.note` where the input's quotes
@@ -382,7 +387,9 @@ it, nothing writes the global object under its name or under a key the scan cann
 global object appears only as the object of a member that is not one of its own aliases:
 `globalThis`, `window`, `self`, `global`, `this` where it may be the global object, read as a
 value or through `.globalThis`, `.window`, `.self`, `.global`, `.frames`, `.parent` or `.top`,
-keeps the read), or, under `--unsafe`,
+keeps the read, and so does a call of one of its members, which hands it over as `this`, unless
+the member is a built-in function that ignores it: `parseInt`, `String`, ...; a class's `extends`
+expression and computed keys count with the `this` around the class), or, under `--unsafe`,
 `globalThis[k]` with `k` a constant string that names a callable built-in.
 AfterPack's medium preset opens a function with a counter and its incrementer
 (`let Fv = 0; const ug = () => Fv = Fv + 1 | 0;`) and routes values through arrow calls that copy
@@ -408,6 +415,10 @@ an iterated value and the source of an array or object pattern (`m is not a func
 it needs, unless the call provably reaches a function: one declared or bound to a function
 literal, or, in the unsafe lane, a built-in such as `RegExp` or `Reflect.construct`. The counter
 steps above stay in such a callee for the same reason.
+A conditional in one of those places prints as `(intermediate value)...` whatever its test, and a
+`for-of` prints a literal-test conditional that way but not one whose test is a read, so no lane
+folds a conditional there (only a callee that picks a function literal or a declared function
+nobody writes), and the opaque read in the test of a conditional a `for-of` iterates stays.
 With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states
@@ -424,8 +435,9 @@ whose AfterPack strings or opaque value were just undone) writes the loop back w
 it writes no parameter and declares no `var` or function, and drops the helpers and sentinels
 nothing reads any more. A call is kept when it may run before the helper and sentinels are
 initialised (it must come after their declarations and inside the statement list that holds them,
-so not in a later `switch` case, and when it sits in a nested function every statement up to them
-must run no code and so throw nothing: an assignment there counts only when its target is a `var`,
+so not in a later `switch` case, and when it sits in a nested function the list must not be a
+`switch` case, whose function declarations a case test or another case can call first, and every
+statement up to them must run no code and so throw nothing: an assignment there counts only when its target is a `var`,
 a parameter or a `let` declared before it in that list), when the moved arrows name `yield` or `await` or hold a
 label, or when the `next` arrow of a counted loop makes a closure. A `for-of` over anything but an
 array or string literal iterates a `const o` holding the value, so a value that is not iterable

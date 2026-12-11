@@ -2,11 +2,13 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
+use oxc_str::Ident;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bindings::resolved_symbol;
+use crate::class_this::{self, ClassThis};
 
 const GLOBAL_OBJECTS: [&str; 4] = ["globalThis", "window", "self", "global"];
 const ALIAS_KEYS: [&str; 7] = [
@@ -19,39 +21,71 @@ const ALIAS_KEYS: [&str; 7] = [
     "top",
 ];
 
-pub(crate) struct GlobalWrites {
+const QUIET_CALLS: [&str; 20] = [
+    "Array",
+    "Boolean",
+    "Date",
+    "Error",
+    "Number",
+    "Object",
+    "RegExp",
+    "String",
+    "Symbol",
+    "TypeError",
+    "decodeURI",
+    "decodeURIComponent",
+    "encodeURI",
+    "encodeURIComponent",
+    "escape",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+    "unescape",
+];
+
+#[derive(Default)]
+struct Found {
     refs: usize,
     members: usize,
     keys: FxHashSet<String>,
     key_symbols: Vec<SymbolId>,
     unknown: bool,
+    called: bool,
+}
+
+pub(crate) struct GlobalWrites {
+    keys: FxHashSet<String>,
+    open: bool,
 }
 
 impl GlobalWrites {
-    pub(crate) fn of(program: &Program<'_>, scoping: &Scoping) -> Self {
+    pub(crate) fn of(
+        program: &Program<'_>,
+        scoping: &Scoping,
+        texts: &FxHashMap<SymbolId, String>,
+    ) -> Self {
         let mut scan = Scan {
             scoping,
             this_global: true,
             same: None,
-            found: GlobalWrites {
-                refs: 0,
-                members: 0,
-                keys: FxHashSet::default(),
-                key_symbols: Vec::new(),
-                unknown: false,
-            },
+            found: Found::default(),
         };
         scan.visit_program(program);
-        scan.found
-    }
-
-    pub(crate) fn leave(&self, name: &str, texts: &FxHashMap<SymbolId, String>) -> bool {
-        let keys_plain = self.key_symbols.iter().all(|symbol| {
+        let found = scan.found;
+        let keys_plain = found.key_symbols.iter().all(|symbol| {
             texts
                 .get(symbol)
                 .is_some_and(|text| !ALIAS_KEYS.contains(&text.as_str()))
         });
-        !self.unknown && !self.keys.contains(name) && self.refs == self.members && keys_plain
+        GlobalWrites {
+            open: !found.unknown && !found.called && found.refs == found.members && keys_plain,
+            keys: found.keys,
+        }
+    }
+
+    pub(crate) fn leave(&self, name: &str) -> bool {
+        self.open && !self.keys.contains(name)
     }
 }
 
@@ -59,7 +93,7 @@ struct Scan<'s> {
     scoping: &'s Scoping,
     this_global: bool,
     same: Option<(Span, &'s str)>,
-    found: GlobalWrites,
+    found: Found,
 }
 
 enum Key<'k> {
@@ -141,11 +175,29 @@ impl<'s> Scan<'s> {
         }
     }
 
+    fn called(&mut self, callee: &Expression<'_>) {
+        let Some(member) = callee.without_parentheses().as_member_expression() else {
+            return;
+        };
+        if !self.global_object(member.object()) {
+            return;
+        }
+        let quiet = matches!(self.key(member), Key::Named(key)
+            if QUIET_CALLS.contains(&key) && self.scoping.get_root_binding(Ident::from(key)).is_none());
+        self.found.called |= !quiet;
+    }
+
     fn with_this<T>(&mut self, this_global: bool, visit: impl FnOnce(&mut Self) -> T) -> T {
         let outer = std::mem::replace(&mut self.this_global, this_global);
         let result = visit(self);
         self.this_global = outer;
         result
+    }
+}
+
+impl<'a> ClassThis<'a> for Scan<'_> {
+    fn in_class_body(&mut self, visit: &mut dyn FnMut(&mut Self)) {
+        self.with_this(false, |scan| visit(scan));
     }
 }
 
@@ -159,7 +211,17 @@ impl<'a> Visit<'a> for Scan<'_> {
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
-        self.with_this(false, |scan| walk::walk_class(scan, it));
+        class_this::walk_class(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.called(&it.callee);
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.called(&it.tag);
+        walk::walk_tagged_template_expression(self, it);
     }
 
     fn visit_this_expression(&mut self, _it: &ThisExpression) {

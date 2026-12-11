@@ -5,6 +5,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 
 use crate::callable::Callee;
+use crate::printed_slot::{destructures, destructures_target};
 
 #[derive(Default)]
 pub(crate) struct ErrorText {
@@ -31,20 +32,6 @@ struct Scan<'c, 's> {
     callee: &'c Callee<'s>,
     printed: usize,
     spans: FxHashSet<Span>,
-}
-
-fn destructures(pattern: &BindingPattern<'_>) -> bool {
-    matches!(
-        pattern,
-        BindingPattern::ArrayPattern(_) | BindingPattern::ObjectPattern(_)
-    )
-}
-
-fn destructures_target(target: &AssignmentTarget<'_>) -> bool {
-    matches!(
-        target,
-        AssignmentTarget::ArrayAssignmentTarget(_) | AssignmentTarget::ObjectAssignmentTarget(_)
-    )
 }
 
 impl<'a> Scan<'_, '_> {
@@ -119,6 +106,9 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.visit_for_statement_left(&it.left);
         self.visit_printed(&it.right);
+        if let Expression::ConditionalExpression(conditional) = it.right.without_parentheses() {
+            self.visit_printed(&conditional.test);
+        }
         self.visit_statement(&it.body);
     }
 

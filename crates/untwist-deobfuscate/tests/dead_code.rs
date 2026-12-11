@@ -674,7 +674,7 @@ fn eval_picked_from_a_literal_test_outside_callee_position_is_folded() {
         [untwist_deobfuscate::dead_code::boxed],
         @r#"
     var a = eval;
-    evaluate("typeof x");
+    (true ? evaluate : 0)("typeof x");
     "#
     );
 }

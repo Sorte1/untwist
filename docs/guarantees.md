@@ -154,8 +154,9 @@ README lists them in full; in short:
 - a classic script's top-level binding that AfterPack's callee proof reads (a binding assigned a
   function once) is written through the global object only in the ways that proof's scan sees:
   not through a host property or call that returns the global object (`document.defaultView`,
-  `frames[0].parent`, `opener`), nor through code text run as global code (`Function`, an
-  indirect `eval`, a timer string);
+  `frames[0].parent`, `opener`), nor through a host function that calls a strict function with
+  the global object as `this` (a timer or event callback), nor through code text run as global
+  code (`Function`, an indirect `eval`, a timer string);
 - the global `globalThis` still names the global object, so AfterPack's opaque value and key fold
   to numbers, and `decode-afterpack-strings` writes `globalThis` for the wrapper's global-object
   parameter, although the program may reach the global object through a value the scan does not
