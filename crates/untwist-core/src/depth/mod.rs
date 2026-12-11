@@ -13,6 +13,9 @@ mod typescript;
 mod wasm;
 mod words;
 
+#[cfg(test)]
+mod window_tests;
+
 use context::{Contexts, Ctx, Frame, Frames, Head};
 use levels::{Level, Levels, Speculative};
 use lexer::{Tok, BEFORE_EXPR, LINE_TOKEN, RUN, SPECIAL};
@@ -122,7 +125,16 @@ fn scan_flips(
 }
 
 fn scan_pass(source: &str, limits: &Limits, goal: Goal, flip: bool) -> Result<Pass, DepthRefusal> {
+    scan_pass_in_windows(source, (limits, goal, flip), CODE_WINDOW)
+}
+
+fn scan_pass_in_windows(
+    source: &str,
+    (limits, goal, flip): (&Limits, Goal, bool),
+    window: usize,
+) -> Result<Pass, DepthRefusal> {
     let mut scanner = Scanner::new(source.as_bytes(), limits, goal, flip)?;
+    scanner.code_window = window;
     scanner.contexts.flip = flip;
     let outcome = scanner.run();
     if scanner.restart {
@@ -159,6 +171,7 @@ impl DepthScan {
     }
 }
 
+const CODE_WINDOW: usize = 1 << 14;
 const PENDING_SEMI: u8 = 1;
 const PENDING_BODY: u8 = 2;
 const PENDING_ARROW: u8 = 4;
@@ -225,6 +238,7 @@ struct Scanner<'s> {
     regexes: u32,
     templates: u32,
     jsx_elements: u32,
+    code_window: usize,
 }
 
 impl<'s> Scanner<'s> {
@@ -265,6 +279,7 @@ impl<'s> Scanner<'s> {
             regexes: 0,
             templates: 0,
             jsx_elements: 0,
+            code_window: CODE_WINDOW,
         })
     }
 

@@ -1,4 +1,6 @@
 mod aliased;
+#[cfg(test)]
+mod aliased_chunk_tests;
 mod aliased_flows;
 mod aliased_solve;
 mod annex_b;
