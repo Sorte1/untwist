@@ -13,6 +13,7 @@ use crate::semantic::{every_global_foreign, is_foreign_global, program_is_strict
 
 mod aliases;
 mod allow;
+mod audit;
 mod escapes;
 mod functions;
 mod keys;
@@ -25,6 +26,10 @@ mod targets;
 mod windows;
 
 use allow::Root;
+pub use audit::audit_scans_for_tests;
+use audit::Outcome;
+#[cfg(feature = "test-hooks")]
+pub use audit::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
 
 use reach::{
     call_of, key_of, member_of, member_parts, Key, CODE_RUNNERS, CONTEXT_RUNNERS, REACHING_KEYS,
@@ -203,6 +208,7 @@ struct Scan<'s> {
     reached: RefCell<FxHashMap<usize, bool>>,
     scoping: &'s Scoping,
     reliance: &'s Reliance,
+    lazy: bool,
     writes_only: bool,
     unknown_keys_plain: bool,
     first_only: bool,
@@ -217,7 +223,20 @@ struct Scan<'s> {
     host_member: Option<usize>,
     window_escaped: bool,
     window_writes: Cell<bool>,
+    deferring: Cell<bool>,
+    deferred: RefCell<Vec<u64>>,
     discarded: Option<usize>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Mode<'m> {
+    writes_only: bool,
+    unknown_keys_plain: bool,
+    first_only: bool,
+    statics: bool,
+    settles: bool,
+    skipped: Option<&'m FxHashSet<Span>>,
+    plain_keys: Option<&'m FxHashSet<SymbolId>>,
 }
 
 fn names_a_foreign_root(scoping: &Scoping, reliance: &Reliance) -> bool {
@@ -266,13 +285,15 @@ pub fn scan(
     writes_only: bool,
     reliance: &Reliance,
 ) -> Scanned {
-    let mut scan = Scan::new(program, scoping, module, reliance);
-    scan.writes_only = writes_only;
-    scan.visit_program(program);
-    scan.settle_window_flows();
+    let mode = Mode {
+        writes_only,
+        settles: true,
+        ..Mode::default()
+    };
+    let outcome = run(program, scoping, (module, reliance), mode);
     Scanned {
-        verdict: scan.verdict,
-        promise_written: scan.promise_written,
+        verdict: outcome.verdict,
+        promise_written: outcome.promise_written,
     }
 }
 
@@ -282,10 +303,11 @@ pub fn scan_with_unknown_keys_plain(
     module: bool,
     reliance: &Reliance,
 ) -> Builtins {
-    let mut scan = Scan::new(program, scoping, module, reliance);
-    scan.unknown_keys_plain = true;
-    scan.visit_program(program);
-    scan.verdict
+    let mode = Mode {
+        unknown_keys_plain: true,
+        ..Mode::default()
+    };
+    run(program, scoping, (module, reliance), mode).verdict
 }
 
 pub fn scan_outside(
@@ -321,21 +343,42 @@ fn outside(
     (skipped, plain_keys): (&FxHashSet<Span>, Option<&FxHashSet<SymbolId>>),
     statics: bool,
 ) -> Builtins {
-    let mut scan = Scan::new(program, scoping, module, reliance);
-    scan.skipped = Some(skipped);
-    scan.plain_keys = plain_keys;
-    scan.statics = statics;
-    scan.visit_program(program);
-    scan.settle_window_flows();
-    scan.verdict
+    let mode = Mode {
+        statics,
+        settles: true,
+        skipped: Some(skipped),
+        plain_keys,
+        ..Mode::default()
+    };
+    run(program, scoping, (module, reliance), mode).verdict
 }
 
 pub fn intact(program: &Program<'_>, scoping: &Scoping, module: bool, reliance: &Reliance) -> bool {
-    let mut scan = Scan::new(program, scoping, module, reliance);
-    scan.first_only = true;
-    scan.visit_program(program);
-    scan.settle_window_flows();
-    scan.verdict == Builtins::Intact
+    let mode = Mode {
+        first_only: true,
+        settles: true,
+        ..Mode::default()
+    };
+    run(program, scoping, (module, reliance), mode).verdict == Builtins::Intact
+}
+
+fn run<'s>(
+    program: &'s Program<'s>,
+    scoping: &'s Scoping,
+    (module, reliance): (bool, &'s Reliance),
+    mode: Mode<'s>,
+) -> Outcome {
+    let auditing = audit::auditing();
+    let outcome = Scan::new(program, scoping, module, reliance)
+        .with(mode, true)
+        .finish(mode.settles, auditing);
+    if auditing {
+        let full = Scan::new(program, scoping, module, reliance)
+            .with(mode, false)
+            .finish(mode.settles, true);
+        audit::same(&outcome, &full);
+    }
+    outcome
 }
 
 impl<'s> Scan<'s> {
@@ -358,6 +401,7 @@ impl<'s> Scan<'s> {
             reached: RefCell::new(FxHashMap::default()),
             scoping,
             reliance,
+            lazy: true,
             writes_only: false,
             unknown_keys_plain: false,
             first_only: false,
@@ -372,7 +416,35 @@ impl<'s> Scan<'s> {
             host_member: None,
             window_escaped: false,
             window_writes: Cell::new(false),
+            deferring: Cell::new(false),
+            deferred: RefCell::new(Vec::new()),
             discarded: None,
+        }
+    }
+
+    fn with(mut self, mode: Mode<'s>, lazy: bool) -> Self {
+        self.lazy = lazy;
+        self.writes_only = mode.writes_only;
+        self.unknown_keys_plain = mode.unknown_keys_plain;
+        self.first_only = mode.first_only;
+        self.statics = mode.statics;
+        self.skipped = mode.skipped;
+        self.plain_keys = mode.plain_keys;
+        self
+    }
+
+    fn finish(mut self, settles: bool, complete: bool) -> Outcome {
+        self.visit_program(self.program);
+        if settles {
+            self.settle_window_flows();
+        }
+        self.lazy = false;
+        let window_escaped = self.window_escaped || (complete && self.deferred_escape());
+        Outcome {
+            verdict: self.verdict,
+            promise_written: self.promise_written,
+            window_writes: self.window_writes.get(),
+            window_escaped,
         }
     }
 }
@@ -399,7 +471,11 @@ impl Scan<'_> {
     }
 
     pub(super) fn numeric_key(&self, key: &Expression<'_>) -> bool {
+        if self.lazy && !numeric::reads_bindings(key) {
+            return audit::wrong_shapes() || numeric::is_harmless_shape(key, self.scoping);
+        }
         let numeric = self.numeric.get_or_init(|| {
+            self.record("numeric");
             numeric::key_bindings(
                 self.program,
                 self.scoping,
@@ -443,9 +519,20 @@ impl Scan<'_> {
             && !self.scoping.symbol_is_mutated(symbol)
     }
 
+    fn record(&self, fact: &'static str) {
+        if self.lazy {
+            audit::built(fact);
+        }
+    }
+
     pub(super) fn window_local(&self, symbol: SymbolId) -> bool {
+        if self.deferring.get() && self.windows.get().is_none() {
+            windows::defer(&mut self.deferred.borrow_mut(), symbol);
+            return false;
+        }
         self.windows
             .get_or_init(|| {
+                self.record("windows");
                 let consts = self
                     .consts
                     .get_or_init(|| keys::const_keys(self.program, self.scoping));
@@ -541,15 +628,25 @@ impl Scan<'_> {
     }
 
     pub(super) fn global_aliases(&self) -> &aliases::GlobalAliases {
-        self.aliases
-            .get_or_init(|| aliases::global_aliases(self.program, self.scoping))
+        self.aliases.get_or_init(|| {
+            self.record("aliases");
+            aliases::global_aliases(self.program, self.scoping)
+        })
+    }
+
+    fn is_alias_symbol(&self, symbol: SymbolId) -> bool {
+        let constant = self
+            .scoping
+            .symbol_flags(symbol)
+            .contains(SymbolFlags::ConstVariable);
+        (constant || !self.lazy) && self.global_aliases().contains(&symbol)
     }
 
     pub(super) fn is_global_alias(&self, id: &IdentifierReference<'_>) -> bool {
         id.reference_id
             .get()
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            .is_some_and(|symbol| self.global_aliases().contains(&symbol))
+            .is_some_and(|symbol| self.is_alias_symbol(symbol))
     }
 
     fn is_global_object(&self, expression: &Expression<'_>) -> bool {
@@ -934,6 +1031,9 @@ impl Scan<'_> {
             }
             _ => {}
         }
+        if self.inert_identifier(expression) {
+            return;
+        }
         if self.writes_only || !(self.is_root(expression) || self.window_value(expression)) {
             self.visit_expression(expression);
         } else {
@@ -943,12 +1043,24 @@ impl Scan<'_> {
 
     fn visit_local_value(&mut self, symbol: Option<SymbolId>, expression: &Expression<'_>) {
         let local = symbol.is_some_and(|symbol| !self.is_script_global(symbol));
+        let quiet = !self.writes_only && self.inert_identifier(expression);
+        if local && quiet && !self.is_root(expression) {
+            return;
+        }
         if local && !self.writes_only && !self.is_root(expression) && self.window_value(expression)
         {
             self.visit_root_parts(expression);
         } else {
             self.visit_expression(expression);
         }
+    }
+
+    fn inert_identifier(&self, expression: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = expression else {
+            return false;
+        };
+        let name = id.name.as_str();
+        self.lazy && !REACHING_KEYS.contains(&name) && !modules::LOADERS.contains(&name)
     }
 
     fn not_allowed(&mut self) {
@@ -1061,7 +1173,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         if !self.writes_only && self.timer_member(it).is_some() && !self.is_root(it) {
             self.aliased();
         }
-        if !self.writes_only && self.window_value(it) {
+        if !self.writes_only && !self.window_escaped && self.escapes_now(it) {
             self.window_escaped = true;
         }
         if !self.writes_only && (self.is_root(it) || self.reads_prototypes(it)) {
@@ -1117,7 +1229,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         if id
             .symbol_id
             .get()
-            .is_some_and(|symbol| self.global_aliases().contains(&symbol))
+            .is_some_and(|symbol| self.is_alias_symbol(symbol))
         {
             self.visit_unless_root(init);
             return;

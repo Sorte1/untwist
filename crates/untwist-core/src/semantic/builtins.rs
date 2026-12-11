@@ -6,8 +6,11 @@ use crate::semantic::has_module_syntax;
 mod scan;
 
 pub use scan::{
-    intact, scan, scan_outside, scan_outside_with_regexp_statics, scan_with_unknown_keys_plain,
+    audit_scans_for_tests, intact, scan, scan_outside, scan_outside_with_regexp_statics,
+    scan_with_unknown_keys_plain,
 };
+#[cfg(feature = "test-hooks")]
+pub use scan::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
 
 use oxc_semantic::Scoping;
 

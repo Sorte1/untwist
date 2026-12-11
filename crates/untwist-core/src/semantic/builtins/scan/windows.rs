@@ -6,7 +6,7 @@ use rustc_hash::FxHashSet;
 
 use super::keys::{literal_text, ConstKeys};
 use super::reach::{call_of, key_of, member_of, Key, CODE_RUNNERS, TIMERS};
-use super::{Scan, This, GLOBAL_OBJECTS};
+use super::{Builtins, Scan, This, GLOBAL_OBJECTS};
 
 const WINDOW_CALLS: [&str; 2] = ["open", "composedPath"];
 
@@ -23,6 +23,16 @@ const WINDOW_ROUTES: [&str; 9] = [
 ];
 
 pub(super) type WindowLocals = FxHashSet<SymbolId>;
+
+const WORD: usize = u64::BITS as usize;
+
+pub(super) fn defer(deferred: &mut Vec<u64>, symbol: SymbolId) {
+    let index = symbol.index();
+    if deferred.len() <= index / WORD {
+        deferred.resize(index / WORD + 1, 0);
+    }
+    deferred[index / WORD] |= 1 << (index % WORD);
+}
 
 fn is_route(name: &str) -> bool {
     WINDOW_ROUTES.contains(&name) || GLOBAL_OBJECTS.contains(&name)
@@ -282,7 +292,27 @@ impl Scan<'_> {
         slot && window
     }
 
+    pub(super) fn escapes_now(&self, expression: &Expression<'_>) -> bool {
+        self.deferring.set(self.lazy);
+        let escapes = self.window_value(expression);
+        self.deferring.set(false);
+        escapes
+    }
+
+    pub(super) fn deferred_escape(&self) -> bool {
+        let deferred = self.deferred.take();
+        deferred.iter().enumerate().any(|(word, bits)| {
+            (0..WORD)
+                .filter(|bit| bits & (1 << bit) != 0)
+                .any(|bit| self.window_local(SymbolId::from_usize(word * WORD + bit)))
+        })
+    }
+
     pub(super) fn settle_window_flows(&mut self) {
+        let open = !self.writes_only && self.verdict == Builtins::Intact;
+        if open && self.window_writes.get() && !self.window_escaped && self.deferred_escape() {
+            self.window_escaped = true;
+        }
         if self.window_escaped && self.window_writes.get() {
             self.not_allowed();
         }

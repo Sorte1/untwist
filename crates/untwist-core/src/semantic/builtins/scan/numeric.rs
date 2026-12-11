@@ -133,6 +133,37 @@ fn is_led(
     }
 }
 
+pub(super) fn reads_bindings(expression: &Expression<'_>) -> bool {
+    let expression = expression.without_parentheses();
+    if matches!(key_of(expression), Key::Other) {
+        return false;
+    }
+    match expression {
+        Expression::BinaryExpression(binary) => {
+            binary.operator == BinaryOperator::Addition
+                && (reads_bindings(&binary.left) || reads_bindings(&binary.right))
+        }
+        Expression::Identifier(_) => true,
+        Expression::AssignmentExpression(assignment) => match assignment.operator {
+            AssignmentOperator::Assign => reads_bindings(&assignment.right),
+            AssignmentOperator::Addition => true,
+            _ => false,
+        },
+        Expression::SequenceExpression(sequence) => {
+            sequence.expressions.last().is_some_and(reads_bindings)
+        }
+        Expression::ConditionalExpression(conditional) => {
+            reads_bindings(&conditional.consequent) || reads_bindings(&conditional.alternate)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn is_harmless_shape(expression: &Expression<'_>, scoping: &Scoping) -> bool {
+    let none = NumericBindings::default();
+    is_led(expression, scoping, &none, &none)
+}
+
 pub(super) fn is_harmless_key(
     expression: &Expression<'_>,
     scoping: &Scoping,
