@@ -24,6 +24,7 @@ pub(crate) struct Before {
 struct Flags {
     deferred: bool,
     round: bool,
+    answerable: Option<&'static str>,
     walk_whole: bool,
     binding_moved: bool,
 }
@@ -33,6 +34,7 @@ impl Flags {
         Self {
             deferred: opts.deferred_pending.get(),
             round: opts.round_requested.get(),
+            answerable: opts.round_answerable.get(),
             walk_whole: opts.walk_whole.get(),
             binding_moved: opts.binding_moved.get(),
         }
@@ -41,6 +43,7 @@ impl Flags {
     fn apply(self, opts: &PassOptions) {
         opts.deferred_pending.set(self.deferred);
         opts.round_requested.set(self.round);
+        opts.round_answerable.set(self.answerable);
         opts.walk_whole.set(self.walk_whole);
         opts.binding_moved.set(self.binding_moved);
     }

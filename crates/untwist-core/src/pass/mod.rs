@@ -3,6 +3,7 @@ pub mod group;
 pub mod interest;
 pub mod memo;
 pub mod repeated;
+pub mod rounds;
 mod settled;
 pub mod skip;
 pub mod trace;
@@ -92,6 +93,8 @@ pub struct PassOptions {
     pub defer_disabled: Cell<bool>,
     #[doc(hidden)]
     pub round_requested: Cell<bool>,
+    #[doc(hidden)]
+    pub round_answerable: Cell<Option<&'static str>>,
     #[doc(hidden)]
     pub walk_whole: Cell<bool>,
     #[doc(hidden)]
@@ -207,6 +210,7 @@ impl Default for PassOptions {
             deferred_pending: Cell::new(false),
             defer_disabled: Cell::new(false),
             round_requested: Cell::new(false),
+            round_answerable: Cell::new(None),
             walk_whole: Cell::new(false),
             binding_moved: Cell::new(false),
             changes_before_program_hook: Cell::new(0),
@@ -274,6 +278,13 @@ impl<'a> Cx<'a, '_> {
 
     pub fn request_round(&mut self) {
         self.opts.round_requested.set(true);
+    }
+
+    pub fn request_answerable_round(&mut self) {
+        match self.opts.round_answerable.get() {
+            Some(asker) if asker != self.pass_name => self.opts.round_requested.set(true),
+            _ => self.opts.round_answerable.set(Some(self.pass_name)),
+        }
     }
 
     #[inline]
@@ -463,6 +474,14 @@ pub trait Pass<'a> {
         (before == now).then(|| after.clone())
     }
     fn carry(&mut self, _carried: &Carried) {}
+    fn answer_round(
+        &mut self,
+        _program: &Program<'a>,
+        _scoping: &Scoping,
+        _opts: &PassOptions,
+    ) -> Option<Vec<(usize, Note)>> {
+        None
+    }
     fn enter_program(&mut self, _node: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {}
     fn exit_program(&mut self, _node: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {}
     fn enter_statements(&mut self, _node: &mut AVec<'a, Statement<'a>>, _cx: &mut Cx<'a, '_>) {}
