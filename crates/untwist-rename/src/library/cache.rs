@@ -1,13 +1,16 @@
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
+use std::thread::ThreadId;
 
 use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHasher};
+use untwist_core::pass::memo;
 
+use super::audit;
 use super::shape::{shape_program, Shaped};
 use super::table::Table;
 use super::LibraryNames;
@@ -20,11 +23,18 @@ struct Key {
     bindings: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quiet {
+    thread: ThreadId,
+    key: memo::Key,
+}
+
 struct Entry {
     table: Weak<Table>,
     key: Key,
     declared: Vec<(SymbolId, Span)>,
     found: Arc<LibraryNames>,
+    quiet: Option<Quiet>,
 }
 
 static LAST: Mutex<Option<Entry>> = Mutex::new(None);
@@ -39,6 +49,33 @@ fn last() -> std::sync::MutexGuard<'static, Option<Entry>> {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
     }
+}
+
+pub fn quiet(program: &Program<'_>) -> Option<Quiet> {
+    memo::current(program).map(|key| Quiet {
+        thread: std::thread::current().id(),
+        key,
+    })
+}
+
+fn quiet_after_traversal(program: &Program<'_>) -> Option<Quiet> {
+    memo::after_traversal(program).map(|key| Quiet {
+        thread: std::thread::current().id(),
+        key,
+    })
+}
+
+pub fn renamed(before: Option<Quiet>, program: &Program<'_>, renames: usize, keeps_shapes: bool) {
+    let Some(before) = before.filter(|_| renames > 0) else {
+        return;
+    };
+    let mut guard = last();
+    let Some(entry) = guard.as_mut().filter(|entry| entry.quiet == Some(before)) else {
+        return;
+    };
+    entry.quiet = keeps_shapes
+        .then(|| quiet_after_traversal(program))
+        .flatten();
 }
 
 fn key_of(shaped: &Shaped<'_, '_>, scoping: &Scoping) -> Key {
@@ -107,23 +144,58 @@ fn remapped(entry: &Entry, scoping: &Scoping) -> Option<LibraryNames> {
     })
 }
 
+fn same_table(entry: &Entry, table: &Arc<Table>) -> bool {
+    entry
+        .table
+        .upgrade()
+        .is_some_and(|known| Arc::ptr_eq(&known, table))
+}
+
+fn found_for(entry: &Entry, scoping: &Scoping) -> Option<Arc<LibraryNames>> {
+    if same_ids(&entry.declared, scoping) {
+        return Some(Arc::clone(&entry.found));
+    }
+    remapped(entry, scoping).map(Arc::new)
+}
+
 fn reuse(
     entry: &Entry,
     table: &Arc<Table>,
     key: Key,
     scoping: &Scoping,
 ) -> Option<Arc<LibraryNames>> {
-    let same_table = entry
-        .table
-        .upgrade()
-        .is_some_and(|known| Arc::ptr_eq(&known, table));
-    if !same_table || entry.key != key {
+    if !same_table(entry, table) || entry.key != key {
         return None;
     }
-    if same_ids(&entry.declared, scoping) {
-        return Some(Arc::clone(&entry.found));
-    }
-    remapped(entry, scoping).map(Arc::new)
+    found_for(entry, scoping)
+}
+
+fn quietly(
+    table: &Arc<Table>,
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> Option<(Key, Arc<LibraryNames>)> {
+    let now = quiet(program)?;
+    let guard = last();
+    let entry = guard
+        .as_ref()
+        .filter(|entry| entry.quiet == Some(now) && same_table(entry, table))?;
+    Some((entry.key, found_for(entry, scoping)?))
+}
+
+fn audited(
+    table: &Table,
+    program: &Program<'_>,
+    scoping: &Scoping,
+    (key, found): (Key, &LibraryNames),
+    compute: impl FnOnce(&Table, &Shaped<'_, '_>, &Scoping) -> LibraryNames,
+) {
+    let shaped = shape_program(program, scoping);
+    let fresh = compute(table, &shaped, scoping);
+    audit::check(
+        key_of(&shaped, scoping) == key,
+        audit::same_names(&fresh, found),
+    );
 }
 
 pub(super) fn matched(
@@ -134,6 +206,13 @@ pub(super) fn matched(
 ) -> Arc<LibraryNames> {
     if table.is_empty() {
         return Arc::new(LibraryNames::default());
+    }
+    if let Some((key, found)) = quietly(table, program, scoping) {
+        audit::quiet_hit();
+        if audit::auditing() {
+            audited(table, program, scoping, (key, &found), compute);
+        }
+        return found;
     }
     matched_with(|_| Arc::clone(table), program, scoping, compute)
 }
@@ -150,12 +229,15 @@ pub(super) fn matched_with(
         return Arc::new(LibraryNames::default());
     }
     let key = key_of(&shaped, scoping);
-    let cached = last()
-        .as_ref()
-        .and_then(|entry| reuse(entry, table, key, scoping));
-    if let Some(found) = cached {
+    let mut guard = last();
+    let cached = guard
+        .as_mut()
+        .and_then(|entry| Some((reuse(entry, table, key, scoping)?, entry)));
+    if let Some((found, entry)) = cached {
+        entry.quiet = quiet(program);
         return found;
     }
+    drop(guard);
     COMPUTED.fetch_add(1, Ordering::Relaxed);
     let found = Arc::new(compute(table, &shaped, scoping));
     let declared = symbols_of(&found)
@@ -167,6 +249,7 @@ pub(super) fn matched_with(
         key,
         declared,
         found: Arc::clone(&found),
+        quiet: quiet(program),
     });
     found
 }

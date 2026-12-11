@@ -1,4 +1,5 @@
 pub mod annotate;
+pub mod audit;
 pub mod cache;
 pub mod collection;
 mod guard;

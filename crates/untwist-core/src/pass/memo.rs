@@ -106,6 +106,17 @@ fn key_of(program: &Program<'_>) -> Option<Key> {
     })
 }
 
+pub fn current(program: &Program<'_>) -> Option<Key> {
+    key_of(program)
+}
+
+pub fn after_traversal(program: &Program<'_>) -> Option<Key> {
+    key_of(program).map(|key| Key {
+        edits: key.edits.wrapping_add(1),
+        ..key
+    })
+}
+
 pub fn recall<T: Any + Clone>(kind: &'static str, program: &Program<'_>) -> Recall<T> {
     let Some(key) = key_of(program) else {
         return Recall::Bypass;
