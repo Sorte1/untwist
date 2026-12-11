@@ -20,6 +20,7 @@ use untwist_eval::fold::{fold_to_const, Const, FoldOptions};
 use crate::constant_test::literal_truthiness;
 use crate::merge_rename::{hoist_needs_braces, shadows_dropped, DroppedBranch, Givers};
 use crate::notes;
+use crate::printed_slot::{self, Slot};
 
 pub const PASS: &str = "dead-code";
 
@@ -842,6 +843,19 @@ impl<'a> DeadCode<'a> {
         }
     }
 
+    fn prints_conditional(&mut self, chosen: &Expression<'a>, cx: &Cx<'a, '_>) -> bool {
+        match printed_slot::slot(cx.tcx) {
+            Slot::Plain => false,
+            Slot::Printed => true,
+            Slot::Callee => {
+                let scoping = cx.scoping();
+                *self.eval.get_or_insert_with(|| may_call_eval(scoping))
+                    || *self.with.get_or_insert_with(|| has_with(scoping))
+                    || !printed_slot::callable(chosen, scoping)
+            }
+        }
+    }
+
     fn is_unfoldable_result(
         &mut self,
         chosen: &Expression<'a>,
@@ -888,6 +902,9 @@ impl<'a> DeadCode<'a> {
                 } else {
                     &conditional.alternate
                 };
+                if self.prints_conditional(chosen, cx) {
+                    return None;
+                }
                 (!self.is_unfoldable_result(chosen, guarded, cx)).then_some(value)
             }
             Expression::LogicalExpression(logical) => {

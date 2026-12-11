@@ -15,6 +15,7 @@ use super::envelope::Envelope;
 use super::sandbox::Sandbox;
 use crate::bindings::resolved_symbol;
 use crate::callable::Callee;
+use crate::class_this::{self, ClassThis};
 use crate::error_text::ErrorText;
 use crate::pure_calls::literal_data;
 
@@ -62,6 +63,15 @@ fn literal_call(call: &CallExpression<'_>) -> bool {
         })
 }
 
+impl<'a> ClassThis<'a> for Uses<'_, '_> {
+    fn in_class_body(&mut self, visit: &mut dyn FnMut(&mut Self)) {
+        let outer = self.this_global;
+        self.this_global = false;
+        visit(self);
+        self.this_global = outer;
+    }
+}
+
 impl<'a> Visit<'a> for Uses<'_, '_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Expression::Identifier(callee) = &it.callee {
@@ -98,10 +108,10 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
     }
 
     fn visit_class(&mut self, it: &Class<'a>) {
-        let outer = (self.strict, self.this_global);
-        (self.strict, self.this_global) = (true, false);
-        walk::walk_class(self, it);
-        (self.strict, self.this_global) = outer;
+        let outer = self.strict;
+        self.strict = true;
+        class_this::walk_class(self, it);
+        self.strict = outer;
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {

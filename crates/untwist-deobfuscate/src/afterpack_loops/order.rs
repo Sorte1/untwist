@@ -6,7 +6,7 @@ use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolFlags;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::bindings::resolved_symbol;
 use crate::hooked::Hooks;
@@ -22,6 +22,7 @@ pub(super) struct Order {
     lists: Vec<List>,
     placed: FxHashMap<Span, (usize, usize)>,
     functions: Vec<Span>,
+    cases: FxHashSet<Span>,
 }
 
 fn inert(expr: &Expression<'_>, depth: u32) -> bool {
@@ -145,6 +146,12 @@ impl Order {
         })
     }
 
+    fn in_case(&self, list: &List) -> bool {
+        list.spans
+            .first()
+            .is_some_and(|first| self.cases.contains(first))
+    }
+
     pub(super) fn initialised(&self, site: Span, declarators: &[Span]) -> bool {
         let mut places = declarators.iter().map(|span| self.placed.get(span));
         let Some(Some(&(list, mut last))) = places.next() else {
@@ -167,7 +174,8 @@ impl Order {
         let inside = list.spans[last + 1..]
             .iter()
             .any(|span| span.start <= site.start && site.end <= span.end);
-        after && inside && (list.inert > last || !self.nested(list, site))
+        let quiet_before = list.inert > last && !self.in_case(list);
+        after && inside && (quiet_before || !self.nested(list, site))
     }
 }
 
@@ -176,8 +184,10 @@ pub(super) fn order(program: &Program<'_>, scoping: &Scoping) -> Order {
         lists: Vec::new(),
         placed: FxHashMap::default(),
         functions: Vec::new(),
+        cases: FxHashSet::default(),
     };
     let functions = RefCell::new(Vec::new());
+    let cases = RefCell::new(FxHashSet::default());
     {
         let mut statements = |it: &AVec<'_, Statement<'_>>| order.record(it, scoping);
         let mut function = |it: &Function<'_>| {
@@ -192,7 +202,18 @@ pub(super) fn order(program: &Program<'_>, scoping: &Scoping) -> Order {
             functions.borrow_mut().push(it.span);
             true
         };
+        let mut statement = |it: &Statement<'_>| {
+            if let Statement::SwitchStatement(switch) = it {
+                cases.borrow_mut().extend(
+                    switch
+                        .cases
+                        .iter()
+                        .filter_map(|case| case.consequent.first().map(GetSpan::span)),
+                );
+            }
+        };
         Hooks {
+            statement: Some(&mut statement),
             statements: Some(&mut statements),
             function: Some(&mut function),
             arrow: Some(&mut arrow),
@@ -202,5 +223,6 @@ pub(super) fn order(program: &Program<'_>, scoping: &Scoping) -> Order {
         .visit_program(program);
     }
     order.functions = functions.into_inner();
+    order.cases = cases.into_inner();
     order
 }

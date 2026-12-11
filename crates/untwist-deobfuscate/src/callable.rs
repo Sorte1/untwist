@@ -11,7 +11,8 @@ use untwist_eval::fold::{fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
 use crate::callable_facts::{self, Facts};
-use crate::callable_methods::{has, result, Kind};
+use crate::callable_methods::{delegates, has, result, Kind};
+use crate::callable_regexp;
 
 const GLOBAL: &str = "globalThis";
 const MAX_DEPTH: u32 = 16;
@@ -75,6 +76,7 @@ pub(crate) struct Callee<'s> {
     bound: FxHashMap<SymbolId, Bound>,
     facts: Facts,
     fixed: RefCell<FxHashMap<SymbolId, bool>>,
+    regexp_makers: FxHashSet<SymbolId>,
 }
 
 #[derive(Clone, Copy)]
@@ -159,6 +161,7 @@ impl<'s> Callee<'s> {
             bound: FxHashMap::default(),
             facts: callable_facts::facts(program, scoping, built_ins_intact, decoded),
             fixed: RefCell::default(),
+            regexp_makers: FxHashSet::default(),
         };
         let mut functions = Functions {
             found: FxHashSet::default(),
@@ -173,7 +176,12 @@ impl<'s> Callee<'s> {
             passed: FxHashMap::default(),
         };
         parameters.visit_program(program);
-        parameters.settle()
+        let mut callee = parameters.settle();
+        let makers = callable_regexp::makers(program, scoping, &|symbol| {
+            callee.symbol_bound(symbol) == Some(Bound::BuiltIn("RegExp"))
+        });
+        callee.regexp_makers = makers;
+        callee
     }
 
     fn fixed(&self, symbol: SymbolId) -> bool {
@@ -358,10 +366,41 @@ impl<'s> Callee<'s> {
             Expression::CallExpression(call) if !call.optional => {
                 let member = call.callee.without_parentheses().as_member_expression()?;
                 let (kind, key) = self.method(member, depth + 1)?;
+                if delegates(key) && !self.plain_pattern(call.arguments.first(), depth + 1) {
+                    return None;
+                }
                 result(kind, key)
             }
             _ => None,
         }
+    }
+
+    fn plain_pattern(&self, pattern: Option<&Argument<'_>>, depth: u32) -> bool {
+        let Some(pattern) = pattern else {
+            return true;
+        };
+        pattern
+            .as_expression()
+            .is_some_and(|pattern| match pattern.without_parentheses() {
+                Expression::RegExpLiteral(_) => true,
+                Expression::CallExpression(call) if self.fresh_regexp(call, depth) => true,
+                _ => self.kind_of(pattern, depth) == Some(Kind::Text),
+            })
+    }
+
+    fn fresh_regexp(&self, call: &CallExpression<'_>, depth: u32) -> bool {
+        let Expression::Identifier(maker) = call.callee.without_parentheses() else {
+            return false;
+        };
+        let texts = call.arguments.iter().all(|argument| {
+            argument
+                .as_expression()
+                .is_some_and(|argument| self.kind_of(argument, depth + 1) == Some(Kind::Text))
+        });
+        !call.optional
+            && texts
+            && resolved_symbol(maker, self.scoping)
+                .is_some_and(|symbol| self.regexp_makers.contains(&symbol))
     }
 
     fn global_name(&self, expr: &Expression<'_>) -> Option<&'static str> {

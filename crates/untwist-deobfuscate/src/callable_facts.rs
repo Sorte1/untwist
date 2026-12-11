@@ -174,7 +174,7 @@ impl Seen {
             return true;
         }
         let name = scoping.symbol_name(symbol);
-        globals.is_some_and(|globals| !is_shared_global(name) && globals.leave(name, &self.texts))
+        globals.is_some_and(|globals| !is_shared_global(name) && globals.leave(name))
     }
 
     fn settles(
@@ -329,7 +329,7 @@ pub(crate) fn facts(
     }
     let mut seen = seen.into_inner();
     let levels = Levels::new(std::mem::take(&mut seen.functions));
-    let globals = unsafe_lane.then(|| GlobalWrites::of(program, scoping));
+    let globals = unsafe_lane.then(|| GlobalWrites::of(program, scoping, &seen.texts));
     let assigned = seen
         .writes
         .keys()
