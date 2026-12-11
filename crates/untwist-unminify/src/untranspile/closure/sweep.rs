@@ -5,6 +5,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
+use untwist_core::semantic::is_shared_global;
 
 use super::runtime::{Key, Runtime};
 use super::walk::Walk;
@@ -96,7 +97,24 @@ fn kept_reads(
     reads
         .keys
         .extend(symbols.found.into_iter().map(Key::Symbol));
+    reads.keys.extend(shared_keys(runtime, scoping));
+    reads.namespace |= runtime
+        .namespace
+        .is_some_and(|root| is_shared_global(scoping.symbol_name(root)));
     reads
+}
+
+fn shared_keys(runtime: &Runtime, scoping: &Scoping) -> Vec<Key> {
+    let namespace_shared = runtime
+        .namespace
+        .is_some_and(|root| is_shared_global(scoping.symbol_name(root)));
+    trusted(runtime)
+        .filter(|(_, key)| match key {
+            Key::Symbol(symbol) => is_shared_global(scoping.symbol_name(*symbol)),
+            Key::Path(_) => namespace_shared,
+        })
+        .map(|(_, key)| key.clone())
+        .collect()
 }
 
 fn visit_kept<'a>(statement: &Statement<'a>, runtime: &Runtime, symbols: &mut Walk<'_, '_>) {

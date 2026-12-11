@@ -116,7 +116,8 @@ README lists them in full; in short:
   compare its `raw` array with the object, so every such call becomes a tagged template
   ([untranspile](known-divergences/untranspile.md));
 - a value Closure Compiler destructures through `makeIterator` (or the copy of it `ADVANCED`
-  output inlines) is iterable, nothing observes
+  output inlines, whose iterator method's `call` is then `Function.prototype.call`) is iterable,
+  nothing observes
   whether its iterator is closed early or how often its `next` is called once it is done, and the
   result that ends it has no `value` (a generator destructured past its last `yield` returns
   nothing), so the run becomes an array pattern, and nothing observes whether an array pattern

@@ -6,7 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass, PassCtor};
 use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
-use untwist_core::semantic::has_module_syntax;
+use untwist_core::semantic::{has_module_syntax, is_shared_global};
 
 mod advanced;
 mod agen_roles;
@@ -53,6 +53,7 @@ mod object_spread;
 mod param_pattern;
 mod polyfill;
 pub mod prints;
+mod prototypes;
 mod rest;
 mod runtime;
 mod sweep;
@@ -184,73 +185,10 @@ fn is_namespace_init(declarator: &VariableDeclarator<'_>, runtime: &Runtime) -> 
         if id.symbol_id.get().is_some() && id.symbol_id.get() == runtime.namespace)
 }
 
-fn declared_function(expression: &Expression<'_>, scoping: &Scoping) -> bool {
-    let Expression::Identifier(id) = expression.without_parentheses() else {
-        return false;
-    };
-    id.reference_id
-        .get()
-        .and_then(|reference| scoping.get_reference(reference).symbol_id())
-        .is_some_and(|symbol| {
-            scoping.symbol_flags(symbol).is_function()
-                && scoping.symbol_redeclarations(symbol).is_empty()
-                && !scoping
-                    .get_resolved_references(symbol)
-                    .any(|reference| reference.is_write())
-        })
-}
-
-fn on_prototype(object: &Expression<'_>, scoping: &Scoping) -> bool {
-    matches!(object.without_parentheses(),
-        Expression::StaticMemberExpression(prototype)
-            if prototype.property.name.as_str() == "prototype"
-                && declared_function(&prototype.object, scoping))
-}
-
-fn prototype_member(expression: &Expression<'_>, scoping: &Scoping) -> bool {
-    match expression.without_parentheses() {
-        Expression::StaticMemberExpression(member) => on_prototype(&member.object, scoping),
-        Expression::ComputedMemberExpression(member) => {
-            matches!(member.expression, Expression::StringLiteral(_))
-                && on_prototype(&member.object, scoping)
-        }
-        _ => false,
-    }
-}
-
-fn prototype_method(statement: &Statement<'_>, scoping: &Scoping) -> bool {
-    let Statement::ExpressionStatement(statement) = statement else {
-        return false;
-    };
-    let Expression::AssignmentExpression(assign) = statement.expression.without_parentheses()
-    else {
-        return false;
-    };
-    let target = match &assign.left {
-        AssignmentTarget::StaticMemberExpression(member) => on_prototype(&member.object, scoping),
-        AssignmentTarget::ComputedMemberExpression(member) => {
-            matches!(member.expression, Expression::StringLiteral(_))
-                && on_prototype(&member.object, scoping)
-        }
-        _ => false,
-    };
-    let value = matches!(
-        assign.right.without_parentheses(),
-        Expression::FunctionExpression(_)
-    ) || prototype_member(&assign.right, scoping);
-    assign.operator == oxc_syntax::operator::AssignmentOperator::Assign && target && value
-}
-
-fn known_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
-    if prototype_method(statement, scoping) {
-        return true;
-    }
-    let print =
-        super::fingerprint::of_statement(statement, scoping.root_scope_id(), scoping, prints::CAP);
-    if let Some(print) = &print {
-        prints::record(|| format!("statement {:#034x} tokens {}", print.hash, print.tokens));
-    }
-    print.is_some_and(|print| prints::inert(print.hash))
+fn namespace_shared(runtime: &Runtime, scoping: &Scoping) -> bool {
+    runtime
+        .namespace
+        .is_some_and(|root| is_shared_global(scoping.symbol_name(root)))
 }
 
 fn has_with(scoping: &Scoping) -> bool {
@@ -260,13 +198,14 @@ fn has_with(scoping: &Scoping) -> bool {
 }
 
 fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: &Scoping) -> usize {
+    let prototypes = prototypes::Prototypes::new(scoping);
     program
         .body
         .iter()
         .enumerate()
         .find(|(at, statement)| {
             !inert(statement, *at, runtime, calls, scoping)
-                && (runtime.namespace.is_some() || !known_statement(statement, scoping))
+                && (runtime.namespace.is_some() || !prototypes.known_statement(statement))
         })
         .map_or(program.body.len(), |(at, _)| at)
 }
@@ -409,7 +348,9 @@ impl ClosureRuntime {
             changes += loop_objects::convert(program, cx);
         }
         if unsafe_transforms && verdict.allows_unsafe() && !has_with(cx.scoping()) {
-            if calls.iter().all(|call| call.factory != Factory::Opaque) {
+            if calls.iter().all(|call| call.factory != Factory::Opaque)
+                && !namespace_shared(&runtime, cx.scoping())
+            {
                 let lane = generators::Lane {
                     generators: true,
                     literal_only: false,
