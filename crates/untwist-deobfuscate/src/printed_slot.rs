@@ -16,7 +16,7 @@ pub(crate) enum Slot {
 pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_lane: bool) -> Slot {
     let mut nested = false;
     let mut text = unsafe_lane && is_text(folded);
-    let mut text_method = false;
+    let mut known_method = false;
     let mut array = false;
     for ancestor in ctx.ancestors() {
         match ancestor {
@@ -24,13 +24,13 @@ pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_la
             | Ancestor::ChainExpressionExpression(_) => {}
             other if prints_operand(&other) => {
                 nested = true;
-                text_method = text && is_text_method(&other);
+                known_method = is_known_method(&other, text, array);
                 text = text && stays_text(&other);
                 array = unsafe_lane && matches!(other, Ancestor::ArrayExpressionElements(_));
             }
             other => {
                 let found = match other {
-                    Ancestor::CallExpressionCallee(_) if text_method => Slot::Plain,
+                    Ancestor::CallExpressionCallee(_) if known_method => Slot::Plain,
                     Ancestor::CallExpressionCallee(_)
                     | Ancestor::TaggedTemplateExpressionTag(_) => Slot::Called,
                     Ancestor::NewExpressionCallee(_) => Slot::Constructed,
@@ -73,9 +73,13 @@ fn stays_text(ancestor: &Ancestor<'_, '_>) -> bool {
     }
 }
 
-fn is_text_method(ancestor: &Ancestor<'_, '_>) -> bool {
-    matches!(ancestor, Ancestor::StaticMemberExpressionObject(parent)
-        if crate::callable_methods::has(crate::callable_methods::Kind::Text, parent.property().name.as_str()))
+fn is_known_method(ancestor: &Ancestor<'_, '_>, text: bool, array: bool) -> bool {
+    use crate::callable_methods::{has, Kind};
+    let Ancestor::StaticMemberExpressionObject(parent) = ancestor else {
+        return false;
+    };
+    let name = parent.property().name.as_str();
+    (text && has(Kind::Text, name)) || (array && has(Kind::List, name))
 }
 
 fn prints_operand(ancestor: &Ancestor<'_, '_>) -> bool {
