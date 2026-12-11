@@ -187,6 +187,15 @@ unminify pass, on the program as the deobfuscate stage left it.
   (Closure's `t.call(x)` would run an own `call`), and they read `x` once where Closure reads it
   twice, so a site whose `x` is written inside another function (a getter could run that write
   between the two reads) is kept.
+- **ADVANCED inlined iterator helpers (`--unsafe` only).** `ADVANCED` output inlines three more
+  helpers. A rest element is the loop `for (var d, e = []; !(d = it.next()).done;) e.push(d.value);`
+  (the loop's head may also carry the run's earlier declarators, which move to a `var` before it);
+  when `d` is read only there it becomes `...e` of the run's pattern. A for-of's `iteratorClose`
+  is the finally block `var q = key, r; q && !q.done && (r = it["return"]) && r.call(it);` (or the
+  same as an `if`); when `q` and `r` are read only there the loop is restored like one closed by
+  the helper. A single `var p = makeIterator(x).next().value` becomes `var [p] = x`. The renamed
+  `assign` is recognised by its exact print. These rest on the destructuring and for-of
+  assumptions above, and on the unsafe lane's premise that `Array.prototype.push` is unpatched.
 - **Object destructuring.** Closure lowers `var {x, y: why = 2, z: {deep} = {}} = src` to a
   temporary and member reads: `var t = src, x = t.x, u = t.y, why = u === void 0 ? 2 : u, ...`.
   A temporary that is never written, followed directly by declarators that read its properties

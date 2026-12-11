@@ -273,7 +273,7 @@ pub const RENAMED: &[Renamed] = &[
     },
     Renamed {
         hash: 0x55022cbd209402aa22cec1f0160b2d15,
-        role: None,
+        role: Some(Role::Assign),
         external: &[],
     },
     Renamed {

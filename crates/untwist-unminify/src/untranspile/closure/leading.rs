@@ -7,6 +7,7 @@ enum Step {
     Left,
     Test,
     Object,
+    Right,
 }
 
 fn step(expression: &Expression<'_>) -> Option<Step> {
@@ -20,6 +21,10 @@ fn step(expression: &Expression<'_>) -> Option<Step> {
         Expression::SequenceExpression(_) => Some(Step::First),
         Expression::BinaryExpression(_) | Expression::LogicalExpression(_) => Some(Step::Left),
         Expression::ConditionalExpression(_) => Some(Step::Test),
+        Expression::AssignmentExpression(assign) => (assign.operator
+            == oxc_syntax::operator::AssignmentOperator::Assign
+            && matches!(assign.left, AssignmentTarget::AssignmentTargetIdentifier(_)))
+        .then_some(Step::Right),
         Expression::StaticMemberExpression(member) => {
             (!is_value_read(member)).then_some(Step::Object)
         }
@@ -38,6 +43,7 @@ fn child<'k, 'a>(expression: &'k Expression<'a>, step: Step) -> Option<&'k Expre
         (Step::Left, Expression::LogicalExpression(logical)) => Some(&logical.left),
         (Step::Test, Expression::ConditionalExpression(conditional)) => Some(&conditional.test),
         (Step::Object, Expression::StaticMemberExpression(member)) => Some(&member.object),
+        (Step::Right, Expression::AssignmentExpression(assign)) => Some(&assign.right),
         _ => None,
     }
 }
@@ -56,6 +62,7 @@ fn child_mut<'k, 'a>(
         (Step::Left, Expression::LogicalExpression(logical)) => Some(&mut logical.left),
         (Step::Test, Expression::ConditionalExpression(conditional)) => Some(&mut conditional.test),
         (Step::Object, Expression::StaticMemberExpression(member)) => Some(&mut member.object),
+        (Step::Right, Expression::AssignmentExpression(assign)) => Some(&mut assign.right),
         _ => None,
     }
 }

@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
-use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
+use oxc_syntax::operator::{AssignmentOperator, LogicalOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 
@@ -242,31 +242,159 @@ fn heads<'k, 'a>(
     })
 }
 
+fn and_parts<'k, 'a>(expression: &'k Expression<'a>, parts: &mut Vec<&'k Expression<'a>>) {
+    match expression.without_parentheses() {
+        Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::And => {
+            and_parts(&logical.left, parts);
+            parts.push(&logical.right);
+        }
+        other => parts.push(other),
+    }
+}
+
+fn is_return_of(expression: &Expression<'_>, iterator: SymbolId, scoping: &Scoping) -> bool {
+    match expression.without_parentheses() {
+        Expression::StaticMemberExpression(member) => {
+            !member.optional
+                && member.property.name.as_str() == "return"
+                && is_symbol(&member.object, iterator, scoping)
+        }
+        Expression::ComputedMemberExpression(member) => {
+            !member.optional
+                && matches!(&member.expression, Expression::StringLiteral(key) if key.value.as_str() == Some("return"))
+                && is_symbol(&member.object, iterator, scoping)
+        }
+        _ => false,
+    }
+}
+
+fn assigns_return(
+    expression: &Expression<'_>,
+    holder: SymbolId,
+    iterator: SymbolId,
+    scoping: &Scoping,
+) -> bool {
+    matches!(expression.without_parentheses(),
+        Expression::AssignmentExpression(assign)
+            if assign.operator == AssignmentOperator::Assign
+                && matches!(&assign.left, AssignmentTarget::AssignmentTargetIdentifier(id)
+                    if resolves_to(id, holder, scoping))
+                && is_return_of(&assign.right, iterator, scoping))
+}
+
+fn calls_return(
+    expression: &Expression<'_>,
+    holder: SymbolId,
+    iterator: SymbolId,
+    scoping: &Scoping,
+) -> bool {
+    matches!(expression.without_parentheses(),
+        Expression::CallExpression(call)
+            if !call.optional
+                && is_member(&call.callee, holder, "call", scoping)
+                && matches!(call.arguments.as_slice(), [Argument::Identifier(id)]
+                    if resolves_to(id, iterator, scoping)))
+}
+
+fn sole_use(symbol: SymbolId, uses: usize, scoping: &Scoping) -> bool {
+    scoping.symbol_redeclarations(symbol).is_empty() && references(symbol, scoping) == uses
+}
+
+fn close_chain<'k, 'a>(statement: &'k Statement<'a>) -> Option<Vec<&'k Expression<'a>>> {
+    let mut parts = Vec::new();
+    match statement {
+        Statement::ExpressionStatement(statement) => and_parts(&statement.expression, &mut parts),
+        Statement::IfStatement(guard) if guard.alternate.is_none() => {
+            and_parts(&guard.test, &mut parts);
+            let called = match &guard.consequent {
+                Statement::BlockStatement(block) => match block.body.as_slice() {
+                    [Statement::ExpressionStatement(only)] => &only.expression,
+                    _ => return None,
+                },
+                Statement::ExpressionStatement(only) => &only.expression,
+                _ => return None,
+            };
+            parts.push(called);
+        }
+        _ => return None,
+    }
+    Some(parts)
+}
+
+fn close_declarators<'k, 'a>(
+    statements: &'k [Statement<'a>],
+) -> Option<Vec<&'k VariableDeclarator<'a>>> {
+    statements
+        .iter()
+        .map(var_declarators)
+        .collect::<Option<Vec<_>>>()
+        .map(|lists| lists.into_iter().flatten().collect())
+}
+
+fn inline_closes(finalizer: &BlockStatement<'_>, heads: &Heads<'_, '_>, scoping: &Scoping) -> bool {
+    let Some((last, declarations)) = finalizer.body.split_last() else {
+        return false;
+    };
+    let Some(declared) = close_declarators(declarations) else {
+        return false;
+    };
+    let [copy, holder] = declared.as_slice() else {
+        return false;
+    };
+    let (Some(copy_symbol), Some(holder_symbol)) = (declared_symbol(copy), declared_symbol(holder))
+    else {
+        return false;
+    };
+    let copies_key = copy
+        .init
+        .as_ref()
+        .is_some_and(|init| is_symbol(init, heads.key, scoping));
+    let Some(parts) = close_chain(last) else {
+        return false;
+    };
+    let shaped = matches!(parts.as_slice(), [copied, not_done, assigned, called]
+        if is_symbol(copied, copy_symbol, scoping)
+            && matches!(not_done.without_parentheses(), Expression::UnaryExpression(unary)
+                if unary.operator == UnaryOperator::LogicalNot
+                    && is_member(&unary.argument, copy_symbol, "done", scoping))
+            && assigns_return(assigned, holder_symbol, heads.iterator, scoping)
+            && calls_return(called, holder_symbol, heads.iterator, scoping));
+    copies_key
+        && holder.init.is_none()
+        && shaped
+        && sole_use(copy_symbol, 2, scoping)
+        && sole_use(holder_symbol, 2, scoping)
+}
+
 fn closes(
     attempt: &TryStatement<'_>,
     heads: &Heads<'_, '_>,
     roles: &Roles<'_>,
     scoping: &Scoping,
-) -> bool {
-    let Some(finalizer) = attempt.finalizer.as_ref() else {
-        return false;
-    };
+) -> Option<usize> {
+    let finalizer = attempt.finalizer.as_ref()?;
+    if attempt.handler.is_some() {
+        return None;
+    }
+    if inline_closes(finalizer, heads, scoping) {
+        return Some(2);
+    }
     let [Statement::ExpressionStatement(statement)] = finalizer.body.as_slice() else {
-        return false;
+        return None;
     };
     let Expression::CallExpression(call) = statement.expression.without_parentheses() else {
-        return false;
+        return None;
     };
     let arguments: Vec<&Expression<'_>> = call
         .arguments
         .iter()
         .filter_map(Argument::as_expression)
         .collect();
-    attempt.handler.is_none()
-        && !call.optional
+    let fits = !call.optional
         && roles.calls(&call.callee, roles.close, scoping)
         && matches!(arguments.as_slice(), [iterator, key]
-            if is_symbol(iterator, heads.iterator, scoping) && is_symbol(key, heads.key, scoping))
+            if is_symbol(iterator, heads.iterator, scoping) && is_symbol(key, heads.key, scoping));
+    fits.then_some(1)
 }
 
 fn looped<'k, 'a>(attempt: &'k TryStatement<'a>) -> Option<&'k ForStatement<'a>> {
@@ -345,7 +473,8 @@ pub fn plan_at(
         return None;
     }
     let for_loop = looped(heads.attempt)?;
-    if !closes(heads.attempt, &heads, roles, scoping) || !steps(for_loop, &heads, scoping) {
+    let close_reads = closes(heads.attempt, &heads, roles, scoping)?;
+    if !steps(for_loop, &heads, scoping) {
         return None;
     }
     if !matches!(for_loop.body, Statement::BlockStatement(_)) {
@@ -355,7 +484,8 @@ pub fn plan_at(
     reads.visit_statement(&for_loop.body);
     let accounted_key = 3 + reads.values.len() + reads.other;
     let clean = reads.other == 0
-        && references(heads.iterator, scoping) == if heads.reassigned { 5 } else { 3 }
+        && references(heads.iterator, scoping)
+            == close_reads + if heads.reassigned { 4 } else { 2 }
         && references(heads.key, scoping) == accounted_key;
     if !clean {
         return None;
