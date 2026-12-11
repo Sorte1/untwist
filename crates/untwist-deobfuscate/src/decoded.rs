@@ -565,6 +565,13 @@ fn reads_prototypes(runs: &[UnitRun<'_, '_>]) -> bool {
     runs.iter().any(|run| !run.evaluator.proto_reads.is_empty())
 }
 
+fn may_defer_aliased(limits: &DecodeLimits<'_>) -> bool {
+    !limits.unsafe_lane
+        && limits.alias_checks
+        && !limits.defer_disabled
+        && limits.defer_budget.get() > 0
+}
+
 fn decode_program(
     (program, unedited): (&Program<'_>, bool),
     scoping: &Scoping,
@@ -589,6 +596,7 @@ fn decode_program(
         limits.defer_budget,
         &mut cache,
     );
+    memo.hold_units(may_defer_aliased(&limits));
     let (runs, (deferred, fuel_spent)) = run_decode_units(
         (&plan, program, limits.unsafe_lane),
         limits.fuel,
@@ -614,8 +622,9 @@ fn decode_program(
         decoded.notes.push((notes::POINTS_TO_GAVE_UP.into(), None));
     }
     let aliased_refusal = !alias_refused.is_empty();
-    if aliased_refusal && !limits.defer_disabled && limits.defer_budget.get() > 0 {
+    if aliased_refusal && may_defer_aliased(&limits) {
         limits.defer_budget.set(limits.defer_budget.get() - 1);
+        memo.keep_held_units();
         return (Outcome::Nothing, true);
     }
 
@@ -1200,6 +1209,7 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
                 &cx.opts.code_text,
             )
         };
+        self.memo.borrow_mut().drop_held_units();
         let stats = untwist_eval::stats::take();
         untwist_eval::stats::add(earlier);
         untwist_eval::stats::add(stats);

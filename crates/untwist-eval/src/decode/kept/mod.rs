@@ -1,3 +1,4 @@
+mod audit;
 mod key;
 mod spend;
 mod values;
@@ -13,6 +14,10 @@ use crate::bail::{Bail, EvalResult};
 use crate::object::ProtoRead;
 use crate::rotation::MemoCounters;
 
+pub use audit::audit_held_units_for_tests;
+#[cfg(feature = "test-hooks")]
+pub use audit::held_replays_for_tests;
+pub(crate) use audit::{auditing, note_replay, Fresh};
 use key::{machinery_digest, unit_key};
 pub(crate) use spend::Start;
 use spend::{heap_state, Marks, Spend};
@@ -165,6 +170,7 @@ pub(crate) struct Replayed {
     pub(crate) result: UnitResult,
     pub(crate) searches: usize,
     pub(crate) hits: usize,
+    pub(crate) held: bool,
 }
 
 #[derive(Default)]
@@ -173,6 +179,8 @@ pub(crate) struct KeptUnits {
     failures: Shelf<Bail>,
     sighted: FxHashSet<Sighting>,
     replayed: FxHashSet<UnitKey>,
+    held: Vec<KeptUnit<KeptValues>>,
+    holding: bool,
     hits: usize,
     failure_hits: usize,
 }
@@ -247,17 +255,22 @@ impl KeptUnits {
         }
         let again = !self.sighted.insert(Sighting::of(program, calls));
         let values = result.is_ok();
-        let first = values && !again;
-        if first && spent < keep_from_steps() {
-            return;
-        }
-        let Some(spend) = Spend::of(&start, evaluator, now) else {
+        let holding = values && self.holding;
+        let Some(spend) = Spend::of(&start, evaluator, now)
+            .or_else(|| Spend::held(&start, evaluator, now).filter(|_| holding))
+        else {
             return;
         };
+        let first = values && !again;
+        if first && spent < keep_from_steps() && !holding {
+            return;
+        }
         let Some(outcome) = Outcome::of(&start, evaluator, result) else {
             return;
         };
-        if first && outcome.held_bytes() > FIRST_KEEP_BYTES {
+        let unproven =
+            first && (spent < keep_from_steps() || outcome.held_bytes() > FIRST_KEEP_BYTES);
+        if unproven && !holding {
             return;
         }
         let key = early.unwrap_or_else(|| {
@@ -266,9 +279,21 @@ impl KeptUnits {
         if values && self.replayed.contains(&key) {
             return;
         }
+        let effects = Effects::of(evaluator, &start.marks);
+        match outcome {
+            Outcome::Values(outcome) if spend.is_held() || unproven => self.held.push(KeptUnit {
+                key,
+                outcome,
+                spend: spend.into_held(),
+                effects,
+            }),
+            outcome => self.shelve_outcome(key, outcome, spend, effects),
+        }
+    }
+
+    fn shelve_outcome(&mut self, key: UnitKey, outcome: Outcome, spend: Spend, effects: Effects) {
         self.entries.retain(|kept| kept.key != key);
         self.failures.retain(|kept| kept.key != key);
-        let effects = Effects::of(evaluator, &start.marks);
         match outcome {
             Outcome::Values(outcome) => shelve(
                 &mut self.entries,
@@ -289,6 +314,41 @@ impl KeptUnits {
                 },
             ),
         }
+    }
+
+    pub(crate) fn keep_held(&mut self) {
+        for kept in std::mem::take(&mut self.held) {
+            self.shelve_outcome(
+                kept.key,
+                Outcome::Values(kept.outcome),
+                kept.spend,
+                kept.effects,
+            );
+        }
+    }
+
+    pub(crate) fn hold(&mut self, holding: bool) {
+        self.holding = holding;
+    }
+
+    pub(crate) fn drop_held(&mut self) {
+        self.held.clear();
+        self.holding = false;
+    }
+
+    pub(crate) fn replays_held(&self, key: &UnitKey, (start, now): (&Start, MemoCounters)) -> bool {
+        let replays =
+            |kept_key: &UnitKey, spend: &Spend| kept_key == key && spend.replays_from(start, now);
+        let failed = self
+            .failures
+            .iter()
+            .any(|kept| replays(&kept.key, &kept.spend));
+        !failed
+            && self
+                .entries
+                .iter()
+                .find(|kept| replays(&kept.key, &kept.spend))
+                .is_some_and(|kept| kept.spend.is_held())
     }
 }
 
