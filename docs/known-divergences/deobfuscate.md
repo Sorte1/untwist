@@ -865,7 +865,13 @@
   member and call keys are still adopted in the conservative comparison mode.
   Default mode merges a computed key only when it is an identifier whose binding is constant and
   initialised with a string, numeric or bare-template literal other than `"__proto__"`; every
-  other key keeps its assignment statement, with the existing note. The conservative comparison mode is the
+  other key keeps its assignment statement, with the existing note. `--unsafe` also merges a key
+  bound to a constant `Symbol(...)` or `Symbol.for(...)` call and a well-known symbol read
+  `Symbol.<name>` (Closure Compiler's lowered `[Symbol.iterator]() {...}` members), when `Symbol` is
+  the global the program never assigns: with built-ins unpatched such a key is a symbol, so it is
+  never `"__proto__"` and converts without running code. A function or arrow stored under such a
+  well-known symbol may call in its body (creating it runs none of that code); one that names the
+  object still stops the run. The conservative comparison mode is the
   byte-comparable oracle mode, so it adopts the reference deobfuscator's hazard on purpose; the default is a
   superset and never ships a known miscompile.
 - **A dispatch-object forwarder that returns a logical expression is inlined by default only where

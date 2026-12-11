@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span, SPAN};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
+use untwist_core::ast_util::global::{global_is_written, is_global_reference};
 use untwist_core::ast_util::js_text::js_text;
 use untwist_core::ast_util::prop::prop_name;
 use untwist_core::ast_util::respan::{fresh_spans, synthetic_spans_exhausted};
@@ -124,6 +125,19 @@ pub(super) fn dynamic_key_symbol(key: &Expression<'_>, scoping: &Scoping) -> Opt
     resolved_symbol(reference, scoping)
 }
 
+fn is_well_known_symbol(key: &Expression<'_>, scoping: &Scoping) -> bool {
+    let Expression::StaticMemberExpression(member) = key else {
+        return false;
+    };
+    let Expression::Identifier(root) = &member.object else {
+        return false;
+    };
+    !member.optional
+        && root.name == "Symbol"
+        && is_global_reference(scoping, root)
+        && !global_is_written(scoping, "Symbol")
+}
+
 fn runs_code(expr: &Expression<'_>) -> bool {
     matches!(
         expr,
@@ -142,8 +156,31 @@ fn is_unsafe_value(expr: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -
     })
 }
 
+fn is_symbol_method(key: &MergedKey<'_, '_>, value: &Expression<'_>, scoping: &Scoping) -> bool {
+    let function = matches!(
+        value.without_parentheses(),
+        Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_)
+    );
+    function && matches!(key, MergedKey::Dynamic(expr) if is_well_known_symbol(expr, scoping))
+}
+
+fn unsafe_operand(
+    (key, value): (&MergedKey<'_, '_>, &Expression<'_>),
+    symbol: SymbolId,
+    rule: &KeyRule<'_>,
+    scoping: &Scoping,
+) -> bool {
+    if rule.pristine && is_symbol_method(key, value, scoping) {
+        return expression_contains(value, |inner| {
+            reference_symbol(inner, scoping) == Some(symbol)
+        });
+    }
+    is_unsafe_value(value, symbol, scoping)
+}
+
 pub(crate) struct KeyRule<'k> {
     pub(crate) conservative: bool,
+    pub(crate) pristine: bool,
     pub(crate) literal_heads: bool,
     pub(crate) resolved: &'k FxHashSet<SymbolId>,
 }
@@ -154,6 +191,9 @@ impl KeyRule<'_> {
             MergedKey::Named(name) => (*name != PROTO_KEY).then_some(false),
             MergedKey::Numeric => Some(false),
             MergedKey::Dynamic(_) if self.conservative => Some(true),
+            MergedKey::Dynamic(expr) if self.pristine && is_well_known_symbol(expr, scoping) => {
+                Some(false)
+            }
             MergedKey::Dynamic(expr) => dynamic_key_symbol(expr, scoping)
                 .filter(|symbol| self.resolved.contains(symbol))
                 .map(|_| false),
@@ -178,7 +218,7 @@ fn folds_into_object(
     if reorders_key_conversion(&key, &assignment.right) {
         return None;
     }
-    if is_unsafe_value(&assignment.right, symbol, scoping) {
+    if unsafe_operand((&key, &assignment.right), symbol, rule, scoping) {
         return None;
     }
     if !inert.accepts(&assignment.right) && !local.admits(symbol, &key, &assignment.right) {
@@ -450,6 +490,7 @@ pub(super) fn fold_assignments<'a>(
 ) -> usize {
     let rule = KeyRule {
         conservative: !cx.opts.extended,
+        pristine: cx.opts.unsafe_transforms,
         literal_heads,
         resolved,
     };
