@@ -9,7 +9,7 @@ use super::nested::Cascading;
 use super::scope::{Edit, Steer};
 #[cfg(not(target_arch = "wasm32"))]
 use super::tracked::Tracking;
-use super::{above, has_unscoped, park, unpark, Dispatched, Mode, PassGroup};
+use super::{above, park, unpark, Dispatched, Mode, PassGroup};
 
 macro_rules! listed {
     ($self:ident, $record:ident, $hook:ident, $bit:ident, $node:ident, $ctx:ident) => {{
@@ -182,7 +182,6 @@ impl<'a> PassGroup<'a> {
         node: &mut Program<'a>,
         ctx: &mut TraverseCtx<'a, ()>,
     ) {
-        let before = self.total_changes();
         self.run_program_hook(
             Interest::ENTER_PROGRAM,
             |pass, node, cx| pass.enter_program(node, cx),
@@ -191,7 +190,7 @@ impl<'a> PassGroup<'a> {
         );
         self.apply_retirement();
         self.begin_scope(ctx.scoping().scopes_len());
-        if !self.walks || (self.total_changes() != before && has_unscoped(node)) {
+        if !self.walks {
             self.parked = park(node, ctx);
         }
     }
@@ -410,6 +409,7 @@ pub(super) use program_hooks;
 
 impl<'a> Traverse<'a, ()> for PassGroup<'a> {
     node_hooks!(false, group);
+    super::fresh::fresh_scopes!();
     program_hooks!(group);
 
     #[inline]
@@ -445,6 +445,7 @@ struct Steering<'g, 'a, const CASCADE: bool>(&'g mut PassGroup<'a>);
 
 impl<'a, const CASCADE: bool> Traverse<'a, ()> for Steering<'_, 'a, CASCADE> {
     node_hooks!(true, steered);
+    super::fresh::fresh_scopes!();
     program_hooks!(steered);
 
     #[inline]
