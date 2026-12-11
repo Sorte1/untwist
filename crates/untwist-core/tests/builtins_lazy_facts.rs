@@ -131,3 +131,18 @@ fn a_var_alias_never_builds_the_global_aliases() {
     assert_eq!(judged.verdict, Builtins::Intact);
     assert!(!judged.built.contains(&"aliases"), "{:?}", judged.built);
 }
+
+#[test]
+fn the_numeric_bindings_ask_for_global_aliases_only_for_a_const_object() {
+    let judged = judge(
+        "var a = [1, 2], c, o = {}; o.x = 1; for (var i = 0; i < 2; i++) c = a[i]; 'x'.concat(c);",
+    );
+    assert_eq!(judged.verdict, Builtins::Intact);
+    assert!(judged.built.contains(&"numeric"), "{:?}", judged.built);
+    assert!(!judged.built.contains(&"aliases"), "{:?}", judged.built);
+    assert_judged(
+        "const o = globalThis; var a = [1, 2], c; o.x = 1; for (var i = 0; i < 2; i++) c = a[i]; 'x'.concat(c);",
+        Builtins::Intact,
+        "aliases",
+    );
+}

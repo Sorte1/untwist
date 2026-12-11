@@ -480,7 +480,7 @@ impl Scan<'_> {
                 self.program,
                 self.scoping,
                 (self.module, self.local_top),
-                self.global_aliases(),
+                &|symbol| self.is_alias_symbol(symbol),
             )
         });
         numeric::is_harmless_key(key, self.scoping, numeric)
