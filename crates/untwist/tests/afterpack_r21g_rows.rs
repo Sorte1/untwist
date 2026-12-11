@@ -113,16 +113,19 @@ fn a_string_method_with_a_plain_argument_still_types_its_result() {
 
 #[test]
 fn a_string_method_given_a_fresh_regexp_from_a_forwarding_maker_still_types_its_result() {
-    let source = enveloped(
-        "const RD = ((rc) => ((p, f) => rc(p, f)))(globalThis.RegExp); const m = \"match\"; const y = \"slice\"; \
-         Q.console.log(G8(\"0/1\")[m](RD(\"(\\\\d)\"))[y](1).join());",
-    );
-    assert!(
-        !unsafe_lane(&source).contains("G8("),
-        "{}",
-        unsafe_lane(&source)
-    );
-    node_equal("regexp-maker.js", &source);
+    for maker in [
+        "((rc) => ((p, f) => rc(p, f)))(globalThis.RegExp)",
+        "([((rc) => ((p, f) => rc([p][0], f)))(globalThis.RegExp)] || [0])[0]",
+        "((rc) => 0 || ((p, f) => (0, (false && [p] || [0 || rc])[0])(p, f)))(globalThis.RegExp)",
+    ] {
+        let source = enveloped(&format!(
+            "const RD = {maker}; const m = \"match\"; const y = \"slice\"; \
+             Q.console.log(G8(\"0/1\")[m](RD(\"(\\\\d)\"))[y](1).join());"
+        ));
+        let code = unsafe_lane(&source);
+        assert!(!code.contains("G8("), "{code}");
+        node_equal("regexp-maker.js", &source);
+    }
 }
 
 #[test]

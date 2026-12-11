@@ -22,6 +22,8 @@ use plan::Plan;
 use prelude::Prelude;
 use remove::Remove;
 use settle::Settle;
+use untwist_eval::fold::Const;
+use uses::Uses;
 
 pub const PASS: &str = "fold-afterpack-opaque";
 
@@ -93,7 +95,14 @@ fn proven(program: &Program<'_>, scoping: &Scoping, mut preludes: Vec<Prelude>) 
     preludes
 }
 
-fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<Plan> {
+struct Known {
+    preludes: Vec<Prelude>,
+    owners: FxHashMap<SymbolId, usize>,
+    uses: Uses,
+    folded: FxHashMap<SymbolId, Const>,
+}
+
+fn known(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<Known> {
     let mut preludes = prelude::find(program, scoping);
     if !unsafe_lane && !preludes.is_empty() {
         preludes = proven(program, scoping, preludes);
@@ -103,8 +112,33 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     }
     let owners = owners(&preludes);
     let pieces: Vec<_> = preludes.iter().map(|p| p.pieces.clone()).collect();
-    let mut uses = uses::scan(program, scoping, &owners, &pieces);
+    let uses = uses::scan(program, scoping, &owners, &pieces);
     let folded = plan::foldable(&preludes, &uses);
+    Some(Known {
+        preludes,
+        owners,
+        uses,
+        folded,
+    })
+}
+
+pub(crate) fn known_values(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    unsafe_lane: bool,
+) -> FxHashMap<SymbolId, Const> {
+    known(program, scoping, unsafe_lane)
+        .map(|known| known.folded)
+        .unwrap_or_default()
+}
+
+fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<Plan> {
+    let Known {
+        preludes,
+        owners,
+        mut uses,
+        folded,
+    } = known(program, scoping, unsafe_lane)?;
     let callee = Callee::new(program, scoping, &folded, unsafe_lane);
     uses.mark_printed(&ErrorText::of(program, &callee));
     Some(plan::plan(&preludes, &uses, &owners, folded))

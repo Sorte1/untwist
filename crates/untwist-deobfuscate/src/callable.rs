@@ -177,9 +177,12 @@ impl<'s> Callee<'s> {
         };
         parameters.visit_program(program);
         let mut callee = parameters.settle();
-        let makers = callable_regexp::makers(program, scoping, &|symbol| {
-            callee.symbol_bound(symbol) == Some(Bound::BuiltIn("RegExp"))
-        });
+        let makers = callable_regexp::makers(
+            program,
+            scoping,
+            &|symbol| callee.symbol_bound(symbol) == Some(Bound::BuiltIn("RegExp")),
+            &|test| callee.constant(test, 0).map(|value| truthy(&value)),
+        );
         callee.regexp_makers = makers;
         callee
     }
