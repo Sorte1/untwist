@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_str::Ident;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::rename::Renames;
+use untwist_core::ast_util::shorthand::rewrites;
 use untwist_core::machinery_name::is_machinery_name;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::build_scoping;
@@ -33,6 +34,13 @@ impl RenamePlan {
 
     pub fn is_empty(&self) -> bool {
         self.names.is_empty()
+    }
+
+    pub fn keeps_shapes(&self, scoping: &Scoping) -> bool {
+        self.names.iter().all(|(symbol, name)| {
+            !crate::library::shape::reads_name(scoping.symbol_name(*symbol))
+                && !crate::library::shape::reads_name(name)
+        })
     }
 
     pub fn without_unchanged(self, scoping: &Scoping) -> Self {
@@ -143,7 +151,11 @@ pub fn run_mode_once<'a, F>(
         HazardNote::Suppress => None,
     };
     let mut plan = decide(program, &collected, scoping);
+    let quiet = crate::library::cache::quiet(program);
+    let keeps_shapes = plan.keeps_shapes(scoping);
+    let rewritten = rewrites();
     let renamed = plan.apply(program, scoping, &*cx);
+    let keeps_shapes = keeps_shapes && rewritten == rewrites();
     drop(rebuilt);
     if let Some(hazard) = hazard {
         cx.note(observed_note(hazard, &collected), None);
@@ -152,4 +164,5 @@ pub fn run_mode_once<'a, F>(
         cx.note(note, None);
     }
     cx.changed_by(renamed);
+    crate::library::cache::renamed(quiet, program, renamed, keeps_shapes);
 }

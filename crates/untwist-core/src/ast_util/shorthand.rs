@@ -3,8 +3,21 @@ use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_str::Ident;
+use std::cell::Cell;
 
 const PROTO_KEY: &str = "__proto__";
+
+thread_local! {
+    static REWRITES: Cell<u64> = const { Cell::new(0) };
+}
+
+pub fn rewrites() -> u64 {
+    REWRITES.with(Cell::get)
+}
+
+fn rewritten() {
+    REWRITES.with(|count| count.set(count.get().wrapping_add(1)));
+}
 
 pub fn shorthand_target_name<'a>(it: &AssignmentTargetProperty<'a>) -> Option<Ident<'a>> {
     match it {
@@ -57,6 +70,7 @@ pub fn spell_out_renamed_target<'a>(
     if !renamed {
         return;
     }
+    rewritten();
     let builder = AstBuilder::new(alloc);
     let AssignmentTargetProperty::AssignmentTargetPropertyIdentifier(taken) = it.take_in(&builder)
     else {
@@ -94,6 +108,7 @@ pub fn keep_object_shorthand_key<'a>(it: &mut ObjectProperty<'a>, alloc: &'a All
     }
     it.shorthand = false;
     if key.name == PROTO_KEY {
+        rewritten();
         let builder = AstBuilder::new(alloc);
         it.key = PropertyKey::new_string_literal(key.span, PROTO_KEY, None, &builder);
         it.computed = true;

@@ -130,6 +130,12 @@ impl Shaped<'_, '_> {
     }
 }
 
+pub const NAMES_READ: [&str; 4] = ["undefined", "arguments", "eval", "__proto__"];
+
+pub fn reads_name(name: &str) -> bool {
+    NAMES_READ.contains(&name)
+}
+
 pub fn shape_program<'n, 'a>(program: &'n Program<'a>, scoping: &'n Scoping) -> Shaped<'n, 'a> {
     let mut scan = DefScan::new(scoping);
     scan.visit_program(program);
