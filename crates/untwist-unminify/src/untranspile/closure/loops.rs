@@ -411,18 +411,52 @@ fn looped<'k, 'a>(attempt: &'k TryStatement<'a>) -> Option<&'k ForStatement<'a>>
     }
 }
 
-fn steps(for_loop: &ForStatement<'_>, heads: &Heads<'_, '_>, scoping: &Scoping) -> bool {
-    let test = matches!(for_loop.test.as_ref().map(Expression::without_parentheses),
-        Some(Expression::UnaryExpression(unary))
+fn is_not_done(expression: &Expression<'_>, key: SymbolId, scoping: &Scoping) -> bool {
+    matches!(expression.without_parentheses(),
+        Expression::UnaryExpression(unary)
             if unary.operator == UnaryOperator::LogicalNot
-                && is_member(&unary.argument, heads.key, "done", scoping));
+                && is_member(&unary.argument, key, "done", scoping))
+}
+
+fn tested<'k, 'a>(
+    for_loop: &'k ForStatement<'a>,
+    key: SymbolId,
+    scoping: &Scoping,
+) -> Option<Option<&'k Expression<'a>>> {
+    let test = for_loop.test.as_ref()?;
+    if is_not_done(test, key, scoping) {
+        return Some(None);
+    }
+    let Expression::LogicalExpression(logical) = test.without_parentheses() else {
+        return None;
+    };
+    (logical.operator == LogicalOperator::And && is_not_done(&logical.left, key, scoping))
+        .then_some(Some(&logical.right))
+}
+
+fn steps<'k, 'a>(
+    for_loop: &'k ForStatement<'a>,
+    heads: &Heads<'_, '_>,
+    scoping: &Scoping,
+) -> Option<Option<&'k Expression<'a>>> {
     let update = matches!(for_loop.update.as_ref().map(Expression::without_parentheses),
         Some(Expression::AssignmentExpression(assign))
             if assign.operator == AssignmentOperator::Assign
                 && matches!(&assign.left, AssignmentTarget::AssignmentTargetIdentifier(id)
                     if resolves_to(id, heads.key, scoping))
                 && is_next(&assign.right, heads.iterator, scoping));
-    for_loop.init.is_none() && test && update
+    if for_loop.init.is_some() || !update {
+        return None;
+    }
+    tested(for_loop, heads.key, scoping)
+}
+
+fn body_fits(body: &Statement<'_>, guarded: bool) -> bool {
+    match body {
+        Statement::BlockStatement(_) => true,
+        Statement::EmptyStatement(_) => guarded,
+        _ => false,
+    }
 }
 
 fn declares_value(body: &Statement<'_>, key: SymbolId, scoping: &Scoping) -> bool {
@@ -474,13 +508,14 @@ pub fn plan_at(
     }
     let for_loop = looped(heads.attempt)?;
     let close_reads = closes(heads.attempt, &heads, roles, scoping)?;
-    if !steps(for_loop, &heads, scoping) {
-        return None;
-    }
-    if !matches!(for_loop.body, Statement::BlockStatement(_)) {
+    let guard = steps(for_loop, &heads, scoping)?;
+    if !body_fits(&for_loop.body, guard.is_some()) {
         return None;
     }
     let mut reads = Walk::values(heads.key, scoping);
+    if let Some(guard) = guard {
+        reads.visit_expression(guard);
+    }
     reads.visit_statement(&for_loop.body);
     let accounted_key = 3 + reads.values.len() + reads.other;
     let clean = reads.other == 0
@@ -490,7 +525,7 @@ pub fn plan_at(
     if !clean {
         return None;
     }
-    let declared = declares_value(&for_loop.body, heads.key, scoping);
+    let declared = guard.is_none() && declares_value(&for_loop.body, heads.key, scoping);
     if declared && reads.values.len() != 1 {
         return None;
     }

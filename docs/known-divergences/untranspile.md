@@ -142,7 +142,11 @@ unminify pass, on the program as the deobfuscate stage left it.
   try { for (; !step.done; step = it.next()) { … } } finally { $jscomp.iteratorClose(it, step); }`
   becomes `for (var v of x) { … }` when the body starts with `var v = step.value` (or a fresh
   `const` binding replaces every `step.value` read, none inside a nested function) and `it` and
-  `step` are used nowhere else. `[].concat($jscomp.arrayFromIterable(a), [1])` becomes
+  `step` are used nowhere else. A loop whose test also holds the exit the body would take
+  (`!step.done && step.value !== 1`, as `ADVANCED` output folds `if (v === 1) break;` into it)
+  becomes `for (const v of x) { if (v === 1) break; … }`: both test the condition after `next()`
+  and before the body, and both close the iterator when it ends the loop or throws.
+  `[].concat($jscomp.arrayFromIterable(a), [1])` becomes
   `[...a, 1]`, and the argument list of a spread call, `f.apply(t,
   $jscomp.arrayFromIterable(a))`, becomes `f.apply(t, [...a])`. Assumptions: **the value is iterable** (`makeIterator` also walks an array-like
   object by index), **`next()` does not throw** (the helper then calls `return`), **a `return`
