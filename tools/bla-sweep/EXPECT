@@ -198,9 +198,10 @@ tslib-rollup-cjs.balanced.default kept:53:523 kept:4:460
 tslib-rollup-cjs.balanced.no-honey-map kept:53:523 kept:4:460
 tslib-rollup-cjs.balanced.llm-directives kept:53:524 kept:4:461
 tslib-rollup-cjs.balanced.self-seal kept:53:641 kept:53:641
-tslib-rollup-cjs.maximum.default kept:121:589 kept:6:514
-tslib-rollup-cjs.maximum.no-honey-map kept:121:589 kept:6:514
-tslib-rollup-cjs.maximum.llm-directives kept:121:590 kept:6:515
+# tslib-rollup-cjs.maximum unsafe keeps 3 more predicates: they sit in a callee's computed key, which an engine message prints, the same printed-position rule as #702
+tslib-rollup-cjs.maximum.default kept:121:589 kept:9:514
+tslib-rollup-cjs.maximum.no-honey-map kept:121:589 kept:9:514
+tslib-rollup-cjs.maximum.llm-directives kept:121:590 kept:9:515
 tslib-rollup-cjs.maximum.self-seal kept:121:709 kept:121:709
 tslib-rollup-cjs.bankrupt.default kept:126:656 kept:8:566
 tslib-rollup-cjs.bankrupt.no-honey-map kept:126:657 kept:8:566
