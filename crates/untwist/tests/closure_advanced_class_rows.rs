@@ -46,6 +46,10 @@ fn refusals() -> Vec<(&'static str, String)> {
             tampered(SUPER_WRITE, "a.constructor=e.prototype}"),
         ),
         (
+            "superClass_ named like an Object member",
+            tampered(SUPER_WRITE, "a.toString=e.prototype}"),
+        ),
+        (
             "a second inherits",
             appended(
                 "function M(a,e){a.prototype=n(e.prototype);a.prototype.constructor=a;if(A)A(a,e);else for(var f in e)if(f!=\"prototype\")if(Object.defineProperties){var k=Object.getOwnPropertyDescriptor(e,f);k&&Object.defineProperty(a,f,k)}else a[f]=e[f];a.o=e.prototype}console.log(typeof M);",
@@ -108,4 +112,18 @@ fn advanced_builtin_subclasses_and_their_refusals_run_like_node() {
     let modes: [Mode<'_>; 2] = [("unsafe", &run_unsafe), ("default", &run_default)];
     let wrong = node_rows::mismatches(&node, &programs, &modes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn another_input_naming_the_renamed_inherits_keeps_every_class() {
+    let options = Options {
+        unsafe_transforms: true,
+        unpack: false,
+        jsx: false,
+        ..Options::default()
+    };
+    let text = fixture();
+    let sources = [text.as_str(), "console.log(typeof B);"];
+    let code = Pipeline::new(options).run_many(&sources).codes.join("\n");
+    assert!(!code.contains("class extends"), "{code}");
 }

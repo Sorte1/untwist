@@ -3,8 +3,11 @@ use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use oxc_syntax::symbol::SymbolId;
 
+use untwist_core::semantic::is_shared_global;
+
 use super::gen_pieces::{self, Holder, Piece};
 use super::gen_probe::{constant, probe_of, Probe};
+use super::gen_roles::inherited;
 use super::runtime::{Definition, Key, Role, Runtime, Trust};
 
 const INHERITS: u128 = 0x290d76c7de40e471b3b423de4d0a4c5d;
@@ -29,7 +32,8 @@ fn super_name(names: &[String]) -> Option<&str> {
             .iter()
             .zip(INHERITS_NAMES)
             .all(|(found, want)| found == want)
-        && !INHERITS_NAMES.contains(&last.as_str());
+        && !INHERITS_NAMES.contains(&last.as_str())
+        && !inherited(last);
     fits.then_some(last.as_str())
 }
 
@@ -103,6 +107,12 @@ pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> 
     let pieces = gen_pieces::collect(program, runtime.opaque_at, scoping);
     let (piece, symbol, set_proto) = inherits_piece(&pieces.pieces, runtime, scoping)?;
     let probe = probe_of(set_proto, program, runtime, scoping)?;
+    let named = [symbol, probe.alias, probe.source]
+        .iter()
+        .any(|symbol| is_shared_global(scoping.symbol_name(*symbol)));
+    if named {
+        return None;
+    }
     let span = program.body.get(piece.at)?.span();
     let create = piece.print.external.iter().map(|(s, _)| Key::Symbol(s));
     let mut inherits = definition(Key::Symbol(symbol), piece.at, span, create.collect());
