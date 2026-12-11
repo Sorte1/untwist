@@ -421,7 +421,9 @@ folds a conditional there (only a callee that picks a function literal or a decl
 nobody writes), and the opaque read in the test of a conditional a `for-of` iterates stays.
 A `||` or `&&` there prints its own source (`(0 || u) is not a function`), and so does one nested in
 a printed member key, operand or array, so no lane folds it either, under the same callee rule; a
-`new` target folds only to a plain function or class literal.
+`new` target folds only to a plain function or class literal. The unsafe lane, which assumes the built-ins
+unpatched, still folds one inside a string that calls a `String` method (`(a ? "x" : "y").includes(c)`)
+or inside an array literal that is iterated or destructured, since neither can throw there.
 With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states

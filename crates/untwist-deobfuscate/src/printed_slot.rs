@@ -13,18 +13,28 @@ pub(crate) enum Slot {
     Plain,
 }
 
-pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>) -> Slot {
+pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_lane: bool) -> Slot {
     let mut nested = false;
+    let mut text = unsafe_lane && is_text(folded);
+    let mut text_method = false;
+    let mut array = false;
     for ancestor in ctx.ancestors() {
         match ancestor {
             Ancestor::ParenthesizedExpressionExpression(_)
             | Ancestor::ChainExpressionExpression(_) => {}
-            other if prints_operand(&other) => nested = true,
+            other if prints_operand(&other) => {
+                nested = true;
+                text_method = text && is_text_method(&other);
+                text = text && stays_text(&other);
+                array = unsafe_lane && matches!(other, Ancestor::ArrayExpressionElements(_));
+            }
             other => {
                 let found = match other {
+                    Ancestor::CallExpressionCallee(_) if text_method => Slot::Plain,
                     Ancestor::CallExpressionCallee(_)
                     | Ancestor::TaggedTemplateExpressionTag(_) => Slot::Called,
                     Ancestor::NewExpressionCallee(_) => Slot::Constructed,
+                    _ if array => Slot::Plain,
                     other => direct(&other),
                 };
                 return match (found, nested) {
@@ -36,6 +46,36 @@ pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>) -> Slot {
         }
     }
     Slot::Plain
+}
+
+fn is_text(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => true,
+        Expression::ConditionalExpression(conditional) => {
+            is_text(&conditional.consequent) && is_text(&conditional.alternate)
+        }
+        Expression::LogicalExpression(logical) => is_text(&logical.left) && is_text(&logical.right),
+        Expression::BinaryExpression(binary) => {
+            binary.operator == BinaryOperator::Addition
+                && (is_text(&binary.left) || is_text(&binary.right))
+        }
+        _ => false,
+    }
+}
+
+fn stays_text(ancestor: &Ancestor<'_, '_>) -> bool {
+    match ancestor {
+        Ancestor::BinaryExpressionLeft(parent) => *parent.operator() == BinaryOperator::Addition,
+        Ancestor::BinaryExpressionRight(parent) => *parent.operator() == BinaryOperator::Addition,
+        Ancestor::LogicalExpressionLeft(parent) => is_text(parent.right()),
+        Ancestor::LogicalExpressionRight(parent) => is_text(parent.left()),
+        _ => false,
+    }
+}
+
+fn is_text_method(ancestor: &Ancestor<'_, '_>) -> bool {
+    matches!(ancestor, Ancestor::StaticMemberExpressionObject(parent)
+        if crate::callable_methods::has(crate::callable_methods::Kind::Text, parent.property().name.as_str()))
 }
 
 fn prints_operand(ancestor: &Ancestor<'_, '_>) -> bool {

@@ -843,9 +843,13 @@ impl<'a> DeadCode<'a> {
         }
     }
 
-    fn prints_choice(&mut self, chosen: &Expression<'a>, cx: &Cx<'a, '_>) -> bool {
+    fn prints_choice(
+        &mut self,
+        (folded, chosen): (&Expression<'a>, &Expression<'a>),
+        cx: &Cx<'a, '_>,
+    ) -> bool {
         let scoping = cx.scoping();
-        let fits = match printed_slot::slot(cx.tcx) {
+        let fits = match printed_slot::slot(cx.tcx, folded, cx.opts.unsafe_transforms) {
             Slot::Plain => return false,
             Slot::Printed => return true,
             Slot::Called => printed_slot::callable(chosen, scoping),
@@ -902,7 +906,7 @@ impl<'a> DeadCode<'a> {
                 } else {
                     &conditional.alternate
                 };
-                if self.prints_choice(chosen, cx) {
+                if self.prints_choice((expr, chosen), cx) {
                     return None;
                 }
                 (!self.is_unfoldable_result(chosen, guarded, cx)).then_some(value)
@@ -919,7 +923,7 @@ impl<'a> DeadCode<'a> {
                 } else {
                     &logical.right
                 };
-                if self.prints_choice(chosen, cx) {
+                if self.prints_choice((expr, chosen), cx) {
                     return None;
                 }
                 (left_wins || !self.is_unfoldable_result(&logical.right, guarded, cx))
@@ -1264,11 +1268,13 @@ impl<'a> Pass<'a> for DeadCode<'a> {
     }
 
     fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
-        if let Expression::LogicalExpression(outer) = expr {
-            let same = matches!(&outer.left, Expression::LogicalExpression(inner) if inner.operator == outer.operator);
-            let same = same && printed_slot::slot(cx.tcx) == Slot::Plain;
-            if same && self.drop_settled_right(&mut outer.left, cx) {
-                cx.changed();
+        let chained = matches!(&*expr, Expression::LogicalExpression(outer)
+            if matches!(&outer.left, Expression::LogicalExpression(inner) if inner.operator == outer.operator));
+        if chained && printed_slot::slot(cx.tcx, expr, cx.opts.unsafe_transforms) == Slot::Plain {
+            if let Expression::LogicalExpression(outer) = expr {
+                if self.drop_settled_right(&mut outer.left, cx) {
+                    cx.changed();
+                }
             }
         }
         let Some(keep_consequent) = self.expression_choice(expr, cx) else {
