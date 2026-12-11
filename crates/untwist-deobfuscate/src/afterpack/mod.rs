@@ -66,7 +66,11 @@ impl<'a> Pass<'a> for DecodeAfterpack {
             return;
         }
         let strict = program_is_strict(program);
-        let Some(plan) = plan::plan(&envelope, cx.scoping(), strict) else {
+        let lane = plan::Lane {
+            strict,
+            unsafe_lane: cx.opts.unsafe_transforms,
+        };
+        let Some(plan) = plan::plan(program, &envelope, cx.scoping(), lane) else {
             return;
         };
         if !cx.opts.unsafe_transforms && !view::intact_once_decoded(program, cx.scoping(), &plan) {

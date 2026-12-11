@@ -14,6 +14,8 @@ use untwist_eval::fold::Const;
 use super::envelope::Envelope;
 use super::sandbox::Sandbox;
 use crate::bindings::resolved_symbol;
+use crate::callable::Callee;
+use crate::error_text::ErrorText;
 use crate::pure_calls::literal_data;
 
 const GLOBAL: &str = "globalThis";
@@ -29,6 +31,7 @@ pub(super) struct Plan {
 
 struct Uses<'s, 'x> {
     scoping: &'s Scoping,
+    printed: &'s ErrorText,
     sandbox: &'s mut Sandbox<'x>,
     decoders: &'s [SymbolId],
     outer: &'s [SymbolId],
@@ -66,7 +69,7 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
         if let Expression::Identifier(callee) = &it.callee {
             let symbol = resolved_symbol(callee, self.scoping);
             if let Some(symbol) = symbol.filter(|s| self.decoders.contains(s)) {
-                if literal_call(it) {
+                if literal_call(it) && !self.printed.prints(it.span) {
                     let key = call_text(callee.name.as_str(), it);
                     if let Some(value) = self.sandbox.decode(callee.name.as_str(), it, &key) {
                         self.decoded.push((it.span, value));
@@ -181,7 +184,21 @@ fn global_name_free(scoping: &Scoping) -> bool {
     !declared && !written && !is_foreign_global(GLOBAL)
 }
 
-pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool) -> Option<Plan> {
+pub(super) struct Lane {
+    pub(super) strict: bool,
+    pub(super) unsafe_lane: bool,
+}
+
+pub(super) fn plan(
+    program: &Program<'_>,
+    envelope: &Envelope<'_, '_>,
+    scoping: &Scoping,
+    lane: Lane,
+) -> Option<Plan> {
+    let Lane {
+        strict,
+        unsafe_lane,
+    } = lane;
     if !envelope
         .decoder_params
         .iter()
@@ -192,8 +209,11 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
     }
     let allocator = Allocator::default();
     let mut sandbox = Sandbox::new(envelope, scoping, strict, &allocator)?;
+    let values = FxHashMap::default();
+    let printed = ErrorText::of(program, &Callee::new(program, scoping, &values, unsafe_lane));
     let mut uses = Uses {
         scoping,
+        printed: &printed,
         sandbox: &mut sandbox,
         decoders: &envelope.decoder_params,
         outer: &envelope.outer_params,
