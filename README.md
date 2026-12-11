@@ -360,8 +360,9 @@ constant key, on a decoded string, a string or array literal, or the result of s
 type is known (`[1, G8("x")][G8("map")](f)[G8("join")](",")`); `split`, `match`, `replace` and
 `replaceAll` have a known type only when their first argument is absent, a string, a regex literal
 or a `RegExp` made from strings by AfterPack's forwarding wrapper
-(`((rc) => (p, f) => rc(p, f))(globalThis.RegExp)`), since another value may take the call over
-through `Symbol.split`, `Symbol.match`, `Symbol.replace` or an own `exec`. The default lane relies on the
+(`((rc) => (p, f) => rc(p, f))(globalThis.RegExp)`, also boxed or behind opaque tests, which this
+proof reads with the opaque values the fold below proves), since another value may take the call
+over through `Symbol.split`, `Symbol.match`, `Symbol.replace` or an own `exec`. The default lane relies on the
 built-in scan that already gates the decode; a callback the method rejects is reported by value
 (`number 5 is not a function`), not by source. The parameter is written as `globalThis` in a
 failing callee too, so an engine message may quote `globalThis.note` where the input's quotes
