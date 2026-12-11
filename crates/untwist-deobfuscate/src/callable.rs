@@ -3,6 +3,7 @@ use std::cell::RefCell;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
+use oxc_span::Span;
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -10,6 +11,7 @@ use untwist_eval::fold::{fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
 use crate::callable_facts::{self, Facts};
+use crate::callable_methods::{has, result, Kind};
 
 const GLOBAL: &str = "globalThis";
 const MAX_DEPTH: u32 = 16;
@@ -27,33 +29,6 @@ const CALLABLE_BUILT_INS: [&str; 11] = [
     "TypeError",
 ];
 const NAMESPACES: [&str; 1] = ["Reflect"];
-const ARRAY_RESULTS: [&str; 7] = [
-    "concat", "filter", "flat", "flatMap", "map", "slice", "splice",
-];
-const ARRAY_METHODS: [&str; 22] = [
-    "at",
-    "concat",
-    "every",
-    "fill",
-    "filter",
-    "find",
-    "findIndex",
-    "flat",
-    "flatMap",
-    "forEach",
-    "includes",
-    "indexOf",
-    "join",
-    "lastIndexOf",
-    "map",
-    "reduce",
-    "reduceRight",
-    "reverse",
-    "slice",
-    "some",
-    "sort",
-    "splice",
-];
 const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
     (
         "Reflect",
@@ -94,6 +69,8 @@ pub(crate) struct Callee<'s> {
     scoping: &'s Scoping,
     values: &'s FxHashMap<SymbolId, Const>,
     built_ins_intact: bool,
+    methods_intact: bool,
+    decoded: Option<&'s FxHashMap<Span, Const>>,
     functions: FxHashSet<SymbolId>,
     bound: FxHashMap<SymbolId, Bound>,
     facts: Facts,
@@ -106,7 +83,7 @@ enum Reduced<'k, 'a> {
     Expr(&'k Expression<'a>),
 }
 
-fn truthy(value: &Const) -> bool {
+pub(crate) fn truthy(value: &Const) -> bool {
     match value {
         Const::Num(number) => *number != 0.0 && !number.is_nan(),
         Const::Str(text) => !text.is_empty(),
@@ -150,13 +127,37 @@ impl<'s> Callee<'s> {
         values: &'s FxHashMap<SymbolId, Const>,
         built_ins_intact: bool,
     ) -> Self {
+        Self::build(program, scoping, values, None, built_ins_intact)
+    }
+
+    pub(crate) fn decoding(
+        program: &Program<'_>,
+        scoping: &'s Scoping,
+        values: &'s FxHashMap<SymbolId, Const>,
+        decoded: &'s FxHashMap<Span, Const>,
+        built_ins_intact: bool,
+    ) -> Self {
+        let mut callee = Self::build(program, scoping, values, Some(decoded), built_ins_intact);
+        callee.methods_intact = true;
+        callee
+    }
+
+    fn build(
+        program: &Program<'_>,
+        scoping: &'s Scoping,
+        values: &'s FxHashMap<SymbolId, Const>,
+        decoded: Option<&'s FxHashMap<Span, Const>>,
+        built_ins_intact: bool,
+    ) -> Self {
         let mut callee = Callee {
             scoping,
             values,
             built_ins_intact,
+            methods_intact: built_ins_intact,
+            decoded,
             functions: FxHashSet::default(),
             bound: FxHashMap::default(),
-            facts: callable_facts::facts(program, scoping, built_ins_intact),
+            facts: callable_facts::facts(program, scoping, built_ins_intact, decoded),
             fixed: RefCell::default(),
         };
         let mut functions = Functions {
@@ -301,6 +302,10 @@ impl<'s> Callee<'s> {
     fn key_text<'k>(&'k self, key: &'k Expression<'_>) -> Option<&'k str> {
         match key.without_parentheses() {
             Expression::StringLiteral(text) => text.value.as_str(),
+            Expression::CallExpression(call) => match self.decoded?.get(&call.span)? {
+                Const::Str(text) => Some(text.as_str()),
+                _ => None,
+            },
             Expression::Identifier(id) => {
                 let symbol = resolved_symbol(id, self.scoping)?;
                 self.fixed(symbol)
@@ -312,33 +317,51 @@ impl<'s> Callee<'s> {
         }
     }
 
-    fn array_valued(&self, expr: &Expression<'_>, depth: u32) -> bool {
-        if depth > MAX_DEPTH {
-            return false;
-        }
-        match expr.without_parentheses() {
-            Expression::ArrayExpression(_) => true,
-            Expression::CallExpression(call) if !call.optional => {
-                let Expression::ComputedMemberExpression(member) =
-                    call.callee.without_parentheses()
-                else {
-                    return false;
-                };
-                self.key_text(&member.expression)
-                    .is_some_and(|key| ARRAY_RESULTS.contains(&key))
-                    && self.array_method(member, depth + 1).is_some()
-            }
-            _ => false,
+    fn decoded_text(&self, call: &CallExpression<'_>) -> bool {
+        self.decoded
+            .is_some_and(|decoded| matches!(decoded.get(&call.span), Some(Const::Str(_))))
+    }
+
+    fn member_key<'k>(&'k self, member: &'k MemberExpression<'_>) -> Option<&'k str> {
+        match member {
+            MemberExpression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
+            MemberExpression::ComputedMemberExpression(member) => self.key_text(&member.expression),
+            MemberExpression::PrivateFieldExpression(_) => None,
         }
     }
 
-    fn array_method(&self, member: &ComputedMemberExpression<'_>, depth: u32) -> Option<Bound> {
-        let key = self.key_text(&member.expression)?;
-        (self.built_ins_intact
-            && !member.optional
-            && ARRAY_METHODS.contains(&key)
-            && self.array_valued(&member.object, depth + 1))
-        .then_some(Bound::Callable)
+    fn method<'k>(
+        &'k self,
+        member: &'k MemberExpression<'_>,
+        depth: u32,
+    ) -> Option<(Kind, &'k str)> {
+        if !self.methods_intact || member.optional() {
+            return None;
+        }
+        let kind = self.kind_of(member.object(), depth + 1)?;
+        let key = self.member_key(member)?;
+        has(kind, key).then_some((kind, key))
+    }
+
+    fn kind_of(&self, expr: &Expression<'_>, depth: u32) -> Option<Kind> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        match expr.without_parentheses() {
+            Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => Some(Kind::Text),
+            Expression::ArrayExpression(_) => Some(Kind::List),
+            Expression::Identifier(id) => {
+                let symbol = resolved_symbol(id, self.scoping)?;
+                (self.fixed(symbol) && self.facts.texts.contains_key(&symbol)).then_some(Kind::Text)
+            }
+            Expression::CallExpression(call) if self.decoded_text(call) => Some(Kind::Text),
+            Expression::CallExpression(call) if !call.optional => {
+                let member = call.callee.without_parentheses().as_member_expression()?;
+                let (kind, key) = self.method(member, depth + 1)?;
+                result(kind, key)
+            }
+            _ => None,
+        }
     }
 
     fn global_name(&self, expr: &Expression<'_>) -> Option<&'static str> {
@@ -376,8 +399,17 @@ impl<'s> Callee<'s> {
         }
         match reduced {
             Expression::Identifier(id) => self.symbol_bound(resolved_symbol(id, self.scoping)?),
-            Expression::ComputedMemberExpression(member) => self.array_method(member, depth + 1),
+            Expression::ComputedMemberExpression(_) => {
+                let member = reduced.as_member_expression()?;
+                self.method(member, depth).map(|_| Bound::Callable)
+            }
             Expression::StaticMemberExpression(member) => {
+                if self
+                    .method(reduced.as_member_expression()?, depth)
+                    .is_some()
+                {
+                    return Some(Bound::Callable);
+                }
                 match self.bound_of(&member.object, depth + 1)? {
                     Bound::BuiltIn(owner) if callable_member(owner, &member.property.name) => {
                         Some(Bound::Callable)

@@ -14,6 +14,8 @@ use untwist_eval::fold::Const;
 use super::envelope::Envelope;
 use super::sandbox::Sandbox;
 use crate::bindings::resolved_symbol;
+use crate::callable::Callee;
+use crate::error_text::ErrorText;
 use crate::pure_calls::literal_data;
 
 const GLOBAL: &str = "globalThis";
@@ -33,8 +35,7 @@ struct Uses<'s, 'x> {
     decoders: &'s [SymbolId],
     outer: &'s [SymbolId],
     global: SymbolId,
-    decoded: Vec<(Span, Const)>,
-    counted: FxHashMap<SymbolId, usize>,
+    decoded: Vec<(Span, Const, SymbolId)>,
     outer_used: bool,
     globals: Vec<Span>,
     global_unbound: bool,
@@ -69,8 +70,7 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
                 if literal_call(it) {
                     let key = call_text(callee.name.as_str(), it);
                     if let Some(value) = self.sandbox.decode(callee.name.as_str(), it, &key) {
-                        self.decoded.push((it.span, value));
-                        *self.counted.entry(symbol).or_default() += 1;
+                        self.decoded.push((it.span, value, symbol));
                     }
                 }
             }
@@ -181,7 +181,46 @@ fn global_name_free(scoping: &Scoping) -> bool {
     !declared && !written && !is_foreign_global(GLOBAL)
 }
 
-pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool) -> Option<Plan> {
+fn unprinted(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    found: Vec<(Span, Const, SymbolId)>,
+    unsafe_lane: bool,
+) -> (Vec<(Span, Const)>, FxHashMap<SymbolId, usize>) {
+    let strings: FxHashMap<Span, Const> = found
+        .iter()
+        .map(|(span, value, _)| (*span, value.clone()))
+        .collect();
+    let values = FxHashMap::default();
+    let callee = Callee::decoding(program, scoping, &values, &strings, unsafe_lane);
+    let printed = ErrorText::of(program, &callee);
+    let mut counted: FxHashMap<SymbolId, usize> = FxHashMap::default();
+    let decoded = found
+        .into_iter()
+        .filter(|(span, _, _)| !printed.prints(*span))
+        .map(|(span, value, symbol)| {
+            *counted.entry(symbol).or_default() += 1;
+            (span, value)
+        })
+        .collect();
+    (decoded, counted)
+}
+
+pub(super) struct Lane {
+    pub(super) strict: bool,
+    pub(super) unsafe_lane: bool,
+}
+
+pub(super) fn plan(
+    program: &Program<'_>,
+    envelope: &Envelope<'_, '_>,
+    scoping: &Scoping,
+    lane: Lane,
+) -> Option<Plan> {
+    let Lane {
+        strict,
+        unsafe_lane,
+    } = lane;
     if !envelope
         .decoder_params
         .iter()
@@ -199,7 +238,6 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
         outer: &envelope.outer_params,
         global: envelope.global_param,
         decoded: Vec::new(),
-        counted: FxHashMap::default(),
         outer_used: false,
         globals: Vec::new(),
         global_unbound: false,
@@ -209,12 +247,12 @@ pub(super) fn plan(envelope: &Envelope<'_, '_>, scoping: &Scoping, strict: bool)
     uses.visit_call_expression(envelope.global);
     let Uses {
         decoded,
-        counted,
         outer_used,
         globals,
         global_unbound,
         ..
     } = uses;
+    let (decoded, counted) = unprinted(program, scoping, decoded, unsafe_lane);
     if decoded.is_empty() {
         return None;
     }
