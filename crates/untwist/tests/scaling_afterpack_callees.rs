@@ -65,3 +65,23 @@ fn bindings_assigned_once_cost_linear_time() {
         default_lane,
     );
 }
+
+fn global_keys_and_bindings(count: usize) -> String {
+    let heads: String = (0..count).map(|index| format!("var f{index};\n")).collect();
+    let lines: String = (0..count)
+        .map(|index| format!("f{index} = function (a) {{ return a; }}; s += globalThis[k] + globalThis[k] + globalThis[k] | 0;\n"))
+        .collect();
+    format!(
+        "const k = \"x\"; var s = 0;\n{heads}(() => {{ {OPQ}\n{lines}globalThis.console.log(s, (K ^ 0 || f1)(1)); }})();"
+    )
+}
+
+#[test]
+fn computed_global_keys_and_top_level_bindings_cost_linear_time() {
+    assert_scales_linearly(
+        "var fI; fI = function; globalThis[k] x N",
+        8_000,
+        global_keys_and_bindings,
+        unsafe_lane,
+    );
+}
