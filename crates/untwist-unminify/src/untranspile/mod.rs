@@ -2,12 +2,13 @@ use std::cell::Cell;
 
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
+use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::{
-    Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, PassCtor, StatementKind,
-    StatementVariants,
+    Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Note, Pass, PassCtor, PassOptions,
+    StatementKind, StatementVariants,
 };
 use untwist_core::semantic::{has_module_syntax, program_is_strict, scope_hazard};
 
@@ -43,6 +44,7 @@ mod machine_read;
 mod machine_regenerator;
 mod machine_tslib;
 pub mod merge_member_declarations;
+mod round;
 pub mod shapes;
 mod spread;
 mod spread_array;
@@ -115,6 +117,10 @@ pub struct UntranspileHelpers {
     define_quiet: bool,
     trust: Option<trust::Trust>,
     wants_trust: bool,
+    trust_asks: Vec<round::TrustAsk>,
+    prepared_trust: Option<trust::Trust>,
+    entered: round::View,
+    define_idle: bool,
     identified_late: bool,
     iterators_seen: bool,
     inline_seen: bool,
@@ -155,6 +161,10 @@ impl Default for UntranspileHelpers {
             define_quiet: false,
             trust: None,
             wants_trust: false,
+            trust_asks: Vec::new(),
+            prepared_trust: None,
+            entered: round::View::default(),
+            define_idle: false,
             identified_late: false,
             iterators_seen: false,
             inline_seen: false,
@@ -247,25 +257,43 @@ impl UntranspileHelpers {
         }
     }
 
-    fn inert(&self, unsafe_transforms: bool) -> bool {
-        if self.hazard != Some(false) || !self.gate.shut() || identify::recording() {
+    fn inert(&self, gate: Gate<'_>, asking_rounds: u8, unsafe_transforms: bool) -> bool {
+        if self.hazard != Some(false) || !gate.shut() || identify::recording() {
             return false;
         }
         match self.builtins {
             Builtins::Unknown => {
-                !unsafe_transforms && self.asking_rounds > ASKING_ROUNDS && !self.asked.get()
+                !unsafe_transforms && asking_rounds > ASKING_ROUNDS && !self.asked.get()
             }
             _ => true,
         }
     }
 
-    fn learn_builtins(&mut self, program: &Program<'_>, cx: &mut Cx<'_, '_>) {
+    fn entry(&self, unsafe_transforms: bool) -> round::Entry {
+        let asking_rounds = if self.identified && self.builtins == Builtins::Unknown {
+            self.asking_rounds.saturating_add(1)
+        } else {
+            self.asking_rounds
+        };
+        let gate = self.open_gate(unsafe_transforms);
+        round::Entry {
+            asking_rounds,
+            gate,
+            dormant: self.inert(gate, asking_rounds, unsafe_transforms),
+        }
+    }
+
+    fn scans_builtins(&self, unsafe_transforms: bool) -> bool {
         let rescan = self.partial && self.asked.get();
         if (self.builtins != Builtins::Unknown && !rescan) || !self.identified || self.hazarded() {
-            return;
+            return false;
         }
+        unsafe_transforms || self.asked.get()
+    }
+
+    fn learn_builtins(&mut self, program: &Program<'_>, cx: &mut Cx<'_, '_>) {
         let unsafe_transforms = cx.opts.unsafe_transforms;
-        if !unsafe_transforms && !self.asked.get() {
+        if !self.scans_builtins(unsafe_transforms) {
             return;
         }
         let scanned = builtins::scan(
@@ -293,12 +321,15 @@ impl UntranspileHelpers {
         }
         let Some(trust) = self.trust.as_ref() else {
             self.wants_trust = true;
-            cx.request_round();
+            self.trust_asks.push(round::TrustAsk {
+                symbol,
+                declared,
+                at: cx.notes.len(),
+            });
+            cx.request_answerable_round();
             return;
         };
-        let trusted =
-            (!declared || trust.settled(symbol)) && trust.global_kept(symbol, self.module, scoping);
-        if trusted {
+        if round::trusted(trust, (symbol, declared), self.module, scoping) {
             self.identified_late |= !self.identified;
             self.insert(found, cx);
         } else {
@@ -666,7 +697,26 @@ impl UntranspileHelpers {
     }
 
     fn define_live(&self) -> bool {
-        self.builtins != Builtins::Unknown && self.gate.safe
+        self.define_live_with(self.gate.safe)
+    }
+
+    fn define_live_with(&self, safe: bool) -> bool {
+        self.builtins != Builtins::Unknown && safe
+    }
+
+    fn retired_with(&self, dormant: bool, safe: bool) -> Interest {
+        if dormant {
+            Interest::EXIT_EXPRESSION | Interest::EXIT_STATEMENT | Interest::EXIT_STATEMENTS
+        } else if self.identified
+            && (self.define_quiet || !self.define_live_with(safe))
+            && !self.iterators_seen
+            && !self.inline_seen
+            && !self.indexed_seen
+        {
+            Interest::EXIT_STATEMENTS
+        } else {
+            Interest::NONE
+        }
     }
 
     fn defines(&self) -> bool {
@@ -833,28 +883,34 @@ impl<'a> Pass<'a> for UntranspileHelpers {
     }
 
     fn retired(&self) -> Interest {
-        if self.dormant {
-            Interest::EXIT_EXPRESSION | Interest::EXIT_STATEMENT | Interest::EXIT_STATEMENTS
-        } else if self.identified
-            && (self.define_quiet || !self.define_live())
-            && !self.iterators_seen
-            && !self.inline_seen
-            && !self.indexed_seen
-        {
-            Interest::EXIT_STATEMENTS
-        } else {
-            Interest::NONE
-        }
+        self.retired_with(self.dormant, self.gate.safe)
+    }
+
+    fn answer_round(
+        &mut self,
+        program: &Program<'a>,
+        scoping: &Scoping,
+        opts: &PassOptions,
+    ) -> Option<Vec<(usize, Note)>> {
+        self.answer(program, scoping, opts.unsafe_transforms)
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         self.table.clear();
         self.scopes.clear();
+        self.trust_asks.clear();
         self.module = has_module_syntax(program);
         self.strict = program_is_strict(program);
+        let prepared = self.prepared_trust.take();
         self.trust = self.wants_trust.then(|| {
-            let shared = self.module || cx.opts.unsafe_transforms;
-            trust::gather(program, cx.scoping(), self.module, shared)
+            prepared.unwrap_or_else(|| {
+                round::gather(
+                    program,
+                    cx.scoping(),
+                    self.module,
+                    cx.opts.unsafe_transforms,
+                )
+            })
         });
         self.class_pending = 0;
         self.waiting = false;
@@ -868,19 +924,20 @@ impl<'a> Pass<'a> for UntranspileHelpers {
             self.hazard = Some(scope_hazard(cx.scoping()).is_some());
         }
         self.learn_builtins(program, cx);
-        if self.identified && self.builtins == Builtins::Unknown {
-            self.asking_rounds = self.asking_rounds.saturating_add(1);
-        }
-        self.gate = self.open_gate(cx.opts.unsafe_transforms);
-        self.dormant = self.inert(cx.opts.unsafe_transforms);
+        let entry = self.entry(cx.opts.unsafe_transforms);
+        self.asking_rounds = entry.asking_rounds;
+        self.gate = entry.gate;
+        self.dormant = entry.dormant;
         self.parent_calls = self.gate.unsafe_
             && std::mem::take(&mut self.class_seen)
             && class_parent::calls_parent_as_function(program, cx.scoping());
-        self.prototypes = if self.gate.unsafe_ && std::mem::take(&mut self.open_waiting) {
+        let gathers = self.gate.unsafe_ && std::mem::take(&mut self.open_waiting);
+        self.prototypes = if gathers {
             class_proto::gather(program, cx.scoping())
         } else {
             class_proto::Prototypes::default()
         };
+        self.entered = self.view(entry, (self.parent_calls, gathers));
     }
 
     fn exit_program(&mut self, node: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
@@ -910,6 +967,7 @@ impl<'a> Pass<'a> for UntranspileHelpers {
         if self.waits_for_builtins() || (late && self.may_wait(cx)) {
             cx.request_round();
         }
+        self.define_idle = !self.defines() || self.hazarded();
         self.settle_define(node, cx);
         let root = cx.scoping().root_scope_id();
         self.sweep(&mut node.body, root, cx);
