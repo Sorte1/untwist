@@ -291,3 +291,14 @@ fn a_strict_function_that_writes_global_this_through_its_this_keeps_the_paramete
         node_equal("strict-global-member.js", &source);
     }
 }
+
+#[test]
+fn the_opaque_fold_picks_a_callable_logical_callee() {
+    let source = wrapped(
+        "const each = (o, step) => { for (const v of o) { (K ^ K || step)(v); } }; \
+         each([1, 2], (x) => { console.log(x); });",
+    );
+    let code = unsafe_lane(&source);
+    assert!(code.contains("step(v)") && !code.contains("||"), "{code}");
+    node_equal("opaque-logical-callee.js", &source);
+}

@@ -9,6 +9,7 @@ use super::uses::Uses;
 pub(super) struct Plan {
     pub(super) reads: Vec<(Span, Const)>,
     pub(super) removed: FxHashSet<Span>,
+    pub(super) callees: FxHashSet<Span>,
 }
 
 fn literal(value: &Const) -> bool {
@@ -93,5 +94,9 @@ pub(super) fn plan(
         .filter(|piece| removable.contains(&piece.defines))
         .map(|piece| piece.span)
         .collect();
-    Plan { reads, removed }
+    Plan {
+        reads,
+        removed,
+        callees: FxHashSet::default(),
+    }
 }
