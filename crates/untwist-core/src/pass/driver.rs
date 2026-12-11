@@ -14,6 +14,7 @@ use crate::clock::Instant;
 use crate::print::{print, PrintStyle};
 use crate::semantic::{refresh_scoping, Round, Semantics, Shape};
 
+use super::rounds;
 use super::settled;
 use super::skip::{self, Plan};
 use super::trace::{record_traversal, tracing, Traversed};
@@ -175,9 +176,12 @@ fn run_one_iteration<'a>(
 
     if changes == 0 {
         state.tally.timings.push(timing);
-        if group.round_requested() && !is_last_allowed {
-            group.reset_passes();
-            return (scoping, stats, None);
+        let asked = group.round_requested() || group.round_answerable();
+        if asked && !is_last_allowed {
+            let previous = state.tally.answerable.take().filter(|_| !deferred_only);
+            let (scoping, stop) =
+                answer_or_repeat(alloc, program, scoping, group, (state, previous));
+            return (scoping, stats, stop);
         }
         return (scoping, stats, Some(StopReason::Converged));
     }
@@ -200,6 +204,95 @@ fn run_one_iteration<'a>(
     );
     state.tally.timings.push(timing);
     (rebuilt.scoping, rebuilt.stats, stop)
+}
+
+fn answer_or_repeat<'a>(
+    alloc: &'a Allocator,
+    program: &mut Program<'a>,
+    scoping: Scoping,
+    group: &mut PassGroup<'a>,
+    (state, previous): (&mut IterationState<'_>, Option<Vec<Note>>),
+) -> (Scoping, Option<StopReason>) {
+    group.reset_passes();
+    let tally = &*state.tally;
+    let next_is_free =
+        || !tally.keep_last && tally.iterations + 1 < state.cap && budget::check().is_ok();
+    let answered = previous.filter(|_| next_is_free()).and_then(|previous| {
+        let inserts = group.answer_round(program, &scoping)?;
+        rounds::splice(previous, inserts)
+    });
+    let Some(notes) = answered else {
+        return (scoping, None);
+    };
+    let replayed = (
+        &state.tally.ledger,
+        state.tally.iterations + 1,
+        notes.as_slice(),
+    );
+    let scoping = audit_answer(alloc, program, scoping, group, replayed);
+    rounds::count_answer();
+    state.tally.replay(notes);
+    (scoping, Some(StopReason::Converged))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn audit_answer<'a>(
+    _alloc: &'a Allocator,
+    _program: &mut Program<'a>,
+    scoping: Scoping,
+    _group: &mut PassGroup<'a>,
+    _replayed: (&NoteLedger, u32, &[Note]),
+) -> Scoping {
+    scoping
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn audit_answer<'a>(
+    alloc: &'a Allocator,
+    program: &mut Program<'a>,
+    scoping: Scoping,
+    group: &mut PassGroup<'a>,
+    (ledger, iteration, notes): (&NoteLedger, u32, &[Note]),
+) -> Scoping {
+    if !rounds::auditing_rounds() {
+        return scoping;
+    }
+    let before = Spends::of(group.opts());
+    let (traversed, timing) = timed_traverse(alloc, program, scoping, group);
+    let (traversed, _) = confirm_settled(alloc, program, (traversed, timing), group);
+    let repeated = group.take_notes();
+    let after = Spends::of(group.opts());
+    let quiet = group.total_changes() == 0 && !group.deferred_pending();
+    let settled = !group.round_requested() && !group.round_answerable();
+    let expected = ledger.retained_with(notes.to_vec(), iteration);
+    let got = ledger.retained_with(repeated, iteration);
+    if quiet && settled && before == after && expected == got {
+        return traversed;
+    }
+    rounds::round_violation(format!(
+        "round audit: {} answered its round request but the repeat differs: changes {:?}, settled {settled}, spends {before:?} -> {after:?}, expected notes {expected:#?}, got {got:#?}",
+        group.pass_names().join(", "),
+        group.per_pass_changes()
+    ));
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Debug, PartialEq, Eq)]
+struct Spends {
+    code_text: bool,
+    concat_refused: bool,
+    room: Option<u64>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Spends {
+    fn of(opts: &super::PassOptions) -> Self {
+        Self {
+            code_text: opts.code_text.is_marked(),
+            concat_refused: opts.string_concat_refused.is_marked(),
+            room: opts.room.as_ref().map(|room| room.print()),
+        }
+    }
 }
 
 pub fn run_to_fixpoint<'a>(
@@ -408,6 +501,7 @@ struct Tally {
     ledger: NoteLedger,
     keep_last: bool,
     last: Option<Vec<Note>>,
+    answerable: Option<Vec<Note>>,
     round: u64,
 }
 
@@ -428,9 +522,11 @@ impl Tally {
     fn absorb(&mut self, group: &mut PassGroup<'_>) -> u32 {
         self.iterations += 1;
         let notes = group.take_notes();
-        if self.keep_last && group.total_changes() == 0 {
+        let quiet = group.total_changes() == 0;
+        if self.keep_last && quiet {
             self.last = Some(notes.clone());
         }
+        self.answerable = (quiet && group.round_answerable()).then(|| notes.clone());
         self.ledger.absorb(notes, self.iterations);
         let changes = group.total_changes();
         self.total_changes += changes;
@@ -439,6 +535,17 @@ impl Tally {
         accumulate_per_pass(&mut self.per_pass, latest);
         accumulate_elapsed(&mut self.per_pass_elapsed, group.per_pass_elapsed());
         changes
+    }
+
+    fn replay(&mut self, notes: Vec<Note>) {
+        self.iterations += 1;
+        if self.keep_last {
+            self.last = Some(notes.clone());
+        }
+        self.ledger.absorb(notes, self.iterations);
+        self.round = 0;
+        self.timings
+            .push(IterationTiming::traversed(Duration::ZERO));
     }
 }
 
@@ -455,7 +562,7 @@ fn accumulate_elapsed(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct NoteLedger {
     order: Vec<Note>,
     last: HashMap<Note, u32>,
@@ -472,6 +579,12 @@ impl NoteLedger {
 
     pub fn survives(&self, note: &Note, settled: u32) -> bool {
         super::note_survives_retraction(note) || self.last.get(note) == Some(&settled)
+    }
+
+    pub fn retained_with(&self, notes: Vec<Note>, iteration: u32) -> Vec<Note> {
+        let mut ledger = self.clone();
+        ledger.absorb(notes, iteration);
+        ledger.retain_current(iteration)
     }
 
     pub fn retain_current(self, settled: u32) -> Vec<Note> {

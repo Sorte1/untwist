@@ -337,6 +337,7 @@ impl<'a> PassGroup<'a> {
         self.scratch.renamed.clear();
         self.opts.deferred_pending.set(false);
         self.opts.round_requested.set(false);
+        self.opts.round_answerable.set(None);
         self.opts.walk_whole.set(false);
         self.opts.binding_moved.set(false);
         self.scratch.kinds.unattributed = false;
@@ -378,6 +379,7 @@ impl<'a> PassGroup<'a> {
 
     fn settles(&self) -> bool {
         !self.opts.round_requested.get()
+            && self.opts.round_answerable.get().is_none()
             && !self.opts.binding_moved.get()
             && self
                 .passes
@@ -429,6 +431,20 @@ impl<'a> PassGroup<'a> {
 
     pub fn round_requested(&self) -> bool {
         self.opts.round_requested.get()
+    }
+
+    pub fn round_answerable(&self) -> bool {
+        !self.opts.round_requested.get() && self.opts.round_answerable.get().is_some()
+    }
+
+    pub fn answer_round(
+        &mut self,
+        program: &Program<'a>,
+        scoping: &Scoping,
+    ) -> Option<Vec<(usize, Note)>> {
+        let asker = self.opts.round_answerable.get()?;
+        let index = self.find_pass_index(asker)?;
+        self.passes[index].answer_round(program, scoping, &self.opts)
     }
 
     pub fn set_defer_disabled(&mut self, disabled: bool) {
