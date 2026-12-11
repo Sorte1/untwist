@@ -277,7 +277,15 @@ unminify pass, on the program as the deobfuscate stage left it.
   `P.call(this, …)` becomes `super(…)`, `P.apply(this, arguments)` becomes `super(...arguments)`,
   `return $jscomp.construct(P, arguments, this.constructor)` (a built-in parent) becomes the
   default constructor, and Closure's `a = Error.call(this, …); this.message = a.message; "stack"
-  in a && (this.stack = a.stack);` becomes `super(…)`. Inside a converted subclass,
+  in a && (this.stack = a.stack);` becomes `super(…)`. `ADVANCED` output may inline the parent
+  constructor instead of calling it: when the subclass constructor starts with statements equal to
+  the parent constructor's whole body, where every read of a parent parameter is a read of one
+  subclass parameter and every other name is the same binding, those statements become
+  `super(…)` with the matching parameters (`void 0` for a parameter the body never reads). Both
+  constructors must have plain parameters that nothing writes, and the parent body may not declare
+  anything, make a function or class, return, `yield`, `await`, or read `arguments`,
+  `new.target` or `super`; `super(…)` then runs the same statements on the same `this` with the
+  same values. Inside a converted subclass,
   `P.prototype.k.call(this, …)` (or `P.k.call(this, …)` in a static method) becomes `super.k(…)`
   and `Reflect.get(P.prototype, "k", this)` becomes `super.k`. A class is kept, with one note,
   when its binding is written or redeclared; when it is called without `new` (`C(…)`, a tagged

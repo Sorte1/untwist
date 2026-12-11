@@ -7,6 +7,7 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::chain::resolves_to;
+use super::class_inlined::Forwarded;
 use super::class_shape::{global_named, is_symbol};
 use super::global::is_site;
 use super::iterate::unsequenced;
@@ -40,6 +41,7 @@ pub enum SuperPlan {
     ErrorCopy {
         at: usize,
     },
+    Inlined(Forwarded),
 }
 
 pub fn parent_of(expression: &Expression<'_>, scoping: &Scoping) -> Option<Parent> {

@@ -15,6 +15,7 @@ mod async_wrap;
 mod chain;
 mod class_build;
 mod class_facts;
+mod class_inlined;
 mod class_props;
 mod class_roles;
 mod class_shape;

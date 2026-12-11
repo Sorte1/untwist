@@ -7,6 +7,7 @@ use untwist_core::pass::Cx;
 
 use super::class_build;
 use super::class_facts::{self, Facts, Ref};
+use super::class_inlined;
 use super::class_shape::{plain_function, Member, Names, Shapes};
 use super::class_strict::strict_neutral;
 use super::class_super::{self, parent_of, Parent, SuperPlan};
@@ -214,6 +215,18 @@ impl Planner<'_, '_, '_, '_> {
         def.at < at && !returns
     }
 
+    fn inlined(&self, ctor: &Function<'_>, parent: Option<&Parent>) -> Option<SuperPlan> {
+        let Some(Parent::Symbol(parent)) = parent else {
+            return None;
+        };
+        let def = *self.defs.get(parent)?;
+        let parent = function_of(&self.program.body[def.at], def)?;
+        if class_super::returns_value(ctor) {
+            return None;
+        }
+        class_inlined::forwarded(ctor, parent, self.shapes.scoping).map(SuperPlan::Inlined)
+    }
+
     fn plan(&self, symbol: SymbolId, construct: Option<&super::runtime::Key>) -> Option<Plan> {
         let scoping = self.shapes.scoping;
         let def = *self.defs.get(&symbol)?;
@@ -238,7 +251,8 @@ impl Planner<'_, '_, '_, '_> {
             construct,
             self.shapes.runtime,
             scoping,
-        )?;
+        )
+        .or_else(|| self.inlined(ctor, parent.as_ref()))?;
         let fits = members_strict
             && self.parent_fits(parent.as_ref(), super_plan, def.at)
             && self.names_fit(symbol, parent.as_ref());

@@ -7,6 +7,7 @@ use untwist_core::pass::Cx;
 
 use super::super::class_members::property_key;
 use super::super::values::into_inner;
+use super::class_inlined::Forwarded;
 use super::class_props;
 use super::class_super::SuperPlan;
 use super::classes::Plan;
@@ -173,12 +174,40 @@ fn call_arguments<'a>(statement: &mut Statement<'a>, cx: &Cx<'a, '_>) -> AVec<'a
     arguments
 }
 
+fn forwarded_arguments<'a>(
+    params: &FormalParameters<'a>,
+    forwarded: Forwarded,
+    cx: &Cx<'a, '_>,
+) -> AVec<'a, Argument<'a>> {
+    let named = |index: u8| {
+        params
+            .items
+            .get(usize::from(index))
+            .and_then(|param| param.pattern.get_binding_identifier())
+            .map(|id| Expression::new_identifier(SPAN, id.name, cx))
+    };
+    let arguments = forwarded.args[..usize::from(forwarded.len)]
+        .iter()
+        .map(|index| {
+            named(*index).unwrap_or_else(|| {
+                let zero =
+                    Expression::new_numeric_literal(SPAN, 0.0, None, NumberBase::Decimal, cx);
+                Expression::new_unary_expression(SPAN, UnaryOperator::Void, zero, cx)
+            })
+        });
+    AVec::from_iter_in(arguments.map(Argument::from), cx)
+}
+
 fn constructor<'a>(
     mut ctor: ABox<'a, Function<'a>>,
     plan: SuperPlan,
     cx: &Cx<'a, '_>,
 ) -> Option<ClassElement<'a>> {
     let no_params = ctor.params.items.is_empty() && ctor.params.rest.is_none();
+    let mut inlined = match plan {
+        SuperPlan::Inlined(forwarded) => Some(forwarded_arguments(&ctor.params, forwarded, cx)),
+        _ => None,
+    };
     let body = ctor.body.as_mut()?;
     let statements = &mut body.statements;
     let dropped = match plan {
@@ -188,6 +217,11 @@ fn constructor<'a>(
             let arguments = call_arguments(&mut statements[at], cx);
             statements[at] = super_call(arguments, forwards, cx);
             no_params && forwards && statements.len() == 1
+        }
+        SuperPlan::Inlined(forwarded) => {
+            statements.drain(..forwarded.count);
+            statements.insert(0, super_call(inlined.take()?, false, cx));
+            false
         }
         SuperPlan::ErrorCopy { at } => {
             let arguments = call_arguments(&mut statements[at], cx);
