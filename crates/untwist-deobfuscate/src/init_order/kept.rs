@@ -15,6 +15,12 @@ use super::{try_scan_init_order, try_scan_init_order_with, InitOrder};
 use crate::fused::{Member, Walk};
 use crate::notes;
 
+mod audit;
+
+pub use audit::audit_orders_for_tests;
+#[cfg(feature = "test-hooks")]
+pub use audit::{order_reuses_for_tests, stale_order_marks_for_tests};
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Mark {
     program: usize,
@@ -28,6 +34,16 @@ pub(crate) struct Mark {
 impl Mark {
     pub(crate) fn of(program: &Program<'_>, cx: &Cx<'_, '_>) -> Self {
         let scoping = cx.scoping();
+        if audit::stale() {
+            return Self {
+                program: std::ptr::from_ref(program) as usize,
+                edits: 0,
+                changes: 0,
+                scopes: 0,
+                symbols: 0,
+                references: 0,
+            };
+        }
         Self {
             program: std::ptr::from_ref(program) as usize,
             edits: edits(),
@@ -63,15 +79,23 @@ pub fn pass_done(shares: bool, changed: bool) {
     }
 }
 
-fn take_matching(mark: Mark) -> Option<(InitOrder, bool)> {
-    KEPT.with(|kept| {
+fn take_matching(
+    mark: Mark,
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> Option<(InitOrder, bool)> {
+    let taken = KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
         if kept.as_ref().is_some_and(|kept| kept.mark == mark) {
             return kept.take().map(|kept| (kept.order, kept.overflowed));
         }
         *kept = None;
         None
-    })
+    });
+    if let Some((order, overflowed)) = &taken {
+        audit::reused(order, *overflowed, program, scoping);
+    }
+    taken
 }
 
 pub(crate) struct LentOrder {
@@ -90,26 +114,19 @@ impl Deref for LentOrder {
 
 impl LentOrder {
     pub(crate) fn give_back(self, program: &Program<'_>, cx: &Cx<'_, '_>) {
-        self.give_back_if(program, cx, InitOrder::lean_for_reuse);
+        self.give_back_as(program, cx, InitOrder::trim_for_reuse);
     }
 
     pub(crate) fn give_back_any(self, program: &Program<'_>, cx: &Cx<'_, '_>) {
-        self.give_back_if(program, cx, InitOrder::reusable);
+        self.give_back_as(program, cx, InitOrder::prepare_for_reuse);
     }
 
-    fn give_back_if(
-        self,
-        program: &Program<'_>,
-        cx: &Cx<'_, '_>,
-        keepable: fn(&mut InitOrder) -> bool,
-    ) {
+    fn give_back_as(self, program: &Program<'_>, cx: &Cx<'_, '_>, prepare: fn(&mut InitOrder)) {
         let Some(mark) = self.mark.filter(|mark| *mark == Mark::of(program, cx)) else {
             return;
         };
         let mut order = self.order;
-        if !keepable(&mut order) {
-            return;
-        }
+        prepare(&mut order);
         let kept = Kept {
             mark,
             order,
@@ -138,7 +155,7 @@ pub(crate) fn lend_order_with<'a, M: Member<'a>>(
     scoping: &Scoping,
     member: M,
 ) -> Found<M> {
-    if let Some((order, overflowed)) = mark.and_then(take_matching) {
+    if let Some((order, overflowed)) = mark.and_then(|mark| take_matching(mark, program, scoping)) {
         let mut walk = Walk(member);
         walk.visit_program(program);
         return Found {
@@ -169,7 +186,7 @@ pub(crate) fn sharing_mark(shares: bool, program: &Program<'_>, cx: &Cx<'_, '_>)
 
 pub(crate) fn lend_order(shares: bool, program: &Program<'_>, cx: &mut Cx<'_, '_>) -> LentOrder {
     let mark = sharing_mark(shares, program, cx);
-    let order = match mark.and_then(take_matching) {
+    let order = match mark.and_then(|mark| take_matching(mark, program, cx.scoping())) {
         Some((order, overflowed)) => LentOrder {
             order,
             overflowed,
@@ -192,7 +209,7 @@ pub(crate) fn lend_order_and_readonly_uses(
         return (lend_order(shares, program, cx), FxHashMap::default());
     }
     let mark = sharing_mark(shares, program, cx);
-    let (order, uses) = match mark.and_then(take_matching) {
+    let (order, uses) = match mark.and_then(|mark| take_matching(mark, program, cx.scoping())) {
         Some((order, overflowed)) => {
             let uses = scan_symbol_uses(program, cx.scoping(), &constant);
             let order = LentOrder {
