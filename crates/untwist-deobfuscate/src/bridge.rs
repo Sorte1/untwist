@@ -17,7 +17,8 @@ use crate::proof::{
     Refusal, Reliance, RotatorSite, UsedNames,
 };
 use crate::stamp::{
-    context_is_strict_in, find_stamped_named, original_name, referenced_units, Stamped, StampedFn,
+    context_is_strict_in, find_stamped_named, find_stamped_named_remembered, original_name,
+    referenced_units, Stamped, StampedFn,
 };
 
 #[derive(Default)]
@@ -708,7 +709,7 @@ pub fn build_requests_in_lane<'p>(
     unedited: bool,
     unsafe_lane: bool,
 ) -> DecodePlan<'p> {
-    let stamped = find_stamped_named(program, scoping, unedited);
+    let stamped = find_stamped_named_remembered(program, scoping, unedited);
     if stamped.incomplete {
         return DecodePlan {
             refused: true,

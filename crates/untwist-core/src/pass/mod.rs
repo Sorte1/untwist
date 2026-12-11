@@ -1,6 +1,7 @@
 pub mod driver;
 pub mod group;
 pub mod interest;
+pub mod memo;
 pub mod repeated;
 mod settled;
 pub mod skip;
@@ -252,12 +253,16 @@ pub struct Cx<'a, 'c> {
 
 impl<'a> Cx<'a, '_> {
     pub fn changed(&mut self) {
+        memo::reported();
         *self.changes += 1;
         self.scratch.marks.changed();
         self.scratch.kinds.changed();
     }
 
     pub fn changed_by(&mut self, count: usize) {
+        if count > 0 {
+            memo::reported();
+        }
         *self.changes += count as u32;
         self.scratch.marks.changed();
         self.scratch.kinds.changed();

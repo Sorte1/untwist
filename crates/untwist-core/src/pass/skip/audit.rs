@@ -74,7 +74,7 @@ pub fn audit_skips_for_tests(on: bool) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) fn fingerprint(program: &Program<'_>) -> u64 {
+pub(crate) fn fingerprint(program: &Program<'_>) -> u64 {
     let mut hasher = FxHasher::default();
     print(program, PrintStyle::Compact).hash(&mut hasher);
     hasher.finish()

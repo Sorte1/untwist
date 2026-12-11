@@ -10,6 +10,8 @@ use rustc_hash::FxHasher;
 
 use super::interest::{ExpressionVariants, StatementVariants};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use audit::fingerprint;
 pub use audit::{audit_skips_for_tests, auditing, skipping, skips_off_for_tests, violation};
 pub(crate) use kinds::{bump_all, bump_bindings, generation_of};
 #[cfg(not(target_arch = "wasm32"))]

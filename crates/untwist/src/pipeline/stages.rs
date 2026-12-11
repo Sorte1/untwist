@@ -147,6 +147,7 @@ impl Pipeline {
         reservation: Reservation<'_>,
         shaping: &mut Shaping,
     ) -> Option<Semantics> {
+        let _memos = untwist_core::pass::memo::open(site.program);
         let unminify = self.unminify_passes();
         untwist_deobfuscate::fold_chains::take_refused_for_builtins();
         let runs = &mut shaping.runs;
@@ -202,6 +203,7 @@ impl Pipeline {
         reservation: Reservation<'_>,
         shaping: Shaping,
     ) {
+        let _memos = untwist_core::pass::memo::open(site.program);
         let several = reservation.shared.is_some();
         let refused = self.options.rename != RenameMode::None
             && untwist_unminify::var_to_let::declares_a_refused_name(&sem.scoping);

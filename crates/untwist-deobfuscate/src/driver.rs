@@ -20,7 +20,9 @@ use crate::init_order::clear_kept_order;
 use crate::note_set::NoteSet;
 use crate::notes;
 use crate::skip_state;
-use crate::stamp::{find_stamped, has_stamped_array, names_stamped_array, RefusedByDecode};
+use crate::stamp::{
+    find_stamped_remembered, has_stamped_array, names_stamped_array, RefusedByDecode,
+};
 use crate::{
     array_rotator, calls, control_flow_object, control_flow_switch, dead_assignment, dead_code,
     debug_protection, decoded, decoder, evaluate_globals, fold_chains, immediate_calls,
@@ -408,7 +410,7 @@ fn stamped_names<'p>(program: &'p Program<'p>, scoping: &Scoping) -> Vec<&'p str
     if !names_stamped_array(scoping) {
         return Vec::new();
     }
-    find_stamped(program)
+    find_stamped_remembered(program)
         .arrays
         .iter()
         .map(|entry| entry.name)
@@ -1018,6 +1020,7 @@ fn deobfuscate_with<'a>(
     let _escapes =
         crate::legacy_reach::open_escape_stage(opts.unsafe_transforms && !opts.nested_root);
     let _skips = skip::open(program);
+    let _memos = untwist_core::pass::memo::open(program);
     let mut aggregate = Aggregate::new();
     let sem = prepare(alloc, program, prepared, opts, &mut aggregate);
     if input_spells_the_stamp(program, &sem, opts) {
