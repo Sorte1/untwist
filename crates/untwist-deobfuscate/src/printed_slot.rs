@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use oxc_traverse::{Ancestor, TraverseCtx};
+use untwist_core::semantic::is_hoisted_block_function;
 
 use crate::bindings::resolved_symbol;
 
@@ -13,39 +14,89 @@ pub(crate) enum Slot {
     Plain,
 }
 
+struct Walk {
+    nested: bool,
+    text: bool,
+    known_method: bool,
+    array: bool,
+    unsafe_lane: bool,
+    pending: Option<Slot>,
+}
+
+enum Step {
+    Continue,
+    Done(Slot),
+}
+
+impl Walk {
+    fn operand(&mut self, ancestor: &Ancestor<'_, '_>) {
+        self.nested = true;
+        self.known_method = is_known_method(ancestor, self.text, self.array);
+        self.text = self.text && stays_text(ancestor);
+        self.array = self.unsafe_lane && matches!(ancestor, Ancestor::ArrayExpressionElements(_));
+    }
+
+    fn resume(&mut self, pending: Slot) -> Step {
+        self.pending = Some(pending);
+        self.nested = true;
+        self.text = false;
+        self.known_method = false;
+        self.array = false;
+        Step::Continue
+    }
+
+    fn end(&mut self, ancestor: &Ancestor<'_, '_>) -> Step {
+        let found = match ancestor {
+            Ancestor::CallExpressionCallee(_) if self.known_method => {
+                let pending = self.pending.unwrap_or(Slot::Plain);
+                return self.resume(pending);
+            }
+            Ancestor::CallExpressionCallee(_) | Ancestor::TaggedTemplateExpressionTag(_)
+                if !self.nested =>
+            {
+                return self.resume(Slot::Called);
+            }
+            Ancestor::CallExpressionCallee(_) | Ancestor::TaggedTemplateExpressionTag(_) => {
+                Slot::Called
+            }
+            Ancestor::NewExpressionCallee(_) => Slot::Constructed,
+            _ if self.array => Slot::Plain,
+            other => direct(other),
+        };
+        Step::Done(self.settle(found))
+    }
+
+    fn settle(&self, found: Slot) -> Slot {
+        match (found, self.nested) {
+            (Slot::Plain, _) => self.pending.unwrap_or(Slot::Plain),
+            (_, true) => Slot::Printed,
+            (found, false) => found,
+        }
+    }
+}
+
 pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_lane: bool) -> Slot {
-    let mut nested = false;
-    let mut text = unsafe_lane && is_text(folded);
-    let mut known_method = false;
-    let mut array = false;
+    let mut walk = Walk {
+        nested: false,
+        text: unsafe_lane && is_text(folded),
+        known_method: false,
+        array: false,
+        unsafe_lane,
+        pending: None,
+    };
     for ancestor in ctx.ancestors() {
         match ancestor {
             Ancestor::ParenthesizedExpressionExpression(_)
             | Ancestor::ChainExpressionExpression(_) => {}
-            other if prints_operand(&other) => {
-                nested = true;
-                known_method = is_known_method(&other, text, array);
-                text = text && stays_text(&other);
-                array = unsafe_lane && matches!(other, Ancestor::ArrayExpressionElements(_));
-            }
+            other if prints_operand(&other) => walk.operand(&other),
             other => {
-                let found = match other {
-                    Ancestor::CallExpressionCallee(_) if known_method => Slot::Plain,
-                    Ancestor::CallExpressionCallee(_)
-                    | Ancestor::TaggedTemplateExpressionTag(_) => Slot::Called,
-                    Ancestor::NewExpressionCallee(_) => Slot::Constructed,
-                    _ if array => Slot::Plain,
-                    other => direct(&other),
-                };
-                return match (found, nested) {
-                    (Slot::Plain, _) => Slot::Plain,
-                    (_, true) => Slot::Printed,
-                    (found, false) => found,
-                };
+                if let Step::Done(found) = walk.end(&other) {
+                    return found;
+                }
             }
         }
     }
-    Slot::Plain
+    walk.settle(Slot::Plain)
 }
 
 fn is_text(expr: &Expression<'_>) -> bool {
@@ -98,6 +149,14 @@ fn prints_operand(ancestor: &Ancestor<'_, '_>) -> bool {
             | Ancestor::SequenceExpressionExpressions(_)
             | Ancestor::ArrayExpressionElements(_)
             | Ancestor::TemplateLiteralExpressions(_)
+            | Ancestor::ImportExpressionSource(_)
+            | Ancestor::ImportExpressionOptions(_)
+            | Ancestor::UpdateExpressionArgument(_)
+            | Ancestor::AssignmentExpressionLeft(_)
+            | Ancestor::ArrayAssignmentTargetElements(_)
+            | Ancestor::ArrayAssignmentTargetRest(_)
+            | Ancestor::AssignmentTargetRestTarget(_)
+            | Ancestor::AssignmentTargetWithDefaultBinding(_)
     )
 }
 
@@ -132,14 +191,13 @@ pub(crate) fn destructures_target(target: &AssignmentTarget<'_>) -> bool {
     )
 }
 
-pub(crate) fn callable(chosen: &Expression<'_>, scoping: &Scoping) -> bool {
+pub(crate) fn callable(chosen: &Expression<'_>, scoping: &Scoping, script: bool) -> bool {
     match chosen.without_parentheses() {
         Expression::FunctionExpression(_)
         | Expression::ArrowFunctionExpression(_)
         | Expression::ClassExpression(_) => true,
-        Expression::Identifier(id) => {
-            resolved_symbol(id, scoping).is_some_and(|symbol| declared_function(symbol, scoping))
-        }
+        Expression::Identifier(id) => resolved_symbol(id, scoping)
+            .is_some_and(|symbol| declared_function(symbol, scoping, script)),
         _ => false,
     }
 }
@@ -152,12 +210,13 @@ pub(crate) fn constructible(chosen: &Expression<'_>) -> bool {
     }
 }
 
-fn declared_function(symbol: SymbolId, scoping: &Scoping) -> bool {
+fn declared_function(symbol: SymbolId, scoping: &Scoping, script: bool) -> bool {
     let flags = scoping.symbol_flags(symbol);
+    let scope = scoping.symbol_scope_id(symbol);
     flags.contains(SymbolFlags::Function)
-        && scoping
-            .scope_flags(scoping.symbol_scope_id(symbol))
-            .is_var()
+        && scoping.scope_flags(scope).is_var()
+        && !(script && scope == scoping.root_scope_id())
+        && !is_hoisted_block_function(scoping, symbol)
         && scoping.symbol_redeclarations(symbol).is_empty()
         && scoping
             .get_resolved_references(symbol)

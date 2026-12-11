@@ -418,13 +418,15 @@ steps above stay in such a callee for the same reason.
 A conditional in one of those places prints as `(intermediate value)...` whatever its test, and a
 `for-of` prints a literal-test conditional that way but not one whose test is a read, so no lane
 folds a conditional there (only a callee that picks a function literal or a declared function
-nobody writes), and the opaque read in the test of a conditional a `for-of` iterates stays.
+nobody writes, and only when the call's own result is not printed in turn: `g()()` or
+`g().c()` print `g(...)`), and the opaque read in the test of a conditional a `for-of` iterates stays.
 A `||` or `&&` there prints its own source (`(0 || u) is not a function`), and so does one nested in
 a printed member key, operand or array, so no lane folds it either, under the same callee rule; a
 `new` target folds only to a plain function or class literal. The unsafe lane, which assumes the built-ins
 unpatched, still folds one inside a string that calls a `String` method (`(a ? "x" : "y").includes(c)`)
 or inside an array literal that is iterated, destructured or calls an `Array` method, since none of
-those can throw there.
+those can throw there, unless the method call's result is itself called, constructed, iterated or
+destructured, which prints the call.
 With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states

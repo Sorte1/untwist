@@ -498,6 +498,7 @@ pub struct DeadCode<'a> {
     handed_out: FxHashSet<String>,
     renames: Renames<'a>,
     strict: bool,
+    script: bool,
     with: Option<bool>,
     eval: Option<bool>,
     unsafe_lane: bool,
@@ -852,7 +853,7 @@ impl<'a> DeadCode<'a> {
         let fits = match printed_slot::slot(cx.tcx, folded, cx.opts.unsafe_transforms) {
             Slot::Plain => return false,
             Slot::Printed => return true,
-            Slot::Called => printed_slot::callable(chosen, scoping),
+            Slot::Called => printed_slot::callable(chosen, scoping, self.script),
             Slot::Constructed => printed_slot::constructible(chosen),
         };
         *self.eval.get_or_insert_with(|| may_call_eval(scoping))
@@ -1316,6 +1317,7 @@ impl<'a> Pass<'a> for DeadCode<'a> {
 
     fn enter_program(&mut self, node: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         self.strict = program_is_strict(node);
+        self.script = !node.source_type.is_module();
         self.unsafe_lane = cx.opts.unsafe_transforms;
         self.armed = 0;
         self.dropped.clear();
