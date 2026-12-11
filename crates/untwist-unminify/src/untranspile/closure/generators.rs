@@ -23,6 +23,7 @@ use super::super::structure_tidy::tidy;
 use super::async_wrap::AsyncRuntime;
 use super::chain::{callee_path, resolves_to};
 use super::destructure::{self, Gate};
+use super::first_value;
 use super::gen_canon::{self, Closure, CtxReads};
 use super::gen_roles::{self, Roles};
 use super::gen_spine::{self, Ctx};
@@ -425,6 +426,7 @@ fn nested_lists<'a>(
         changes += nested_statement(statement, gate, cx);
     }
     changes += destructure::rewrite_list(statements, gate, cx);
+    changes += first_value::rewrite_list(statements, gate, cx);
     changes + object_pattern::rewrite_list(statements, !gate.literal_only, cx)
 }
 
@@ -502,6 +504,7 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
         }
         if let Some(gate) = &self.destructure {
             self.changes += destructure::rewrite_list(it, gate, self.cx);
+            self.changes += first_value::rewrite_list(it, gate, self.cx);
         }
         self.changes += object_pattern::rewrite_list(it, self.unsafe_lane, self.cx);
     }

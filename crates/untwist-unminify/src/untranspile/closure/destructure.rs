@@ -12,6 +12,7 @@ use super::chain::resolves_to;
 use super::global::is_site;
 use super::leading::{leading, leading_mut};
 use super::mentions::plain_mentions;
+use super::rest_loop;
 use super::runtime::{Key, Runtime};
 
 pub struct Gate<'r> {
@@ -25,6 +26,7 @@ pub struct Gate<'r> {
 enum Slot {
     Decl(usize, usize),
     Expr(usize),
+    Loop(usize),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +91,7 @@ fn slots(statements: &[Statement<'_>]) -> Vec<Option<Slot>> {
                 );
             }
             Statement::ExpressionStatement(_) => out.push(Some(Slot::Expr(at))),
+            Statement::ForStatement(_) => out.push(Some(Slot::Loop(at))),
             _ => out.push(None),
         }
     }
@@ -196,6 +199,7 @@ fn lead_of<'k, 'a>(statements: &'k [Statement<'a>], lead: Lead) -> Option<&'k Ex
             matches!(found.id, BindingPattern::BindingIdentifier(_)).then_some(found.init.as_ref()?)
         }
         Lead::Slot(slot @ Slot::Expr(_)) => expression(statements, slot),
+        Lead::Slot(Slot::Loop(_)) => None,
         Lead::Return(at) => match statements.get(at)? {
             Statement::ReturnStatement(it) => it.argument.as_ref(),
             _ => None,
@@ -241,6 +245,7 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
 
     fn make(&self, slot: Slot) -> Option<SymbolId> {
         let (symbol, value) = match slot {
+            Slot::Loop(_) => return None,
             Slot::Decl(..) => {
                 let found = declarator(self.statements, slot)?;
                 (binding(found)?, found.init.as_ref()?)
@@ -259,6 +264,7 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
 
     fn value_of(&self, slot: Slot) -> Option<(Kind, &'k Expression<'a>)> {
         match slot {
+            Slot::Loop(_) => None,
             Slot::Decl(..) => {
                 let found = declarator(self.statements, slot)?;
                 binding(found)?;
@@ -273,6 +279,7 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
 
     fn target_symbol(&self, slot: Slot) -> Option<SymbolId> {
         match slot {
+            Slot::Loop(_) => None,
             Slot::Decl(..) => binding(declarator(self.statements, slot)?),
             Slot::Expr(_) => assigned_symbol(
                 plain_assignment(expression(self.statements, slot)?)?,
@@ -306,6 +313,10 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
 
     fn elem(&self, iterator: SymbolId, rest: &[Option<Slot>]) -> Option<(Elem, Kind, usize)> {
         let slot = (*rest.first()?)?;
+        if let Slot::Loop(at) = slot {
+            let drains = rest_loop::drains(self.statements.get(at)?, iterator, self.scoping);
+            return drains.then_some((Elem::Rest(slot), Kind::Bind, 1));
+        }
         if let Some(found) = expression(self.statements, slot) {
             if is_next(found, iterator, self.scoping) {
                 return Some((Elem::Hole(slot), Kind::Assign, 1));
@@ -401,6 +412,7 @@ impl<'k, 'a> Matcher<'_, '_, '_, 'k, 'a> {
                 }
             }
             Slot::Expr(at) => next_statement_lead(self.statements, at + 1)?,
+            Slot::Loop(_) => return None,
         };
         let expression = lead_of(self.statements, lead)?;
         is_next_value(leading(expression), iterator, self.scoping).then_some(lead)
@@ -453,6 +465,7 @@ fn value_mut<'k, 'a>(
     match slot {
         Slot::Decl(..) => take_declarator(statements, slot)?.init.as_mut(),
         Slot::Expr(_) => Some(&mut take_assignment(statements, slot)?.right),
+        Slot::Loop(_) => None,
     }
 }
 
@@ -487,9 +500,12 @@ fn bound<'a>(
     slot: Slot,
     cx: &Cx<'a, '_>,
 ) -> Option<BindingPattern<'a>> {
-    let found = take_declarator(statements, slot)?;
     let dummy = BindingPattern::new_binding_identifier(SPAN, "", cx);
-    Some(std::mem::replace(&mut found.id, dummy))
+    let id = match slot {
+        Slot::Loop(at) => rest_loop::list_binding(statements.get_mut(at)?)?,
+        _ => &mut take_declarator(statements, slot)?.id,
+    };
+    Some(std::mem::replace(id, dummy))
 }
 
 fn assigned<'a>(
@@ -598,6 +614,7 @@ fn inline_mut<'k, 'a>(
             Statement::ExpressionStatement(it) => &mut it.expression,
             _ => return None,
         },
+        Lead::Slot(Slot::Loop(_)) => return None,
         Lead::Return(at) => match statements.get_mut(at)? {
             Statement::ReturnStatement(it) => it.argument.as_mut()?,
             _ => return None,
@@ -659,7 +676,7 @@ fn rebuild<'a>(
     let gone = consumed(run);
     let (anchor, anchor_index) = match run.make {
         Slot::Decl(at, index) => (at, Some(index)),
-        Slot::Expr(at) => (at, None),
+        Slot::Expr(at) | Slot::Loop(at) => (at, None),
     };
     let mut made = Some(made);
     let old = statements.take_in(cx);
@@ -701,7 +718,7 @@ fn rebuild<'a>(
                     ));
                 }
             }
-        } else if !gone.contains(&Slot::Expr(at)) {
+        } else if !gone.contains(&Slot::Expr(at)) && !gone.contains(&Slot::Loop(at)) {
             statements.push(statement);
         }
         statements.extend(after);
@@ -757,6 +774,7 @@ pub fn rewrite_list<'a>(
     {
         split_sequences(statements, gate, cx);
     }
+    rest_loop::split_loop_heads(statements, cx);
     let mut changes = 0;
     while let Some(run) = first_run(statements, gate, cx.scoping()) {
         let Some(made) = made(statements, &run, cx) else {

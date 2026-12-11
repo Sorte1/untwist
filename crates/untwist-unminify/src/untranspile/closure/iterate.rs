@@ -321,7 +321,7 @@ pub fn prepare(program: &Program<'_>, runtime: &Runtime, cx: &mut Cx<'_, '_>) ->
         close: runtime.usable(Role::IteratorClose),
         from: runtime.usable(Role::ArrayFromIterable),
     };
-    if roles.from.is_none() && (roles.make.is_none() || roles.close.is_none()) {
+    if roles.from.is_none() && roles.make.is_none() {
         return None;
     }
     let (plans, spreads, spread_callees) = gather(program, &roles, cx.scoping());
