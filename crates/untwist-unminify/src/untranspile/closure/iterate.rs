@@ -1,8 +1,10 @@
-use oxc_allocator::{GetAllocator, Vec as AVec};
+use oxc_allocator::{GetAllocator, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span, SPAN};
 use oxc_str::Ident;
+use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
 
@@ -236,6 +238,66 @@ fn take_source<'a>(statement: &mut Statement<'a>, cx: &Cx<'a, '_>) -> Option<Exp
     Expression::try_from(argument).ok().map(unwrap_parens)
 }
 
+struct Renamed<'p, 'c, 'a, 'x> {
+    spans: &'p [Span],
+    name: Ident<'a>,
+    cx: &'c Cx<'a, 'x>,
+}
+
+impl<'a> VisitMut<'a> for Renamed<'_, '_, 'a, '_> {
+    fn visit_expression(&mut self, it: &mut Expression<'a>) {
+        let span = it.span();
+        if matches!(it, Expression::StaticMemberExpression(_)) && self.spans.contains(&span) {
+            *it = Expression::new_identifier(span, self.name, self.cx);
+            return;
+        }
+        walk_mut::walk_expression(self, it);
+    }
+}
+
+fn take_guard<'a>(for_loop: &mut ForStatement<'a>, cx: &Cx<'a, '_>) -> Option<Expression<'a>> {
+    let test = for_loop.test.as_mut()?;
+    match test.without_parentheses_mut() {
+        Expression::LogicalExpression(logical) if logical.operator == LogicalOperator::And => {
+            Some(logical.right.take_in(cx))
+        }
+        _ => None,
+    }
+}
+
+fn negated<'a>(guard: Expression<'a>, cx: &Cx<'a, '_>) -> Expression<'a> {
+    match guard.into_inner_expression() {
+        Expression::BinaryExpression(mut binary) if binary.operator.is_equality() => {
+            binary.operator = match binary.operator {
+                BinaryOperator::StrictInequality => BinaryOperator::StrictEquality,
+                BinaryOperator::StrictEquality => BinaryOperator::StrictInequality,
+                BinaryOperator::Inequality => BinaryOperator::Equality,
+                _ => BinaryOperator::Inequality,
+            };
+            Expression::BinaryExpression(binary)
+        }
+        other => Expression::new_unary_expression(SPAN, UnaryOperator::LogicalNot, other, cx),
+    }
+}
+
+fn guarded<'a>(body: Statement<'a>, guard: Expression<'a>, cx: &Cx<'a, '_>) -> Statement<'a> {
+    let at = guard.span();
+    let exit = Statement::new_if_statement(
+        at,
+        negated(guard, cx),
+        Statement::new_break_statement(at, None, cx),
+        None,
+        cx,
+    );
+    match body {
+        Statement::BlockStatement(mut block) => {
+            block.body.insert(0, exit);
+            Statement::BlockStatement(block)
+        }
+        _ => exit,
+    }
+}
+
 pub fn apply_plan<'a>(
     statements: &mut AVec<'a, Statement<'a>>,
     at: usize,
@@ -261,6 +323,17 @@ pub fn apply_plan<'a>(
     let span = for_loop.span;
     let scope = for_loop.scope_id.get()?;
     let mut body = std::mem::replace(&mut for_loop.body, Statement::new_empty_statement(SPAN, cx));
+    if let Some(mut guard) = take_guard(for_loop, cx) {
+        if let Some(name) = name {
+            Renamed {
+                spans: &plan.values,
+                name,
+                cx,
+            }
+            .visit_expression(&mut guard);
+        }
+        body = guarded(body, guard, cx);
+    }
     let left = match name {
         Some(name) => named_left(name, cx),
         None => first_left(&mut body, cx)?,
