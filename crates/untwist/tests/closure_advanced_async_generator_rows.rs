@@ -98,11 +98,11 @@ fn an_unproven_wrapper_runtime_keeps_every_async_generator() {
 }
 
 #[test]
-fn a_delegating_action_keeps_its_async_generator() {
+fn a_delegating_action_becomes_yield_star() {
     let text = tampered(TICKER, "return f.yield(new S(1,[d*10]),3)");
     let code = transformed(true, &text);
-    assert!(code.contains("new S(1, [d * 10])"), "{code}");
-    assert!(code.contains("async function* c()"), "{code}");
+    assert!(code.contains("yield* [d * 10];"), "{code}");
+    assert!(!code.contains("new S(1, [d * 10])"), "{code}");
 }
 
 #[test]

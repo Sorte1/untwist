@@ -143,7 +143,9 @@ README lists them in full; in short:
   `await` takes, so `$jscomp.generator` state machines and
   `asyncExecutePromiseGeneratorProgram` programs become `function*` and `async` functions (in
   `ADVANCED` output too, where the renamed runtime is recognised by its shape), and
-  the same holds for an async generator object, so `$jscomp.AsyncGeneratorWrapper` functions (and
+  the same holds for an async generator object (a value it delegates to with `yield*` gives
+  results whose `done` is a boolean and holds no `return` or `throw` that is not a function),
+  so `$jscomp.AsyncGeneratorWrapper` functions (and
   their renamed `ADVANCED` copies) become `async function*` and `makeAsyncIterator` loops
   `for await`
   ([untranspile](known-divergences/untranspile.md));
