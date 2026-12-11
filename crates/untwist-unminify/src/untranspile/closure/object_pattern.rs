@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
@@ -6,7 +8,7 @@ use oxc_str::Ident;
 use oxc_syntax::identifier::is_identifier_name;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
 
 use super::chain::resolves_to;
@@ -224,6 +226,26 @@ fn last_leaf<'k>(
     }
 }
 
+fn names_leaf(pattern: &BindingPattern<'_>, through_arrays: bool) -> bool {
+    match pattern {
+        BindingPattern::ArrayPattern(array) if through_arrays && array.rest.is_none() => array
+            .elements
+            .last()
+            .and_then(Option::as_ref)
+            .is_some_and(|last| names_leaf(last, through_arrays)),
+        BindingPattern::ObjectPattern(object) if object.rest.is_none() => object
+            .properties
+            .last()
+            .is_some_and(|last| names_leaf(&last.value, through_arrays)),
+        BindingPattern::AssignmentPattern(assignment) => {
+            let named = matches!(assignment.left, BindingPattern::BindingIdentifier(_))
+                && assignment.right.is_anonymous_function_definition();
+            named || names_leaf(&assignment.left, through_arrays)
+        }
+        _ => false,
+    }
+}
+
 fn last_leaf_mut<'k, 'a>(
     pattern: &'k mut BindingPattern<'a>,
 ) -> Option<&'k mut BindingPattern<'a>> {
@@ -248,29 +270,31 @@ fn is_symbol(expression: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -
     matches!(expression.without_parentheses(), Expression::Identifier(id) if resolves_to(id, symbol, scoping))
 }
 
-fn declared_key(expression: &Expression<'_>, scoping: &Scoping) -> bool {
-    match expression {
-        Expression::StringLiteral(_) | Expression::NumericLiteral(_) => true,
-        Expression::Identifier(id) => id
-            .reference_id
-            .get()
-            .is_some_and(|reference| scoping.get_reference(reference).symbol_id().is_some()),
-        _ => false,
-    }
-}
-
-fn reads_member(init: Option<&Expression<'_>>, holder: SymbolId, scoping: &Scoping) -> bool {
-    match init {
-        Some(Expression::StaticMemberExpression(member)) => {
-            !member.optional && is_symbol(&member.object, holder, scoping)
+fn lexical_of(statements: &[Statement<'_>]) -> Lexical {
+    let mut out = Lexical::default();
+    for (at, statement) in statements.iter().enumerate() {
+        match statement {
+            Statement::VariableDeclaration(declaration) if declaration.kind.is_lexical() => {
+                let symbols = declaration
+                    .declarations
+                    .iter()
+                    .flat_map(|declarator| declarator.id.get_binding_identifiers())
+                    .filter_map(|id| id.symbol_id.get());
+                out.extend(symbols.map(|symbol| (symbol, at)));
+            }
+            Statement::ClassDeclaration(class) => {
+                out.extend(
+                    class
+                        .id
+                        .as_ref()
+                        .and_then(|id| id.symbol_id.get())
+                        .map(|symbol| (symbol, at)),
+                );
+            }
+            _ => {}
         }
-        Some(Expression::ComputedMemberExpression(member)) => {
-            !member.optional
-                && is_symbol(&member.object, holder, scoping)
-                && declared_key(&member.expression, scoping)
-        }
-        _ => false,
     }
+    out
 }
 
 fn defaults(init: Option<&Expression<'_>>, temp: SymbolId, scoping: &Scoping) -> bool {
@@ -288,14 +312,56 @@ fn defaults(init: Option<&Expression<'_>>, temp: SymbolId, scoping: &Scoping) ->
         && is_symbol(&conditional.alternate, temp, scoping)
 }
 
+type Lexical = FxHashMap<SymbolId, usize>;
+
 struct Matcher<'k, 'a, 's> {
     statements: &'k [Statement<'a>],
     scoping: &'s Scoping,
     spent: &'s Spent,
+    lexical: &'s OnceCell<Lexical>,
     unsafe_lane: bool,
+    names_observed: bool,
 }
 
 impl Matcher<'_, '_, '_> {
+    fn initialised(&self, symbol: SymbolId, at: usize) -> bool {
+        let flags = self.scoping.symbol_flags(symbol);
+        flags.is_function_scoped_declaration()
+            || flags.is_function()
+            || self
+                .lexical
+                .get_or_init(|| lexical_of(self.statements))
+                .get(&symbol)
+                .is_some_and(|declared| *declared < at)
+    }
+
+    fn declared_key(&self, expression: &Expression<'_>, at: usize) -> bool {
+        match expression {
+            Expression::StringLiteral(_) | Expression::NumericLiteral(_) => true,
+            Expression::Identifier(id) => id
+                .reference_id
+                .get()
+                .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
+                .is_some_and(|symbol| self.initialised(symbol, at)),
+            _ => false,
+        }
+    }
+
+    fn reads_member(&self, read: Pos, holder: SymbolId) -> bool {
+        let init = decl(self.statements, read).and_then(|found| found.init.as_ref());
+        match init {
+            Some(Expression::StaticMemberExpression(member)) => {
+                !member.optional && is_symbol(&member.object, holder, self.scoping)
+            }
+            Some(Expression::ComputedMemberExpression(member)) => {
+                !member.optional
+                    && is_symbol(&member.object, holder, self.scoping)
+                    && self.declared_key(&member.expression, read.at)
+            }
+            _ => false,
+        }
+    }
+
     fn removable(&self, symbol: SymbolId) -> bool {
         self.unsafe_lane || self.scoping.symbol_scope_id(symbol) != self.scoping.root_scope_id()
     }
@@ -317,8 +383,7 @@ impl Matcher<'_, '_, '_> {
         let mut out = Vec::new();
         let mut at = 0;
         while let Some(read) = chain.get(at).copied() {
-            let init = decl(self.statements, read).and_then(|found| found.init.as_ref());
-            if !reads_member(init, holder, self.scoping) {
+            if !self.reads_member(read, holder) {
                 break;
             }
             let bind = self
@@ -348,6 +413,19 @@ impl Matcher<'_, '_, '_> {
             _ => None,
         };
         Some(alias.map_or((symbol, false), |aliased| (aliased, true)))
+    }
+
+    fn names_holder(&self, found: &VariableDeclarator<'_>) -> bool {
+        if !self.names_observed {
+            return false;
+        }
+        match &found.id {
+            BindingPattern::BindingIdentifier(_) => found
+                .init
+                .as_ref()
+                .is_some_and(Expression::is_anonymous_function_definition),
+            pattern => names_leaf(pattern, self.unsafe_lane),
+        }
     }
 
     fn tail_of(&self, chain: &[Pos], source: SymbolId, picks: &[Pick]) -> Option<Tail> {
@@ -390,9 +468,10 @@ impl Matcher<'_, '_, '_> {
         }
         let tail = self.tail_of(after, symbol, &picks);
         let reads = picks.len() + usize::from(tail.is_some());
-        let whole = alias
+        let whole = (alias
             || (self.scoping.get_resolved_reference_ids(symbol).len() == reads
-                && self.removable(symbol));
+                && self.removable(symbol)))
+            && !self.names_holder(found);
         (whole || direct).then_some(Plan {
             holder,
             symbol,
@@ -541,6 +620,7 @@ fn settle<'a>(
     statements: &mut AVec<'a, Statement<'a>>,
     segment: Segment,
     spent: &mut Spent,
+    lexical: &OnceCell<Lexical>,
     unsafe_lane: bool,
     cx: &Cx<'a, '_>,
 ) -> Settled {
@@ -560,7 +640,9 @@ fn settle<'a>(
             statements,
             scoping: cx.scoping(),
             spent,
+            lexical,
             unsafe_lane,
+            names_observed: cx.names_observed(),
         };
         let Some(plan) = first_plan(&found, &matcher) else {
             return Settled {
@@ -584,9 +666,10 @@ pub fn rewrite_list<'a>(
     cx: &Cx<'a, '_>,
 ) -> usize {
     let mut spent = Spent::default();
+    let lexical = OnceCell::new();
     let mut changes = 0;
     for segment in segments(statements) {
-        let settled = settle(statements, segment, &mut spent, unsafe_lane, cx);
+        let settled = settle(statements, segment, &mut spent, &lexical, unsafe_lane, cx);
         changes += settled.changes;
         if settled.failed {
             break;

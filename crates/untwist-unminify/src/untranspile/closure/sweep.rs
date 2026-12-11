@@ -1,9 +1,9 @@
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
-use oxc_span::GetSpan;
+use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::Cx;
 use untwist_core::semantic::is_shared_global;
 
@@ -45,13 +45,83 @@ fn trusted<'r>(runtime: &'r Runtime) -> impl Iterator<Item = (usize, &'r Key)> +
         .map(|(index, definition)| (index, &definition.key))
 }
 
-fn trusted_span(runtime: &Runtime, span: oxc_span::Span) -> bool {
-    trusted(runtime)
-        .any(|(index, key)| matches!(key, Key::Path(_)) && runtime.definitions[index].span == span)
+struct Index<'r> {
+    runtime: &'r Runtime,
+    by_key: FxHashMap<&'r Key, Vec<usize>>,
+    path_spans: FxHashMap<Span, Vec<usize>>,
+    paths: Vec<&'r str>,
 }
 
-fn trusted_symbol(runtime: &Runtime, symbol: SymbolId) -> bool {
-    trusted(runtime).any(|(_, key)| *key == Key::Symbol(symbol))
+impl<'r> Index<'r> {
+    fn new(runtime: &'r Runtime) -> Self {
+        let mut by_key: FxHashMap<&Key, Vec<usize>> = FxHashMap::default();
+        for (index, definition) in runtime.definitions.iter().enumerate() {
+            by_key.entry(&definition.key).or_default().push(index);
+        }
+        let mut path_spans: FxHashMap<Span, Vec<usize>> = FxHashMap::default();
+        let mut paths = Vec::new();
+        for (index, key) in trusted(runtime) {
+            if let Key::Path(path) = key {
+                path_spans
+                    .entry(runtime.definitions[index].span)
+                    .or_default()
+                    .push(index);
+                paths.push(path.as_str());
+            }
+        }
+        paths.sort_unstable();
+        paths.dedup();
+        Self {
+            runtime,
+            by_key,
+            path_spans,
+            paths,
+        }
+    }
+
+    fn trusted_at(&self, key: &Key) -> impl Iterator<Item = usize> + '_ {
+        self.by_key
+            .get(key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(|index| self.runtime.trusted(&self.runtime.definitions[*index]))
+    }
+
+    fn trusted_key(&self, key: &Key) -> bool {
+        self.trusted_at(key).next().is_some()
+    }
+
+    fn trusted_span(&self, span: Span) -> bool {
+        self.path_spans.contains_key(&span)
+    }
+
+    fn trusted_symbol(&self, symbol: SymbolId) -> bool {
+        self.trusted_key(&Key::Symbol(symbol))
+    }
+
+    fn members(&self, key: &Key) -> Vec<Key> {
+        let Key::Path(parent) = key else {
+            return Vec::new();
+        };
+        let prefix = format!("{parent}.");
+        let from = self.paths.partition_point(|path| *path < prefix.as_str());
+        self.paths[from..]
+            .iter()
+            .take_while(|path| path.starts_with(prefix.as_str()))
+            .map(|path| Key::Path((*path).to_string()))
+            .collect()
+    }
+
+    fn dead(&self, live: &Live, wanted: &Key) -> bool {
+        self.trusted_at(wanted).any(|index| !live.contains(&index))
+    }
+
+    fn dead_span(&self, live: &Live, span: Span) -> bool {
+        self.path_spans
+            .get(&span)
+            .is_some_and(|indices| indices.iter().any(|index| !live.contains(index)))
+    }
 }
 
 struct Reads {
@@ -61,17 +131,18 @@ struct Reads {
 
 fn kept_reads(
     program: &Program<'_>,
-    runtime: &Runtime,
+    index: &Index<'_>,
     removed: &FxHashSet<oxc_span::Span>,
     scoping: &Scoping,
 ) -> Reads {
+    let runtime = index.runtime;
     let mut reads = Reads {
         keys: Vec::new(),
         namespace: false,
     };
     let mut symbols = Walk::symbols(scoping).skipping(removed);
     for statement in &program.body {
-        if trusted_span(runtime, statement.span()) || own_helper(statement, scoping) {
+        if index.trusted_span(statement.span()) || own_helper(statement, scoping) {
             continue;
         }
         if let Some(root) = runtime.namespace {
@@ -92,7 +163,7 @@ fn kept_reads(
             );
             continue;
         }
-        visit_kept(statement, runtime, &mut symbols);
+        visit_kept(statement, index, &mut symbols);
     }
     reads
         .keys
@@ -117,18 +188,18 @@ fn shared_keys(runtime: &Runtime, scoping: &Scoping) -> Vec<Key> {
         .collect()
 }
 
-fn visit_kept<'a>(statement: &Statement<'a>, runtime: &Runtime, symbols: &mut Walk<'_, '_>) {
+fn visit_kept<'a>(statement: &Statement<'a>, index: &Index<'_>, symbols: &mut Walk<'_, '_>) {
     match statement {
         Statement::FunctionDeclaration(function)
             if function
                 .id
                 .as_ref()
                 .and_then(|id| id.symbol_id.get())
-                .is_some_and(|symbol| trusted_symbol(runtime, symbol)) => {}
+                .is_some_and(|symbol| index.trusted_symbol(symbol)) => {}
         Statement::VariableDeclaration(declaration) => {
             for declarator in &declaration.declarations {
                 let swept = declarator_symbol(declarator)
-                    .is_some_and(|symbol| trusted_symbol(runtime, symbol));
+                    .is_some_and(|symbol| index.trusted_symbol(symbol));
                 if !swept {
                     symbols.visit_variable_declarator(declarator);
                 }
@@ -161,61 +232,33 @@ impl Live {
     }
 }
 
-fn live(runtime: &Runtime, reads: Vec<Key>) -> Live {
-    let mut live = Live(vec![false; runtime.definitions.len()]);
+fn live(index: &Index<'_>, reads: Vec<Key>) -> Live {
+    let definitions = &index.runtime.definitions;
+    let mut live = Live(vec![false; definitions.len()]);
     let mut queue = reads;
     while let Some(key) = queue.pop() {
-        if !trusted(runtime).any(|(_, trusted)| *trusted == key) {
+        if !index.trusted_key(&key) {
             continue;
         }
-        let indices: Vec<usize> = (0..runtime.definitions.len())
-            .filter(|index| runtime.definitions[*index].key == key)
-            .collect();
-        for index in indices {
-            if live.insert(index) {
-                queue.extend(runtime.definitions[index].deps.iter().cloned());
-                queue.extend(members(runtime, &key));
+        let indices = index.by_key.get(&key).cloned().unwrap_or_default();
+        for at in indices {
+            if live.insert(at) {
+                queue.extend(definitions[at].deps.iter().cloned());
+                queue.extend(index.members(&key));
             }
         }
     }
     live
 }
 
-fn members(runtime: &Runtime, key: &Key) -> Vec<Key> {
-    let Key::Path(parent) = key else {
-        return Vec::new();
-    };
-    trusted(runtime)
-        .filter_map(|(_, key)| match key {
-            Key::Path(path) if super::runtime::extends(path, parent) => {
-                Some(Key::Path(path.clone()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn dead(runtime: &Runtime, live: &Live, wanted: &Key) -> bool {
-    trusted(runtime).any(|(index, key)| key == wanted && !live.contains(&index))
-}
-
-fn dead_span(runtime: &Runtime, live: &Live, span: oxc_span::Span) -> bool {
-    trusted(runtime).any(|(index, key)| {
-        matches!(key, Key::Path(_))
-            && runtime.definitions[index].span == span
-            && !live.contains(&index)
-    })
-}
-
 fn keep_declarators(
     declaration: &mut VariableDeclaration<'_>,
-    runtime: &Runtime,
+    index: &Index<'_>,
     live: &Live,
 ) -> usize {
     let before = declaration.declarations.len();
     declaration.declarations.retain(|declarator| {
-        !declarator_symbol(declarator)
-            .is_some_and(|symbol| dead(runtime, live, &Key::Symbol(symbol)))
+        !declarator_symbol(declarator).is_some_and(|symbol| index.dead(live, &Key::Symbol(symbol)))
     });
     before - declaration.declarations.len()
 }
@@ -230,9 +273,10 @@ pub fn sweep<'a>(
         return 0;
     }
     let scoping = cx.scoping();
-    let reads = kept_reads(program, runtime, removed, scoping);
+    let index = Index::new(runtime);
+    let reads = kept_reads(program, &index, removed, scoping);
     let namespace_needed = reads.namespace;
-    let live = live(runtime, reads.keys);
+    let live = live(&index, reads.keys);
     let paths_left =
         trusted(runtime).any(|(index, key)| live.contains(&index) && matches!(key, Key::Path(_)));
     let untrusted_paths = runtime
@@ -252,16 +296,16 @@ pub fn sweep<'a>(
         let namespace = runtime
             .namespace
             .is_some_and(|root| is_namespace(&statement, root));
-        let gone = dead_span(runtime, &live, statement.span())
+        let gone = index.dead_span(&live, statement.span())
             || (runtime.namespace.is_some() && own)
             || (namespace && drop_namespace)
-            || swept_function(&statement, runtime, &live);
+            || swept_function(&statement, &index, &live);
         if gone {
             swept += 1;
             continue;
         }
         if let Statement::VariableDeclaration(declaration) = &mut statement {
-            swept += keep_declarators(declaration, runtime, &live);
+            swept += keep_declarators(declaration, &index, &live);
             if declaration.declarations.is_empty() {
                 continue;
             }
@@ -271,8 +315,8 @@ pub fn sweep<'a>(
     swept
 }
 
-fn swept_function(statement: &Statement<'_>, runtime: &Runtime, live: &Live) -> bool {
+fn swept_function(statement: &Statement<'_>, index: &Index<'_>, live: &Live) -> bool {
     matches!(statement, Statement::FunctionDeclaration(function)
         if function.id.as_ref().and_then(|id| id.symbol_id.get())
-            .is_some_and(|symbol| dead(runtime, live, &Key::Symbol(symbol))))
+            .is_some_and(|symbol| index.dead(live, &Key::Symbol(symbol))))
 }
