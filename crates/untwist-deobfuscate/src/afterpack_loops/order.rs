@@ -5,6 +5,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
+use oxc_syntax::symbol::SymbolFlags;
 use rustc_hash::FxHashMap;
 
 use crate::bindings::resolved_symbol;
@@ -66,7 +67,35 @@ fn inert_declaration(declaration: &VariableDeclaration<'_>) -> bool {
     })
 }
 
-fn inert_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
+fn quiet_target(
+    target: &IdentifierReference<'_>,
+    earlier: &[Statement<'_>],
+    scoping: &Scoping,
+) -> bool {
+    let Some(symbol) = resolved_symbol(target, scoping) else {
+        return false;
+    };
+    let flags = scoping.symbol_flags(symbol);
+    if flags.contains(SymbolFlags::ConstVariable) {
+        return false;
+    }
+    if flags.contains(SymbolFlags::FunctionScopedVariable) {
+        return true;
+    }
+    let declared = scoping.symbol_span(symbol);
+    flags.contains(SymbolFlags::BlockScopedVariable)
+        && earlier.iter().any(|statement| {
+            matches!(statement, Statement::VariableDeclaration(_))
+                && statement.span().start <= declared.start
+                && declared.end <= statement.span().end
+        })
+}
+
+fn inert_statement(
+    statement: &Statement<'_>,
+    earlier: &[Statement<'_>],
+    scoping: &Scoping,
+) -> bool {
     match statement {
         Statement::EmptyStatement(_) | Statement::FunctionDeclaration(_) => true,
         Statement::VariableDeclaration(declaration) => inert_declaration(declaration),
@@ -76,10 +105,10 @@ fn inert_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
             else {
                 return false;
             };
-            let local = matches!(&assignment.left, AssignmentTarget::AssignmentTargetIdentifier(id)
-                if resolved_symbol(id, scoping).is_some());
+            let quiet = matches!(&assignment.left, AssignmentTarget::AssignmentTargetIdentifier(id)
+                if quiet_target(id, earlier, scoping));
             assignment.operator == AssignmentOperator::Assign
-                && local
+                && quiet
                 && inert(&assignment.right, 0)
         }
         _ => false,
@@ -89,9 +118,8 @@ fn inert_statement(statement: &Statement<'_>, scoping: &Scoping) -> bool {
 impl Order {
     fn record(&mut self, statements: &AVec<'_, Statement<'_>>, scoping: &Scoping) {
         let index = self.lists.len();
-        let inert = statements
-            .iter()
-            .take_while(|statement| inert_statement(statement, scoping))
+        let inert = (0..statements.len())
+            .take_while(|&at| inert_statement(&statements[at], &statements[..at], scoping))
             .count();
         for (position, statement) in statements.iter().enumerate() {
             if let Statement::VariableDeclaration(declaration) = statement {
@@ -136,7 +164,10 @@ impl Order {
             .spans
             .get(last)
             .is_some_and(|span| span.end <= site.start);
-        after && (list.inert > last || !self.nested(list, site))
+        let inside = list.spans[last + 1..]
+            .iter()
+            .any(|span| span.start <= site.start && site.end <= span.end);
+        after && inside && (list.inert > last || !self.nested(list, site))
     }
 }
 

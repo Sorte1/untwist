@@ -1,10 +1,10 @@
 # afterpack option matrix baseline, written by cargo xtask obf-options --baseline
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
-extreme	8	3/8	5/8	-	0	afterpack-aliased (4), afterpack-error-text (4)
+extreme	8	3/8	4/8	-	0	afterpack-aliased (4), afterpack-error-text (5)
 hard	8	3/8	5/8	-	0	afterpack-aliased (3), afterpack-error-text (5)
 light	8	5/8	8/8	-	0	afterpack-aliased (3)
 medium	8	4/8	6/8	-	0	afterpack-aliased (3), afterpack-error-text (3)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
 afterpack-aliased	4	13	13	0	the decoded program passes built-ins around as values (a RegExp helper called with non-literal arguments, a Symbol.hasInstance method call, a write through this), so the default lane cannot prove the decoders' built-ins unpatched
-afterpack-error-text	3	12	12	0	an opaque read or copy chain sits where a TypeError would print it (a callee such as `b[k ^ C || sk]` or `(a ^ C || rc)`, a spread) and the value cannot be shown to be a function or iterable
+afterpack-error-text	3	13	13	0	an opaque read or copy chain sits where a TypeError would print it (a callee such as `b[k ^ C || sk]` or `(a ^ C || rc)`, a spread) and the value cannot be shown to be a function or iterable

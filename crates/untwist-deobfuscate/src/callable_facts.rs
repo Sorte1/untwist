@@ -10,9 +10,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::is_shared_global;
 
 use crate::bindings::resolved_symbol;
+use crate::callable_globals::GlobalWrites;
 use crate::hooked::Hooks;
-
-const GLOBAL_OBJECTS: [&str; 4] = ["globalThis", "window", "self", "global"];
 
 #[derive(Default)]
 pub(crate) struct Facts {
@@ -26,11 +25,8 @@ struct Seen {
     writes: FxHashMap<SymbolId, (Span, u32)>,
     twice: FxHashSet<SymbolId>,
     reads: FxHashMap<SymbolId, Vec<Span>>,
+    declared_writes: FxHashSet<SymbolId>,
     functions: Vec<Span>,
-    global_refs: usize,
-    global_members: usize,
-    global_keys: FxHashSet<String>,
-    global_unknown: bool,
 }
 
 fn is_function(expr: &Expression<'_>) -> bool {
@@ -40,36 +36,48 @@ fn is_function(expr: &Expression<'_>) -> bool {
     )
 }
 
-fn global_identifier(expr: &Expression<'_>, scoping: &Scoping) -> bool {
-    matches!(expr.without_parentheses(), Expression::Identifier(id)
-        if GLOBAL_OBJECTS.contains(&id.name.as_str()) && resolved_symbol(id, scoping).is_none())
+fn simple(params: &FormalParameters<'_>) -> bool {
+    params.rest.is_none()
+        && params.items.iter().all(|item| {
+            item.initializer.is_none()
+                && matches!(item.pattern, BindingPattern::BindingIdentifier(_))
+        })
 }
 
-fn global_object(expr: &Expression<'_>, scoping: &Scoping) -> bool {
-    match expr.without_parentheses() {
-        Expression::Identifier(id) => {
-            GLOBAL_OBJECTS.contains(&id.name.as_str()) && resolved_symbol(id, scoping).is_none()
+struct Levels {
+    spans: Vec<Span>,
+    parents: Vec<Option<usize>>,
+}
+
+impl Levels {
+    fn new(mut spans: Vec<Span>) -> Self {
+        spans.sort_unstable_by_key(|span| (span.start, std::cmp::Reverse(span.end)));
+        spans.dedup();
+        let mut parents = Vec::with_capacity(spans.len());
+        let mut open: Vec<usize> = Vec::new();
+        for (index, span) in spans.iter().enumerate() {
+            while open.last().is_some_and(|&top| spans[top].end <= span.start) {
+                open.pop();
+            }
+            parents.push(open.last().copied());
+            open.push(index);
         }
-        Expression::ThisExpression(_) => true,
-        _ => false,
+        Levels { spans, parents }
     }
-}
 
-fn member_key<'k>(member: &'k MemberExpression<'_>) -> Option<&'k str> {
-    match member {
-        MemberExpression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
-        MemberExpression::ComputedMemberExpression(member) => match &member.expression {
-            Expression::StringLiteral(key) => key.value.as_str(),
-            _ => None,
-        },
-        MemberExpression::PrivateFieldExpression(_) => None,
+    fn innermost(&self, at: u32) -> Option<usize> {
+        let mut index = self
+            .spans
+            .partition_point(|span| span.start <= at)
+            .checked_sub(1);
+        while let Some(current) = index {
+            if at < self.spans[current].end {
+                return Some(current);
+            }
+            index = self.parents[current];
+        }
+        None
     }
-}
-
-fn member_target<'k, 'a>(
-    target: &'k SimpleAssignmentTarget<'a>,
-) -> Option<&'k MemberExpression<'a>> {
-    target.as_member_expression()
 }
 
 impl Seen {
@@ -102,68 +110,8 @@ impl Seen {
         }
     }
 
-    fn global_write(
-        &mut self,
-        member: &MemberExpression<'_>,
-        same: Option<&str>,
-        scoping: &Scoping,
-    ) {
-        if global_identifier(member.object(), scoping) {
-            self.global_members += 1;
-        }
-        if !global_object(member.object(), scoping) {
-            return;
-        }
-        match member_key(member) {
-            None => self.global_unknown = true,
-            Some(key) if same != Some(key) => {
-                self.global_keys.insert(key.to_string());
-            }
-            Some(_) => {}
-        }
-    }
-
-    fn expression(&mut self, expr: &Expression<'_>, scoping: &Scoping) {
-        match expr {
-            Expression::StaticMemberExpression(member)
-                if global_identifier(&member.object, scoping) =>
-            {
-                self.global_members += 1;
-            }
-            Expression::ComputedMemberExpression(member)
-                if global_identifier(&member.object, scoping) =>
-            {
-                self.global_members += 1;
-            }
-            Expression::AssignmentExpression(assignment) => {
-                let Some(target) = assignment.left.as_simple_assignment_target() else {
-                    return;
-                };
-                let Some(member) = member_target(target) else {
-                    return;
-                };
-                let same = match (&assignment.operator, assignment.right.without_parentheses()) {
-                    (AssignmentOperator::Assign, Expression::Identifier(id)) => {
-                        Some(id.name.as_str())
-                    }
-                    _ => None,
-                };
-                self.global_write(member, same, scoping);
-            }
-            Expression::UpdateExpression(update) => {
-                if let Some(member) = member_target(&update.argument) {
-                    self.global_write(member, None, scoping);
-                }
-            }
-            _ => {}
-        }
-    }
-
     fn reference(&mut self, it: &IdentifierReference<'_>, scoping: &Scoping) {
         let Some(symbol) = resolved_symbol(it, scoping) else {
-            if GLOBAL_OBJECTS.contains(&it.name.as_str()) {
-                self.global_refs += 1;
-            }
             return;
         };
         let read = it
@@ -175,27 +123,62 @@ impl Seen {
         }
     }
 
-    fn innermost(&self, at: u32) -> Option<Span> {
-        self.functions
-            .iter()
-            .filter(|span| span.start <= at && at < span.end)
-            .min_by_key(|span| span.size())
-            .copied()
+    fn declared(&mut self, pattern: &BindingPattern<'_>) {
+        for id in pattern.get_binding_identifiers() {
+            self.declared_writes.extend(id.symbol_id.get());
+        }
     }
 
-    fn root_safe(&self, symbol: SymbolId, scoping: &Scoping, unsafe_lane: bool) -> bool {
+    fn declaration(&mut self, declaration: &VariableDeclaration<'_>) {
+        for declarator in &declaration.declarations {
+            let plain = matches!(declarator.id, BindingPattern::BindingIdentifier(_));
+            if declarator.init.is_some() || !plain {
+                self.declared(&declarator.id);
+            }
+        }
+    }
+
+    fn loop_head(&mut self, left: &ForStatementLeft<'_>) {
+        if let ForStatementLeft::VariableDeclaration(declaration) = left {
+            for declarator in &declaration.declarations {
+                self.declared(&declarator.id);
+            }
+        }
+    }
+
+    fn mapped_parameters(&mut self, function: &Function<'_>, scoping: &Scoping) {
+        let strict = function
+            .scope_id
+            .get()
+            .is_none_or(|scope| scoping.scope_flags(scope).is_strict_mode());
+        if strict || !simple(&function.params) {
+            return;
+        }
+        for item in &function.params.items {
+            self.declared(&item.pattern);
+        }
+    }
+
+    fn root_safe(
+        &self,
+        symbol: SymbolId,
+        scoping: &Scoping,
+        globals: Option<&GlobalWrites>,
+    ) -> bool {
         if scoping.symbol_scope_id(symbol) != scoping.root_scope_id() {
             return true;
         }
         let name = scoping.symbol_name(symbol);
-        unsafe_lane
-            && !is_shared_global(name)
-            && !self.global_unknown
-            && !self.global_keys.contains(name)
-            && self.global_refs == self.global_members
+        globals.is_some_and(|globals| !is_shared_global(name) && globals.leave(name, &self.texts))
     }
 
-    fn settles(&self, symbol: SymbolId, scoping: &Scoping, unsafe_lane: bool) -> bool {
+    fn settles(
+        &self,
+        symbol: SymbolId,
+        levels: &Levels,
+        scoping: &Scoping,
+        globals: Option<&GlobalWrites>,
+    ) -> bool {
         let Some(&(write, end)) = self.writes.get(&symbol) else {
             return false;
         };
@@ -203,17 +186,18 @@ impl Seen {
             .get_resolved_references(symbol)
             .filter(|reference| reference.is_write())
             .count();
-        let level = self.innermost(write.start);
+        let level = levels.innermost(write.start);
         let reads_after = self.reads.get(&symbol).is_none_or(|reads| {
             reads.iter().all(|read| {
-                write.end <= read.start && read.end <= end && self.innermost(read.start) == level
+                write.end <= read.start && read.end <= end && levels.innermost(read.start) == level
             })
         });
         writes == 1
             && !self.twice.contains(&symbol)
+            && !self.declared_writes.contains(&symbol)
             && scoping.symbol_redeclarations(symbol).is_empty()
             && reads_after
-            && self.root_safe(symbol, scoping, unsafe_lane)
+            && self.root_safe(symbol, scoping, globals)
     }
 }
 
@@ -221,6 +205,7 @@ pub(crate) fn facts(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool)
     let seen = RefCell::new(Seen::default());
     {
         let mut declaration = |it: &VariableDeclaration<'_>| {
+            seen.borrow_mut().declaration(it);
             if it.kind != VariableDeclarationKind::Const {
                 return;
             }
@@ -237,10 +222,16 @@ pub(crate) fn facts(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool)
             }
         };
         let mut statements = |it: &AVec<'_, Statement<'_>>| seen.borrow_mut().assigned(it, scoping);
-        let mut expression = |it: &Expression<'_>| seen.borrow_mut().expression(it, scoping);
         let mut reference = |it: &IdentifierReference<'_>| seen.borrow_mut().reference(it, scoping);
+        let mut statement = |it: &Statement<'_>| match it {
+            Statement::ForInStatement(it) => seen.borrow_mut().loop_head(&it.left),
+            Statement::ForOfStatement(it) => seen.borrow_mut().loop_head(&it.left),
+            _ => {}
+        };
         let mut function = |it: &Function<'_>| {
-            seen.borrow_mut().functions.push(it.span);
+            let mut seen = seen.borrow_mut();
+            seen.functions.push(it.span);
+            seen.mapped_parameters(it, scoping);
             true
         };
         let mut arrow = |it: &ArrowFunctionExpression<'_>| {
@@ -253,8 +244,8 @@ pub(crate) fn facts(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool)
         };
         Hooks {
             declaration: Some(&mut declaration),
+            statement: Some(&mut statement),
             statements: Some(&mut statements),
-            expression: Some(&mut expression),
             reference: Some(&mut reference),
             function: Some(&mut function),
             arrow: Some(&mut arrow),
@@ -263,12 +254,14 @@ pub(crate) fn facts(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool)
         }
         .visit_program(program);
     }
-    let seen = seen.into_inner();
+    let mut seen = seen.into_inner();
+    let levels = Levels::new(std::mem::take(&mut seen.functions));
+    let globals = unsafe_lane.then(|| GlobalWrites::of(program, scoping));
     let assigned = seen
         .writes
         .keys()
         .copied()
-        .filter(|symbol| seen.settles(*symbol, scoping, unsafe_lane))
+        .filter(|symbol| seen.settles(*symbol, &levels, scoping, globals.as_ref()))
         .collect();
     Facts {
         texts: seen.texts,

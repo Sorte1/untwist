@@ -312,6 +312,16 @@
   code may replace those methods
   (under `--unsafe`, by the built-ins premise). A read used as a member key, an argument or an
   operand is a value.
+- **An engine message may quote `globalThis` for AfterPack's global-object parameter**. AfterPack's
+  wrapper binds a parameter to `globalThis` (`((Q) => { ... })(globalThis)`), and both lanes write
+  `globalThis` for it and drop the wrapper when the parameter is never written and the name
+  `globalThis` is neither bound, written nor deleted. V8 quotes the source of a failing callee, so
+  `try { Q.note(1); } catch (e) { console.log(e.message); }` prints `Q.note is not a function` from
+  the input and `globalThis.note is not a function` from the output. Both names hold the same
+  value, so the error type, the point where it is thrown and every effect before it are the same;
+  only the quoted name differs. It is engine text quoting a replaced binding's name, which the
+  [rename page](rename.md) puts outside the promise for renamed bindings. It covers this parameter
+  only. Pinned by `crates/untwist/tests/afterpack_r21f_rows.rs`.
 - **What else may reach a string array is judged on the input's scoping**. The input, not the tree after an anonymous shell is stripped, decides
   how a binding can be reached: `game.js` is `(function anonymous(…) { … })`, so every binding in
   it is a local of that function even though it is top-level once the shell is gone.
