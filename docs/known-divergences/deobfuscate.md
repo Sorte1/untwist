@@ -867,7 +867,8 @@
   initialised with a string, numeric or bare-template literal other than `"__proto__"`; every
   other key keeps its assignment statement, with the existing note. `--unsafe` also merges a key
   bound to a constant `Symbol(...)` or `Symbol.for(...)` call and a well-known symbol read
-  `Symbol.<name>` (Closure Compiler's lowered `[Symbol.iterator]() {...}` members), when `Symbol` is
+  `Symbol.<name>` of one of the thirteen well-known symbols (`iterator`, `toPrimitive`, ...; not
+`Symbol.prototype`, whose conversion throws, nor a string member such as `Symbol.name`) (Closure Compiler's lowered `[Symbol.iterator]() {...}` members), when `Symbol` is
   the global the program never assigns: with built-ins unpatched such a key is a symbol, so it is
   never `"__proto__"` and converts without running code. A function or arrow stored under such a
   well-known symbol may call in its body (creating it runs none of that code); one that names the

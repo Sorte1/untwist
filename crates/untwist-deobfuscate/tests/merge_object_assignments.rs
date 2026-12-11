@@ -1040,3 +1040,18 @@ fn a_head_that_sets_the_prototype_keeps_its_assignments() {
     let out = run_literal_heads(&alloc, &source);
     assert!(out.contains("o.b = 1;"), "{out}");
 }
+
+#[test]
+fn the_unsafe_lane_refuses_a_symbol_member_that_is_not_a_well_known_symbol() {
+    for name in ["prototype", "for", "keyFor", "length", "name", "dispose"] {
+        let source = format!(
+            "function f() {{\n  const obj = {{}};\n  obj.a = 1;\n  obj[Symbol.{name}] = function () {{\n    return 1;\n  }};\n  return obj;\n}}\nlog(f());"
+        );
+        let alloc = Allocator::default();
+        let out = run_unsafe_lane(&alloc, &source);
+        assert!(
+            out.contains(&format!("obj[Symbol.{name}]")),
+            "{name} -> {out}"
+        );
+    }
+}
