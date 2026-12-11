@@ -164,7 +164,9 @@ README lists them in full; in short:
   parameter, although the program may reach the global object through a value the scan does not
   follow; a program that deletes `globalThis` or assigns it as a name or as a property of that
   parameter, of `this` or of `globalThis` (`globalThis.globalThis = ...`, or a computed key) keeps
-  the parameter;
+  the parameter; a strict function's `this` counts when the program calls a member of the global
+  object (other than a built-in such as `parseInt`) or uses the global object as a value, not when
+  only a host callback could hand it the global object;
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;
