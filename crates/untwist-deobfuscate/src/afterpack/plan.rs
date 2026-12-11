@@ -15,6 +15,7 @@ use super::envelope::Envelope;
 use super::sandbox::Sandbox;
 use crate::bindings::resolved_symbol;
 use crate::callable::Callee;
+use crate::callable_globals::quiet_call;
 use crate::class_this::{self, ClassThis};
 use crate::error_text::ErrorText;
 use crate::pure_calls::literal_data;
@@ -42,6 +43,21 @@ struct Uses<'s, 'x> {
     global_unbound: bool,
     strict: bool,
     this_global: bool,
+    reach: Reach,
+}
+
+#[derive(Default)]
+struct Reach {
+    this_write: bool,
+    called: bool,
+    refs: usize,
+    objects: usize,
+}
+
+impl Reach {
+    fn strict_this_global(&self) -> bool {
+        self.this_write && (self.called || self.refs > self.objects)
+    }
 }
 
 fn call_text(callee: &str, call: &CallExpression<'_>) -> String {
@@ -85,7 +101,20 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
                 }
             }
         }
+        self.member_called(&it.callee);
         walk::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
+        self.member_called(&it.tag);
+        walk::walk_tagged_template_expression(self, it);
+    }
+
+    fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
+        if let Expression::Identifier(id) = it.object().without_parentheses() {
+            self.reach.objects += usize::from(self.global_value(id));
+        }
+        walk::walk_member_expression(self, it);
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
@@ -96,10 +125,10 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
                     symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
                 }
                 Expression::StaticMemberExpression(member) => {
-                    self.global_object(&member.object) && member.property.name == GLOBAL
+                    self.global_key_write(&member.object, member.property.name == GLOBAL)
                 }
                 Expression::ComputedMemberExpression(member) => {
-                    self.global_object(&member.object) && may_name_global(&member.expression)
+                    self.global_key_write(&member.object, may_name_global(&member.expression))
                 }
                 _ => false,
             };
@@ -132,10 +161,10 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         self.global_unbound |= match it {
             SimpleAssignmentTarget::StaticMemberExpression(member) => {
-                self.global_object(&member.object) && member.property.name == GLOBAL
+                self.global_key_write(&member.object, member.property.name == GLOBAL)
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
-                self.global_object(&member.object) && may_name_global(&member.expression)
+                self.global_key_write(&member.object, may_name_global(&member.expression))
             }
             _ => false,
         };
@@ -143,6 +172,7 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.reach.refs += usize::from(self.global_value(it));
         let Some(symbol) = resolved_symbol(it, self.scoping) else {
             return;
         };
@@ -164,15 +194,35 @@ fn may_name_global(key: &Expression<'_>) -> bool {
 }
 
 impl Uses<'_, '_> {
+    fn global_value(&self, id: &IdentifierReference<'_>) -> bool {
+        let symbol = resolved_symbol(id, self.scoping);
+        symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
+    }
+
     fn global_object(&self, expr: &Expression<'_>) -> bool {
         match expr.without_parentheses() {
             Expression::ThisExpression(_) => self.this_global,
-            Expression::Identifier(id) => {
-                let symbol = resolved_symbol(id, self.scoping);
-                symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
-            }
+            Expression::Identifier(id) => self.global_value(id),
             _ => false,
         }
+    }
+
+    fn global_key_write(&mut self, object: &Expression<'_>, names_global: bool) -> bool {
+        let strict_this = !self.this_global
+            && matches!(object.without_parentheses(), Expression::ThisExpression(_));
+        self.reach.this_write |= names_global && strict_this;
+        names_global && self.global_object(object)
+    }
+
+    fn member_called(&mut self, callee: &Expression<'_>) {
+        let Some(member) = callee.without_parentheses().as_member_expression() else {
+            return;
+        };
+        let quiet = member
+            .static_property_name()
+            .and_then(|key| key.as_str())
+            .is_some_and(|key| quiet_call(key, self.scoping));
+        self.reach.called |= !quiet && self.global_object(member.object());
     }
 }
 
@@ -253,15 +303,18 @@ pub(super) fn plan(
         global_unbound: false,
         strict,
         this_global: true,
+        reach: Reach::default(),
     };
-    uses.visit_call_expression(envelope.global);
+    uses.visit_expression(&envelope.global.callee);
     let Uses {
         decoded,
         outer_used,
         globals,
         global_unbound,
+        reach,
         ..
     } = uses;
+    let global_unbound = global_unbound || reach.strict_this_global();
     let (decoded, counted) = unprinted(program, scoping, decoded, unsafe_lane);
     if decoded.is_empty() {
         return None;

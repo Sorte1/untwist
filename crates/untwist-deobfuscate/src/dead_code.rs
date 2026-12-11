@@ -843,17 +843,21 @@ impl<'a> DeadCode<'a> {
         }
     }
 
-    fn prints_conditional(&mut self, chosen: &Expression<'a>, cx: &Cx<'a, '_>) -> bool {
-        match printed_slot::slot(cx.tcx) {
-            Slot::Plain => false,
-            Slot::Printed => true,
-            Slot::Callee => {
-                let scoping = cx.scoping();
-                *self.eval.get_or_insert_with(|| may_call_eval(scoping))
-                    || *self.with.get_or_insert_with(|| has_with(scoping))
-                    || !printed_slot::callable(chosen, scoping)
-            }
-        }
+    fn prints_choice(
+        &mut self,
+        (folded, chosen): (&Expression<'a>, &Expression<'a>),
+        cx: &Cx<'a, '_>,
+    ) -> bool {
+        let scoping = cx.scoping();
+        let fits = match printed_slot::slot(cx.tcx, folded, cx.opts.unsafe_transforms) {
+            Slot::Plain => return false,
+            Slot::Printed => return true,
+            Slot::Called => printed_slot::callable(chosen, scoping),
+            Slot::Constructed => printed_slot::constructible(chosen),
+        };
+        *self.eval.get_or_insert_with(|| may_call_eval(scoping))
+            || *self.with.get_or_insert_with(|| has_with(scoping))
+            || !fits
     }
 
     fn is_unfoldable_result(
@@ -902,7 +906,7 @@ impl<'a> DeadCode<'a> {
                 } else {
                     &conditional.alternate
                 };
-                if self.prints_conditional(chosen, cx) {
+                if self.prints_choice((expr, chosen), cx) {
                     return None;
                 }
                 (!self.is_unfoldable_result(chosen, guarded, cx)).then_some(value)
@@ -914,6 +918,14 @@ impl<'a> DeadCode<'a> {
                     LogicalOperator::Or => decision.value,
                     LogicalOperator::Coalesce => return None,
                 };
+                let chosen = if left_wins {
+                    &logical.left
+                } else {
+                    &logical.right
+                };
+                if self.prints_choice((expr, chosen), cx) {
+                    return None;
+                }
                 (left_wins || !self.is_unfoldable_result(&logical.right, guarded, cx))
                     .then_some(left_wins)
             }
@@ -1256,10 +1268,13 @@ impl<'a> Pass<'a> for DeadCode<'a> {
     }
 
     fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
-        if let Expression::LogicalExpression(outer) = expr {
-            let same = matches!(&outer.left, Expression::LogicalExpression(inner) if inner.operator == outer.operator);
-            if same && self.drop_settled_right(&mut outer.left, cx) {
-                cx.changed();
+        let chained = matches!(&*expr, Expression::LogicalExpression(outer)
+            if matches!(&outer.left, Expression::LogicalExpression(inner) if inner.operator == outer.operator));
+        if chained && printed_slot::slot(cx.tcx, expr, cx.opts.unsafe_transforms) == Slot::Plain {
+            if let Expression::LogicalExpression(outer) = expr {
+                if self.drop_settled_right(&mut outer.left, cx) {
+                    cx.changed();
+                }
             }
         }
         let Some(keep_consequent) = self.expression_choice(expr, cx) else {

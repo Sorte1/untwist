@@ -1,15 +1,18 @@
-use oxc_allocator::GetAllocator;
+use oxc_allocator::{GetAllocator, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, Span};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::pass::Cx;
 use untwist_eval::fold::{const_from_literal, const_to_expression, fold_binary, fold_unary, Const};
 
+use crate::callable::truthy;
+
 pub(super) struct Settle<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
     reads: FxHashMap<Span, Const>,
+    callees: &'c FxHashSet<Span>,
     touched: bool,
     pub(super) replaced: usize,
     pub(super) folded: usize,
@@ -58,10 +61,15 @@ fn is_literal(expr: &Expression<'_>) -> bool {
 }
 
 impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
-    pub(super) fn new(cx: &'c Cx<'a, 'x>, reads: FxHashMap<Span, Const>) -> Self {
+    pub(super) fn new(
+        cx: &'c Cx<'a, 'x>,
+        reads: FxHashMap<Span, Const>,
+        callees: &'c FxHashSet<Span>,
+    ) -> Self {
         Settle {
             cx,
             reads,
+            callees,
             touched: false,
             replaced: 0,
             folded: 0,
@@ -95,6 +103,29 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         *it = literal;
         self.folded += 1;
     }
+
+    fn pick(&mut self, it: &mut Expression<'a>) {
+        let Expression::LogicalExpression(logical) = it else {
+            return;
+        };
+        if !self.callees.contains(&logical.span) {
+            return;
+        }
+        let Some(left) = value(&logical.left) else {
+            return;
+        };
+        let right_wins = match logical.operator {
+            LogicalOperator::Or => !truthy(&left),
+            LogicalOperator::And => truthy(&left),
+            LogicalOperator::Coalesce => return,
+        };
+        let plain = matches!(&logical.right, Expression::Identifier(id) if id.name != "eval");
+        if !right_wins || !plain {
+            return;
+        }
+        *it = logical.right.take_in(self.cx);
+        self.folded += 1;
+    }
 }
 
 impl<'a> VisitMut<'a> for Settle<'_, 'a, '_> {
@@ -106,6 +137,7 @@ impl<'a> VisitMut<'a> for Settle<'_, 'a, '_> {
             walk_mut::walk_expression(self, it);
             if self.touched {
                 self.fold(it);
+                self.pick(it);
             }
         }
         self.touched |= outer;

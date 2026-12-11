@@ -140,14 +140,17 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
         folded,
     } = known(program, scoping, unsafe_lane)?;
     let callee = Callee::new(program, scoping, &folded, unsafe_lane);
-    uses.mark_printed(&ErrorText::of(program, &callee));
-    Some(plan::plan(&preludes, &uses, &owners, folded))
+    let printed = ErrorText::of(program, &callee);
+    uses.mark_printed(&printed);
+    let mut plan = plan::plan(&preludes, &uses, &owners, folded);
+    plan.callees = printed.callable_logicals().clone();
+    Some(plan)
 }
 
 fn rewrite<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>, plan: &Plan) -> usize {
     let reads: FxHashMap<_, _> = plan.reads.iter().cloned().collect();
     let wanted = reads.len();
-    let mut settle = Settle::new(cx, reads);
+    let mut settle = Settle::new(cx, reads, &plan.callees);
     settle.visit_program(program);
     let changes = settle.replaced + settle.folded;
     if settle.replaced != wanted {

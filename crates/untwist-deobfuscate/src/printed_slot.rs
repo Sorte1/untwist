@@ -7,29 +7,98 @@ use crate::bindings::resolved_symbol;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Slot {
-    Callee,
+    Called,
+    Constructed,
     Printed,
     Plain,
 }
 
-pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>) -> Slot {
-    let mut chained = false;
+pub(crate) fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_lane: bool) -> Slot {
+    let mut nested = false;
+    let mut text = unsafe_lane && is_text(folded);
+    let mut known_method = false;
+    let mut array = false;
     for ancestor in ctx.ancestors() {
         match ancestor {
             Ancestor::ParenthesizedExpressionExpression(_)
             | Ancestor::ChainExpressionExpression(_) => {}
-            Ancestor::StaticMemberExpressionObject(_)
-            | Ancestor::ComputedMemberExpressionObject(_)
-            | Ancestor::PrivateFieldExpressionObject(_) => chained = true,
-            Ancestor::CallExpressionCallee(_)
-            | Ancestor::NewExpressionCallee(_)
-            | Ancestor::TaggedTemplateExpressionTag(_) => {
-                return if chained { Slot::Printed } else { Slot::Callee };
+            other if prints_operand(&other) => {
+                nested = true;
+                known_method = is_known_method(&other, text, array);
+                text = text && stays_text(&other);
+                array = unsafe_lane && matches!(other, Ancestor::ArrayExpressionElements(_));
             }
-            other => return direct(&other),
+            other => {
+                let found = match other {
+                    Ancestor::CallExpressionCallee(_) if known_method => Slot::Plain,
+                    Ancestor::CallExpressionCallee(_)
+                    | Ancestor::TaggedTemplateExpressionTag(_) => Slot::Called,
+                    Ancestor::NewExpressionCallee(_) => Slot::Constructed,
+                    _ if array => Slot::Plain,
+                    other => direct(&other),
+                };
+                return match (found, nested) {
+                    (Slot::Plain, _) => Slot::Plain,
+                    (_, true) => Slot::Printed,
+                    (found, false) => found,
+                };
+            }
         }
     }
     Slot::Plain
+}
+
+fn is_text(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => true,
+        Expression::ConditionalExpression(conditional) => {
+            is_text(&conditional.consequent) && is_text(&conditional.alternate)
+        }
+        Expression::LogicalExpression(logical) => is_text(&logical.left) && is_text(&logical.right),
+        Expression::BinaryExpression(binary) => {
+            binary.operator == BinaryOperator::Addition
+                && (is_text(&binary.left) || is_text(&binary.right))
+        }
+        _ => false,
+    }
+}
+
+fn stays_text(ancestor: &Ancestor<'_, '_>) -> bool {
+    match ancestor {
+        Ancestor::BinaryExpressionLeft(parent) => *parent.operator() == BinaryOperator::Addition,
+        Ancestor::BinaryExpressionRight(parent) => *parent.operator() == BinaryOperator::Addition,
+        Ancestor::LogicalExpressionLeft(parent) => is_text(parent.right()),
+        Ancestor::LogicalExpressionRight(parent) => is_text(parent.left()),
+        _ => false,
+    }
+}
+
+fn is_known_method(ancestor: &Ancestor<'_, '_>, text: bool, array: bool) -> bool {
+    use crate::callable_methods::{has, Kind};
+    let Ancestor::StaticMemberExpressionObject(parent) = ancestor else {
+        return false;
+    };
+    let name = parent.property().name.as_str();
+    (text && has(Kind::Text, name)) || (array && has(Kind::List, name))
+}
+
+fn prints_operand(ancestor: &Ancestor<'_, '_>) -> bool {
+    matches!(
+        ancestor,
+        Ancestor::StaticMemberExpressionObject(_)
+            | Ancestor::ComputedMemberExpressionObject(_)
+            | Ancestor::ComputedMemberExpressionExpression(_)
+            | Ancestor::PrivateFieldExpressionObject(_)
+            | Ancestor::LogicalExpressionLeft(_)
+            | Ancestor::LogicalExpressionRight(_)
+            | Ancestor::BinaryExpressionLeft(_)
+            | Ancestor::BinaryExpressionRight(_)
+            | Ancestor::PrivateInExpressionRight(_)
+            | Ancestor::UnaryExpressionArgument(_)
+            | Ancestor::SequenceExpressionExpressions(_)
+            | Ancestor::ArrayExpressionElements(_)
+            | Ancestor::TemplateLiteralExpressions(_)
+    )
 }
 
 fn direct(ancestor: &Ancestor<'_, '_>) -> Slot {
@@ -71,6 +140,14 @@ pub(crate) fn callable(chosen: &Expression<'_>, scoping: &Scoping) -> bool {
         Expression::Identifier(id) => {
             resolved_symbol(id, scoping).is_some_and(|symbol| declared_function(symbol, scoping))
         }
+        _ => false,
+    }
+}
+
+pub(crate) fn constructible(chosen: &Expression<'_>) -> bool {
+    match chosen.without_parentheses() {
+        Expression::FunctionExpression(function) => !function.r#async && !function.generator,
+        Expression::ClassExpression(_) => true,
         _ => false,
     }
 }

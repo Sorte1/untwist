@@ -44,6 +44,10 @@ const QUIET_CALLS: [&str; 20] = [
     "unescape",
 ];
 
+pub(crate) fn quiet_call(key: &str, scoping: &Scoping) -> bool {
+    QUIET_CALLS.contains(&key) && scoping.get_root_binding(Ident::from(key)).is_none()
+}
+
 #[derive(Default)]
 struct Found {
     refs: usize,
@@ -182,8 +186,7 @@ impl<'s> Scan<'s> {
         if !self.global_object(member.object()) {
             return;
         }
-        let quiet = matches!(self.key(member), Key::Named(key)
-            if QUIET_CALLS.contains(&key) && self.scoping.get_root_binding(Ident::from(key)).is_none());
+        let quiet = matches!(self.key(member), Key::Named(key) if quiet_call(key, self.scoping));
         self.found.called |= !quiet;
     }
 

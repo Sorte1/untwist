@@ -10,6 +10,7 @@ use crate::printed_slot::{destructures, destructures_target};
 #[derive(Default)]
 pub(crate) struct ErrorText {
     spans: FxHashSet<Span>,
+    callable_logicals: FxHashSet<Span>,
 }
 
 impl ErrorText {
@@ -18,9 +19,17 @@ impl ErrorText {
             callee,
             printed: 0,
             spans: FxHashSet::default(),
+            callable_logicals: FxHashSet::default(),
         };
         scan.visit_program(program);
-        ErrorText { spans: scan.spans }
+        ErrorText {
+            spans: scan.spans,
+            callable_logicals: scan.callable_logicals,
+        }
+    }
+
+    pub(crate) fn callable_logicals(&self) -> &FxHashSet<Span> {
+        &self.callable_logicals
     }
 
     pub(crate) fn prints(&self, span: Span) -> bool {
@@ -32,6 +41,7 @@ struct Scan<'c, 's> {
     callee: &'c Callee<'s>,
     printed: usize,
     spans: FxHashSet<Span>,
+    callable_logicals: FxHashSet<Span>,
 }
 
 impl<'a> Scan<'_, '_> {
@@ -85,6 +95,11 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let callable = self.callee.callable(&it.callee);
+        if let Expression::LogicalExpression(logical) = it.callee.without_parentheses() {
+            if callable && self.printed == 0 {
+                self.callable_logicals.insert(logical.span);
+            }
+        }
         self.visit_maybe_printed(&it.callee, !callable);
         self.unprinted(|scan| scan.visit_arguments(&it.arguments));
     }
