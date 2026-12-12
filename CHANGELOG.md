@@ -41,6 +41,9 @@ All notable changes to this project are documented in this file. The format is b
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling
   (legacy encoding, Node 18+), and the npm package build uses it and checks the module has an
   exception tag. Building the wasm now needs the `rust-src` component.
+- The playground's wasm is built the same way, so a panic in one pass gives the same output and
+  `PANICKED` warning as the CLI instead of a trap and a refused rerun. The playground now needs
+  Chrome 95, Firefox 100 or Safari 16.4 or later.
 - AfterPack strings decode in more envelope shapes: a global-object argument, wrapper callee or
   text behind a literal test or a one-element array pick, an envelope whose decoders are unused or
   missing, a counter declared after the opaque key's numeric prelude, and a sorting decoder whose
