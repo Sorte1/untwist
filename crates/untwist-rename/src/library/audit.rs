@@ -6,50 +6,108 @@ use std::sync::OnceLock;
 
 use super::LibraryNames;
 
-#[cfg(not(target_arch = "wasm32"))]
-const AUDIT_VAR: &str = "UNTWIST_NAMES_AUDIT";
-
 const FROM_ENV: u8 = 0;
 const FORCED_ON: u8 = 1;
 const FORCED_OFF: u8 = 2;
 
-static FORCED: AtomicU8 = AtomicU8::new(FROM_ENV);
+struct Switch {
+    #[cfg(not(target_arch = "wasm32"))]
+    var: &'static str,
+    #[cfg(not(target_arch = "wasm32"))]
+    env: OnceLock<bool>,
+    forced: AtomicU8,
+}
+
+impl Switch {
+    #[cfg(not(target_arch = "wasm32"))]
+    const fn new(var: &'static str) -> Self {
+        Self {
+            var,
+            env: OnceLock::new(),
+            forced: AtomicU8::new(FROM_ENV),
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    const fn new(_var: &'static str) -> Self {
+        Self {
+            forced: AtomicU8::new(FROM_ENV),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn set_in_env(&self) -> bool {
+        *self.env.get_or_init(|| {
+            std::env::var(self.var).is_ok_and(|value| !value.is_empty() && value != "0")
+        })
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn on(&self) -> bool {
+        false
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn on(&self) -> bool {
+        match self.forced.load(Ordering::Relaxed) {
+            FORCED_ON => true,
+            FORCED_OFF => false,
+            _ => self.set_in_env(),
+        }
+    }
+
+    fn force(&self, on: bool) {
+        let forced = if on { FORCED_ON } else { FORCED_OFF };
+        self.forced.store(forced, Ordering::SeqCst);
+    }
+
+    fn violation(&self, message: &str) -> ! {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.forced.load(Ordering::SeqCst) == FROM_ENV && self.set_in_env() {
+            eprintln!("{message}");
+            std::process::abort();
+        }
+        panic!("{message}");
+    }
+}
+
+static NAMES: Switch = Switch::new("UNTWIST_NAMES_AUDIT");
+static SHAPES: Switch = Switch::new("UNTWIST_SHAPES_AUDIT");
 
 #[cfg(feature = "test-hooks")]
 static QUIET_HITS: AtomicU64 = AtomicU64::new(0);
 
-#[cfg(not(target_arch = "wasm32"))]
-fn from_env() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        std::env::var(AUDIT_VAR).is_ok_and(|value| !value.is_empty() && value != "0")
-    })
+#[cfg(feature = "test-hooks")]
+static SHAPE_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+pub fn auditing() -> bool {
+    NAMES.on()
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn auditing() -> bool {
-    false
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn auditing() -> bool {
-    match FORCED.load(Ordering::Relaxed) {
-        FORCED_ON => true,
-        FORCED_OFF => false,
-        _ => from_env(),
-    }
+pub fn auditing_shapes() -> bool {
+    SHAPES.on()
 }
 
 #[doc(hidden)]
 pub fn audit_names_for_tests(on: bool) {
-    let forced = if on { FORCED_ON } else { FORCED_OFF };
-    FORCED.store(forced, Ordering::SeqCst);
+    NAMES.force(on);
+}
+
+#[doc(hidden)]
+pub fn audit_shapes_for_tests(on: bool) {
+    SHAPES.force(on);
 }
 
 #[cfg(feature = "test-hooks")]
 #[doc(hidden)]
 pub fn quiet_hits_for_tests() -> u64 {
     QUIET_HITS.load(Ordering::SeqCst)
+}
+
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub fn shape_checks_for_tests() -> u64 {
+    SHAPE_CHECKS.load(Ordering::SeqCst)
 }
 
 pub(super) fn quiet_hit() {
@@ -63,20 +121,21 @@ pub(super) fn same_names(left: &LibraryNames, right: &LibraryNames) -> bool {
 
 pub(super) fn check(same_key: bool, same_names: bool) {
     if !same_key {
-        violation(
+        NAMES.violation(
             "names audit: a quiet library match was reused for a program whose shape key moved",
         );
     }
     if !same_names {
-        violation("names audit: a quiet library match differs from a fresh match");
+        NAMES.violation("names audit: a quiet library match differs from a fresh match");
     }
 }
 
-fn violation(message: &str) -> ! {
-    #[cfg(not(target_arch = "wasm32"))]
-    if FORCED.load(Ordering::SeqCst) == FROM_ENV && from_env() {
-        eprintln!("{message}");
-        std::process::abort();
+pub(super) fn check_expanded_loose(walked: (u32, u64), fresh: (u32, u64)) {
+    #[cfg(feature = "test-hooks")]
+    SHAPE_CHECKS.fetch_add(1, Ordering::SeqCst);
+    if walked != fresh {
+        SHAPES.violation(&format!(
+            "shapes audit: an expanded loose key from the program walk {walked:?} differs from the unit's own {fresh:?}"
+        ));
     }
-    panic!("{message}");
 }

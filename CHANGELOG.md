@@ -15,6 +15,13 @@ All notable changes to this project are documented in this file. The format is b
   sourceType settings. Default lane 30 of 190, `--unsafe` 56 of 190; failures are only
   leftover machinery, never different output, and are ranked by cause in `EXPECT`.
 
+### Changed
+
+- Library matching takes the loose key of each unit that holds inlined CommonJS wrappers from one
+  expanded walk of the program instead of shaping every such unit on its own, and shapes only the
+  units whose loose key is in the table (Krunker 10.0.7 about 3% fewer instructions, byte-identical
+  output). `UNTWIST_SHAPES_AUDIT` checks every walked key against the unit's own shape.
+
 ### Fixed
 
 - AfterPack strings decode in more envelope shapes: a global-object argument, wrapper callee or
