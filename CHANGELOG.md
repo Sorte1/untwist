@@ -30,6 +30,14 @@ All notable changes to this project are documented in this file. The format is b
   comparator reads through literal tests. The `afterpack-strings-kept` cause is gone; its
   fixtures now stop at the default lane's built-in proof or at error text, and `--unsafe` passes
   59 of 190.
+- AfterPack loop helpers whose markers, sentinels or step arguments are wrapped as literals
+  (`[v][0]`, `([v] || [n])[0]`, `((p) => ({}))(0)`, `true ? x : n`) become loops again: the
+  wrappers unwrap wherever no error message can print them, no `this` or `typeof`/`delete` sees
+  them and no function takes a name from them. A for-of helper that copies its iterable through
+  an arrow call keeps the call's error text as `for (const v of (() => x)())`, and helpers whose
+  calls go through `true ? step : n` or a `(0, helper)` call site are recognised. AfterPack option
+  matrix: default lane 30 -> 35 of 190, `--unsafe` 59 -> 79; `fixtures/afterpack` `--unsafe`
+  23 -> 24 of 32.
 
 ## [0.9.0] - 2026-12-12
 

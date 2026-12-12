@@ -6,6 +6,7 @@ mod settle;
 mod sites;
 mod template;
 mod unused;
+mod unwrap;
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
@@ -39,10 +40,7 @@ fn declarators(
     known: &Known,
     scoping: &Scoping,
 ) -> Option<Vec<Span>> {
-    let Expression::Identifier(callee) = call.callee.without_parentheses() else {
-        return None;
-    };
-    let helper = resolved_symbol(callee, scoping)?;
+    let helper = resolved_symbol(sites::helper_callee(call)?, scoping)?;
     let sentinels = site.sentinels;
     [helper, sentinels.undefined, sentinels.skip, sentinels.stop]
         .iter()
@@ -97,6 +95,12 @@ impl<'a> Pass<'a> for RestoreAfterpackLoops {
         let afterpack = crate::afterpack::decoded() || crate::afterpack_opaque::folded();
         if !afterpack || scope_hazard(cx.scoping()).is_some() {
             return;
+        }
+        let unwrapped = unwrap::unwrap(program, cx);
+        if unwrapped > 0 {
+            cx.changed_by(unwrapped);
+            *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
+            cx.binding_moved();
         }
         let (found, known) = sites(program, cx.scoping());
         if found.is_empty() {
