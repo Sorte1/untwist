@@ -125,6 +125,22 @@ pub(super) fn dynamic_key_symbol(key: &Expression<'_>, scoping: &Scoping) -> Opt
     resolved_symbol(reference, scoping)
 }
 
+const WELL_KNOWN_SYMBOLS: [&str; 13] = [
+    "asyncIterator",
+    "hasInstance",
+    "isConcatSpreadable",
+    "iterator",
+    "match",
+    "matchAll",
+    "replace",
+    "search",
+    "species",
+    "split",
+    "toPrimitive",
+    "toStringTag",
+    "unscopables",
+];
+
 fn is_well_known_symbol(key: &Expression<'_>, scoping: &Scoping) -> bool {
     let Expression::StaticMemberExpression(member) = key else {
         return false;
@@ -133,6 +149,7 @@ fn is_well_known_symbol(key: &Expression<'_>, scoping: &Scoping) -> bool {
         return false;
     };
     !member.optional
+        && WELL_KNOWN_SYMBOLS.contains(&member.property.name.as_str())
         && root.name == "Symbol"
         && is_global_reference(scoping, root)
         && !global_is_written(scoping, "Symbol")

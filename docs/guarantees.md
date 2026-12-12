@@ -154,7 +154,7 @@ README lists them in full; in short:
   other its body reaches (`sort`, `reduce`, `concat`, `push`, `slice`, a `String` or `Array`
   method, `Math`), so their calls decode although the program may pass built-ins around as values;
 - a classic script's top-level binding that AfterPack's callee proof reads (a binding assigned a
-  function once) is written through the global object only in the ways that proof's scan sees:
+  function once, or a function declaration) is written through the global object only in the ways that proof's scan sees:
   not through a host property or call that returns the global object (`document.defaultView`,
   `frames[0].parent`, `opener`), nor through a host function that calls a strict function with
   the global object as `this` (a timer or event callback), nor through code text run as global

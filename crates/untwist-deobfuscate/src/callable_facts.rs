@@ -5,7 +5,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
-use oxc_syntax::symbol::SymbolId;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::is_shared_global;
 
@@ -22,6 +22,7 @@ use crate::hooked::Hooks;
 pub(crate) struct Facts {
     pub(crate) texts: FxHashMap<SymbolId, String>,
     pub(crate) assigned: FxHashSet<SymbolId>,
+    pub(crate) root_functions: FxHashSet<SymbolId>,
 }
 
 #[derive(Default)]
@@ -268,6 +269,25 @@ fn constant_text(
     }
 }
 
+fn root_functions(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    safe: impl Fn(SymbolId) -> bool,
+) -> FxHashSet<SymbolId> {
+    let module = program.source_type.is_module();
+    scoping
+        .get_bindings(scoping.root_scope_id())
+        .values()
+        .copied()
+        .filter(|symbol| {
+            scoping
+                .symbol_flags(*symbol)
+                .contains(SymbolFlags::Function)
+        })
+        .filter(|symbol| module || safe(*symbol))
+        .collect()
+}
+
 pub(crate) fn facts(
     program: &Program<'_>,
     scoping: &Scoping,
@@ -336,8 +356,12 @@ pub(crate) fn facts(
         .copied()
         .filter(|symbol| seen.settles(*symbol, &levels, scoping, globals.as_ref()))
         .collect();
+    let root_functions = root_functions(program, scoping, |symbol| {
+        seen.root_safe(symbol, scoping, globals.as_ref())
+    });
     Facts {
         texts: seen.texts,
         assigned,
+        root_functions,
     }
 }

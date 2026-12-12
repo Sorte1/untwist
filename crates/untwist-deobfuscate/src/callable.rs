@@ -7,6 +7,7 @@ use oxc_span::Span;
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::semantic::is_hoisted_block_function;
 use untwist_eval::fold::{fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
@@ -474,11 +475,18 @@ impl<'s> Callee<'s> {
         let declared_function = self
             .scoping
             .symbol_flags(symbol)
-            .contains(SymbolFlags::Function);
+            .contains(SymbolFlags::Function)
+            && self.initialised_on_entry(symbol);
         if declared_function || self.functions.contains(&symbol) {
             return Some(Bound::Callable);
         }
         self.bound.get(&symbol).copied()
+    }
+
+    fn initialised_on_entry(&self, symbol: SymbolId) -> bool {
+        let at_root = self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
+        !is_hoisted_block_function(self.scoping, symbol)
+            && (!at_root || self.facts.root_functions.contains(&symbol))
     }
 
     pub(crate) fn callable(&self, expr: &Expression<'_>) -> bool {
