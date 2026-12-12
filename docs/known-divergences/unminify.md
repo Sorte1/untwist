@@ -129,3 +129,13 @@
   mode lower optional chains with the loose test (`x == null ? void 0 : x.y` for a repeatable `x`
   too). It differs from `x?.y` for `document.all` only, which `?.` reads through; the same
   assumption as `x != null ? x : y` above.
+- **Some rewrites change the source text an engine `TypeError` message quotes, in every lane.**
+  V8 quotes the source of the value it complains about (`(void 0) is not a function`,
+  `Cannot destructure property 'q' of '(u , F(...))'`). The sequence split of a destructured
+  initialiser or a `for...of` right side, string and constant folding (`("a" + "b").c()`,
+  `"abc".slice(1)()`, `({ a: 1 }).a()`), `(void 0)` becoming `undefined`, `nullish-coalescing`
+  and the printer dropping the parentheses of a right-nested `||`, `&&` or `??` all rewrite
+  inside such positions, so `e.message` can read differently (`F(...)`, `"ab".c`, `undefined`,
+  `u || u || null`). The error type and the point where it is thrown are unchanged. This is
+  older than 0.9.0 (0.8.1 behaves the same); the dead-code and AfterPack folds already keep these
+  positions.

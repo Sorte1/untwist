@@ -333,6 +333,11 @@ target for Krunker 10.0.7 was not reached (see Known gaps).
   (`afterpack-error-text`).
 - js-confuser's medium and high presets, `cff+global-concealing`, `cff+rgf`,
   `cff+lock-integrity`, the anti-debug lock and the self-defending preset pairs are not decoded.
+- In both lanes, some older unminify rewrites (the sequence split in a destructuring or
+  `for...of` source, string and constant method folds, `(void 0)` to `undefined`, and dropped
+  parentheses around nested logicals) can change the source text an engine `TypeError` message
+  quotes, for example `(void 0) is not a function` becomes `undefined is not a function`. The
+  error type and where it is thrown are unchanged. This was already the case in 0.8.
 - The gaps listed for 0.8.0 still apply, except where an entry above says otherwise; the other
   known divergences are listed in `docs/known-divergences/`.
 
