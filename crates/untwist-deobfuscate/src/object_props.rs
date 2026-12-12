@@ -10,6 +10,7 @@ use untwist_core::ast_util::prop::{literal_member_parts, prop_name};
 use untwist_core::ast_util::readonly::{is_readonly_object, ObjectUses, PropRead};
 use untwist_core::ast_util::respan::fresh_spans_expression;
 use untwist_core::pass::{Carried, Cx, ExpressionKind, ExpressionVariants, Interest, Pass, Watch};
+use untwist_core::printed_slot::prints;
 use untwist_core::semantic::scope_hazard;
 
 use crate::bindings::unexposed_globals;
@@ -457,6 +458,9 @@ impl<'a> Pass<'a> for InlineObjectProps {
             };
             value.clone_in(cx.allocator())
         };
+        if prints(cx.tcx, expr, cx.opts.unsafe_transforms) {
+            return;
+        }
         if !fresh_spans_expression(&mut replacement) {
             cx.note(notes::OBJECT_PROPS_SPANS_EXHAUSTED, Some(expr.span()));
             return;

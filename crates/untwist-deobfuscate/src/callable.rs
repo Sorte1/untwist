@@ -7,12 +7,12 @@ use oxc_span::Span;
 use oxc_syntax::operator::LogicalOperator;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::callable_methods::{delegates, has, result, Kind};
 use untwist_core::semantic::is_hoisted_block_function;
 use untwist_eval::fold::{fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
 use crate::callable_facts::{self, Facts};
-use crate::callable_methods::{delegates, has, result, Kind};
 use crate::callable_regexp;
 
 const GLOBAL: &str = "globalThis";

@@ -10,6 +10,7 @@ use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::scope::binding_symbol;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::prints;
 
 #[derive(Default)]
 pub struct NullishCoalescing {
@@ -55,6 +56,9 @@ impl<'a> Pass<'a> for NullishCoalescing {
     }
 
     fn exit_expression(&mut self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
+        if !may_rewrite(node) || prints(cx.tcx, node, cx.opts.unsafe_transforms) {
+            return;
+        }
         let rewritten = rewrite_iife(node, cx)
             || rewrite_temp_strict(node, &mut self.temps, cx)
             || rewrite_temp_loose(node, &mut self.temps, cx)
@@ -302,6 +306,16 @@ pub fn would_rewrite(conditional: &ConditionalExpression<'_>, cx: &Cx<'_, '_>) -
         || simple_test(&conditional.test, cx).is_some_and(|left| {
             ContentEq::content_eq(left, &conditional.consequent) && is_repeatable(left, cx)
         })
+}
+
+fn may_rewrite(node: &Expression<'_>) -> bool {
+    match node {
+        Expression::ConditionalExpression(_) => true,
+        Expression::CallExpression(call) => {
+            matches!(call.callee, Expression::ArrowFunctionExpression(_))
+        }
+        _ => false,
+    }
 }
 
 fn iife_matches(call: &CallExpression<'_>, cx: &Cx<'_, '_>) -> bool {
