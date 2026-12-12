@@ -15,6 +15,7 @@ const FIRST_PARAMS: [&str; 4] = ["o", "cond", "init", "t"];
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Kind {
     EachOf,
+    EachOfHeld,
     EachIn,
     While,
     For,
@@ -109,6 +110,16 @@ fn kind_of(text: &str) -> Option<(Kind, FxHashMap<u8, String>)> {
         .find_map(|(row, kind)| bind(row, text).map(|bound| (*kind, bound)))
 }
 
+fn held_kind(text: &str) -> Option<(Kind, FxHashMap<u8, String>)> {
+    let Some(unheld) = template::unheld(text) else {
+        return kind_of(text);
+    };
+    match kind_of(&unheld)? {
+        (Kind::EachOf, bound) => Some((Kind::EachOfHeld, bound)),
+        _ => None,
+    }
+}
+
 pub(super) fn undefined_read(expr: &Expression<'_>) -> bool {
     let Expression::ComputedMemberExpression(member) = expr.without_parentheses() else {
         return false;
@@ -185,8 +196,8 @@ impl Collect<'_> {
             return;
         };
         let text = squeezed(&expression_text(init));
-        let text = template::unboxed(&text);
-        let Some((kind, bound)) = kind_of(unwrapped(&text)) else {
+        let text = template::unchosen(&template::unboxed(&text));
+        let Some((kind, bound)) = held_kind(unwrapped(&text)) else {
             return;
         };
         let free = free(arrow, self.scoping);

@@ -105,6 +105,95 @@ pub(super) fn unboxed(text: &str) -> String {
     out
 }
 
+fn digits(text: &[u8]) -> bool {
+    !text.is_empty() && text.iter().all(u8::is_ascii_digit)
+}
+
+fn name(text: &[u8]) -> bool {
+    !text.is_empty() && text.iter().copied().all(word) && !text[0].is_ascii_digit()
+}
+
+fn pinned_at(text: &[u8], at: usize) -> Option<(usize, usize, usize)> {
+    let rest = text.get(at..)?;
+    if !rest.starts_with(b"(0,") {
+        return None;
+    }
+    let close = 3 + rest[3..].iter().position(|b| *b == b')')?;
+    name(&rest[3..close]).then_some((at + 3, at + close, at + close + 1))
+}
+
+fn chosen_at(text: &[u8], at: usize) -> Option<(usize, usize, usize)> {
+    if let Some(found) = pinned_at(text, at) {
+        return Some(found);
+    }
+    let rest = text.get(at..)?;
+    let (test, kept_first) = match () {
+        _ if rest.starts_with(b"(true?") => (6, true),
+        _ if rest.starts_with(b"(false?") => (7, false),
+        _ => return None,
+    };
+    let colon = test + rest[test..].iter().position(|b| *b == b':')?;
+    let close = colon + rest[colon..].iter().position(|b| *b == b')')?;
+    let (first, second) = (&rest[test..colon], &rest[colon + 1..close]);
+    let fits = match kept_first {
+        true => name(first) && digits(second),
+        false => digits(first) && name(second),
+    };
+    let kept = match kept_first {
+        true => (at + test, at + colon),
+        false => (at + colon + 1, at + close),
+    };
+    fits.then_some((kept.0, kept.1, at + close + 1))
+}
+
+pub(super) fn unchosen(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if let Some((start, end, next)) = chosen_at(bytes, at) {
+            out.push_str(&text[start..end]);
+            at = next;
+            continue;
+        }
+        let step = text[at..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&text[at..at + step]);
+        at += step;
+    }
+    out
+}
+
+const HELD_HEAD: &str = "for(constvof((";
+const HELD_TAIL: &str = "=o;})())";
+
+fn held_names(list: &str) -> Option<Vec<&str>> {
+    let names: Vec<&str> = list.split(',').collect();
+    let words = names.iter().all(|name| {
+        !name.is_empty() && name.bytes().all(word) && !name.as_bytes()[0].is_ascii_digit()
+    });
+    words.then_some(names)
+}
+
+fn held_call(rest: &str) -> Option<usize> {
+    let close = rest.find(")=>{return")?;
+    let names = held_names(&rest[..close])?;
+    let after = &rest[close + ")=>{return".len()..];
+    let end = after.find(HELD_TAIL)?;
+    let copied = &after[..end];
+    names
+        .contains(&copied)
+        .then_some(close + ")=>{return".len() + end + HELD_TAIL.len())
+}
+
+pub(super) fn unheld(text: &str) -> Option<String> {
+    let start = text.find(HELD_HEAD)?;
+    let rest = &text[start + HELD_HEAD.len()..];
+    let used = held_call(rest)?;
+    let head = &text[..start];
+    let tail = &rest[used..];
+    Some(format!("{head}for(constvofo){tail}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +213,32 @@ mod tests {
         assert_eq!(unboxed("test(([v]||[481])[0])"), "test(v)");
         assert_eq!(unboxed("([v]||[x])[0]"), "([v]||[x])[0]");
         assert_eq!(unboxed("([v]||[1])[1]"), "([v]||[1])[1]");
+    }
+
+    #[test]
+    fn a_literal_choice_of_a_name_reads_as_the_name() {
+        assert_eq!(unchosen("consts=(true?step:614)(v);"), "consts=step(v);");
+        assert_eq!(
+            unchosen("while(first||(false?77:cond)())"),
+            "while(first||cond())"
+        );
+        assert_eq!(unchosen("(true?1:step)"), "(true?1:step)");
+        assert_eq!(unchosen("(false?step:1)"), "(false?step:1)");
+        assert_eq!(unchosen("(true?a.b:1)"), "(true?a.b:1)");
+        assert_eq!(unchosen("(true?step:x)"), "(true?step:x)");
+        assert_eq!(unchosen("consts=(0,step)(v);"), "consts=step(v);");
+        assert_eq!(unchosen("(0,a.b)(v)"), "(0,a.b)(v)");
+    }
+
+    #[test]
+    fn a_copied_iterable_reads_as_the_parameter() {
+        assert_eq!(
+            unheld("(o,step)=>{for(constvof((P,Q)=>{returnQ=o;})()){x}}").as_deref(),
+            Some("(o,step)=>{for(constvofo){x}}")
+        );
+        assert_eq!(unheld("for(constvof((P,Q)=>{returnR=o;})())"), None);
+        assert_eq!(unheld("for(constvof((P,Q)=>{returnP=o2;})())"), None);
+        assert_eq!(unheld("for(constvof((P,1Q)=>{returnP=o;})())"), None);
+        assert_eq!(unheld("for(constvofo)"), None);
     }
 }

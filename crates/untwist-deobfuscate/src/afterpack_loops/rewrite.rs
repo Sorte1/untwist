@@ -1,6 +1,6 @@
 use oxc_allocator::{TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitMut;
+use oxc_ast_visit::{Visit, VisitMut};
 use oxc_span::{Span, SPAN};
 use rustc_hash::FxHashMap;
 use untwist_core::pass::Cx;
@@ -8,7 +8,7 @@ use untwist_core::pass::Cx;
 use super::helpers::{Kind, Sentinels};
 use super::settle::Settle;
 use super::sites::{iterable_literal, Site, ITERATED};
-use crate::hooked::HooksMut;
+use crate::hooked::{Hooks, HooksMut};
 
 pub(super) struct Rewrite<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
@@ -24,6 +24,22 @@ pub(super) fn call_of<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k CallEx
         Expression::CallExpression(call) => Some(call),
         _ => None,
     }
+}
+
+fn suspends(expr: &Expression<'_>) -> bool {
+    let mut found = false;
+    let mut expression = |it: &Expression<'_>| {
+        found |= matches!(
+            it,
+            Expression::YieldExpression(_) | Expression::AwaitExpression(_)
+        );
+    };
+    Hooks {
+        expression: Some(&mut expression),
+        ..Hooks::default()
+    }
+    .visit_expression(expr);
+    found
 }
 
 fn stripped(mut expr: Expression<'_>) -> Expression<'_> {
@@ -155,14 +171,41 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
                 span, false, left, object, body, self.cx,
             ));
         }
-        Some(self.held(span, object, left, body))
+        if kind == Kind::EachOfHeld && !suspends(&object) {
+            let read = self.applied(object);
+            return Some(Statement::new_for_of_statement(
+                span, false, left, read, body, self.cx,
+            ));
+        }
+        Some(self.held(span, object, (left, kind), body))
+    }
+
+    fn applied(&self, read: Expression<'a>) -> Expression<'a> {
+        let params = FormalParameters::boxed(
+            SPAN,
+            FormalParameterKind::ArrowFormalParameters,
+            AVec::new_in(self.cx),
+            None,
+            self.cx,
+        );
+        let arrow = Expression::new_arrow_function_expression(
+            SPAN,
+            false,
+            None,
+            params,
+            None,
+            ArrowFunctionBody::from(read),
+            self.cx,
+        );
+        let no_arguments: AVec<'a, Argument<'a>> = AVec::new_in(self.cx);
+        Expression::new_call_expression(SPAN, arrow, None, no_arguments, false, self.cx)
     }
 
     fn held(
         &self,
         span: Span,
         object: Expression<'a>,
-        left: ForStatementLeft<'a>,
+        (left, kind): (ForStatementLeft<'a>, Kind),
         body: Statement<'a>,
     ) -> Statement<'a> {
         let pattern = BindingPattern::new_binding_identifier(SPAN, ITERATED, self.cx);
@@ -173,7 +216,10 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
             false,
             self.cx,
         );
-        let read = Expression::new_identifier(SPAN, ITERATED, self.cx);
+        let read = match kind {
+            Kind::EachOfHeld => self.applied(Expression::new_identifier(SPAN, ITERATED, self.cx)),
+            _ => Expression::new_identifier(SPAN, ITERATED, self.cx),
+        };
         let looped = Statement::new_for_of_statement(span, false, left, read, body, self.cx);
         self.block(vec![holder, looped])
     }
@@ -294,7 +340,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
     ) -> Option<Statement<'a>> {
         let call = into_call(statement)?;
         match kind {
-            Kind::EachOf | Kind::EachIn => self.each(call, kind, sentinels),
+            Kind::EachOf | Kind::EachOfHeld | Kind::EachIn => self.each(call, kind, sentinels),
             Kind::While => self.looped(call, sentinels),
             Kind::For => self.counted(call, sentinels),
             Kind::Trampoline => self.recursion(call, sentinels),

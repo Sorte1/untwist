@@ -394,10 +394,25 @@ fn thunk_update<'k, 'a>(
     (applied && plain && function.directives.is_empty()).then_some(update)
 }
 
+pub(super) fn helper_callee<'k, 'a>(
+    call: &'k CallExpression<'a>,
+) -> Option<&'k IdentifierReference<'a>> {
+    match call.callee.without_parentheses() {
+        Expression::Identifier(callee) => Some(callee),
+        Expression::SequenceExpression(sequence) => match sequence.expressions.as_slice() {
+            [Expression::NumericLiteral(zero), Expression::Identifier(callee)]
+                if zero.value == 0.0 =>
+            {
+                Some(callee)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn site(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) -> Option<Site> {
-    let Expression::Identifier(callee) = call.callee.without_parentheses() else {
-        return None;
-    };
+    let callee = helper_callee(call)?;
     if call.optional || moves_unsafely(call) {
         return None;
     }
@@ -408,7 +423,7 @@ pub(super) fn site(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) 
         _ => return None,
     };
     let fits = match kind {
-        Kind::EachOf | Kind::EachIn => each(call, kind, &sentinels, scoping),
+        Kind::EachOf | Kind::EachOfHeld | Kind::EachIn => each(call, kind, &sentinels, scoping),
         Kind::While => looped(call, &sentinels, scoping),
         Kind::For => counted(call, &sentinels, scoping),
         Kind::Trampoline => true,
