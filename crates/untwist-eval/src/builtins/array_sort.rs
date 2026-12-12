@@ -41,8 +41,31 @@ fn param_names<'p>(params: &'p FormalParameters<'_>) -> Option<Vec<&'p str>> {
         .collect()
 }
 
+fn literal_test(test: &Expression<'_>) -> Option<bool> {
+    match test.without_parentheses() {
+        Expression::BooleanLiteral(literal) => Some(literal.value),
+        Expression::NumericLiteral(literal) => {
+            Some(literal.value != 0.0 && !literal.value.is_nan())
+        }
+        _ => None,
+    }
+}
+
+fn picked<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> &'k Expression<'a> {
+    let inner = expr.without_parentheses();
+    let Expression::ConditionalExpression(conditional) = inner else {
+        return inner;
+    };
+    match literal_test(&conditional.test) {
+        Some(_) if depth >= MAX_DEPTH => inner,
+        Some(true) => picked(&conditional.consequent, depth + 1),
+        Some(false) => picked(&conditional.alternate, depth + 1),
+        None => inner,
+    }
+}
+
 fn index_key(expr: &Expression<'_>) -> Option<usize> {
-    let Expression::NumericLiteral(number) = expr.without_parentheses() else {
+    let Expression::NumericLiteral(number) = picked(expr, 0) else {
         return None;
     };
     let value = number.value;
@@ -58,7 +81,7 @@ fn pure_binary(operator: BinaryOperator) -> bool {
 }
 
 fn param_object(expr: &Expression<'_>, params: &[&str]) -> bool {
-    matches!(expr.without_parentheses(), Expression::Identifier(id) if params.contains(&id.name.as_str()))
+    matches!(picked(expr, 0), Expression::Identifier(id) if params.contains(&id.name.as_str()))
 }
 
 fn pure(expr: &Expression<'_>, params: &[&str], reads: &mut Reads, depth: u32) -> bool {

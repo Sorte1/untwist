@@ -15,6 +15,15 @@ All notable changes to this project are documented in this file. The format is b
   sourceType settings. Default lane 30 of 190, `--unsafe` 56 of 190; failures are only
   leftover machinery, never different output, and are ranked by cause in `EXPECT`.
 
+### Fixed
+
+- AfterPack strings decode in more envelope shapes: a global-object argument, wrapper callee or
+  text behind a literal test or a one-element array pick, an envelope whose decoders are unused or
+  missing, a counter declared after the opaque key's numeric prelude, and a sorting decoder whose
+  comparator reads through literal tests. The `afterpack-strings-kept` cause is gone; its
+  fixtures now stop at the default lane's built-in proof or at error text, and `--unsafe` passes
+  59 of 190.
+
 ## [0.9.0] - 2026-12-12
 
 This release is about speed and new obfuscators. Krunker 10.0.7 runs about 6% fewer instructions
