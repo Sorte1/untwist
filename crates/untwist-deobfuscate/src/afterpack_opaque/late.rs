@@ -181,7 +181,7 @@ pub(super) fn find(program: &Program<'_>, scoping: &Scoping) -> Option<Prelude> 
         }
     }
     let opaque = chain.numeric.touched_global.get() && !chain.pieces.is_empty();
-    opaque.then(|| Prelude {
+    opaque.then_some(Prelude {
         scope,
         values: chain.numeric.values,
         pieces: chain.pieces,
