@@ -1,6 +1,6 @@
 use oxc_allocator::Allocator;
 
-use super::{hits_for_tests, open, reported, ENTRIES};
+use super::{hits_for_tests, open, reported, ENTRIES, SCOPES};
 use crate::ast_util::frame_reads::reads_function_frame;
 use crate::parse::parse_program;
 use crate::pass::settled::edited;
@@ -84,4 +84,17 @@ fn a_closed_scope_drops_its_entries() {
         reads_function_frame(&parsed.program, &sem.scoping);
     });
     assert_eq!(hits, 0);
+}
+
+#[test]
+fn the_last_closed_scope_leaves_no_memory_held_for_the_next_input() {
+    let alloc = Allocator::default();
+    let parsed = parse_program(&alloc, SOURCE);
+    let sem = build_scoping(&parsed.program);
+    {
+        let _scope = open(&parsed.program);
+        reads_function_frame(&parsed.program, &sem.scoping);
+    }
+    assert_eq!(ENTRIES.with(|entries| entries.borrow().capacity()), 0);
+    assert_eq!(SCOPES.with(|scopes| scopes.borrow().capacity()), 0);
 }
