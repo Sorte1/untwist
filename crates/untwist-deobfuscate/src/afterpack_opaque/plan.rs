@@ -16,9 +16,14 @@ fn literal(value: &Const) -> bool {
     matches!(value, Const::Num(number) if number.is_finite())
 }
 
-pub(super) fn foldable(preludes: &[Prelude], uses: &Uses) -> FxHashMap<SymbolId, Const> {
+pub(super) fn foldable(
+    preludes: &[Prelude],
+    uses: &Uses,
+    with_late: bool,
+) -> FxHashMap<SymbolId, Const> {
     preludes
         .iter()
+        .filter(|prelude| with_late || prelude.late.is_none())
         .flat_map(|prelude| prelude.values.iter())
         .filter(|(symbol, value)| literal(value) && !uses.stray.contains(*symbol))
         .map(|(symbol, value)| (*symbol, value.clone()))

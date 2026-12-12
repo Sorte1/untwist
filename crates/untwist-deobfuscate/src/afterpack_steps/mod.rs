@@ -7,6 +7,7 @@ mod sites;
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_ast_visit::VisitMut;
+use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::{scope_hazard, AnnexBWrites};
@@ -21,6 +22,8 @@ pub const PASS: &str = "remove-afterpack-steps";
 #[derive(Default)]
 pub struct RemoveAfterpackSteps {
     counters: Vec<Counter>,
+    module: bool,
+    exported: FxHashSet<SymbolId>,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -53,12 +56,18 @@ impl<'a> Pass<'a> for RemoveAfterpackSteps {
             .union(Interest::EXIT_PROGRAM)
     }
 
-    fn enter_program(&mut self, _program: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {
+    fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         self.counters.clear();
+        self.module = program.source_type.is_module();
+        self.exported = crate::afterpack_module::exported_symbols(program, cx.scoping());
     }
 
     fn enter_statements(&mut self, node: &mut AVec<'a, Statement<'a>>, cx: &mut Cx<'a, '_>) {
-        if let Some(counter) = counter::find(node, cx.scoping(), cx.current_scope_id()) {
+        let root = counter::Root {
+            module: self.module,
+            exported: &self.exported,
+        };
+        if let Some(counter) = counter::find(node, cx.scoping(), cx.current_scope_id(), &root) {
             self.counters.push(counter);
         }
     }

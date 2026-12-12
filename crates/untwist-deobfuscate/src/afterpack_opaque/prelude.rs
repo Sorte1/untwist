@@ -9,7 +9,7 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::fold::Const;
 
-use super::numeric::Numeric;
+use super::numeric::{Mode, Numeric};
 use crate::bindings::resolved_symbol;
 
 #[derive(Clone, Copy)]
@@ -18,11 +18,17 @@ pub(super) struct Piece {
     pub(super) defines: SymbolId,
 }
 
+pub(super) struct LateInfo {
+    pub(super) first: FxHashMap<SymbolId, usize>,
+    pub(super) last: usize,
+}
+
 pub(super) struct Prelude {
     pub(super) scope: ScopeId,
     pub(super) values: FxHashMap<SymbolId, Const>,
     pub(super) pieces: Vec<Piece>,
     pub(super) statements: Vec<Span>,
+    pub(super) late: Option<LateInfo>,
 }
 
 enum Step {
@@ -156,7 +162,11 @@ impl<'a> Visit<'a> for Mentions<'_> {
     }
 }
 
-fn mentions_any(expr: &Expression<'_>, scoping: &Scoping, symbols: &FxHashSet<SymbolId>) -> bool {
+pub(super) fn mentions_any(
+    expr: &Expression<'_>,
+    scoping: &Scoping,
+    symbols: &FxHashSet<SymbolId>,
+) -> bool {
     if symbols.is_empty() {
         return false;
     }
@@ -182,6 +192,7 @@ fn collect(
             params,
             values: FxHashMap::default(),
             touched_global: Cell::new(false),
+            mode: Mode::Leading,
         },
         blocked: FxHashSet::default(),
         pieces: Vec::new(),
@@ -198,6 +209,7 @@ fn collect(
         values: walk.numeric.values,
         pieces: walk.pieces,
         statements: walk.statements,
+        late: None,
     })
 }
 

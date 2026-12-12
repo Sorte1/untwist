@@ -2,12 +2,16 @@ use oxc_allocator::{GetAllocator, TakeIn};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_mut, VisitMut};
 use oxc_span::{GetSpan, Span};
+use oxc_syntax::number::NumberBase;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::pass::Cx;
 use untwist_eval::fold::{const_from_literal, const_to_expression, fold_binary, fold_unary, Const};
 
 use crate::callable::truthy;
+
+const NAN: &str = "NaN";
+const INFINITY: &str = "Infinity";
 
 pub(super) struct Settle<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
@@ -139,18 +143,55 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
     }
 
     fn replace(&mut self, it: &mut Expression<'a>) -> bool {
-        let Expression::Identifier(id) = it else {
+        let span = it.span();
+        let Some(value) = self.reads.remove(&span) else {
             return false;
         };
-        let Some(value) = self.reads.remove(&id.span) else {
-            return false;
-        };
-        let Some(literal) = const_to_expression(&value, id.span, self.cx) else {
+        let Some(literal) =
+            const_to_expression(&value, span, self.cx).or_else(|| self.global_value(&value, span))
+        else {
             return false;
         };
         *it = literal;
         self.replaced += 1;
         true
+    }
+
+    fn free_name(&self, name: &str) -> bool {
+        !self
+            .cx
+            .scoping()
+            .symbol_names()
+            .any(|declared| declared == name)
+    }
+
+    fn global_value(&self, value: &Const, span: Span) -> Option<Expression<'a>> {
+        let name = match value {
+            Const::Undefined => {
+                let zero =
+                    Expression::new_numeric_literal(span, 0.0, None, NumberBase::Decimal, self.cx);
+                return Some(Expression::new_unary_expression(
+                    span,
+                    UnaryOperator::Void,
+                    zero,
+                    self.cx,
+                ));
+            }
+            Const::Num(number) if number.is_nan() => NAN,
+            Const::Num(number) if number.is_infinite() => INFINITY,
+            _ => return None,
+        };
+        if !self.free_name(name) {
+            return None;
+        }
+        let id = Expression::new_identifier(span, name, self.cx);
+        let negative = matches!(value, Const::Num(number) if *number < 0.0);
+        Some(match negative {
+            true => {
+                Expression::new_unary_expression(span, UnaryOperator::UnaryNegation, id, self.cx)
+            }
+            false => id,
+        })
     }
 
     fn fold(&mut self, it: &mut Expression<'a>) {

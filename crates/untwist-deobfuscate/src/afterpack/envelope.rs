@@ -190,7 +190,7 @@ fn unbound_global(expr: &Expression<'_>, scoping: &Scoping, names: &[&str]) -> b
         if names.contains(&id.name.as_str()) && resolved_symbol(id, scoping).is_none())
 }
 
-fn fresh_object(expr: &Expression<'_>) -> bool {
+pub(super) fn fresh_object(expr: &Expression<'_>) -> bool {
     matches!(
         chosen(expr, 0),
         Expression::ObjectExpression(_) | Expression::ArrayExpression(_)

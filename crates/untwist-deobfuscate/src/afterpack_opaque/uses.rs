@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
+use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -14,6 +15,7 @@ pub(super) struct Read {
     pub(super) span: Span,
     pub(super) piece: Option<usize>,
     pub(super) printed: bool,
+    pub(super) nested: bool,
 }
 
 #[derive(Default)]
@@ -27,6 +29,18 @@ struct Scan<'s> {
     owners: &'s FxHashMap<SymbolId, usize>,
     pieces: &'s [Vec<Piece>],
     uses: Uses,
+    depth: u32,
+    immediate: Option<Span>,
+}
+
+fn invoked_now(call: &CallExpression<'_>) -> Option<Span> {
+    match call.callee.without_parentheses() {
+        Expression::ArrowFunctionExpression(arrow) if !arrow.r#async => Some(arrow.span),
+        Expression::FunctionExpression(function) if !function.r#async && !function.generator => {
+            Some(function.span)
+        }
+        _ => None,
+    }
 }
 
 impl Scan<'_> {
@@ -60,7 +74,35 @@ impl<'a> Visit<'a> for Scan<'_> {
             span: it.span,
             piece,
             printed: false,
+            nested: self.depth > 0,
         });
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if !it.optional {
+            self.immediate = invoked_now(it);
+        }
+        walk::walk_call_expression(self, it);
+    }
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        let step = u32::from(self.immediate.take() != Some(it.span));
+        self.depth += step;
+        walk::walk_function(self, it, flags);
+        self.depth -= step;
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        let step = u32::from(self.immediate.take() != Some(it.span));
+        self.depth += step;
+        walk::walk_arrow_function_expression(self, it);
+        self.depth -= step;
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        self.depth += 1;
+        walk::walk_class(self, it);
+        self.depth -= 1;
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
@@ -94,6 +136,8 @@ pub(super) fn scan(
         owners,
         pieces,
         uses: Uses::default(),
+        depth: 0,
+        immediate: None,
     };
     scan.visit_program(program);
     let writes = AnnexBWrites::of(program, scoping);

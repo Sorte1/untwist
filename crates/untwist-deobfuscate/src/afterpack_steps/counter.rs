@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
+use rustc_hash::FxHashSet;
 
 use super::key;
 
@@ -125,12 +126,25 @@ fn steps_with(flags: SymbolFlags) -> bool {
     flags.intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::BlockScopedVariable)
 }
 
+pub(super) struct Root<'r> {
+    pub(super) module: bool,
+    pub(super) exported: &'r FxHashSet<SymbolId>,
+}
+
+fn scope_allowed(scoping: &Scoping, scope: ScopeId, root: &Root<'_>) -> bool {
+    match scope == scoping.root_scope_id() {
+        true => root.module,
+        false => scoping.scope_flags(scope).is_function(),
+    }
+}
+
 pub(super) fn find(
     statements: &[Statement<'_>],
     scoping: &Scoping,
     scope: ScopeId,
+    root: &Root<'_>,
 ) -> Option<Counter> {
-    if scope == scoping.root_scope_id() || !scoping.scope_flags(scope).is_function() {
+    if !scope_allowed(scoping, scope, root) {
         return None;
     }
     let [first, second] = leading_declarators(statements).or_else(|| {
@@ -138,6 +152,9 @@ pub(super) fn find(
         leading_declarators(&statements[after_key..])
     })?;
     let (count, step) = (bound(first)?, bound(second)?);
+    if root.exported.contains(&count) || root.exported.contains(&step) {
+        return None;
+    }
     let start = first.init.as_ref()?;
     let init = second.init.as_ref()?;
     let counted = matches!(start.without_parentheses(), Expression::NumericLiteral(_))

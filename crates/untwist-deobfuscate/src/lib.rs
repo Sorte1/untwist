@@ -1,5 +1,6 @@
 pub mod afterpack;
 pub mod afterpack_loops;
+pub mod afterpack_module;
 pub mod afterpack_opaque;
 pub mod afterpack_states;
 pub mod afterpack_steps;
@@ -98,6 +99,7 @@ pub use driver::{
 
 pub fn prepare_ctors<'a>() -> Vec<untwist_core::pass::PassCtor<'a>> {
     let mut ctors: Vec<untwist_core::pass::PassCtor<'a>> = vec![
+        afterpack_module::boxed,
         afterpack::boxed,
         afterpack_steps::boxed,
         afterpack_opaque::boxed,

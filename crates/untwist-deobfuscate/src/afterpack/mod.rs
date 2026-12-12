@@ -1,4 +1,6 @@
 mod envelope;
+mod flat;
+mod flat_plan;
 mod helpers;
 mod plan;
 mod rewrite;
@@ -31,6 +33,8 @@ const KEPT_SAFE: &str = "AfterPack strings kept: the program, once decoded, may 
 #[derive(Default)]
 pub struct DecodeAfterpack {
     settled: bool,
+    flat: bool,
+    refolded: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -44,6 +48,36 @@ fn hazardous(program: &Program<'_>, scoping: &Scoping) -> bool {
             .is_some()
 }
 
+fn decode_flat<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+    if scope_hazard(cx.scoping())
+        .or_else(|| assumed_hazard(cx.scoping()))
+        .is_some()
+    {
+        return;
+    }
+    let Some(late) = crate::afterpack_module::Late::of(program, cx.scoping()) else {
+        return;
+    };
+    let Some(found) = flat::find(program, cx.scoping()) else {
+        return;
+    };
+    let unsafe_lane = cx.opts.unsafe_transforms;
+    let Some(plan) = flat_plan::plan(program, &found, cx.scoping(), unsafe_lane, &late) else {
+        return;
+    };
+    if !unsafe_lane && !flat_plan::intact_once_decoded(program, cx.scoping(), &plan) {
+        cx.note(KEPT_SAFE, None);
+        return;
+    }
+    let changes = flat_plan::rewrite(program, cx, &plan);
+    if changes > 0 {
+        DECODED.with(|decoded| decoded.set(true));
+    }
+    cx.changed_by(changes);
+    *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;
+    cx.binding_moved();
+}
+
 impl<'a> Pass<'a> for DecodeAfterpack {
     fn name(&self) -> &'static str {
         PASS
@@ -54,11 +88,22 @@ impl<'a> Pass<'a> for DecodeAfterpack {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if self.settled || !cx.is_program_unchanged_this_traversal() {
+        if !cx.is_program_unchanged_this_traversal() {
+            return;
+        }
+        if self.settled {
+            if self.flat && !self.refolded && crate::afterpack_opaque::folded() {
+                self.refolded = true;
+                decode_flat(program, cx);
+            }
             return;
         }
         let Some(envelope) = envelope::find(program, cx.scoping()) else {
             self.settled = !envelope::may_unwrap_later(program);
+            if self.settled {
+                self.flat = true;
+                decode_flat(program, cx);
+            }
             return;
         };
         self.settled = true;

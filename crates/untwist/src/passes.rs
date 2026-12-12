@@ -14,6 +14,7 @@ const fn pass(name: &'static str, stage: &'static str, unsafe_only: bool) -> Pas
 }
 
 pub const PASSES: &[PassInfo] = &[
+    pass("inline-afterpack-module-init", "prepare", false),
     pass("decode-afterpack-strings", "prepare", false),
     pass("remove-afterpack-steps", "prepare", false),
     pass("fold-afterpack-opaque", "prepare", false),

@@ -48,7 +48,7 @@ impl<'a> Visit<'a> for Closed<'_> {
     }
 }
 
-fn names(scoping: &Scoping, symbols: &[SymbolId]) -> String {
+pub(super) fn names(scoping: &Scoping, symbols: &[SymbolId]) -> String {
     symbols
         .iter()
         .map(|symbol| scoping.symbol_name(*symbol))
@@ -70,6 +70,17 @@ fn region(arguments: &[Argument<'_>]) -> Option<Span> {
     Some(Span::new(first.start, last.end))
 }
 
+pub(super) fn closed_over(value: &Expression<'_>, scoping: &Scoping, outer: &[SymbolId]) -> bool {
+    let mut check = Closed {
+        scoping,
+        region: value.span(),
+        outer,
+        closed: true,
+    };
+    check.visit_expression(value);
+    check.closed
+}
+
 fn closed(envelope: &Envelope<'_, '_>, decoders: &CallExpression<'_>, scoping: &Scoping) -> bool {
     let Some(region) = region(&decoders.arguments) else {
         return false;
@@ -86,6 +97,13 @@ fn closed(envelope: &Envelope<'_, '_>, decoders: &CallExpression<'_>, scoping: &
     check.closed
 }
 
+pub(super) struct Parts {
+    pub(super) outer_names: String,
+    pub(super) outer_texts: String,
+    pub(super) decoder_names: String,
+    pub(super) decoder_texts: String,
+}
+
 impl<'s> Sandbox<'s> {
     pub(super) fn new(
         envelope: &Envelope<'_, '_>,
@@ -97,13 +115,20 @@ impl<'s> Sandbox<'s> {
         if !closed(envelope, decoders, scoping) {
             return None;
         }
+        let parts = Parts {
+            outer_names: names(scoping, &envelope.outer_params),
+            outer_texts: texts(&envelope.outer.arguments)?,
+            decoder_names: names(scoping, &envelope.decoder_params),
+            decoder_texts: texts(&decoders.arguments)?,
+        };
+        Self::build(&parts, strict, allocator)
+    }
+
+    pub(super) fn build(parts: &Parts, strict: bool, allocator: &'s Allocator) -> Option<Self> {
         let prologue = if strict { "\"use strict\";\n" } else { "" };
         let text = format!(
             "{prologue}(({}) => (({}) => 0)({}))({});",
-            names(scoping, &envelope.outer_params),
-            names(scoping, &envelope.decoder_params),
-            texts(&decoders.arguments)?,
-            texts(&envelope.outer.arguments)?
+            parts.outer_names, parts.decoder_names, parts.decoder_texts, parts.outer_texts
         );
         let text = allocator.alloc_str(&text);
         let parsed = untwist_core::parse::parse_program(allocator, text);
