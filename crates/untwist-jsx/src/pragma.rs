@@ -37,7 +37,7 @@ impl ReactBindings {
     }
 }
 
-fn resolve(id: &IdentifierReference<'_>, scoping: &Scoping) -> Option<SymbolId> {
+pub(crate) fn resolve(id: &IdentifierReference<'_>, scoping: &Scoping) -> Option<SymbolId> {
     id.reference_id
         .get()
         .and_then(|reference| scoping.get_reference(reference).symbol_id())
@@ -138,33 +138,57 @@ impl Scan {
 
 impl<'a> VisitJs<'a> for Scan {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            if is_react_initialiser(init) {
-                self.bind(id);
-            } else if id.name.as_str() == REACT {
-                self.shadow(id);
-            }
+        match declared_binding(it) {
+            Some(Declared::React(id)) => self.bind(id),
+            Some(Declared::Shadowing(id)) => self.shadow(id),
+            None => {}
         }
         walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_import_declaration(&mut self, it: &ImportDeclaration<'a>) {
-        if !is_react_module(&it.source) {
-            return;
-        }
-        for specifier in it.specifiers.iter().flatten() {
-            match specifier {
-                ImportDeclarationSpecifier::ImportDefaultSpecifier(spec) => self.bind(&spec.local),
-                ImportDeclarationSpecifier::ImportNamespaceSpecifier(spec) => {
-                    self.bind(&spec.local)
-                }
-                ImportDeclarationSpecifier::ImportSpecifier(spec) if is_default_import(spec) => {
-                    self.bind(&spec.local)
-                }
-                ImportDeclarationSpecifier::ImportSpecifier(_) => {}
-            }
+        for local in react_imports(it) {
+            self.bind(local);
         }
     }
+}
+
+pub(crate) enum Declared<'k, 'a> {
+    React(&'k BindingIdentifier<'a>),
+    Shadowing(&'k BindingIdentifier<'a>),
+}
+
+pub(crate) fn declared_binding<'k, 'a>(it: &'k VariableDeclarator<'a>) -> Option<Declared<'k, 'a>> {
+    let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) else {
+        return None;
+    };
+    if is_react_initialiser(init) {
+        return Some(Declared::React(id));
+    }
+    (id.name.as_str() == REACT).then_some(Declared::Shadowing(id))
+}
+
+fn imported_local<'k, 'a>(
+    specifier: &'k ImportDeclarationSpecifier<'a>,
+) -> Option<&'k BindingIdentifier<'a>> {
+    match specifier {
+        ImportDeclarationSpecifier::ImportDefaultSpecifier(spec) => Some(&spec.local),
+        ImportDeclarationSpecifier::ImportNamespaceSpecifier(spec) => Some(&spec.local),
+        ImportDeclarationSpecifier::ImportSpecifier(spec) if is_default_import(spec) => {
+            Some(&spec.local)
+        }
+        ImportDeclarationSpecifier::ImportSpecifier(_) => None,
+    }
+}
+
+pub(crate) fn react_imports<'k, 'a>(
+    it: &'k ImportDeclaration<'a>,
+) -> impl Iterator<Item = &'k BindingIdentifier<'a>> {
+    it.specifiers
+        .iter()
+        .filter(|_| is_react_module(&it.source))
+        .flatten()
+        .filter_map(imported_local)
 }
 
 pub fn react_bindings(program: &Program<'_>) -> ReactBindings {
