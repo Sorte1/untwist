@@ -1,61 +1,17 @@
-import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, relative } from "node:path";
+import { PACKAGE, REPO, engineVersion, obfuscate, run, sha256 } from "./engine.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO = resolve(HERE, "../..");
 const OUT = join(REPO, "fixtures/afterpack");
 const SHARED_SOURCES = join(REPO, "tools/obfuscated/sources");
 const NUMBERS = join(REPO, "tools/js-confuser/sources/numbers.js");
-const RUNNER = join(REPO, "tools/unpack-run.mjs");
-const require = createRequire(join(HERE, "package.json"));
-const PACKAGE = "afterpack";
-const CLI = require.resolve(`${PACKAGE}/dist/cli.js`);
-const acorn = require("acorn");
-const SLOT = process.env.UNTWIST_RUN_SLOT ?? "untwist-run-slot";
-const INPUT = "src/input.js";
 
 const PROGRAMS = ["greeting", "functions", "objects", "classes", "control", "strings", "mixed", "numbers"];
 const PRESETS = ["light", "medium", "hard", "extreme"];
 const sourceOf = (program) => (program === "numbers" ? NUMBERS : join(SHARED_SOURCES, `${program}.js`));
 
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const seedOf = (preset, program) => parseInt(sha256(`afterpack/${preset}/${program}`).slice(0, 8), 16) % 1_000_000_000;
-
-function sandbox(work, command) {
-  const args = ["--ro-bind", "/", "/", "--bind", work, work, "--tmpfs", "/tmp", "--unshare-net", "--unshare-pid", "--die-with-parent", "--chdir", work];
-  return ["bwrap", [...args, ...command]];
-}
-
-function obfuscate(source, preset, seed, name, root) {
-  const work = mkdtempSync(join(root, "run-"));
-  try {
-    mkdirSync(join(work, "src"));
-    copyFileSync(source, join(work, INPUT));
-    const [command, args] = sandbox(work, [process.execPath, CLI, INPUT, `--preset=${preset}`, `--seed=${seed}`]);
-    const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { PATH: process.env.PATH, HOME: work } });
-    if (result.status !== 0) throw new Error(`${name}: ${result.stderr}${result.stdout}`);
-    const out = readFileSync(join(work, INPUT), "utf8");
-    if (out.includes(REPO) || out.includes(HERE) || out.includes(work)) throw new Error(`${name} embeds a local path`);
-    acorn.parse(out, { ecmaVersion: "latest", sourceType: "script" });
-    return out.endsWith("\n") ? out : `${out}\n`;
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-  }
-}
-
-function run(file, cwd) {
-  const result = spawnSync(SLOT, ["timeout", "30", process.execPath, "--no-warnings", RUNNER, "--loader", "node", file], {
-    cwd,
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return { status: result.status, stdout: result.stdout };
-}
 
 function clean() {
   mkdirSync(join(OUT, "expected"), { recursive: true });
@@ -77,7 +33,7 @@ function expectedStdouts(work) {
 
 function main() {
   clean();
-  const version = JSON.parse(readFileSync(require.resolve(`${PACKAGE}/package.json`), "utf8")).version;
+  const version = engineVersion();
   const work = mkdtempSync(join(tmpdir(), "untwist-afterpack-"));
   const manifest = [
     "# file\tcell\tsource\tseed\tobfuscator\tbehaviour\toptions\tsha256",
@@ -90,7 +46,7 @@ function main() {
       for (const program of PROGRAMS) {
         const name = `${preset}--${program}-1.js`;
         const seed = seedOf(preset, program);
-        const code = obfuscate(sourceOf(program), preset, seed, name, work);
+        const code = obfuscate(sourceOf(program), [`--preset=${preset}`, `--seed=${seed}`], name, work);
         writeFileSync(join(OUT, name), code);
         bytes += Buffer.byteLength(code);
         const ran = run(join(OUT, name), work);

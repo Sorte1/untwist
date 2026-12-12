@@ -1,0 +1,1 @@
+function area(H,q){return H*q;}var sides=[3,4,5],perimeter=sides[0]+sides[1]+sides[sides.length-1];console.log("area",area(3,4),12,2.5,-2,3);console.log("perimeter",perimeter,perimeter/2);console.log("mixed",10,15,12);

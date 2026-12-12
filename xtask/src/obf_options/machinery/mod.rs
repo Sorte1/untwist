@@ -68,6 +68,8 @@ pub const LITE_DIR: &str = "fixtures/javascript-obfuscator-lite";
 
 pub const AFTERPACK_DIR: &str = "fixtures/afterpack";
 
+pub const AFTERPACK_OPTIONS_DIR: &str = "fixtures/afterpack-options";
+
 pub fn all_machinery() -> Vec<&'static str> {
     MACHINERY
         .iter()
@@ -87,7 +89,7 @@ pub fn measure_in(dir: &str, source: &str) -> Found {
         ENCODER_DIR => encoder::measure_into(source, &mut found),
         CLOSURE_DIR => closure::measure_into(source, &mut found),
         LITE_DIR => lite::measure_into(source, &mut found),
-        AFTERPACK_DIR => afterpack::measure_into(source, &mut found),
+        AFTERPACK_DIR | AFTERPACK_OPTIONS_DIR => afterpack::measure_into(source, &mut found),
         _ => {}
     }
     found

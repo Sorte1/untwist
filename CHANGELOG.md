@@ -6,6 +6,15 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Added
+
+- AfterPack option matrix (`fixtures/afterpack-options`, 190 fixtures from `tools/afterpack/options.mjs`):
+  all five presets, three medium seeds, an ES module, a bundle of the shared sources and
+  regenerator-runtime at medium and hard, and for medium and hard each transform switched off,
+  kept alone or paired with scopeDeepen, plus string, identifier, inflation, complexity and
+  sourceType settings. Default lane 30 of 190, `--unsafe` 56 of 190; failures are only
+  leftover machinery, never different output, and are ranked by cause in `EXPECT`.
+
 ## [0.9.0] - 2026-12-12
 
 This release is about speed and new obfuscators. Krunker 10.0.7 runs about 6% fewer instructions

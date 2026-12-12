@@ -25,6 +25,7 @@ own observables, so node must print the same thing before and after Untwist.
 | `modern/` | Babel preset-env + core-js 3.39 builds (usage and entry, targets ie 11) through Rollup, webpack and esbuild from `tools/modern-fixtures/build.mjs`, as programs that print; `MANIFEST` lists each | `crates/untwist/tests/modern_fixtures.rs` |
 | `obfuscated/` | javascript-obfuscator output from `tools/obfuscated/gen.mjs`; `MANIFEST` and `EXPECT` describe each file | `cargo xtask obf-matrix` |
 | `obfuscators/` | Output of obfuscators, encoders and minifiers outside the javascript-obfuscator matrices (Closure Compiler, JSFuck, aaencode, jjencode, js-confuser, js-virtualizer, terser and uglify property mangling, webpack's eval devtool, eval/Function loaders), from `tools/obfuscators/gen.mjs`; `MANIFEST` records each file's tool, options and the outcome per lane | `crates/untwist/tests/other_obfuscators.rs`, `node tools/obfuscators/check.mjs` |
+| `afterpack-options/` | AfterPack 1.2.2 output from `tools/afterpack/options.mjs` (Free engine, offline in bubblewrap): the five presets, three medium seeds, a module, a bundle of the shared sources and regenerator-runtime (MIT, `LICENSE-regenerator-runtime`) at medium and hard, and each Free setting changed one at a time; `MANIFEST` lists the builds the engine refused or that gave the same bytes | `cargo xtask obf-options --dir fixtures/afterpack-options` |
 | `obfuscator-io/` | javascript-obfuscator 5.9.1 output over every free option, pairs of the high-impact options and the four presets, from `tools/obfuscated/matrix.mjs`; `MANIFEST`, `EXPECT`, `ORACLE` (webcrack's results) and `BASELINE` describe each file | `cargo xtask obf-options`, `xtask/tests/obf_options_drift.rs` |
 | `pure-calls/` | Programs that print, a pure helper called with literal arguments that `fold-pure-calls` folds, or a near miss it must leave alone | `crates/untwist/tests/pure_calls_behaviour.rs` |
 | `real-shapes/` | Obfuscator and webpack machinery reduced from real bundles by `tools/real-shapes/reduce.mjs` | `cargo xtask obf-matrix` |
@@ -46,7 +47,7 @@ own observables, so node must print the same thing before and after Untwist.
 | `write-tree/` | Multi-file bundler output (an entry with a lazy chunk) copied from the `bundle-matrix/` cells of the same name, `tools/bundle-matrix/`; `expected/` holds what the original prints | `crates/untwist-cli/tests/write_tree.rs`, which runs the `-o` tree in node |
 
 Third-party inputs keep their licence beside them: `LICENSE-reference`,
-`LICENSE-javascript-obfuscator`, `bla/LICENSE-bla`, `obfuscators/licenses/`, `unpack-bundlers/licenses/`, `unpack-rolldown/licenses/`, `bundle-matrix/licenses/`, `webpack-eval/LICENSE-webpack`, `webpack-soundness/LICENSE-webpack` and `write-tree/licenses/`.
+`LICENSE-javascript-obfuscator`, `bla/LICENSE-bla`, `afterpack-options/LICENSE-regenerator-runtime`, `obfuscators/licenses/`, `unpack-bundlers/licenses/`, `unpack-rolldown/licenses/`, `bundle-matrix/licenses/`, `webpack-eval/LICENSE-webpack`, `webpack-soundness/LICENSE-webpack` and `write-tree/licenses/`.
 
 Not every sample in `reference/deobfuscate/` comes from the reference deobfuscator.
 `obfuscator.io-site-memo-reset.js` is the obfuscator.io website's output for `console.log("")`.
