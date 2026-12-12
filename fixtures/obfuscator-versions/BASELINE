@@ -248,7 +248,7 @@
 1.12.1--rc4-rot-noshuf-t1-keys--top--none	1	0/1	0/1	-	0	legacy-array-reached (1), object-keys-not-merged (1)
 1.12.1--rc4-rot-noshuf-t75-numbers--iife--terser	1	0/1	1/1	-	0	builtin-alias-patched (1)
 1.12.1--rc4-rot-noshuf-t75-numbers--wp4-bundle--none	1	0/1	1/1	-	0	legacy-array-reached (1)
-1.12.1--rc4-rot-shuf-t1-numbers--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1)
+1.12.1--rc4-rot-shuf-t1-numbers--wp4-module--none	1	0/1	1/1	-	0	builtin-replaced-decoded-key (1), safe-error-text-receiver (1)
 1.12.1--rc4-rot-shuf-t1-self--wp4-module--uglify	1	0/1	1/1	-	0	builtin-alias-patched (1)
 1.12.1--rc4-rot-shuf-t75--top--terser	1	1/1	1/1	-	0	-
 1.12.1--rc4-rot-shuf-t75-cff--wp4-bundle--uglify	1	0/1	1/1	-	0	legacy-array-reached (1)
@@ -823,4 +823,5 @@ wrapper-alias-redeclared	4	4	7	0	a decoder alias is not declared exactly once by
 stateful-decoder-escape	2	2	2	0	a stateful base64 or rc4 decoder is also reached through calls whose arguments are not proven (wrappers reading locals of an enclosing function, or the decoder handed on as a value), so decoding the collected calls ahead of those could change its state, and the unit's calls are left alone
 decoder-inlined-at-call	1	1	2	0	uglify-js inlines the only decoder call into an immediately called function expression (function (e) { return e = +e, arr()[e]; })("0x0"), which is not stamped as a decoder, so the stamped machinery is incomplete and no call site is decoded
 decoder-reads-tdz-binding	1	1	1	0	decoding bails: a decoder wrapper reads a const of the rotator that the evaluator cannot prove is initialised when the wrapper runs
+safe-error-text-receiver	1	1	1	0	safe lane: an array constant calls a method whose name stays an undecoded string-array call, and a failed call would quote the array's source, so its number expressions stay as written
 wrapper-reads-outside	1	1	2	0	a decoder wrapper body reads something other than its own parameters and the stamped machinery, so it is not inlined
