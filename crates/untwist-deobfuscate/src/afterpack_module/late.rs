@@ -1,5 +1,5 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, Visit};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
@@ -8,6 +8,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::chain::copied_value;
 use super::find::{builtin_request, top_function};
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 
 const MAX_DEPTH: u32 = 64;
 
@@ -27,25 +28,28 @@ pub(crate) struct Late {
     closed: bool,
 }
 
-struct Refs<'s> {
-    scoping: &'s Scoping,
-    watched: &'s FxHashSet<SymbolId>,
-    refs: FxHashMap<SymbolId, Vec<Span>>,
-    dynamic: bool,
-}
-
-impl<'a> Visit<'a> for Refs<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        if let Some(symbol) = resolved_symbol(it, self.scoping).filter(|s| self.watched.contains(s))
-        {
-            self.refs.entry(symbol).or_default().push(it.span);
+fn references(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    watched: &FxHashSet<SymbolId>,
+) -> (FxHashMap<SymbolId, Vec<Span>>, bool) {
+    let mut refs: FxHashMap<SymbolId, Vec<Span>> = FxHashMap::default();
+    let mut dynamic = false;
+    let mut reference = |it: &IdentifierReference<'_>| {
+        if let Some(symbol) = resolved_symbol(it, scoping).filter(|s| watched.contains(s)) {
+            refs.entry(symbol).or_default().push(it.span);
         }
+    };
+    let mut expression = |it: &Expression<'_>| {
+        dynamic |= matches!(it, Expression::ImportExpression(_));
+    };
+    Hooks {
+        reference: Some(&mut reference),
+        expression: Some(&mut expression),
+        ..Hooks::default()
     }
-
-    fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
-        self.dynamic = true;
-        walk::walk_import_expression(self, it);
-    }
+    .visit_program(program);
+    (refs, dynamic)
 }
 
 fn function_symbol(function: &Function<'_>) -> Option<SymbolId> {
@@ -160,14 +164,8 @@ impl Late {
             .copied()
             .chain(holders.values().map(|holder| holder.symbol))
             .collect();
-        let mut refs = Refs {
-            scoping,
-            watched: &watched,
-            refs: FxHashMap::default(),
-            dynamic: false,
-        };
-        refs.visit_program(program);
-        let closed = !refs.dynamic && program.body.iter().all(builtin_request);
+        let (refs, dynamic) = references(program, scoping, &watched);
+        let closed = !dynamic && program.body.iter().all(builtin_request);
         let specifier_lists = program
             .body
             .iter()
@@ -179,7 +177,7 @@ impl Late {
             spans,
             functions,
             holders,
-            refs: refs.refs,
+            refs,
             exported,
             specifier_lists,
             closed,

@@ -9,6 +9,7 @@ use untwist_core::print::expression_text;
 use super::envelope::{chosen, coercion_text, fresh_object};
 use super::sandbox::{closed_over, names, Parts};
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 use crate::pure_calls::simple_params;
 
 #[derive(Clone, Copy)]
@@ -26,29 +27,23 @@ pub(super) struct Flat<'k, 'a> {
     pub(super) ready: usize,
 }
 
-pub(super) struct Mentions<'s> {
-    scoping: &'s Scoping,
-    watched: &'s FxHashSet<SymbolId>,
-    pub(super) found: FxHashMap<SymbolId, Vec<Span>>,
-}
-
-impl<'s> Mentions<'s> {
-    pub(super) fn new(scoping: &'s Scoping, watched: &'s FxHashSet<SymbolId>) -> Self {
-        Mentions {
-            scoping,
-            watched,
-            found: FxHashMap::default(),
+pub(super) fn mentions<'a>(
+    scoping: &Scoping,
+    watched: &FxHashSet<SymbolId>,
+    visit: impl FnOnce(&mut Hooks<'_, 'a>),
+) -> FxHashMap<SymbolId, Vec<Span>> {
+    let mut found: FxHashMap<SymbolId, Vec<Span>> = FxHashMap::default();
+    let mut reference = |it: &IdentifierReference<'_>| {
+        if let Some(symbol) = resolved_symbol(it, scoping).filter(|s| watched.contains(s)) {
+            found.entry(symbol).or_default().push(it.span);
         }
-    }
-}
-
-impl<'a> Visit<'a> for Mentions<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        if let Some(symbol) = resolved_symbol(it, self.scoping).filter(|s| self.watched.contains(s))
-        {
-            self.found.entry(symbol).or_default().push(it.span);
-        }
-    }
+    };
+    let mut hooks = Hooks {
+        reference: Some(&mut reference),
+        ..Hooks::default()
+    };
+    visit(&mut hooks);
+    found
 }
 
 fn read_only(scoping: &Scoping, symbol: SymbolId) -> bool {
@@ -98,9 +93,9 @@ fn mentioned(
     scoping: &Scoping,
     texts: &FxHashSet<SymbolId>,
 ) -> Vec<SymbolId> {
-    let mut mentions = Mentions::new(scoping, texts);
-    mentions.visit_expression(value);
-    mentions.found.into_keys().collect()
+    mentions(scoping, texts, |hooks| hooks.visit_expression(value))
+        .into_keys()
+        .collect()
 }
 
 pub(super) fn find<'k, 'a>(program: &'k Program<'a>, scoping: &Scoping) -> Option<Flat<'k, 'a>> {

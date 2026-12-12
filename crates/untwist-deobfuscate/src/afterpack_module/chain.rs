@@ -2,16 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use rustc_hash::FxHashMap;
 
-struct Names<'p, 'a> {
-    params: &'p [&'a str],
-    hit: bool,
-}
-
-impl<'b> Visit<'b> for Names<'_, '_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'b>) {
-        self.hit |= self.params.iter().any(|p| *p == it.name.as_str());
-    }
-}
+use crate::hooked::Hooks;
 
 struct Copies<'k, 'a> {
     params: Vec<&'a str>,
@@ -91,12 +82,16 @@ impl<'k, 'a> Copies<'k, 'a> {
         ) {
             return true;
         }
-        let mut names = Names {
-            params: &self.params,
-            hit: false,
+        let mut hit = false;
+        let mut reference = |it: &IdentifierReference<'_>| {
+            hit |= self.params.iter().any(|p| *p == it.name.as_str());
         };
-        names.visit_expression(expr);
-        !names.hit
+        Hooks {
+            reference: Some(&mut reference),
+            ..Hooks::default()
+        }
+        .visit_expression(expr);
+        !hit
     }
 
     fn step(&mut self, expr: &'k Expression<'a>) -> bool {

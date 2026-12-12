@@ -1,7 +1,7 @@
 use oxc_allocator::{Allocator, CloneIn, GetAllocator};
 use oxc_ast::ast::*;
 use oxc_ast::builder::{AstBuilder, GetAstBuilder};
-use oxc_ast_visit::{walk, Visit};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
@@ -12,7 +12,7 @@ use untwist_core::semantic::build_scoping;
 use untwist_core::semantic::builtins::unpatched_in_every_input;
 use untwist_eval::fold::{const_to_expression, Const};
 
-use super::flat::{parts, spans_within, value_spans, Flat, Mentions};
+use super::flat::{mentions, parts, spans_within, value_spans, Flat};
 use super::helpers;
 use super::plan::{call_text, literal_call, unprinted};
 use super::rewrite::apply_edits;
@@ -20,6 +20,7 @@ use super::sandbox::Sandbox;
 use super::view::{constant_reads, every_builtin};
 use crate::afterpack_module::Late;
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 
 pub(super) struct FlatPlan {
     pub(super) decoded: Vec<(Span, Const)>,
@@ -36,22 +37,35 @@ struct Sites<'s, 'x> {
     found: Vec<(Span, Const, SymbolId)>,
 }
 
-impl<'a> Visit<'a> for Sites<'_, '_> {
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if let Expression::Identifier(callee) = &it.callee {
-            let symbol =
-                resolved_symbol(callee, self.scoping).filter(|s| self.decoders.contains(s));
-            if let Some(symbol) = symbol {
-                if literal_call(it) && self.late.after(it.span, self.ready) {
-                    let name = callee.name.as_str();
-                    let key = call_text(name, it);
-                    if let Some(value) = self.sandbox.decode(name, it, &key) {
-                        self.found.push((it.span, value, symbol));
-                    }
-                }
+impl Sites<'_, '_> {
+    fn call(&mut self, it: &CallExpression<'_>) {
+        let Expression::Identifier(callee) = &it.callee else {
+            return;
+        };
+        let symbol = resolved_symbol(callee, self.scoping).filter(|s| self.decoders.contains(s));
+        let Some(symbol) = symbol else {
+            return;
+        };
+        if literal_call(it) && self.late.after(it.span, self.ready) {
+            let name = callee.name.as_str();
+            let key = call_text(name, it);
+            if let Some(value) = self.sandbox.decode(name, it, &key) {
+                self.found.push((it.span, value, symbol));
             }
         }
-        walk::walk_call_expression(self, it);
+    }
+
+    fn scan(&mut self, program: &Program<'_>) {
+        let mut expression = |it: &Expression<'_>| {
+            if let Expression::CallExpression(call) = it {
+                self.call(call);
+            }
+        };
+        Hooks {
+            expression: Some(&mut expression),
+            ..Hooks::default()
+        }
+        .visit_program(program);
     }
 }
 
@@ -69,11 +83,9 @@ fn removed(
         .collect();
     let regions = value_spans(&gone);
     let texts: FxHashSet<SymbolId> = flat.texts.iter().map(|b| b.symbol).collect();
-    let mut mentions = Mentions::new(scoping, &texts);
-    mentions.visit_program(program);
+    let found = mentions(scoping, &texts, |hooks| hooks.visit_program(program));
     let quiet_texts = flat.texts.iter().filter(|b| {
-        mentions
-            .found
+        found
             .get(&b.symbol)
             .is_none_or(|spans| spans_within(spans, &regions))
     });
@@ -104,7 +116,7 @@ pub(super) fn plan(
         ready: flat.ready,
         found: Vec::new(),
     };
-    sites.visit_program(program);
+    sites.scan(program);
     let (decoded, counted) = unprinted(program, scoping, sites.found, unsafe_lane);
     if decoded.is_empty() {
         return None;

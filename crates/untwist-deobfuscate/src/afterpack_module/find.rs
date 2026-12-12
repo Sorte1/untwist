@@ -1,10 +1,10 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk, Visit};
+use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
-use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 
 use crate::bindings::resolved_symbol;
+use crate::hooked::Hooks;
 
 const BUILTIN_PREFIX: &str = "node:";
 const ARGUMENTS: &str = "arguments";
@@ -225,47 +225,46 @@ fn declared_bare(program: &Program<'_>, scoping: &Scoping, flag: SymbolId) -> bo
     }) && scoping.symbol_redeclarations(flag).is_empty()
 }
 
-struct Portable {
-    nested: u32,
-    portable: bool,
+fn reaches_outside(statement: &Statement<'_>) -> bool {
+    let mut arguments = false;
+    let mut target = false;
+    let mut reference = |it: &IdentifierReference<'_>| arguments |= it.name == ARGUMENTS;
+    let mut expression = |it: &Expression<'_>| target |= matches!(it, Expression::NewTarget(_));
+    let mut function = |_: &Function<'_>| false;
+    let mut classes = false;
+    let mut class = |_: &Class<'_>| {
+        classes = true;
+        false
+    };
+    Hooks {
+        reference: Some(&mut reference),
+        expression: Some(&mut expression),
+        function: Some(&mut function),
+        class: Some(&mut class),
+        ..Hooks::default()
+    }
+    .visit_statement(statement);
+    arguments || target || classes
 }
 
-impl<'a> Visit<'a> for Portable {
-    fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
-
-    fn visit_class(&mut self, _it: &Class<'a>) {
-        self.portable = false;
+fn returns(statement: &Statement<'_>) -> bool {
+    let mut hit = false;
+    let mut ret = |_: &ReturnStatement<'_>| hit = true;
+    let mut function = |_: &Function<'_>| false;
+    let mut arrow = |_: &ArrowFunctionExpression<'_>| false;
+    Hooks {
+        ret: Some(&mut ret),
+        function: Some(&mut function),
+        arrow: Some(&mut arrow),
+        ..Hooks::default()
     }
-
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.nested += 1;
-        walk::walk_arrow_function_expression(self, it);
-        self.nested -= 1;
-    }
-
-    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
-        self.portable &= self.nested > 0;
-        walk::walk_return_statement(self, it);
-    }
-
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.portable &= it.name != ARGUMENTS;
-    }
-
-    fn visit_new_target(&mut self, _it: &NewTarget) {
-        self.portable = false;
-    }
+    .visit_statement(statement);
+    hit
 }
 
 fn portable(body: &[Statement<'_>]) -> bool {
-    let mut check = Portable {
-        nested: 0,
-        portable: true,
-    };
-    for statement in body {
-        check.visit_statement(statement);
-    }
-    check.portable
+    body.iter()
+        .all(|statement| !reaches_outside(statement) && !returns(statement))
 }
 
 fn candidate(

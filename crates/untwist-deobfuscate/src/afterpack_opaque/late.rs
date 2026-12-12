@@ -14,6 +14,7 @@ use super::uses::Uses;
 use crate::afterpack_module::{copied_value, Late};
 use crate::bindings::resolved_symbol;
 use crate::error_text::ErrorText;
+use crate::hooked::Hooks;
 
 struct Chain<'s> {
     numeric: Numeric<'s>,
@@ -23,24 +24,17 @@ struct Chain<'s> {
     last: usize,
 }
 
-struct NamesGlobal<'s> {
-    scoping: &'s Scoping,
-    hit: bool,
-}
-
-impl<'a> Visit<'a> for NamesGlobal<'_> {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.hit |= it.name == GLOBAL && resolved_symbol(it, self.scoping).is_none();
-    }
-}
-
 fn names_global(expr: &Expression<'_>, scoping: &Scoping) -> bool {
-    let mut check = NamesGlobal {
-        scoping,
-        hit: false,
+    let mut hit = false;
+    let mut reference = |it: &IdentifierReference<'_>| {
+        hit |= it.name == GLOBAL && resolved_symbol(it, scoping).is_none();
     };
-    check.visit_expression(expr);
-    check.hit
+    Hooks {
+        reference: Some(&mut reference),
+        ..Hooks::default()
+    }
+    .visit_expression(expr);
+    hit
 }
 
 fn read_only(scoping: &Scoping, symbol: SymbolId) -> bool {
