@@ -108,7 +108,7 @@ impl UntranspileHelpers {
         }
     }
 
-    fn next_view(&self, unsafe_transforms: bool) -> Option<View> {
+    fn next_entry(&self, unsafe_transforms: bool) -> Option<Entry> {
         if self.hazard.is_none() || self.scans_builtins(unsafe_transforms) {
             return None;
         }
@@ -116,7 +116,7 @@ impl UntranspileHelpers {
         if entry.gate.unsafe_ && (self.class_seen || self.open_waiting) {
             return None;
         }
-        Some(self.view(entry, (false, false)))
+        (self.view(entry, (false, false)) == self.entered).then_some(entry)
     }
 
     pub(super) fn answer(
@@ -128,9 +128,7 @@ impl UntranspileHelpers {
         if self.trust_asks.is_empty() || !self.define_idle || identify::recording() {
             return None;
         }
-        if self.next_view(unsafe_transforms)? != self.entered {
-            return None;
-        }
+        let entry = self.next_entry(unsafe_transforms)?;
         let module = self.module;
         let trust = self
             .prepared_trust
@@ -139,11 +137,16 @@ impl UntranspileHelpers {
             .trust_asks
             .iter()
             .all(|ask| !trusted(trust, (ask.symbol, ask.declared), module, scoping));
-        refused.then(|| {
+        if !refused {
+            return None;
+        }
+        self.prepared_trust = None;
+        self.asking_rounds = entry.asking_rounds;
+        Some(
             self.trust_asks
                 .iter()
                 .map(|ask| untrusted(ask.at))
-                .collect()
-        })
+                .collect(),
+        )
     }
 }
