@@ -2,7 +2,6 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde_json::Value;
 use untwist::{NESTED_TOO_DEEP, PARENTHESES_TOO_DEEP, PRINT_TOO_LARGE};
 use untwist_testing::capped_child::Cap;
 use untwist_testing::depth_classes::{generate, repeatchain, Class, ALL};

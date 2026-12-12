@@ -121,10 +121,10 @@ fn sweep_one(rows: &mut Rows, calibration: &mut Calibration, label: &str, input:
         let printed = text.len() as u64;
         let name = format!("{label} {flags:?}");
         calibration.record(&name, &before, &after, (printed, estimate));
-        rows.check(&format!("{name}"), premise_holds(&before, &after), || {
+        rows.check(&name, premise_holds(&before, &after), || {
             format!("input {before:?} final {after:?}")
         });
-        rows.check(&format!("{name}"), printed <= estimate, || {
+        rows.check(&name, printed <= estimate, || {
             format!("printed {printed} B, estimate {estimate} B")
         });
     }

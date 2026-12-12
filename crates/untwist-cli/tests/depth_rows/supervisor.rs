@@ -176,7 +176,7 @@ pub fn the_fallback_runs_in_process(rows: &mut Rows) {
             let holds = run.code() == supervised.code()
                 && run.outcome.stdout == supervised.outcome.stdout
                 && without_first_line(&stderr) == Some(supervised.stderr().as_str());
-            rows.check(&format!("{hook}"), holds, || run.summary());
+            rows.check(hook, holds, || run.summary());
         }
     }
 }

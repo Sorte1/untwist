@@ -6,7 +6,88 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-12
+
+This release is about speed and new obfuscators. Krunker 10.0.7 runs about 6% fewer instructions
+than in 0.8.1 with byte-identical output: stages, passes and whole-program scans that would find
+nothing new on an unchanged program are now skipped or remembered, each with an audit mode that
+reruns them and checks the answer. The playground's wasm build scans text with SIMD and runs its
+long loops in chunks the browser can optimise. New coverage: javascript-obfuscator-lite 1.0.4 (all
+16 option cells under `--unsafe`, 11 in the default lane), Google Closure Compiler `SIMPLE` and
+`ADVANCED` output (42 of 42 matrix fixtures under `--unsafe`), AfterPack 1.2.2 (23 of 32 under
+`--unsafe`, 15 in the default lane), and much more of js-confuser's control flow flattening and its
+presets (perfect fixtures 447 -> 669 under `--unsafe` and 410 -> 546 in the default lane, over a
+matrix that grew from 525 to 759 fixtures). Eight review rounds of the new passes closed every
+confirmed wrong-output and blowup finding before the release (see Fixed). The 5 s playground
+target for Krunker 10.0.7 was not reached (see Known gaps).
+
 ### Added
+
+- AfterPack 1.2.2: the light preset's string envelope (a wrapper whose arguments spell
+  `String.fromCharCode`, `split`, `map`, `join` and `charCodeAt` from coercion characters)
+  decodes in a new prepare pass, `decode-afterpack-strings`, which evaluates every literal decoder
+  call in the sandbox, peels up to four argument-free wrapper arrows around keyed decoders, and
+  writes `globalThis` for the wrapper's global parameter. New passes also fold the opaque value and
+  key the medium, hard and extreme presets open with (`fold-afterpack-opaque`), drop the unread
+  step counter and copy-chain arrows (`remove-afterpack-steps`), replace `while ((s ^ 0) !== N)`
+  state loops by their states in order (`unflatten-afterpack-states`) and write the loop helpers
+  and self-applied trampoline loops back as loops (`restore-afterpack-loops`). The default lane
+  decodes only where the built-in scan of the decoded program proves no built-in can be replaced;
+  the scan now reads AfterPack's forwarding helpers as the built-ins they forward to. A decoder
+  call or opaque read where an engine message would print its source (a callee, `new` target,
+  tag, spread or iterated value) stays unless it provably reaches a function. AfterPack matrix
+  (`fixtures/afterpack`, 4 presets x 8 sources, generated offline by `tools/afterpack`): default
+  lane 15 of 32 (light 5, medium 4, hard 3, extreme 3), `--unsafe` 23 of 32 (light 8, medium 6,
+  hard 5, extreme 4).
+- The sandbox evaluator runs `Array.prototype.sort` when node would give the same result in any
+  compare order: at most 256 elements with no hole or `undefined`, primitives only without a
+  comparator, and a comparator that is one pure expression of its parameters and answers every
+  pair consistently (checked both ways after a stable sort).
+- javascript-obfuscator-lite 1.0.4 is pinned in `tools/javascript-obfuscator-lite` (run offline,
+  `Math.random` seeded per cell) with a matrix in `fixtures/javascript-obfuscator-lite` (each option
+  alone, defaults, defaults+eval and compact over the eight sources, 128 fixtures). Its plain
+  string array is inlined when its string reads are bases, keys, spreads or iterated values, and
+  `control-flow-switch` takes `switch (+order[i++])` with numeric case labels. With the entries
+  below, the default lane is perfect on 11 of 16 cells and `--unsafe` on all 16.
+- Closure Compiler `ADVANCED` output under `--unsafe`: the renamed generator, async and async
+  generator runtimes, `inherits`, `construct` and `assign` are found by structural fingerprint
+  (renamed properties are placeholders that must each bind one name, and every prototype method
+  must be recognised), and inlined `makeIterator`, rest loops and `iteratorClose` blocks become
+  patterns and `for...of` loops again, including loops whose `break` Closure folded into the loop
+  test. Object, nested and parameter destructuring and `$jscomp.assign` spread and rest come back
+  in both outputs, well-known symbol members merge into their object literal, `yield*` delegation
+  and returned values come back in async generators, and a constructor that inlines its parent's
+  body gets its `super(...)` call back. A class that must stay a function has its `inherits` call
+  replaced by the four statements it runs, so the runtime can go. Closure matrix: `--unsafe` is
+  now perfect on 42 of 42 (`SIMPLE` and `ADVANCED` 21 of 21 each); the default lane stays at 5.
+- js-confuser: control flow flattening is undone together with every other option the matrix
+  pairs it with (26 new cells, 234 fixtures): `compact: false`, minified and moved-declaration
+  output, the AST scrambler, machines nested in machines, packed programs, string concealing, the
+  tamper lock, dispatchers lifted into `let` functions, and variable masking. Templates now match
+  on a normal form of the AST instead of tokens, the strings, globals and helpers passes read
+  inside the `Function(param)` pack wrapper, and peeled layers get at least 2 MiB of stack. Under
+  `--unsafe` the strings, helpers and cff passes no longer keep machinery that only global reach
+  blocked, which the lane's premise already covers. In the default lane, nested machines and their
+  unused tamper lock are undone on one trial and the fully recovered program is judged.
+  js-confuser matrix (62 -> 88 cells): perfect fixtures 410 -> 546 in the default lane and
+  447 -> 669 under `--unsafe`. The medium and high presets still keep most of their layers.
+- `--report json` lists `library_candidates`: npm package names the input points at (import
+  paths, banners, webpack module ids) that no collection library matched.
+- The library collection grows from 207 packages and 605 versions to 1,998 packages and 6,122
+  versions, picked from the most downloaded npm packages that ship browser code, and adds Babel
+  ES5, swc ES5 and Vite ES2015 build lanes. A name declared in two packages is dropped, and a shape
+  held by several packages stays with the most downloaded one. Function hit rates rise (a Vite app
+  41 -> 50%, three.js rollup builds 45 -> 55%, single-library ES5 builds 37-40 -> 49-50%) with no
+  false positives in the probe corpus. `cargo xtask library-collection build` now caches one entry
+  per package version and builds only the missing ones.
+- The playground fetches library shards from the release collection (checked by SHA-256 and kept
+  in Cache Storage; nothing derived from the input is sent), and shows restored Svelte components
+  in a Components tab, with a "Restore Svelte" switch and a zip download.
+- `cargo xtask stage-work` counts the instructions each pipeline stage spends on nine fixtures
+  under callgrind. CI fails a stage that grows more than 2% over `benches/stage-work.tsv`, or more
+  than 5% over `benches/stage-work-release.tsv` (the counts at the last release) without a
+  waiver. The scaling tests count instructions (or exact thread CPU time) instead of wall-clock
+  time, so load on the machine no longer fails them.
 
 - `--unsafe` turns Closure Compiler's async generators (`$jscomp.AsyncGeneratorWrapper`) back into
   `async function*` and its `for await` lowering (`makeAsyncIterator` with a nested `finally`)
@@ -171,6 +252,94 @@ All notable changes to this project are documented in this file. The format is b
   `for`-`of` in the decoded text and a string equal to one of the setup's names (`f("o")`) no
   longer keep them. The decoded text must instead pass the default lane's global-object scan
   for the setup's names.
+- Faster: a deobfuscate stage, pass group or repeated decode whose last run at the same program
+  changed nothing is skipped and its notes, fuel, decode stats and heap peak are replayed (a
+  rotation memo hit now charges the fuel its search spent, so a warm decode spends the same as a
+  cold one). Two whole-program scans, the built-ins scan's lazy facts, the init order of
+  `merge-object-assignments`, the library match across renames that keep every shape, the
+  deferred decode retry and `untranspile-helpers`' trust round are reused instead of rebuilt; the
+  jsx stage is skipped when no call can start a jsx plan, and js-confuser template and masking
+  work stops early on inputs that cannot match. Each reuse has a native audit switch
+  (`UNTWIST_SKIP_AUDIT`, `UNTWIST_MEMO_AUDIT`, `UNTWIST_SCAN_AUDIT`, `UNTWIST_NAMES_AUDIT`,
+  `UNTWIST_ORDER_AUDIT`, `UNTWIST_ROUND_AUDIT`, `UNTWIST_DECODE_AUDIT`, `UNTWIST_JSX_AUDIT`)
+  that recomputes it and stops on any difference, and the fixture corpus runs under each. With
+  the earlier entries, Krunker 10.0.7 runs about 6% fewer instructions than in 0.8.1. Output is
+  byte-identical.
+- The playground's wasm build uses `simd128` and memchr for whole-program text scans, and runs the
+  depth scanner, the alias solve and the library table parse in chunks so V8 can move them out of
+  its baseline tier. The playground now needs Chrome 91, Firefox 89 or Safari 16.4 or later.
+  Krunker 10.0.7 takes about 8.5 s in the playground (10.1 s in 0.8.1).
+- The library collection costs less to load: fingerprints decode a word at a time, loaded shards
+  are merged once, and shard rows are grouped by module so they compress better (about 7% smaller
+  downloads). Krunker with the collection loaded runs fewer instructions than before the ES5 lanes
+  were added; output is unchanged.
+
+### Fixed
+
+- Review fixes for the new js-confuser passes (r21a): pack getters stay when the wrapper can run
+  again or under `with`; the masking undo keeps the rest array when the function reads its own
+  `length`, `new.target`, deletes a slot or calls a slot with a `this` it would lose; the
+  scrambler undo leaves calls under `with`; the literal moves run in one scan per round (8,000
+  arrays: 8.6 s -> 0.15 s).
+- Review fixes for javascript-obfuscator-lite (r21b): zombie-var removal has its own inertness
+  check (BigInt mixing, `in`, `instanceof` and operators over a regex keep the var); a string-array
+  read below a failing call, `new`, tag, iteration or destructuring keeps the array; an IIFE whose
+  result is called, constructed, tagged, iterated or destructured is not folded.
+- Review fixes for Closure (r21c, r21e, r21f, r21g): a loop property named `Infinity` or `NaN`
+  keeps its loop object; the printer writes `1 / 0` and `0 / 0` where `Infinity` or `NaN` is
+  shadowed; template objects become tagged templates in the default lane only for tags that read
+  the strings by index or length; async generators that may yield a thenable, classes whose
+  parent's `prototype` is written or whose methods shadow accessors, programs with `with`, and
+  runtimes whose placeholders are named like `Object.prototype` members or that another input
+  names keep their lowered form; a default-lane object temporary no longer nests under an array
+  pattern, and a function value held in a temporary keeps its name. Blowups fixed: a 60-byte
+  generator input that grew to 2.9 GB now takes 0.08 s, a refused chain of 4,000 classes
+  62 s -> 0.23 s, a 1.26 MB destructuring input 54 s -> 0.3 s, and 32,000 to 64,000 runtime
+  aliases run in under a second.
+- Review fixes for AfterPack (r21d to r21h): the opaque fold reads only a hoisted `var` as
+  `undefined` and leaves names an Annex B function may overwrite; counters, loop sites and state
+  machines are kept when a parameter, a `switch` case, a closure, `yield`/`await`, a label or
+  another input could observe the change; `for...of` over a non-literal still reports
+  `o is not iterable`; the global parameter is kept when the body deletes or reassigns
+  `globalThis`; all decoder calls of an envelope share one evaluation budget (20,000 sites of a
+  decoder that never finishes: 165 s -> 0.5 s) and the sandbox is parsed once (4,000 sites beside
+  a 4,000-statement decoder: 1.7 s -> 0.3 s).
+- `dead-code` no longer folds a conditional or logical where an engine message prints its source
+  (a callee, `new` target, tag, spread, `for...of` or destructuring source), unless the callee
+  provably picks a function, so a `TypeError` message keeps the source's text. `import()` sources,
+  `++`/`--` operands and assignment targets count as printed positions too, and a declared function
+  counts as callable only when it is initialised on entry.
+- A pass walk gives a node that a program hook left without a scope a fresh child scope, instead
+  of skipping the traversal's body walk; an `eval` after such a node is now recorded in its own
+  function.
+- `cargo xtask stage-work` refuses a waiver whose percent is not a positive finite number, and the
+  release gate compares only fixtures present in both tables.
+
+### Known gaps
+
+- The 5 s target for Krunker 10.0.7 in the playground was not reached: it takes about 8.5 s.
+- Closure Compiler:
+  - A generator that calls `jumpThroughFinallyBlocks` or `forIn` keeps its state machine.
+  - An async generator whose yielded or returned value may be a thenable keeps
+    `AsyncGeneratorWrapper`, since native `yield` and `return` await it and the wrapper does not.
+  - `ADVANCED` for-of-exits output still carries dead leftovers of the lowered loop.
+  - The default lane keeps Closure's lowered computed members (`$jscomp$compprop` temporaries)
+    as assignments to an object literal (`ADVANCED` for-of-exits and generators), and keeps the
+    `$jscomp` runtime definitions (37 of 42 fixtures); only `--unsafe` removes them.
+- AfterPack: 15 of 32 matrix fixtures are perfect in the default lane and 23 of 32 under
+  `--unsafe`. In the default lane 13 runs stop because the program passes built-ins around as
+  values (`afterpack-aliased`); in both lanes, opaque reads and copy chains that sit where a
+  `TypeError` would print them and cannot be shown to be a function or iterable keep the envelope
+  (`afterpack-error-text`).
+- js-confuser's medium and high presets, `cff+global-concealing`, `cff+rgf`,
+  `cff+lock-integrity`, the anti-debug lock and the self-defending preset pairs are not decoded.
+- In both lanes, some older unminify rewrites (the sequence split in a destructuring or
+  `for...of` source, string and constant method folds, `(void 0)` to `undefined`, and dropped
+  parentheses around nested logicals) can change the source text an engine `TypeError` message
+  quotes, for example `(void 0) is not a function` becomes `undefined is not a function`. The
+  error type and where it is thrown are unchanged. This was already the case in 0.8.
+- The gaps listed for 0.8.0 still apply, except where an entry above says otherwise; the other
+  known divergences are listed in `docs/known-divergences/`.
 
 ## [0.8.1] - 2026-12-05
 

@@ -208,7 +208,8 @@ impl Printed {
             code: pretty_codegen(program),
             plan: None,
             held: None,
-            ..self
+            #[cfg(debug_assertions)]
+            expected: self.expected,
         }
     }
 
