@@ -366,8 +366,36 @@ impl<'a> Finder<'a> for Probe {
     }
 
     fn expression(&mut self, expr: &Expression<'a>) {
-        self.found = is_webpack4(expr) || is_webpack_chunk(expr) || is_browserify(expr);
+        self.found = probed_call(expr) && probe_expression(expr);
+        if crate::probe_audit::auditing() {
+            crate::probe_audit::check(self.found, probe_expression(expr));
+        }
     }
+}
+
+const PUSH: &str = "push";
+
+fn probed_call(expr: &Expression<'_>) -> bool {
+    let Expression::CallExpression(call) = expr else {
+        return false;
+    };
+    match call.arguments.len() {
+        1 => !call.optional && probed_callee(&call.callee),
+        3 => !call.optional,
+        _ => false,
+    }
+}
+
+fn probed_callee(callee: &Expression<'_>) -> bool {
+    match callee {
+        Expression::FunctionExpression(_) | Expression::ComputedMemberExpression(_) => true,
+        Expression::StaticMemberExpression(member) => member.property.name == PUSH,
+        _ => false,
+    }
+}
+
+fn probe_expression(expr: &Expression<'_>) -> bool {
+    is_webpack4(expr) || is_webpack_chunk(expr) || is_browserify(expr)
 }
 
 struct Detector<F> {

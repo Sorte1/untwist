@@ -25,6 +25,7 @@ pub mod naming;
 pub mod notes;
 pub mod parcel;
 pub mod path;
+pub mod probe_audit;
 pub mod relative_import;
 pub mod rename;
 pub mod rolldown;
