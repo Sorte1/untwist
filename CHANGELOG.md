@@ -24,6 +24,11 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
+  catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
+  `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling
+  (legacy encoding, Node 18+), and the npm package build uses it and checks the module has an
+  exception tag. Building the wasm now needs the `rust-src` component.
 - AfterPack strings decode in more envelope shapes: a global-object argument, wrapper callee or
   text behind a literal test or a one-element array pick, an envelope whose decoders are unused or
   missing, a counter declared after the opaque key's numeric prelude, and a sorting decoder whose

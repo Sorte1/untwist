@@ -1,5 +1,5 @@
 name: wasm toolchain
-description: Rust from rust-toolchain.toml with wasm32, wasm-bindgen-cli and binaryen, as the site and the npm package build with
+description: Rust from rust-toolchain.toml with wasm32 and rust-src, wasm-bindgen-cli and binaryen, as the site and the npm package build with
 
 inputs:
   wasm-bindgen-version:
@@ -23,6 +23,7 @@ runs:
       run: |
         rustup show active-toolchain || rustup toolchain install
         rustup target add wasm32-unknown-unknown
+        rustup component add rust-src
 
     - name: Cache cargo registry, wasm-bindgen and the wasm target
       if: inputs.cache == 'true'
