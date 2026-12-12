@@ -1,0 +1,46 @@
+hello, ada
+hello, grace
+hello, linus
+done with 3 guests
+factorial 5040
+pipeline 41
+counter 13 10
+sum 108
+greet hi north; hi south
+apply 9
+fruit 19 3
+describe inner at depth 2
+area 24 18 12
+settings true 3
+json {"total":49,"ok":true}
+entries 2
+snail walks on 0 legs animal
+crow walks on 2 legs and flies with 2 wings bird
+cat walks on 4 legs animal
+is bird true true
+tally 7
+classify odd,negative,even,text of 3,flag,flag,other
+parsed 5
+parsed 0
+parse 2 failed: empty input
+loops 66 5-3-1 4 alpha+beta
+Lorem Ipsum Dolor Sit Amet Consectetur Adipiscing Elit
+nggnpx ng qnja
+CAFÉ NAÏVE FAÇADE 17
+tab	here, newline\n, quote " and 'single'
+雪 → ✓ 5
+8 words, first lorem, last elit
+true ....padded trim me|
+x/yy/zzz
+range 0 6 12 18
+fib 832040
+set 3 red|green|blue
+symbol hidden 1
+path report .gz
+regex 2026/11/03
+area 12 12 2.5 -2 3
+perimeter 12 6
+mixed 10 15 12
+async first=1, second=2
+caught rejected on purpose
+finished
