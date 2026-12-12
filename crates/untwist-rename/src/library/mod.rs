@@ -450,7 +450,7 @@ fn probes(
         .enumerate()
         .filter(|(_, unit)| table.has_loose(table::loose_key(unit.loose_key(&shaped.prefix))))
         .map(|(unit_index, _)| (unit_index, shaped.exact_shape_of(unit_index, scoping)))
-        .chain(inlined::expanded_probes(table, units, shaped, scoping))
+        .chain(inlined::expanded_probes(table, shaped, scoping))
         .collect()
 }
 

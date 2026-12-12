@@ -4,7 +4,7 @@ use rustc_hash::FxHashSet;
 
 use oxc_semantic::Scoping;
 
-use super::shape::{expanded_shape, ExactShape, Shaped, Unit};
+use super::shape::{ExactShape, Shaped, Unit};
 use super::table::{self, Table};
 use super::{Candidate, Merged, Slot, UnitRecord};
 
@@ -14,43 +14,46 @@ fn holds_inlined(unit: Span, inlined: &[Span]) -> bool {
         .any(|span| *span != unit && unit.start <= span.start && span.end <= unit.end)
 }
 
-pub(super) fn expanded_probes<'s>(
-    table: &'s Table,
-    units: &'s [Unit<'_, '_>],
-    shaped: &'s Shaped<'_, '_>,
-    scoping: &'s Scoping,
-) -> impl Iterator<Item = (usize, ExactShape)> + 's {
-    units
+fn inlined_units<'s, 'n, 'a>(
+    shaped: &'s Shaped<'n, 'a>,
+) -> impl Iterator<Item = (usize, &'s Unit<'n, 'a>)> + use<'s, 'n, 'a> {
+    shaped
+        .units
         .iter()
         .enumerate()
         .filter(|(_, unit)| holds_inlined(unit.span, &shaped.inlined))
-        .map(|(unit_index, unit)| (unit_index, expanded_shape(unit, scoping)))
-        .filter(|(_, shape)| table.has_loose(table::loose_key(shape.loose)))
+}
+
+pub(super) fn expanded_probes<'s>(
+    table: &'s Table,
+    shaped: &'s Shaped<'_, '_>,
+    scoping: &'s Scoping,
+) -> impl Iterator<Item = (usize, ExactShape)> + 's {
+    inlined_units(shaped)
+        .filter(|(unit_index, _)| {
+            table.has_loose(table::loose_key(
+                shaped.expanded_loose_of(*unit_index, scoping),
+            ))
+        })
+        .map(|(unit_index, _)| (unit_index, shaped.expanded_shape_of(unit_index, scoping)))
 }
 
 pub(super) fn expanded_loose<'s>(
     shaped: &'s Shaped<'_, '_>,
     scoping: &'s Scoping,
 ) -> impl Iterator<Item = u32> + 's {
-    shaped
-        .units
-        .iter()
-        .filter(|unit| holds_inlined(unit.span, &shaped.inlined))
-        .map(move |unit| table::loose_key(expanded_shape(unit, scoping).loose))
+    inlined_units(shaped)
+        .map(|(unit_index, _)| table::loose_key(shaped.expanded_loose_of(unit_index, scoping)))
 }
 
 pub(super) fn expanded_pairs<'s>(
     shaped: &'s Shaped<'_, '_>,
     scoping: &'s Scoping,
 ) -> impl Iterator<Item = (u32, u64)> + 's {
-    shaped
-        .units
-        .iter()
-        .filter(|unit| holds_inlined(unit.span, &shaped.inlined))
-        .map(move |unit| {
-            let shape = expanded_shape(unit, scoping);
-            (table::loose_key(shape.loose), table::exact_key(shape.exact))
-        })
+    inlined_units(shaped).map(|(unit_index, _)| {
+        let shape = shaped.expanded_shape_of(unit_index, scoping);
+        (table::loose_key(shape.loose), table::exact_key(shape.exact))
+    })
 }
 
 pub(super) fn expanded_records<'s>(
@@ -58,23 +61,19 @@ pub(super) fn expanded_records<'s>(
     scoping: &'s Scoping,
 ) -> impl Iterator<Item = UnitRecord> + 's {
     let name = |symbol: &SymbolId| scoping.symbol_name(*symbol).to_string();
-    shaped
-        .units
-        .iter()
-        .filter(|unit| holds_inlined(unit.span, &shaped.inlined))
-        .map(move |unit| {
-            let shape = expanded_shape(unit, scoping);
-            UnitRecord {
-                loose: shape.loose,
-                exact: shape.exact,
-                specific: shape.specific,
-                kind: unit.kind,
-                span: unit.span,
-                binding: unit.binding.as_ref().map(name),
-                inner: shape.inner.iter().map(name).collect(),
-                outer: shape.outer.iter().map(name).collect(),
-            }
-        })
+    inlined_units(shaped).map(move |(unit_index, unit)| {
+        let shape = shaped.expanded_shape_of(unit_index, scoping);
+        UnitRecord {
+            loose: shape.loose,
+            exact: shape.exact,
+            specific: shape.specific,
+            kind: unit.kind,
+            span: unit.span,
+            binding: unit.binding.as_ref().map(name),
+            inner: shape.inner.iter().map(name).collect(),
+            outer: shape.outer.iter().map(name).collect(),
+        }
+    })
 }
 
 fn deduplicated(candidates: Vec<Candidate>) -> Vec<Candidate> {

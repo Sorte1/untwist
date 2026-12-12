@@ -13,6 +13,7 @@ use untwist_core::ast_util::js_text::js_text;
 use super::hash::{fnv, mix, Exact, PolyHash};
 
 mod chain;
+mod expanded;
 mod inline;
 
 const TAG_TYPE: u8 = 1;
@@ -109,7 +110,9 @@ pub struct Shaped<'n, 'a> {
     pub prefix: PolyHash,
     pub bindings: u64,
     pub inlined: Vec<Span>,
+    single: FxHashSet<SymbolId>,
     exact: std::cell::OnceCell<Vec<ExactShape>>,
+    expanded: expanded::Expanded,
 }
 
 impl Shaped<'_, '_> {
@@ -149,6 +152,7 @@ pub fn shape_program<'n, 'a>(program: &'n Program<'a>, scoping: &'n Scoping) -> 
     let len = emitter.count;
     emitter.emit_deferred();
     let inlined = std::mem::take(&mut emitter.inlined_spans);
+    let single = std::mem::take(&mut emitter.single);
     let mut units = std::mem::take(&mut emitter.units);
     units.push(Unit {
         node: UnitNode::Program(program),
@@ -168,7 +172,9 @@ pub fn shape_program<'n, 'a>(program: &'n Program<'a>, scoping: &'n Scoping) -> 
         prefix,
         bindings,
         inlined,
+        single,
         exact: std::cell::OnceCell::new(),
+        expanded: expanded::Expanded::default(),
     }
 }
 
