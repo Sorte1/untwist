@@ -52,12 +52,19 @@ pub struct MemoScope {
 
 impl Drop for MemoScope {
     fn drop(&mut self) {
-        SCOPES.with(|scopes| scopes.borrow_mut().retain(|(id, _)| *id != self.id));
+        SCOPES.with(|scopes| retain_or_release(&mut scopes.borrow_mut(), |(id, _)| *id != self.id));
         ENTRIES.with(|entries| {
-            entries
-                .borrow_mut()
-                .retain(|entry| entry.key.scope != self.id)
+            retain_or_release(&mut entries.borrow_mut(), |entry| {
+                entry.key.scope != self.id
+            })
         });
+    }
+}
+
+fn retain_or_release<T>(held: &mut Vec<T>, keep: impl FnMut(&T) -> bool) {
+    held.retain(keep);
+    if held.is_empty() {
+        *held = Vec::new();
     }
 }
 

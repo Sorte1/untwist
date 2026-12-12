@@ -299,3 +299,12 @@ fn the_memory_peak_does_not_depend_on_which_input_ran_before_on_a_worker() {
         assert_eq!(peak_under_jobs(4, &sources), sequential);
     }
 }
+
+#[test]
+fn the_memory_peak_does_not_depend_on_whether_its_input_ran_first_on_a_worker() {
+    let high = read_fixture("deobfuscate", "obfuscator.io-high.js");
+    let small = read_fixture("deobfuscate", "obfuscator.io-memo-reset-rc4.js");
+    let high_first = peak_under_jobs(1, &[&high, &small]);
+    let high_second = peak_under_jobs(1, &[&small, &high]);
+    assert_eq!(high_second, high_first);
+}

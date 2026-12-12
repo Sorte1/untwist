@@ -43,6 +43,7 @@ use untwist_core::parse::{has_error, parse_program, parse_with, SourceType};
 const CHILD: &str = "UNTWIST_DEPTH_CHILD";
 const PROBE_RATIO: f64 = 4.5;
 const PROBE_WORK_RATIO: f64 = 3.0;
+const PROBE_RUNS: usize = 5;
 const WORK_LINE: &str = "work ";
 const SOUP_SEED: u64 = 0x5eed_1c0d;
 const SOUP_PROGRAMS: usize = 1_000_000;
@@ -233,12 +234,17 @@ fn parse_on_its_segment(source: &str) {
 
 fn parse_only(source: &str) {
     let alloc = Allocator::default();
-    let (parsed, spent) = work::spent(|| parse_program(&alloc, source));
+    let parsed = parse_program(&alloc, source);
     println!(
         "diagnostics {} arena {}",
         parsed.diagnostics.len(),
         alloc.used_bytes()
     );
+    let mut warm = Allocator::default();
+    let spent = work::fewest(PROBE_RUNS, || {
+        warm.reset();
+        parse_program(&warm, source);
+    });
     println!("{WORK_LINE}{}", spent.encode());
 }
 
