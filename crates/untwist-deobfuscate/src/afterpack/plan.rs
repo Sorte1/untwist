@@ -26,6 +26,7 @@ pub(super) struct Plan {
     pub(super) statement: usize,
     pub(super) wrappers: usize,
     pub(super) kept: usize,
+    pub(super) layers: usize,
     pub(super) decoded: Vec<(Span, Const)>,
     pub(super) unwrap: bool,
     pub(super) globals: Vec<Span>,
@@ -33,7 +34,7 @@ pub(super) struct Plan {
 
 struct Uses<'s, 'x> {
     scoping: &'s Scoping,
-    sandbox: &'s mut Sandbox<'x>,
+    sandbox: Option<&'s mut Sandbox<'x>>,
     decoders: &'s [SymbolId],
     outer: &'s [SymbolId],
     global: SymbolId,
@@ -95,7 +96,10 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
             if let Some(symbol) = symbol.filter(|s| self.decoders.contains(s)) {
                 if literal_call(it) {
                     let key = call_text(callee.name.as_str(), it);
-                    if let Some(value) = self.sandbox.decode(callee.name.as_str(), it, &key) {
+                    let sandbox = self.sandbox.as_deref_mut();
+                    let value =
+                        sandbox.and_then(|sandbox| sandbox.decode(callee.name.as_str(), it, &key));
+                    if let Some(value) = value {
                         self.decoded.push((it.span, value, symbol));
                     }
                 }
@@ -290,10 +294,13 @@ pub(super) fn plan(
         return None;
     }
     let allocator = Allocator::default();
-    let mut sandbox = Sandbox::new(envelope, scoping, strict, &allocator)?;
+    let mut sandbox = match envelope.decoders {
+        Some(_) => Some(Sandbox::new(envelope, scoping, strict, &allocator)?),
+        None => None,
+    };
     let mut uses = Uses {
         scoping,
-        sandbox: &mut sandbox,
+        sandbox: sandbox.as_mut(),
         decoders: &envelope.decoder_params,
         outer: &envelope.outer_params,
         global: envelope.global_param,
@@ -316,14 +323,14 @@ pub(super) fn plan(
     } = uses;
     let global_unbound = global_unbound || reach.strict_this_global();
     let (decoded, counted) = unprinted(program, scoping, decoded, unsafe_lane);
-    if decoded.is_empty() {
-        return None;
-    }
     let every_use_decoded = envelope.decoder_params.iter().all(|symbol| {
         counted.get(symbol).copied().unwrap_or(0)
             == scoping.get_resolved_reference_ids(*symbol).len()
     });
     let unwrap = every_use_decoded && !outer_used;
+    if decoded.is_empty() && !unwrap {
+        return None;
+    }
     let global_free = !global_unbound
         && every_reference_read(scoping, envelope.global_param)
         && global_name_free(scoping);
@@ -336,6 +343,7 @@ pub(super) fn plan(
         statement: envelope.statement,
         wrappers: envelope.wrappers,
         kept: envelope.kept,
+        layers: envelope.layers,
         decoded,
         unwrap,
         globals,

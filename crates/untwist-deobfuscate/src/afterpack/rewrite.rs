@@ -7,10 +7,11 @@ use untwist_core::ast_util::edit::ExprEdits;
 use untwist_core::pass::Cx;
 use untwist_eval::fold::{const_to_expression, Const};
 
-use super::envelope::literal_truth;
+use super::envelope::{pick, Pick};
 use super::plan::Plan;
 
 const GLOBAL: &str = "globalThis";
+const MAX_DEPTH: u32 = 64;
 
 pub(super) fn edits<'a>(
     plan: &Plan,
@@ -42,34 +43,56 @@ fn sole_call<'k, 'a>(call: &'k mut CallExpression<'a>) -> Option<&'k mut CallExp
     selected(&mut statement.expression)
 }
 
-fn taken_mut<'k, 'a>(
-    conditional: &'k mut ConditionalExpression<'a>,
+fn picked_mut<'k, 'a>(
+    inner: &'k mut Expression<'a>,
+    pick: Pick,
+    depth: u32,
 ) -> Option<&'k mut Expression<'a>> {
-    Some(match literal_truth(&conditional.test)? {
-        true => &mut conditional.consequent,
-        false => &mut conditional.alternate,
-    })
-}
-
-fn selected_arrow<'k, 'a>(
-    mut expr: &'k mut Expression<'a>,
-) -> Option<&'k mut ArrowFunctionExpression<'a>> {
-    loop {
-        match expr.without_parentheses_mut() {
-            Expression::ArrowFunctionExpression(arrow) => return Some(arrow),
-            Expression::ConditionalExpression(conditional) => expr = taken_mut(conditional)?,
-            _ => return None,
+    match (inner, pick) {
+        (Expression::ConditionalExpression(conditional), Pick::Consequent) => {
+            Some(&mut conditional.consequent)
         }
+        (Expression::ConditionalExpression(conditional), Pick::Alternate) => {
+            Some(&mut conditional.alternate)
+        }
+        (Expression::LogicalExpression(logical), Pick::Right) => Some(&mut logical.right),
+        (Expression::SequenceExpression(sequence), Pick::Last) => sequence.expressions.last_mut(),
+        (Expression::ComputedMemberExpression(member), Pick::Element) => {
+            let Some(Expression::ArrayExpression(array)) =
+                chosen_mut(&mut member.object, depth + 1)
+            else {
+                return None;
+            };
+            array.elements.first_mut()?.as_expression_mut()
+        }
+        _ => None,
     }
 }
 
-fn selected<'k, 'a>(mut expr: &'k mut Expression<'a>) -> Option<&'k mut CallExpression<'a>> {
-    loop {
-        match expr.without_parentheses_mut() {
-            Expression::CallExpression(call) => return Some(call),
-            Expression::ConditionalExpression(conditional) => expr = taken_mut(conditional)?,
-            _ => return None,
-        }
+fn chosen_mut<'k, 'a>(expr: &'k mut Expression<'a>, depth: u32) -> Option<&'k mut Expression<'a>> {
+    let decided = (depth < MAX_DEPTH)
+        .then(|| pick(expr.without_parentheses(), depth))
+        .flatten();
+    let inner = expr.without_parentheses_mut();
+    match decided {
+        Some(decided) => chosen_mut(picked_mut(inner, decided, depth)?, depth + 1),
+        None => Some(inner),
+    }
+}
+
+fn selected_arrow<'k, 'a>(
+    expr: &'k mut Expression<'a>,
+) -> Option<&'k mut ArrowFunctionExpression<'a>> {
+    match chosen_mut(expr, 0)? {
+        Expression::ArrowFunctionExpression(arrow) => Some(arrow),
+        _ => None,
+    }
+}
+
+fn selected<'k, 'a>(expr: &'k mut Expression<'a>) -> Option<&'k mut CallExpression<'a>> {
+    match chosen_mut(expr, 0)? {
+        Expression::CallExpression(call) => Some(call),
+        _ => None,
     }
 }
 
@@ -118,9 +141,13 @@ pub(super) fn unwrap<'a>(
         };
         outer = inner;
     }
-    let Some(global) = sole_call(outer).and_then(sole_call) else {
-        return false;
-    };
+    let mut global = outer;
+    for _ in 0..plan.layers {
+        let Some(inner) = sole_call(global) else {
+            return false;
+        };
+        global = inner;
+    }
     if !plan.globals.is_empty() {
         drop_global_param(global);
     }

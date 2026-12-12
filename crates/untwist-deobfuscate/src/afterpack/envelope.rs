@@ -17,8 +17,9 @@ pub(super) struct Envelope<'k, 'a> {
     pub(super) kept: usize,
     pub(super) outer: &'k CallExpression<'a>,
     pub(super) outer_params: Vec<SymbolId>,
-    pub(super) decoders: &'k CallExpression<'a>,
+    pub(super) decoders: Option<&'k CallExpression<'a>>,
     pub(super) decoder_params: Vec<SymbolId>,
+    pub(super) layers: usize,
     pub(super) global: &'k CallExpression<'a>,
     pub(super) global_param: SymbolId,
 }
@@ -33,15 +34,31 @@ fn sole_call<'k, 'a>(body: &'k ArrowFunctionBody<'a>) -> Option<&'k CallExpressi
     let [Statement::ExpressionStatement(statement)] = body.statements.as_slice() else {
         return None;
     };
-    selected(&statement.expression, 0)
+    selected(&statement.expression)
 }
 
 pub(super) fn literal_truth(test: &Expression<'_>) -> Option<bool> {
+    truth(test, 0)
+}
+
+fn truth(test: &Expression<'_>, depth: u32) -> Option<bool> {
+    if depth >= MAX_DEPTH {
+        return None;
+    }
     match test.without_parentheses() {
         Expression::BooleanLiteral(literal) => Some(literal.value),
         Expression::NumericLiteral(literal) => {
             Some(literal.value != 0.0 && !literal.value.is_nan())
         }
+        Expression::LogicalExpression(logical) => short_circuit(logical, depth + 1),
+        _ => None,
+    }
+}
+
+fn short_circuit(logical: &LogicalExpression<'_>, depth: u32) -> Option<bool> {
+    match (logical.operator, truth(&logical.left, depth)?) {
+        (LogicalOperator::And, false) => Some(false),
+        (LogicalOperator::Or, true) => Some(true),
         _ => None,
     }
 }
@@ -50,56 +67,98 @@ fn literal(expr: &Expression<'_>) -> bool {
     literal_truth(expr).is_some()
 }
 
-pub(super) fn chosen<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> &'k Expression<'a> {
-    if depth >= MAX_DEPTH {
-        return expr;
-    }
-    let inner = expr.without_parentheses();
-    let next = match inner {
-        Expression::ConditionalExpression(conditional) => taken(conditional),
+#[derive(Clone, Copy)]
+pub(super) enum Pick {
+    Consequent,
+    Alternate,
+    Right,
+    Last,
+    Element,
+}
+
+pub(super) fn pick(inner: &Expression<'_>, depth: u32) -> Option<Pick> {
+    match inner {
+        Expression::ConditionalExpression(conditional) => {
+            Some(match literal_truth(&conditional.test)? {
+                true => Pick::Consequent,
+                false => Pick::Alternate,
+            })
+        }
         Expression::LogicalExpression(logical) => {
-            match (logical.operator, literal_truth(&logical.left)) {
-                (LogicalOperator::Or, Some(false)) | (LogicalOperator::And, Some(true)) => {
-                    Some(&logical.right)
-                }
+            match (logical.operator, literal_truth(&logical.left)?) {
+                (LogicalOperator::Or, false) | (LogicalOperator::And, true) => Some(Pick::Right),
                 _ => None,
             }
         }
-        Expression::SequenceExpression(sequence) => match sequence.expressions.split_last() {
-            Some((last, before)) if before.iter().all(literal) => Some(last),
-            _ => None,
-        },
+        Expression::SequenceExpression(sequence) => {
+            let (_, before) = sequence.expressions.split_last()?;
+            before.iter().all(literal).then_some(Pick::Last)
+        }
+        Expression::ComputedMemberExpression(member) => sole_element(member, depth)
+            .is_some()
+            .then_some(Pick::Element),
         _ => None,
-    };
-    next.map_or(inner, |next| chosen(next, depth + 1))
+    }
 }
 
-fn taken<'k, 'a>(conditional: &'k ConditionalExpression<'a>) -> Option<&'k Expression<'a>> {
-    Some(match literal_truth(&conditional.test)? {
-        true => &conditional.consequent,
-        false => &conditional.alternate,
-    })
+fn first_index(member: &ComputedMemberExpression<'_>) -> bool {
+    !member.optional
+        && matches!(member.expression.without_parentheses(),
+            Expression::NumericLiteral(index) if index.value == 0.0)
 }
 
-fn selected_arrow<'k, 'a>(
-    expr: &'k Expression<'a>,
+fn sole_element<'k, 'a>(
+    member: &'k ComputedMemberExpression<'a>,
     depth: u32,
-) -> Option<&'k ArrowFunctionExpression<'a>> {
-    match expr.without_parentheses() {
-        Expression::ArrowFunctionExpression(arrow) => Some(arrow),
-        Expression::ConditionalExpression(conditional) if depth < MAX_DEPTH => {
-            selected_arrow(taken(conditional)?, depth + 1)
+) -> Option<&'k Expression<'a>> {
+    if !first_index(member) {
+        return None;
+    }
+    let Expression::ArrayExpression(array) = chosen(&member.object, depth + 1) else {
+        return None;
+    };
+    match array.elements.as_slice() {
+        [element] => element.as_expression(),
+        _ => None,
+    }
+}
+
+fn picked<'k, 'a>(inner: &'k Expression<'a>, pick: Pick, depth: u32) -> Option<&'k Expression<'a>> {
+    match (inner, pick) {
+        (Expression::ConditionalExpression(conditional), Pick::Consequent) => {
+            Some(&conditional.consequent)
+        }
+        (Expression::ConditionalExpression(conditional), Pick::Alternate) => {
+            Some(&conditional.alternate)
+        }
+        (Expression::LogicalExpression(logical), Pick::Right) => Some(&logical.right),
+        (Expression::SequenceExpression(sequence), Pick::Last) => sequence.expressions.last(),
+        (Expression::ComputedMemberExpression(member), Pick::Element) => {
+            sole_element(member, depth)
         }
         _ => None,
     }
 }
 
-fn selected<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> Option<&'k CallExpression<'a>> {
-    match expr.without_parentheses() {
+pub(super) fn chosen<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> &'k Expression<'a> {
+    let inner = expr.without_parentheses();
+    if depth >= MAX_DEPTH {
+        return inner;
+    }
+    let next = pick(inner, depth).and_then(|pick| picked(inner, pick, depth));
+    next.map_or(inner, |next| chosen(next, depth + 1))
+}
+
+fn selected_arrow<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k ArrowFunctionExpression<'a>> {
+    match chosen(expr, 0) {
+        Expression::ArrowFunctionExpression(arrow) => Some(arrow),
+        _ => None,
+    }
+}
+
+fn selected<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k CallExpression<'a>> {
+    match chosen(expr, 0) {
         Expression::CallExpression(call) => Some(call),
-        Expression::ConditionalExpression(conditional) if depth < MAX_DEPTH => {
-            selected(taken(conditional)?, depth + 1)
-        }
         _ => None,
     }
 }
@@ -107,7 +166,7 @@ fn selected<'k, 'a>(expr: &'k Expression<'a>, depth: u32) -> Option<&'k CallExpr
 fn arrow_callee<'k, 'a>(
     call: &'k CallExpression<'a>,
 ) -> Option<(&'k ArrowFunctionExpression<'a>, Vec<SymbolId>)> {
-    let arrow = selected_arrow(&call.callee, 0)?;
+    let arrow = selected_arrow(&call.callee)?;
     if arrow.r#async || call.optional {
         return None;
     }
@@ -133,7 +192,7 @@ fn unbound_global(expr: &Expression<'_>, scoping: &Scoping, names: &[&str]) -> b
 
 fn fresh_object(expr: &Expression<'_>) -> bool {
     matches!(
-        expr.without_parentheses(),
+        chosen(expr, 0),
         Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
     )
 }
@@ -143,11 +202,12 @@ pub(super) fn coercion_text(expr: &Expression<'_>, scoping: &Scoping, depth: u32
         return false;
     }
     let next = depth + 1;
-    match expr.without_parentheses() {
+    let value = chosen(expr, 0);
+    match value {
         Expression::StringLiteral(_)
         | Expression::NumericLiteral(_)
         | Expression::BooleanLiteral(_) => true,
-        Expression::Identifier(_) => unbound_global(expr, scoping, &GLOBAL_VALUES),
+        Expression::Identifier(_) => unbound_global(value, scoping, &GLOBAL_VALUES),
         Expression::ObjectExpression(object) => object.properties.is_empty(),
         Expression::ArrayExpression(array) => array.elements.is_empty(),
         Expression::UnaryExpression(unary) => {
@@ -192,7 +252,7 @@ fn global_call<'k, 'a>(
     };
     let global = argument
         .as_expression()
-        .is_some_and(|expr| unbound_global(expr, scoping, &[GLOBAL]));
+        .is_some_and(|expr| unbound_global(chosen(expr, 0), scoping, &[GLOBAL]));
     global.then_some((call, *param))
 }
 
@@ -204,7 +264,7 @@ fn decoder_call<'k, 'a>(
     let decoders = call.arguments.iter().all(|argument| {
         argument
             .as_expression()
-            .and_then(|expr| selected_arrow(expr, 0))
+            .and_then(selected_arrow)
             .is_some_and(|arrow| !arrow.r#async)
     });
     if !decoders || params.is_empty() {
@@ -233,7 +293,7 @@ fn peeled<'k, 'a>(call: &'k CallExpression<'a>) -> Option<(&'k CallExpression<'a
     let Statement::ExpressionStatement(statement) = last else {
         return None;
     };
-    let inner = selected(&statement.expression, 0)?;
+    let inner = selected(&statement.expression)?;
     before
         .iter()
         .all(prelude_statement)
@@ -308,17 +368,41 @@ pub(super) fn find<'k, 'a>(
     let (peeled, outer_params) = wrapped(last, scoping)?;
     let outer = peeled.call;
     let (arrow, _) = arrow_callee(outer)?;
-    let decoders = sole_call(&arrow.body)?;
-    let (decoder_params, global, global_param) = decoder_call(decoders, scoping)?;
+    let first = sole_call(&arrow.body)?;
+    let layer = match decoder_call(first, scoping) {
+        Some((decoder_params, global, global_param)) => Layer {
+            decoders: Some(first),
+            decoder_params,
+            global,
+            global_param,
+        },
+        None => {
+            let (global, global_param) = global_call(first, scoping)?;
+            Layer {
+                decoders: None,
+                decoder_params: Vec::new(),
+                global,
+                global_param,
+            }
+        }
+    };
     Some(Envelope {
         statement: before.len(),
         wrappers: peeled.wrappers,
         kept: peeled.kept,
         outer,
         outer_params,
-        decoders,
-        decoder_params,
-        global,
-        global_param,
+        layers: 1 + usize::from(layer.decoders.is_some()),
+        decoders: layer.decoders,
+        decoder_params: layer.decoder_params,
+        global: layer.global,
+        global_param: layer.global_param,
     })
+}
+
+struct Layer<'k, 'a> {
+    decoders: Option<&'k CallExpression<'a>>,
+    decoder_params: Vec<SymbolId>,
+    global: &'k CallExpression<'a>,
+    global_param: SymbolId,
 }

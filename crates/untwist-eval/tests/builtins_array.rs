@@ -241,6 +241,25 @@ fn sort_with_a_pure_consistent_comparator_is_stable() {
 }
 
 #[test]
+fn sort_reads_through_a_conditional_with_a_literal_test() {
+    assert_eq!(
+        eval("[[3,'c'],[1,'a'],[2,'b']]['sort']((x, y) => true ? (false ? 0 : x)[true ? 0 : 9] - (true ? y : 4)[0] : 0)['map']((v) => v[1])['join']('')"),
+        Ok("string:abc".to_string())
+    );
+}
+
+#[test]
+fn sort_refuses_a_conditional_whose_test_is_not_a_literal() {
+    for source in [
+        "[[3],[1]]['sort']((x, y) => (x ? x : y)[0] - y[0]).length",
+        "[[3],[1]]['sort']((x, y) => x[x ? 0 : 1] - y[0]).length",
+        "[[3],[1]]['sort']((x, y) => (true ? x.foo : y)[0] - y[0]).length",
+    ] {
+        assert!(eval(source).is_err(), "{source}");
+    }
+}
+
+#[test]
 fn sort_refuses_what_it_cannot_show_pure_and_consistent() {
     for source in [
         "var n = 0; [3,1,2]['sort'](function (a, b) { n++; return a - b; }); n",

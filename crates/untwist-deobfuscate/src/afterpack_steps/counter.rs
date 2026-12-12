@@ -5,6 +5,8 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 
+use super::key;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Counter {
     pub(super) count: SymbolId,
@@ -131,7 +133,10 @@ pub(super) fn find(
     if scope == scoping.root_scope_id() || !scoping.scope_flags(scope).is_function() {
         return None;
     }
-    let [first, second] = leading_declarators(statements)?;
+    let [first, second] = leading_declarators(statements).or_else(|| {
+        let after_key = key::prelude_len(statements, scoping, scope);
+        leading_declarators(&statements[after_key..])
+    })?;
     let (count, step) = (bound(first)?, bound(second)?);
     let start = first.init.as_ref()?;
     let init = second.init.as_ref()?;

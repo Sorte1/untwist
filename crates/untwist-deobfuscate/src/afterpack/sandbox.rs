@@ -70,8 +70,8 @@ fn region(arguments: &[Argument<'_>]) -> Option<Span> {
     Some(Span::new(first.start, last.end))
 }
 
-fn closed(envelope: &Envelope<'_, '_>, scoping: &Scoping) -> bool {
-    let Some(region) = region(&envelope.decoders.arguments) else {
+fn closed(envelope: &Envelope<'_, '_>, decoders: &CallExpression<'_>, scoping: &Scoping) -> bool {
+    let Some(region) = region(&decoders.arguments) else {
         return false;
     };
     let mut check = Closed {
@@ -80,7 +80,7 @@ fn closed(envelope: &Envelope<'_, '_>, scoping: &Scoping) -> bool {
         outer: &envelope.outer_params,
         closed: true,
     };
-    for argument in &envelope.decoders.arguments {
+    for argument in &decoders.arguments {
         check.visit_argument(argument);
     }
     check.closed
@@ -93,7 +93,8 @@ impl<'s> Sandbox<'s> {
         strict: bool,
         allocator: &'s Allocator,
     ) -> Option<Self> {
-        if !closed(envelope, scoping) {
+        let decoders = envelope.decoders?;
+        if !closed(envelope, decoders, scoping) {
             return None;
         }
         let prologue = if strict { "\"use strict\";\n" } else { "" };
@@ -101,7 +102,7 @@ impl<'s> Sandbox<'s> {
             "{prologue}(({}) => (({}) => 0)({}))({});",
             names(scoping, &envelope.outer_params),
             names(scoping, &envelope.decoder_params),
-            texts(&envelope.decoders.arguments)?,
+            texts(&decoders.arguments)?,
             texts(&envelope.outer.arguments)?
         );
         let text = allocator.alloc_str(&text);
