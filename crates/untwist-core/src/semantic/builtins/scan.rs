@@ -21,6 +21,7 @@ mod modules;
 mod numeric;
 mod parts;
 mod reach;
+mod slots;
 mod statics;
 mod targets;
 mod windows;
@@ -66,6 +67,10 @@ const PRIMITIVE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 const PROMISE: &str = "Promise";
 
 const REFLECT: &str = "Reflect";
+
+const SYMBOL: &str = "Symbol";
+
+const HAS_INSTANCE: &str = "hasInstance";
 
 fn literal_key<'k>(expression: &'k Expression<'_>) -> Option<&'k str> {
     match expression.without_parentheses() {
@@ -461,13 +466,23 @@ impl Scan<'_> {
         let Expression::Identifier(id) = key.without_parentheses() else {
             return false;
         };
-        let symbols = self
-            .symbols
-            .get_or_init(|| keys::symbol_keys(self.program, self.scoping));
+        let symbols = self.symbols.get_or_init(|| {
+            keys::symbol_keys(self.program, self.scoping, self.module, &|key| {
+                self.known_key(key)
+            })
+        });
         id.reference_id
             .get()
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
             .is_some_and(|symbol| symbols.contains(&symbol))
+    }
+
+    fn instance_check_key(&self, key: &Expression<'_>) -> bool {
+        matches!(
+            member_of(key),
+            Some((object, Key::Name(HAS_INSTANCE)))
+                if self.allow_root(object) == Some(Root::Builtin(SYMBOL))
+        )
     }
 
     pub(super) fn numeric_key(&self, key: &Expression<'_>) -> bool {
@@ -504,7 +519,8 @@ impl Scan<'_> {
             Key::Unknown(expression)
                 if self.plain_key(expression)
                     || self.numeric_key(expression)
-                    || self.symbol_key(expression) =>
+                    || self.symbol_key(expression)
+                    || self.instance_check_key(expression) =>
             {
                 Key::Other
             }
@@ -1082,6 +1098,9 @@ impl Scan<'_> {
             if self.requires_process(call) && self.reads_host_name(key) {
                 self.host_member = Some(std::ptr::from_ref(call).addr());
             }
+        }
+        if self.visits_a_primitive_slot(stripped, key) {
+            return;
         }
         match stripped {
             Expression::LogicalExpression(_)

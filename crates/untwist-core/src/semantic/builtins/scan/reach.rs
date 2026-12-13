@@ -216,6 +216,7 @@ impl Scan<'_> {
 
     fn reached_member(&self, object: &Expression<'_>, key: Key<'_>) -> bool {
         match self.sharpen(key) {
+            Key::Name(name) if self.names_a_global_builtin(object, name) => false,
             Key::Name(name) if REACHING_KEYS.contains(&name) => true,
             Key::Name(name) if self.names_a_root(name) => true,
             Key::Name(name) if CODE_RUNNERS.contains(&name) || CONTEXT_RUNNERS.contains(&name) => {
@@ -243,10 +244,16 @@ impl Scan<'_> {
             Key::Name(name) if PROTOTYPE_READER_NAMES.contains(&name) => self.is_root(object),
             Key::Name(_) | Key::Other => false,
             Key::Unknown(key) => match self.known_key(key) {
-                Some(name) => self.is_root(object) || self.reached_member(object, Key::Name(&name)),
+                Some(name) => self.reached_member(object, Key::Name(&name)),
                 None => self.is_root(object) || !self.unknown_keys_plain,
             },
         }
+    }
+
+    fn names_a_global_builtin(&self, object: &Expression<'_>, name: &str) -> bool {
+        self.allow_root(object) == Some(Root::Global)
+            && BUILTIN_ROOTS.contains(&name)
+            && self.root_named(name) == Some(Root::Builtin(name))
     }
 
     pub(super) fn known_key(&self, key: &Expression<'_>) -> Option<String> {

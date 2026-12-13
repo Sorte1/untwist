@@ -318,7 +318,7 @@ impl Scan<'_> {
         BUILTIN_ROOTS.contains(&name) || self.reliance.roots.contains(&name)
     }
 
-    fn root_named<'n>(&self, name: &'n str) -> Option<Root<'n>> {
+    pub(super) fn root_named<'n>(&self, name: &'n str) -> Option<Root<'n>> {
         if CODE_RUNNERS.contains(&name) || TIMERS.contains(&name) {
             return Some(Root::Runner(name));
         }
