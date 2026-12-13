@@ -14,7 +14,7 @@ use untwist_eval::fold::Const;
 use super::envelope::Envelope;
 use super::sandbox::Sandbox;
 use crate::bindings::resolved_symbol;
-use crate::callable::Callee;
+use crate::callable::{Callee, Lane as CalleeLane};
 use crate::callable_globals::quiet_call;
 use crate::class_this::{self, ClassThis};
 use crate::error_text::ErrorText;
@@ -310,7 +310,11 @@ pub(super) fn unprinted(
         .map(|(span, value, _)| (*span, value.clone()))
         .collect();
     let values = crate::afterpack_opaque::known_values(program, scoping, unsafe_lane);
-    let callee = Callee::decoding(program, scoping, &values, &strings, true);
+    let lane = CalleeLane {
+        built_ins_intact: true,
+        unsafe_lane,
+    };
+    let callee = Callee::decoding(program, scoping, &values, &strings, lane);
     let printed = ErrorText::of(program, &callee);
     let mut counted: FxHashMap<SymbolId, usize> = FxHashMap::default();
     let decoded = found

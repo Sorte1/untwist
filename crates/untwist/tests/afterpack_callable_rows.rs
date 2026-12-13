@@ -104,21 +104,43 @@ fn a_top_level_binding_assigned_once_is_callable_under_unsafe_only() {
 }
 
 #[test]
-fn a_global_built_in_named_by_a_constant_key_is_callable_under_unsafe() {
+fn a_global_built_in_named_by_a_constant_key_is_callable_once_built_ins_are_unpatched() {
     let source = format!(
         "(() => {{ {OPQ} const I = \"String\"; console.log((k ^ 0, globalThis[I])(42)); }})();"
     );
     assert!(!unsafe_lane(&source).contains("k ^"));
-    assert!(default_lane(&source).contains("k ^"));
+    assert!(!default_lane(&source).contains("k ^"));
     node_equal("constant-key.js", &source);
 }
 
 #[test]
-fn a_built_in_method_of_an_array_literal_is_callable_under_unsafe() {
+fn a_built_in_method_of_an_array_literal_is_callable_once_built_ins_are_unpatched() {
     let source = format!(
         "(() => {{ {OPQ} const I = \"map\"; const J = \"join\"; console.log([k ^ 0, 1][I]((x) => x + 1)[J]()); }})();"
     );
     assert!(!unsafe_lane(&source).contains("k ^"));
-    assert!(default_lane(&source).contains("k ^"));
+    assert!(!default_lane(&source).contains("k ^"));
     node_equal("array-method.js", &source);
+}
+
+#[test]
+fn a_patched_built_in_keeps_the_printed_read_in_the_default_lane() {
+    for (label, patch, call) in [
+        (
+            "patched-constant-key.js",
+            "globalThis.String = 5;",
+            "const I = \"String\"; console.log((k ^ 0, globalThis[I])(42));",
+        ),
+        (
+            "patched-array-method.js",
+            "Array.prototype.map = 5;",
+            "const I = \"map\"; console.log([k ^ 0, 1][I]((x) => x + 1));",
+        ),
+    ] {
+        let source = format!(
+            "(() => {{ {OPQ} {patch} try {{ {call} }} catch (e) {{ console.log(e.message); }} }})();"
+        );
+        assert!(default_lane(&source).contains("k ^"), "{label}");
+        node_equal_in(label, &source, &[("default", &default_lane)]);
+    }
 }
