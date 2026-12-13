@@ -15,6 +15,8 @@ use crate::bindings::resolved_symbol;
 use crate::callable_facts::{self, Facts};
 use crate::callable_regexp;
 
+mod guard;
+
 const GLOBAL: &str = "globalThis";
 const MAX_DEPTH: u32 = 16;
 const CALLABLE_BUILT_INS: [&str; 11] = [
@@ -100,6 +102,13 @@ fn is_function(expr: &Expression<'_>) -> bool {
         expr.without_parentheses(),
         Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_)
     )
+}
+
+fn is_object_literal(reduced: Option<Reduced<'_, '_>>) -> bool {
+    matches!(reduced, Some(Reduced::Expr(expr)) if matches!(
+        expr.without_parentheses(),
+        Expression::ArrayExpression(_) | Expression::ObjectExpression(_)
+    ))
 }
 
 fn built_in_name(name: &str) -> Option<&'static str> {
@@ -260,7 +269,7 @@ impl<'s> Callee<'s> {
                 }
             }
             Expression::ComputedMemberExpression(member) => {
-                let Expression::ArrayExpression(array) = member.object.without_parentheses() else {
+                let Some(array) = self.reduced_array(&member.object, next) else {
                     return Some(Reduced::Expr(expr));
                 };
                 let Some(key) = self.constant(&member.expression, next) else {
@@ -275,6 +284,23 @@ impl<'s> Callee<'s> {
                 plain.then(|| self.reduce(element, next)).flatten()
             }
             _ => Some(Reduced::Expr(expr)),
+        }
+    }
+
+    fn reduced_array<'k, 'a>(
+        &self,
+        expr: &'k Expression<'a>,
+        depth: u32,
+    ) -> Option<&'k ArrayExpression<'a>> {
+        if let Expression::ArrayExpression(array) = expr.without_parentheses() {
+            return Some(array);
+        }
+        match self.reduce(expr, depth)? {
+            Reduced::Expr(reduced) => match reduced.without_parentheses() {
+                Expression::ArrayExpression(array) => Some(array),
+                _ => None,
+            },
+            Reduced::Value => None,
         }
     }
 
@@ -297,7 +323,7 @@ impl<'s> Callee<'s> {
             };
         }
         let reduced = self.reduce(&logical.left, next);
-        if self.reduced_bound(reduced, next).is_none() {
+        if !is_object_literal(reduced) && self.reduced_bound(reduced, next).is_none() {
             return Some(Reduced::Expr(expr));
         }
         match takes_right(true) {
@@ -489,6 +515,19 @@ impl<'s> Callee<'s> {
             && (!at_root || self.facts.root_functions.contains(&symbol))
     }
 
+    fn reduced_arrow<'k, 'a>(
+        &self,
+        expr: &'k Expression<'a>,
+    ) -> Option<&'k ArrowFunctionExpression<'a>> {
+        match self.reduce(expr, 0)? {
+            Reduced::Expr(reduced) => match reduced.without_parentheses() {
+                Expression::ArrowFunctionExpression(arrow) => Some(arrow),
+                _ => None,
+            },
+            Reduced::Value => None,
+        }
+    }
+
     pub(crate) fn callable(&self, expr: &Expression<'_>) -> bool {
         match self.bound_of(expr, 0) {
             Some(Bound::Callable) => true,
@@ -511,8 +550,35 @@ fn parameter_symbols(params: &FormalParameters<'_>) -> Vec<Option<SymbolId>> {
         .collect()
 }
 
-fn arrow_parameters(expr: &Expression<'_>) -> Option<Vec<Option<SymbolId>>> {
+fn literal_value(expr: &Expression<'_>) -> Option<Const> {
     match expr.without_parentheses() {
+        Expression::NumericLiteral(literal) => Some(Const::Num(literal.value)),
+        Expression::BooleanLiteral(literal) => Some(Const::Bool(literal.value)),
+        Expression::NullLiteral(_) => Some(Const::Null),
+        _ => None,
+    }
+}
+
+fn literally_picked<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
+    let Expression::LogicalExpression(logical) = expr.without_parentheses() else {
+        return expr;
+    };
+    let Some(left) = literal_value(&logical.left) else {
+        return expr;
+    };
+    let right = match logical.operator {
+        LogicalOperator::Or => !truthy(&left),
+        LogicalOperator::And => truthy(&left),
+        LogicalOperator::Coalesce => matches!(left, Const::Null | Const::Undefined),
+    };
+    match right {
+        true => literally_picked(&logical.right),
+        false => expr,
+    }
+}
+
+fn arrow_parameters(expr: &Expression<'_>) -> Option<Vec<Option<SymbolId>>> {
+    match literally_picked(expr).without_parentheses() {
         Expression::ArrowFunctionExpression(arrow) => Some(parameter_symbols(&arrow.params)),
         _ => None,
     }
@@ -534,7 +600,7 @@ impl<'a> Visit<'a> for Functions {
                 let Some((symbol, init)) = symbol.zip(declarator.init.as_ref()) else {
                     continue;
                 };
-                if is_function(init) {
+                if is_function(literally_picked(init)) {
                     self.found.insert(symbol);
                 }
                 if let Some(parameters) = arrow_parameters(init) {
@@ -616,7 +682,7 @@ impl<'a> Visit<'a> for Parameters<'_> {
             .iter()
             .any(|argument| argument.as_expression().is_none());
         if !spread {
-            if let Expression::ArrowFunctionExpression(arrow) = it.callee.without_parentheses() {
+            if let Some(arrow) = self.callee.reduced_arrow(&it.callee) {
                 for (param, argument) in arrow.params.items.iter().zip(&it.arguments) {
                     let symbol = match (&param.pattern, param.initializer.is_none()) {
                         (BindingPattern::BindingIdentifier(id), true) => id.symbol_id.get(),

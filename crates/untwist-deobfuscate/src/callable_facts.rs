@@ -249,10 +249,54 @@ fn constant_value(
         Expression::SequenceExpression(sequence) => {
             constant_value(sequence.expressions.last()?, decoded, next)
         }
+        Expression::ComputedMemberExpression(member) => {
+            let array = picked_array(&member.object, decoded, next)?;
+            let index = match constant_value(&member.expression, decoded, next)? {
+                Const::Num(number) if number >= 0.0 && number.fract() == 0.0 => number as usize,
+                _ => return None,
+            };
+            let plain = array.elements.iter().all(|e| e.as_expression().is_some());
+            let element = array.elements.get(index)?.as_expression()?;
+            plain
+                .then(|| constant_value(element, decoded, next))
+                .flatten()
+        }
         Expression::ConditionalExpression(conditional) => {
             match truthy(&constant_value(&conditional.test, decoded, next)?) {
                 true => constant_value(&conditional.consequent, decoded, next),
                 false => constant_value(&conditional.alternate, decoded, next),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn picked_array<'k, 'a>(
+    expr: &'k Expression<'a>,
+    decoded: Option<&FxHashMap<Span, Const>>,
+    depth: u32,
+) -> Option<&'k ArrayExpression<'a>> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let next = depth + 1;
+    match expr.without_parentheses() {
+        Expression::ArrayExpression(array) => Some(array),
+        Expression::LogicalExpression(logical) => {
+            let left = constant_value(&logical.left, decoded, next)?;
+            let right = match logical.operator {
+                LogicalOperator::And => truthy(&left),
+                LogicalOperator::Or => !truthy(&left),
+                LogicalOperator::Coalesce => matches!(left, Const::Null | Const::Undefined),
+            };
+            right
+                .then(|| picked_array(&logical.right, decoded, next))
+                .flatten()
+        }
+        Expression::ConditionalExpression(conditional) => {
+            match truthy(&constant_value(&conditional.test, decoded, next)?) {
+                true => picked_array(&conditional.consequent, decoded, next),
+                false => picked_array(&conditional.alternate, decoded, next),
             }
         }
         _ => None,

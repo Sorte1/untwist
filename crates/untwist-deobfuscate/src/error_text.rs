@@ -18,6 +18,7 @@ impl ErrorText {
         let mut scan = Scan {
             callee,
             printed: 0,
+            guarded: FxHashSet::default(),
             spans: FxHashSet::default(),
             callable_logicals: FxHashSet::default(),
         };
@@ -40,11 +41,65 @@ impl ErrorText {
 struct Scan<'c, 's> {
     callee: &'c Callee<'s>,
     printed: usize,
+    guarded: FxHashSet<Span>,
     spans: FxHashSet<Span>,
     callable_logicals: FxHashSet<Span>,
 }
 
+fn picked_callee(callee: &Expression<'_>) -> Option<Span> {
+    match callee.without_parentheses() {
+        Expression::LogicalExpression(logical) => Some(logical.span),
+        Expression::SequenceExpression(sequence) if sequence.expressions.len() > 1 => {
+            match sequence.expressions.last()?.without_parentheses() {
+                Expression::ComputedMemberExpression(member) => Some(member.span),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+fn first_call<'k, 'a>(
+    body: &'k Statement<'a>,
+    callee: &Callee<'_>,
+) -> Option<&'k CallExpression<'a>> {
+    let statement = match body {
+        Statement::BlockStatement(block) => block.body.first()?,
+        other => other,
+    };
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let value = match statement.expression.without_parentheses() {
+        Expression::AssignmentExpression(assignment)
+            if matches!(
+                assignment.left,
+                AssignmentTarget::AssignmentTargetIdentifier(_)
+            ) && assignment.operator == AssignmentOperator::Assign =>
+        {
+            &assignment.right
+        }
+        other => other,
+    };
+    match callee.pure_pick(value, 0)?.without_parentheses() {
+        Expression::CallExpression(call) if !call.optional => Some(call),
+        _ => None,
+    }
+}
+
 impl<'a> Scan<'_, '_> {
+    fn guard(&mut self, test: &Expression<'a>, body: &Statement<'a>) {
+        let Some(symbol) = self.callee.typeof_function(test) else {
+            return;
+        };
+        let Some(call) = first_call(body, self.callee) else {
+            return;
+        };
+        if self.callee.picked_symbol(&call.callee) == Some(symbol) {
+            self.guarded.insert(call.span);
+        }
+    }
+
     fn visit_printed(&mut self, expr: &Expression<'a>) {
         self.printed += 1;
         self.visit_expression(expr);
@@ -93,11 +148,16 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
         self.unprinted(|scan| walk::walk_object_expression(scan, it));
     }
 
+    fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
+        self.guard(&it.test, &it.body);
+        walk::walk_while_statement(self, it);
+    }
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        let callable = self.callee.callable(&it.callee);
-        if let Expression::LogicalExpression(logical) = it.callee.without_parentheses() {
-            if callable && self.printed == 0 {
-                self.callable_logicals.insert(logical.span);
+        let callable = self.guarded.contains(&it.span) || self.callee.callable(&it.callee);
+        if callable && self.printed == 0 {
+            if let Some(span) = picked_callee(&it.callee) {
+                self.callable_logicals.insert(span);
             }
         }
         self.visit_maybe_printed(&it.callee, !callable);
