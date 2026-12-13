@@ -89,6 +89,12 @@ pub fn build_scoping(program: &Program<'_>) -> Semantics {
     settled(program, finish(SemanticBuilder::new().build(program)))
 }
 
+pub fn scoping_seen_by_every_observer(program: &Program<'_>) -> Scoping {
+    let mut sem = finish(SemanticBuilder::new().build(program));
+    blocked_hoists::repair_blocked_hoists(program, &mut sem.scoping);
+    sem.scoping
+}
+
 pub fn rebuild_scoping(program: &Program<'_>, previous: Stats) -> Semantics {
     unbound::forget();
     settled(

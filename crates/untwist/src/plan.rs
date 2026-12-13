@@ -656,6 +656,7 @@ mod tests {
             svelte: Vec::new(),
             solid: Vec::new(),
             library_imports: None,
+            library_keys: None,
         }
     }
 

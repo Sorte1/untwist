@@ -15,6 +15,9 @@ use super::hash::{fnv, mix, Exact, PolyHash};
 mod chain;
 mod expanded;
 mod inline;
+mod printed;
+
+pub use printed::as_printed;
 
 const TAG_TYPE: u8 = 1;
 const TAG_STR: u8 = 2;
@@ -366,6 +369,7 @@ struct Emitter<'n, 'a> {
     deferred: Vec<&'n Function<'a>>,
     inlined_spans: Vec<Span>,
     expand: bool,
+    printed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -396,15 +400,19 @@ fn exits(statement: &Statement<'_>) -> bool {
     }
 }
 
-fn is_literal(expr: &Expression<'_>) -> bool {
+fn number_token(value: f64) -> u64 {
+    mix(u64::from(TAG_NUMBER) << 56 ^ value.to_bits())
+}
+
+fn is_literal(expr: &Expression<'_>, printed: bool) -> bool {
     match expr.without_parentheses() {
+        Expression::NumericLiteral(number) => !(printed && printed::reshaped(number.value)),
         Expression::StringLiteral(_)
-        | Expression::NumericLiteral(_)
         | Expression::NullLiteral(_)
         | Expression::BooleanLiteral(_) => true,
         Expression::Identifier(id) => id.name == "undefined",
         Expression::UnaryExpression(unary) => {
-            unary.operator == UnaryOperator::Void && is_literal(&unary.argument)
+            unary.operator == UnaryOperator::Void && is_literal(&unary.argument, printed)
         }
         _ => false,
     }
@@ -504,6 +512,7 @@ impl<'n, 'a: 'n> Emitter<'n, 'a> {
             deferred: Vec::new(),
             inlined_spans: Vec::new(),
             expand: false,
+            printed: printed::printed(),
         }
     }
 
@@ -827,9 +836,7 @@ impl<'n, 'a: 'n> Emitter<'n, 'a> {
             AstKind::TemplateElement(element) => {
                 self.push_specific(tagged(TAG_STR, element.value.raw.as_str()))
             }
-            AstKind::NumericLiteral(literal) => {
-                self.push(mix(u64::from(TAG_NUMBER) << 56 ^ literal.value.to_bits()))
-            }
+            AstKind::NumericLiteral(literal) => self.push(number_token(literal.value)),
             AstKind::BigIntLiteral(literal) => {
                 self.push_specific(tagged(TAG_NUMBER, literal.value.as_str()))
             }
@@ -1017,7 +1024,11 @@ impl<'n, 'a: 'n> VisitJs<'a> for Emitter<'n, 'a> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         let literal = match it.argument.without_parentheses() {
-            Expression::NumericLiteral(number) => Some(number.value),
+            Expression::NumericLiteral(number)
+                if !(self.printed && printed::reshaped(number.value)) =>
+            {
+                Some(number.value)
+            }
             _ => None,
         };
         match (it.operator, literal) {
@@ -1035,11 +1046,34 @@ impl<'n, 'a: 'n> VisitJs<'a> for Emitter<'n, 'a> {
         }
     }
 
+    fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
+        if !self.printed || !printed::reshaped(it.value) {
+            return walk_js::walk_numeric_literal(self, it);
+        }
+        if !it.value.is_finite() {
+            printed::unprintable();
+            return walk_js::walk_numeric_literal(self, it);
+        }
+        self.open(AstType::UnaryExpression);
+        self.push(tagged(TAG_OP, UnaryOperator::UnaryNegation.as_str()));
+        self.open(AstType::NumericLiteral);
+        self.push(number_token(it.value.abs()));
+        self.close();
+        self.close();
+    }
+
+    fn visit_big_int_literal(&mut self, it: &BigIntLiteral<'a>) {
+        if self.printed && it.value.starts_with('-') {
+            printed::unprintable();
+        }
+        walk_js::walk_big_int_literal(self, it);
+    }
+
     fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
         let mut operator = it.operator;
         let (mut left, mut right) = (&it.left, &it.right);
         if is_equality(operator) {
-            if is_literal(left) && !is_literal(right) {
+            if is_literal(left, self.printed) && !is_literal(right, self.printed) {
                 std::mem::swap(&mut left, &mut right);
             }
             if (is_typeof(left) && is_string(right)) || (is_string(left) && is_typeof(right)) {

@@ -74,6 +74,7 @@ impl Switch {
 static NAMES: Switch = Switch::new("UNTWIST_NAMES_AUDIT");
 static SHAPES: Switch = Switch::new("UNTWIST_SHAPES_AUDIT");
 static TABLES: Switch = Switch::new("UNTWIST_TABLES_AUDIT");
+static KEYS: Switch = Switch::new("UNTWIST_LIBRARY_KEYS_AUDIT");
 
 #[cfg(feature = "test-hooks")]
 static QUIET_HITS: AtomicU64 = AtomicU64::new(0);
@@ -83,6 +84,9 @@ static SHAPE_CHECKS: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(feature = "test-hooks")]
 static TABLE_CHECKS: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(feature = "test-hooks")]
+static KEY_CHECKS: AtomicU64 = AtomicU64::new(0);
 
 pub fn auditing() -> bool {
     NAMES.on()
@@ -99,6 +103,15 @@ pub fn auditing_tables() -> bool {
 #[doc(hidden)]
 pub fn audit_tables_for_tests(on: bool) {
     TABLES.force(on);
+}
+
+pub fn auditing_keys() -> bool {
+    KEYS.on()
+}
+
+#[doc(hidden)]
+pub fn audit_keys_for_tests(on: bool) {
+    KEYS.force(on);
 }
 
 #[cfg(feature = "test-hooks")]
@@ -147,6 +160,22 @@ pub(super) fn check_merged_table(same: bool) {
     table_checked();
     if !same {
         TABLES.violation("tables audit: a table merged from parsed parts differs from one merged from whole tables");
+    }
+}
+
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub fn key_checks_for_tests() -> u64 {
+    KEY_CHECKS.load(Ordering::SeqCst)
+}
+
+pub fn check_printed_keys(same: bool) {
+    #[cfg(feature = "test-hooks")]
+    KEY_CHECKS.fetch_add(1, Ordering::SeqCst);
+    if !same {
+        KEYS.violation(
+            "library keys audit: the keys of the printed program differ from the keys of its printed text",
+        );
     }
 }
 

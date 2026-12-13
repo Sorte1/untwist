@@ -18,7 +18,7 @@ pub use guards::{GuardRecord, GuardTally};
 pub(crate) use placed::PLACED;
 #[cfg(feature = "test-hooks")]
 pub use placed::{flip_bundle_answer_for_tests, misplace_an_edit_for_tests};
-pub use placed::{print_placing, Check, Printed};
+pub use placed::{print_placing, unplace_names, Check, Printed};
 pub use readers::PendingReaders;
 #[cfg(debug_assertions)]
 pub use rounds::{recording, Witnessed};

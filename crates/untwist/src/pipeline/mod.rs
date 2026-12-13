@@ -98,6 +98,7 @@ pub struct Output {
     pub svelte: Vec<SvelteFile>,
     pub solid: Vec<RestoredFile>,
     pub library_imports: Option<crate::library_imports::ImportsReport>,
+    pub library_keys: Option<crate::printed_keys::PrintedKeys>,
 }
 
 pub(crate) fn admits_reparse(text: &str) -> bool {
@@ -230,6 +231,7 @@ struct OutputParts {
     source_maps: Vec<Option<OwnedSourceMap>>,
     module_goals: Vec<bool>,
     restore_codes: Vec<Option<String>>,
+    library_keys: Option<crate::printed_keys::PrintedKeys>,
 }
 
 impl OutputParts {
@@ -272,6 +274,7 @@ impl OutputParts {
                 .budget_hits
                 .extend(result.budget_hit.map(|hit| (index, hit)));
             parts.guards.absorb(result.guards);
+            parts.library_keys = result.library_keys.filter(|_| !several);
         }
         parts
     }
@@ -325,6 +328,7 @@ impl OutputParts {
             svelte: Vec::new(),
             solid: Vec::new(),
             library_imports: None,
+            library_keys: self.library_keys,
         }
     }
 }

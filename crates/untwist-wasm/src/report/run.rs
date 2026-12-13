@@ -30,6 +30,7 @@ pub struct RunReport {
     wasm_bytes: Vec<Vec<u8>>,
     svelte: String,
     solid: String,
+    library_keys: Option<untwist::libraries::PrintedKeys>,
 }
 
 #[wasm_bindgen]
@@ -107,6 +108,22 @@ impl RunReport {
     pub fn snapshot_code(&self, index: u32) -> Option<String> {
         let index = usize::try_from(index).ok()?;
         self.snapshots.get(index).cloned().flatten()
+    }
+
+    pub fn library_wanted(&self) -> String {
+        let keys = self.library_keys.as_ref();
+        let printed = untwist::libraries::wanted_printed(&self.stdout, keys);
+        let modules = self.modules.iter().filter(|code| !code.is_empty());
+        let mut wanted: Vec<String> = Vec::new();
+        for sha in printed
+            .into_iter()
+            .chain(modules.flat_map(|code| untwist::libraries::wanted_for(code)))
+        {
+            if !wanted.contains(&sha) {
+                wanted.push(sha);
+            }
+        }
+        serde_json::to_string(&wanted).unwrap_or_default()
     }
 }
 
@@ -191,6 +208,7 @@ fn report_with(source: &str, options: Options, wasm: &WasmFiles, maps: MapFlags)
         wasm_bytes,
         svelte,
         solid,
+        library_keys: result.library_keys.take(),
     }
 }
 
@@ -275,6 +293,7 @@ fn report_for_with(
                 stage_snapshots: extras.snapshot_cap(),
                 decoded_strings: extras.strings,
                 statement_spans: extras.links,
+                library_keys: extras.libraries,
                 ..options
             },
             wasm,
@@ -296,6 +315,7 @@ fn report_for_with(
             wasm_bytes: Vec::new(),
             svelte: String::new(),
             solid: String::new(),
+            library_keys: None,
         },
     }
 }
