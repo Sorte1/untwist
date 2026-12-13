@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::prelude::{piece_of, Piece};
 use crate::bindings::resolved_symbol;
 use crate::error_text::ErrorText;
+use crate::hooked::Hooks;
 use untwist_core::semantic::AnnexBWrites;
 
 pub(super) struct Read {
@@ -118,11 +119,87 @@ impl<'a> Visit<'a> for Scan<'_> {
 }
 
 impl Uses {
-    pub(super) fn mark_printed(&mut self, printed: &ErrorText) {
+    pub(super) fn mark_printed(
+        &mut self,
+        printed: &ErrorText,
+        quoted: Option<&ErrorText>,
+        tests: &FxHashSet<Span>,
+    ) {
         for read in self.reads.values_mut().flatten() {
-            read.printed = printed.prints(read.span);
+            let text = match quoted {
+                Some(quoted) if tests.contains(&read.span) => quoted,
+                _ => printed,
+            };
+            read.printed = text.prints(read.span);
         }
     }
+}
+
+fn is_number(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::NumericLiteral(_) => true,
+        Expression::UnaryExpression(unary) => {
+            unary.operator == UnaryOperator::UnaryNegation
+                && matches!(unary.argument, Expression::NumericLiteral(_))
+        }
+        _ => false,
+    }
+}
+
+fn tested_read(expr: &Expression<'_>) -> Option<Span> {
+    let Expression::BinaryExpression(binary) = expr.without_parentheses() else {
+        return None;
+    };
+    if binary.operator != BinaryOperator::BitwiseXOR {
+        return None;
+    }
+    match (
+        binary.left.without_parentheses(),
+        binary.right.without_parentheses(),
+    ) {
+        (Expression::Identifier(id), other) | (other, Expression::Identifier(id))
+            if is_number(other) =>
+        {
+            Some(id.span)
+        }
+        _ => None,
+    }
+}
+
+fn chain_of_tests(expr: &Expression<'_>) -> bool {
+    if tested_read(expr).is_some() {
+        return true;
+    }
+    match expr.without_parentheses() {
+        Expression::LogicalExpression(logical) => {
+            logical.operator == LogicalOperator::Or
+                && chain_of_tests(&logical.left)
+                && chain_of_tests(&logical.right)
+        }
+        _ => false,
+    }
+}
+
+pub(super) fn opaque_tests(program: &Program<'_>) -> FxHashSet<Span> {
+    let mut spans = FxHashSet::default();
+    let mut expression = |it: &Expression<'_>| {
+        let Expression::LogicalExpression(logical) = it else {
+            return;
+        };
+        if logical.operator != LogicalOperator::Or {
+            return;
+        }
+        spans.extend(tested_read(&logical.left));
+        if chain_of_tests(&logical.left) {
+            spans.extend(tested_read(&logical.right));
+        }
+    };
+    Hooks {
+        expression: Some(&mut expression),
+        ..Hooks::default()
+    }
+    .visit_program(program);
+    spans
 }
 
 pub(super) fn scan(

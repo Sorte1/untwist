@@ -49,6 +49,22 @@ fn wrapped(body: &str) -> String {
     format!("(()=>{{{body}}})();")
 }
 
+fn quoted_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = [(label.to_string(), source.to_string())];
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let mut wrong = node_rows::mismatches(&node, &rows, &runs);
+    wrong.extend(node_rows::quoted_text_mismatches(
+        &node,
+        label,
+        source,
+        ("unsafe", &unsafe_lane),
+    ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn an_opaque_value_and_its_key_fold_to_literals() {
     let source = wrapped(
@@ -343,17 +359,16 @@ fn a_key_read_inside_a_callee_keeps_its_prelude_unless_unsafe_proves_the_callee(
 }
 
 #[test]
-fn a_callee_that_is_provably_a_function_still_folds() {
+fn a_callee_that_is_provably_a_function_still_folds_in_the_default_lane() {
     let source = wrapped(
         "var i=+globalThis.undefined>>>4,m=i+5,x=3;function f(){return \"f\";}\
          const t=g=>{try{console.log(g());}catch(e){console.log(e.message);}};\
          t(()=>(m^5||f)());t(()=>(m,f)());t(()=>[m^5||f][0]());t(()=>(m^5||x)());",
     );
-    for code in both_lanes(&source) {
-        assert!(code.contains("m ^ 5 || x"), "{code}");
-        assert!(!code.contains("m ^ 5 || f"), "{code}");
-    }
-    node_equal("callable-callee.js", &source);
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || x"), "{code}");
+    assert!(!code.contains("m ^ 5 || f"), "{code}");
+    quoted_equal("callable-callee.js", &source);
 }
 
 #[test]

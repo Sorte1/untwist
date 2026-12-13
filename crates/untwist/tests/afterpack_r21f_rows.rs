@@ -49,6 +49,22 @@ fn node_equal(label: &str, source: &str) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+fn quoted_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = [(label.to_string(), source.to_string())];
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let mut wrong = node_rows::mismatches(&node, &rows, &runs);
+    wrong.extend(node_rows::quoted_text_mismatches(
+        &node,
+        label,
+        source,
+        ("unsafe", &unsafe_lane),
+    ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_site_in_a_later_switch_case_than_its_helpers_keeps_the_call() {
     let source = wrapped(&format!(
@@ -88,7 +104,7 @@ fn an_assignment_that_throws_before_the_helpers_keeps_the_call() {
 }
 
 #[test]
-fn a_declaration_that_writes_the_binding_keeps_the_printed_read() {
+fn a_declaration_that_writes_the_binding_keeps_the_printed_read_in_the_default_lane() {
     for write in [
         "var f = 5;",
         "for (var f in { a: 1 });",
@@ -99,25 +115,23 @@ fn a_declaration_that_writes_the_binding_keeps_the_printed_read() {
             "(() => {{ var k = +globalThis.NaN & 7; f = function (a) {{ return a; }}; {write} \
              try {{ (k ^ 0 || f)(1); }} catch (e) {{ console.log(e.message); }} }})();"
         );
-        for code in both_lanes(&source) {
-            assert!(code.contains("k ^"), "{write}\n{code}");
-        }
-        node_equal("declared-write.js", &source);
+        let code = default_lane(&source);
+        assert!(code.contains("k ^"), "{write}\n{code}");
+        quoted_equal("declared-write.js", &source);
     }
 }
 
 #[test]
-fn a_parameter_rewritten_through_arguments_keeps_the_printed_read() {
+fn a_parameter_rewritten_through_arguments_keeps_the_printed_read_in_the_default_lane() {
     let source = "(function (f) { var k = +globalThis.NaN & 7; f = function (a) { return a; }; arguments[0] = 5; \
                   try { (k ^ 0 || f)(1); } catch (e) { console.log(e.message); } })(0);";
-    for code in both_lanes(source) {
-        assert!(code.contains("k ^"), "{code}");
-    }
-    node_equal("arguments-write.js", source);
+    let code = default_lane(source);
+    assert!(code.contains("k ^"), "{code}");
+    quoted_equal("arguments-write.js", source);
 }
 
 #[test]
-fn a_top_level_binding_the_global_object_may_write_keeps_the_printed_read() {
+fn a_top_level_binding_the_global_object_may_write_keeps_the_printed_read_in_the_default_lane() {
     for (head, write) in [
         ("var g = this;", "g.f = 5;"),
         ("", "(function () { var f = 5; globalThis.f = f; })();"),
@@ -128,12 +142,13 @@ fn a_top_level_binding_the_global_object_may_write_keeps_the_printed_read() {
             "var f; {head} (() => {{ var k = +globalThis.NaN & 7; f = function (a) {{ return a + 1; }}; {write} \
              try {{ console.log((k ^ 0 || f)(1)); }} catch (e) {{ console.log(e.message); }} }})();"
         );
-        assert!(unsafe_lane(&source).contains("k ^"), "{write}");
+        assert!(default_lane(&source).contains("k ^"), "{write}");
+        quoted_equal("global-reach.js", &source);
     }
 }
 
 #[test]
-fn the_source_of_an_object_pattern_keeps_its_printed_text() {
+fn the_source_of_an_object_pattern_keeps_its_printed_text_in_the_default_lane() {
     for statement in [
         "const { a } = (K ^ 0 || u);",
         "const {} = (K ^ 0 || u);",
@@ -146,10 +161,9 @@ fn the_source_of_an_object_pattern_keeps_its_printed_text() {
             "(() => {{ var K = +globalThis.NaN & 7; var u; var o = {{}}; \
              try {{ {statement} }} catch (e) {{ console.log(e.message); }} }})();"
         );
-        for code in both_lanes(&source) {
-            assert!(code.contains("K ^"), "{statement}\n{code}");
-        }
-        node_equal("object-pattern.js", &source);
+        let code = default_lane(&source);
+        assert!(code.contains("K ^"), "{statement}\n{code}");
+        quoted_equal("object-pattern.js", &source);
     }
 }
 

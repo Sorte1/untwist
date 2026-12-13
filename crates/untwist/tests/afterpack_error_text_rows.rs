@@ -42,6 +42,22 @@ fn opaque(body: &str) -> String {
     )
 }
 
+fn quoted_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = [(label.to_string(), source.to_string())];
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let mut wrong = node_rows::mismatches(&node, &rows, &runs);
+    wrong.extend(node_rows::quoted_text_mismatches(
+        &node,
+        label,
+        source,
+        ("unsafe", &unsafe_lane),
+    ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_forwarder_picked_out_of_a_wrapped_call_folds_in_the_unsafe_lane() {
     let source = opaque(
@@ -56,15 +72,14 @@ fn a_forwarder_picked_out_of_a_wrapped_call_folds_in_the_unsafe_lane() {
 }
 
 #[test]
-fn a_forwarder_picked_out_of_a_number_keeps_its_opaque_text() {
+fn a_forwarder_picked_out_of_a_number_keeps_its_opaque_text_in_the_default_lane() {
     let source = opaque(
         "const F=(0||((rc)=>((p,f)=>(m^5||rc)(p,f))))((false&&[1]||[7])[0]);\
          t(()=>F(\"a+\",\"g\"));",
     );
-    for code in both_lanes(&source) {
-        assert!(code.contains("m ^ 5 || rc"), "{code}");
-    }
-    node_equal("picked-number.js", &source);
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || rc"), "{code}");
+    quoted_equal("picked-number.js", &source);
 }
 
 #[test]
@@ -80,29 +95,27 @@ fn a_trampoline_guarded_by_typeof_function_folds_in_both_lanes() {
 }
 
 #[test]
-fn a_trampoline_whose_guard_does_not_cover_the_call_keeps_its_opaque_text() {
+fn a_trampoline_whose_guard_does_not_cover_the_call_keeps_its_opaque_text_in_the_default_lane() {
     let source = opaque(
         "const tr=(u)=>{const h=()=>{u=5;};while(typeof u===\"function\"){h();u=(m^5||u)();}return u;};\
          const ob=(u)=>{while(typeof u===\"object\"){u=(m^5||u)();}return u;};\
          const ot=(u,w)=>{while(typeof w===\"function\"){w=(m^5||u)();}return w;};\
          t(()=>tr(()=>1));t(()=>ob({}));t(()=>ot(3,()=>1));",
     );
-    for code in both_lanes(&source) {
-        assert_eq!(code.matches("m ^ 5 || u").count(), 3, "{code}");
-    }
-    node_equal("unguarded-trampoline.js", &source);
+    let code = default_lane(&source);
+    assert_eq!(code.matches("m ^ 5 || u").count(), 3, "{code}");
+    quoted_equal("unguarded-trampoline.js", &source);
 }
 
 #[test]
-fn a_trampoline_guard_against_a_written_text_keeps_its_opaque_text() {
+fn a_trampoline_guard_against_a_written_text_keeps_its_opaque_text_in_the_default_lane() {
     let source = opaque(
         "let g=\"x\";const tr=(u)=>{while(typeof u===g){u=(m^5||u)();}return u;};\
          g=\"function\";t(()=>tr(()=>()=>1));",
     );
-    for code in both_lanes(&source) {
-        assert!(code.contains("m ^ 5 || u"), "{code}");
-    }
-    node_equal("changed-guard-text.js", &source);
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || u"), "{code}");
+    quoted_equal("changed-guard-text.js", &source);
 }
 
 #[test]
@@ -131,15 +144,14 @@ fn a_loop_helper_declared_behind_a_literal_test_binds_its_step() {
 }
 
 #[test]
-fn a_loop_helper_handed_a_number_keeps_its_opaque_text() {
+fn a_loop_helper_handed_a_number_keeps_its_opaque_text_in_the_default_lane() {
     let source = opaque(
         "const each=0||((o,step)=>{for(const k in o){const s=(m^5||step)(k);if(s)return s;}return 0;});\
          t(()=>each({a:1},(k)=>k));t(()=>each({a:1},4));",
     );
-    for code in both_lanes(&source) {
-        assert!(code.contains("m ^ 5 || step"), "{code}");
-    }
-    node_equal("number-step.js", &source);
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || step"), "{code}");
+    quoted_equal("number-step.js", &source);
 }
 
 #[test]

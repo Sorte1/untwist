@@ -36,7 +36,8 @@ fn rewrite<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>, counters: &[Counter])
     let callee = Callee::new(program, cx.scoping(), &values, cx.opts.unsafe_transforms);
     let printed = ErrorText::of(program, &callee);
     let removable = sites::removable(program, cx.scoping(), &wanted, &printed);
-    let mut rewrite = Rewrite::new(cx, true, printed);
+    let chains = ErrorText::of_machinery(program, &callee, cx.opts.unsafe_transforms);
+    let mut rewrite = Rewrite::new(cx, true, printed, chains);
     for counter in counters.iter().filter(|c| removable.contains(&c.step)) {
         rewrite.steps.insert(counter.step);
         rewrite.declarators.extend(counter.declarators);

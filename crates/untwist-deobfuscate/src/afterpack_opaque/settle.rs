@@ -17,6 +17,7 @@ pub(super) struct Settle<'c, 'a, 'x> {
     cx: &'c Cx<'a, 'x>,
     reads: FxHashMap<Span, Const>,
     callees: &'c FxHashSet<Span>,
+    quoted: bool,
     touched: bool,
     pub(super) replaced: usize,
     pub(super) folded: usize,
@@ -117,6 +118,17 @@ fn picked_array<'k, 'a>(object: &'k mut Expression<'a>) -> Option<&'k mut ArrayE
     }
 }
 
+fn is_reference(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::StaticMemberExpression(_)
+            | Expression::ComputedMemberExpression(_)
+            | Expression::PrivateFieldExpression(_)
+            | Expression::ChainExpression(_)
+            | Expression::Identifier(_)
+    )
+}
+
 fn is_literal(expr: &Expression<'_>) -> bool {
     matches!(
         expr,
@@ -131,11 +143,13 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         cx: &'c Cx<'a, 'x>,
         reads: FxHashMap<Span, Const>,
         callees: &'c FxHashSet<Span>,
+        quoted: bool,
     ) -> Self {
         Settle {
             cx,
             reads,
             callees,
+            quoted,
             touched: false,
             replaced: 0,
             folded: 0,
@@ -240,7 +254,8 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         let Expression::LogicalExpression(logical) = it else {
             return;
         };
-        if !self.callees.contains(&logical.span) {
+        let callee = self.callees.contains(&logical.span);
+        if !callee && !self.quoted {
             return;
         }
         let Some(left) = value(&logical.left) else {
@@ -251,7 +266,10 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
             LogicalOperator::And => truthy(&left),
             LogicalOperator::Coalesce => return,
         };
-        let plain = matches!(&logical.right, Expression::Identifier(id) if id.name != "eval");
+        let plain = match &logical.right {
+            Expression::Identifier(id) => id.name != "eval",
+            other => !callee && !is_reference(other),
+        };
         if !right_wins || !plain {
             return;
         }

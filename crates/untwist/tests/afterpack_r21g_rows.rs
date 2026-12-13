@@ -50,6 +50,22 @@ fn node_equal(label: &str, source: &str) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+fn quoted_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = [(label.to_string(), source.to_string())];
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let mut wrong = node_rows::mismatches(&node, &rows, &runs);
+    wrong.extend(node_rows::quoted_text_mismatches(
+        &node,
+        label,
+        source,
+        ("unsafe", &unsafe_lane),
+    ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_site_in_a_function_declared_in_the_helpers_switch_case_keeps_the_call() {
     for switch in [
@@ -129,18 +145,18 @@ fn a_string_method_given_a_fresh_regexp_from_a_forwarding_maker_still_types_its_
 }
 
 #[test]
-fn the_opaque_fold_keeps_a_callee_typed_by_a_delegating_split() {
+fn the_opaque_fold_keeps_a_callee_typed_by_a_delegating_split_in_the_default_lane() {
     let source = "(() => { var K = +globalThis.NaN & 7; \
                   try { (K ^ 0 || \"a,b\".split({ [Symbol.split]() { return 5; } }).map)((x) => x); } \
                   catch (e) { console.log(e.message); } })();";
-    for code in both_lanes(source) {
-        assert!(code.contains("K ^"), "{code}");
-    }
-    node_equal("opaque-split.js", source);
+    let code = default_lane(source);
+    assert!(code.contains("K ^"), "{code}");
+    quoted_equal("opaque-split.js", source);
 }
 
 #[test]
-fn a_top_level_binding_the_global_object_may_reach_by_other_routes_keeps_the_printed_read() {
+fn a_top_level_binding_the_global_object_may_reach_by_other_routes_keeps_the_printed_read_in_the_default_lane(
+) {
     for (head, write) in [
         ("", "class A { [(this.f = 5, \"m\")]() {} }"),
         ("", "class A extends (this.f = 5, Object) {}"),
@@ -164,7 +180,8 @@ fn a_top_level_binding_the_global_object_may_reach_by_other_routes_keeps_the_pri
             "{head} var f; (() => {{ var k = +globalThis.NaN & 7; f = function (a) {{ return a + 1; }}; {write} \
              try {{ console.log((k ^ 0 || f)(1)); }} catch (e) {{ console.log(e.message); }} }})();"
         );
-        assert!(unsafe_lane(&source).contains("k ^"), "{write}");
+        assert!(default_lane(&source).contains("k ^"), "{write}");
+        quoted_equal("global-reach.js", &source);
     }
 }
 
