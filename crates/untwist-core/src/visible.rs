@@ -65,10 +65,14 @@ pub fn visible_literals(code: String) -> String {
 }
 
 pub fn respelling(program: &Program<'_>, printed: &str) -> Respelling {
+    respelling_with_raws(program, printed).0
+}
+
+pub fn respelling_with_raws(program: &Program<'_>, printed: &str) -> (Respelling, bool) {
     let hidden = holds_hidden(printed);
     match hidden || printed.contains('\t') {
         true => judge::judged(program, hidden),
-        false => Respelling::Plain,
+        false => (Respelling::Plain, false),
     }
 }
 

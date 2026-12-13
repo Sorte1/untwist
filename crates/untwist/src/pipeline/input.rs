@@ -20,7 +20,7 @@ use untwist_core::semantic::{
 };
 use untwist_core::source_map::{self, Mapped, OwnedSourceMap, Recording};
 use untwist_core::type_space::{declares_an_interface, holds_type_space};
-use untwist_core::visible::{respelled_as, respelling, Respelling};
+use untwist_core::visible::{respelled_as, respelling, respelling_with_raws, Respelling};
 use untwist_deobfuscate::layers::{verdict, LayerForm, Refusal};
 use untwist_eval::stack::room;
 use untwist_rename::unique::TurnGuard;
@@ -44,6 +44,7 @@ use super::{
     PARSE_UNSUPPORTED, TYPESCRIPT_IN_JAVASCRIPT,
 };
 use crate::options::Progress;
+use crate::printed_keys::PrintedKeys;
 use crate::report::StageReport;
 
 #[derive(Default)]
@@ -74,6 +75,7 @@ pub(super) struct InputResult {
     pub(super) source_map: Option<OwnedSourceMap>,
     pub(super) untidied: Option<(Printed, Respelling)>,
     pub(super) restore_code: Option<String>,
+    pub(super) library_keys: Option<PrintedKeys>,
 }
 
 impl InputResult {
@@ -322,6 +324,10 @@ impl Pipeline {
             let processed = self.process(source, (reservation, room, reserved), &mut result)?;
             let (code, guards) = self.reflow(processed, &mut result.unbundled);
             let code = respelled_as(code, result.respelling);
+            result.library_keys = result
+                .library_keys
+                .take()
+                .map(|keys| keys.printed_as(&code));
             if result.readers.unguarded(&code) {
                 return Some(Err(SOURCE_READER_UNGUARDED));
             }
@@ -609,16 +615,22 @@ impl Pipeline {
                             ..mapped
                         });
                 }
-                result.respelling = respelling(&parsed.program, printed.text());
+                let (respelled, raws) = respelling_with_raws(&parsed.program, printed.text());
+                result.respelling = respelled;
                 result.untidied = untidied.map(|mut program| {
                     let printed = self.printed(&alloc, &mut program, errors == 0);
                     let how = respelling(&program, printed.text());
                     (printed, how)
                 });
+                let alike = crate::printed_keys::respelled_alike(respelled, raws);
+                result.library_keys = (self.options.library_keys && errors == 0 && alike)
+                    .then(|| PrintedKeys::of_printed(&mut parsed.program))
+                    .flatten();
                 Step::Done(Some(printed))
             }
             Err(_) => {
                 result.note_panicked();
+                result.library_keys = None;
                 result.readers = readers_after_a_panic(&parsed.program);
                 let printed = Printed::unplaced(pretty_codegen(&parsed.program));
                 result.respelling = respelling(&parsed.program, printed.text());

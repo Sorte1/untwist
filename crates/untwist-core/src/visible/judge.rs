@@ -26,10 +26,11 @@ pub(super) fn breaks_lines(text: &str) -> bool {
         .any(|line_break| crate::text::contains(text, line_break))
 }
 
-pub(super) fn judged(program: &Program<'_>, hidden: bool) -> Respelling {
+pub(super) fn judged(program: &Program<'_>, hidden: bool) -> (Respelling, bool) {
     let mut judge = Judge {
         parse: false,
         strings: false,
+        raws: false,
     };
     judge.visit_program(program);
     let source = program.source_text;
@@ -42,16 +43,18 @@ pub(super) fn judged(program: &Program<'_>, hidden: bool) -> Respelling {
         .hashbang
         .as_ref()
         .is_some_and(|hashbang| odd(&hashbang.value));
-    match (hidden || judge.strings, judge.parse || commented || banged) {
+    let respelling = match (hidden || judge.strings, judge.parse || commented || banged) {
         (false, _) => Respelling::Plain,
         (true, true) => Respelling::Parse,
         (true, false) => Respelling::Text,
-    }
+    };
+    (respelling, judge.raws)
 }
 
 struct Judge {
     parse: bool,
     strings: bool,
+    raws: bool,
 }
 
 impl<'a> Visit<'a> for Judge {
@@ -60,6 +63,7 @@ impl<'a> Visit<'a> for Judge {
     }
 
     fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        self.raws |= it.quasis.iter().any(|quasi| odd(quasi.value.raw.as_str()));
         self.parse |= it.quasis.iter().any(|quasi| {
             let raw = quasi.value.raw.as_str();
             raw.contains('\t') || breaks_lines(raw)
@@ -78,6 +82,7 @@ impl<'a> Visit<'a> for Judge {
     }
 
     fn visit_reg_exp_literal(&mut self, it: &RegExpLiteral<'a>) {
+        self.raws |= odd(it.regex.pattern.text.as_str());
         self.parse |= it.regex.pattern.text.contains('\t');
     }
 

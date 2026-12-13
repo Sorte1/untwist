@@ -875,6 +875,13 @@ pub fn program_keys(program: &Program<'_>, scoping: &Scoping) -> collection::Pro
     program_keys_of(&shape_program(program, scoping), scoping)
 }
 
+pub fn printed_program_keys(
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> Option<collection::ProgramKeys> {
+    shape::as_printed(|| program_keys(program, scoping))
+}
+
 pub fn match_cached(
     table: &Arc<Table>,
     program: &Program<'_>,

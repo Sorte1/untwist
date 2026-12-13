@@ -207,6 +207,37 @@ fn window_of(spans: &[Span], text: &str) -> (usize, usize) {
     (start, end)
 }
 
+pub fn nest_spans(program: &mut Program<'_>) {
+    let origins = Origins::default();
+    let mut collect = Collect {
+        origins: &origins,
+        limit: u32::MAX,
+        entries: Vec::new(),
+        frames: Vec::new(),
+        forced: Vec::new(),
+    };
+    collect.visit_program(program);
+    assign(program, nested(&collect.entries));
+}
+
+fn nested(entries: &[Entry]) -> Vec<Span> {
+    let mut sizes = vec![1u32; entries.len()];
+    for index in (0..entries.len()).rev() {
+        let size = sizes[index];
+        if let Some(parent) = sizes.get_mut(entries[index].parent as usize) {
+            *parent = parent.saturating_add(size);
+        }
+    }
+    sizes
+        .into_iter()
+        .enumerate()
+        .map(|(index, size)| {
+            let start = u32::try_from(index).unwrap_or(u32::MAX);
+            Span::new(start, start.saturating_add(size))
+        })
+        .collect()
+}
+
 pub fn fill_spans(program: &mut Program<'_>, origins: &Origins) {
     let whole = program.span;
     let spans = filled(program, origins);

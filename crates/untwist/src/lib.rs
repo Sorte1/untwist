@@ -8,6 +8,7 @@ mod pipeline;
 mod plan;
 mod plugin;
 mod printable;
+mod printed_keys;
 mod report;
 mod split_hint;
 mod stats;
@@ -84,17 +85,10 @@ pub mod libraries {
     pub use untwist_rename::library::table::{load, loaded_ids, LibraryTables};
     pub use untwist_rename::library::SHAPE_EPOCH;
 
+    pub use crate::printed_keys::{keys_for, wanted_printed, PrintedKeys};
+
     pub fn wanted_for(text: &str) -> Vec<String> {
-        let alloc = oxc_allocator::Allocator::default();
-        let parsed = untwist_core::parse::parse_program(&alloc, text);
-        let keys = match untwist_core::parse::has_error(&parsed.diagnostics) {
-            true => Default::default(),
-            false => {
-                let sem = untwist_core::semantic::build_scoping(&parsed.program);
-                untwist_rename::library::program_keys(&parsed.program, &sem.scoping)
-            }
-        };
-        wanted(text, &keys)
+        wanted(text, &keys_for(text))
     }
 }
 pub use untwist_unpack::{Mapping, MappingMatcher};

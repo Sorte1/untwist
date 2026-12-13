@@ -14,7 +14,7 @@ pub use oxc_sourcemap::{OwnedSourceMap, SourceMap, Token};
 
 pub use align::retarget;
 pub use coverage::{coverage, Coverage};
-pub use fill::{fill_spans, fill_window};
+pub use fill::{fill_spans, fill_window, nest_spans};
 pub use inline::{decode_base64, inline_map, last_map_url};
 pub use lines::Positions;
 pub use origins::{note_replaced, Origins, Recording};

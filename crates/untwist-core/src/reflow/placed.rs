@@ -155,6 +155,10 @@ fn expected(program: &Program<'_>, check: Option<Check<'_>>) -> Option<Box<Finis
     rounds::is_recording().then(|| Box::new(reparsed(pretty_codegen(program), check)))
 }
 
+pub fn unplace_names(program: &mut Program<'_>) {
+    restore(program);
+}
+
 pub fn print_placing<'a>(
     alloc: &'a Allocator,
     program: &mut Program<'a>,

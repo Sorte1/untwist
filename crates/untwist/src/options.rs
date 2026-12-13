@@ -121,6 +121,7 @@ pub struct Options {
     pub svelte: bool,
     pub solid: bool,
     pub library_imports: bool,
+    pub library_keys: bool,
 }
 
 impl Default for Options {
@@ -166,6 +167,7 @@ impl Default for Options {
             svelte: false,
             solid: false,
             library_imports: false,
+            library_keys: false,
         }
     }
 }

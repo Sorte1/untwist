@@ -6,6 +6,7 @@ pub struct Extras {
     pub snapshots: bool,
     pub strings: bool,
     pub links: bool,
+    pub libraries: bool,
 }
 
 impl Extras {
@@ -27,6 +28,10 @@ impl Extras {
                 },
                 "links" => Self {
                     links: true,
+                    ..extras
+                },
+                "libraries" => Self {
+                    libraries: true,
                     ..extras
                 },
                 _ => extras,
@@ -55,5 +60,7 @@ mod tests {
         assert!(Extras::from_words("refusals strings").strings);
         assert!(!Extras::from_words("refusals").strings);
         assert!(Extras::from_words("links").links);
+        assert!(Extras::from_words("links libraries").libraries);
+        assert!(!Extras::from_words("links").libraries);
     }
 }
