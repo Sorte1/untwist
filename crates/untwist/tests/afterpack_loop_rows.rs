@@ -146,3 +146,27 @@ fn the_default_lane_proves_the_sentinel_through_afterpack_helpers() {
     }
     node_agrees(&fixtures);
 }
+
+#[test]
+fn helpers_declared_after_effects_restore_inside_a_later_module_function() {
+    let source = wrapped(
+        "(() => { const xs = [1, 2, 3]; let t = 0; each(xs, (x) => { t += x; return U; }); globalThis.console.log(\"sum\", t); })(); \
+         const later = () => { let n = 0; loop(() => n < 2, () => { n++; return U; }, false); return n; }; globalThis.console.log(later());",
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("step"), "{code}");
+    }
+    node_agrees(&[("bundle-envelope-helpers.js".to_string(), source)]);
+}
+
+#[test]
+fn a_hoisted_function_that_may_run_before_the_helpers_keeps_its_call() {
+    let source = format!(
+        "(() => {{ {OPAQUE} try {{ f(); }} catch (e) {{ globalThis.console.log(e.name); }} {PRELUDE} \
+         function f() {{ each([1], (x) => {{ globalThis.console.log(x); return U; }}); }} f(); }})();"
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("each(["), "{code}");
+    }
+    node_agrees(&[("hoisted-before-helpers.js".to_string(), source)]);
+}

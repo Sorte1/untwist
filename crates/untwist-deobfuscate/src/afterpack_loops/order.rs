@@ -15,14 +15,28 @@ const MAX_DEPTH: u32 = 32;
 
 struct List {
     spans: Vec<Span>,
+    hoisted: Vec<bool>,
     inert: usize,
 }
 
 pub(super) struct Order {
     lists: Vec<List>,
     placed: FxHashMap<Span, (usize, usize)>,
-    functions: Vec<Span>,
     cases: FxHashSet<Span>,
+}
+
+fn hoisted(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::FunctionDeclaration(_) => true,
+        Statement::ExportDeclaration(export) => {
+            matches!(export.declaration, Declaration::FunctionDeclaration(_))
+        }
+        Statement::ExportDefaultDeclaration(export) => matches!(
+            export.declaration,
+            ExportDefaultDeclarationKind::FunctionDeclaration(_)
+        ),
+        _ => false,
+    }
 }
 
 fn inert(expr: &Expression<'_>, depth: u32) -> bool {
@@ -131,19 +145,17 @@ impl Order {
         }
         self.lists.push(List {
             spans: statements.iter().map(GetSpan::span).collect(),
+            hoisted: statements.iter().map(hoisted).collect(),
             inert,
         });
     }
 
-    fn nested(&self, list: &List, site: Span) -> bool {
-        let Some(first) = list.spans.first() else {
-            return true;
-        };
-        self.functions.iter().any(|function| {
-            first.start <= function.start
-                && function.start <= site.start
-                && site.end <= function.end
-        })
+    fn in_hoisted(list: &List, after: usize, site: Span) -> bool {
+        list.spans
+            .iter()
+            .zip(&list.hoisted)
+            .skip(after)
+            .any(|(span, hoisted)| *hoisted && span.start <= site.start && site.end <= span.end)
     }
 
     fn in_case(&self, list: &List) -> bool {
@@ -175,7 +187,7 @@ impl Order {
             .iter()
             .any(|span| span.start <= site.start && site.end <= span.end);
         let quiet_before = list.inert > last && !self.in_case(list);
-        after && inside && (quiet_before || !self.nested(list, site))
+        after && inside && (quiet_before || !Self::in_hoisted(list, last + 1, site))
     }
 }
 
@@ -183,25 +195,11 @@ pub(super) fn order(program: &Program<'_>, scoping: &Scoping) -> Order {
     let mut order = Order {
         lists: Vec::new(),
         placed: FxHashMap::default(),
-        functions: Vec::new(),
         cases: FxHashSet::default(),
     };
-    let functions = RefCell::new(Vec::new());
     let cases = RefCell::new(FxHashSet::default());
     {
         let mut statements = |it: &AVec<'_, Statement<'_>>| order.record(it, scoping);
-        let mut function = |it: &Function<'_>| {
-            functions.borrow_mut().push(it.span);
-            true
-        };
-        let mut arrow = |it: &ArrowFunctionExpression<'_>| {
-            functions.borrow_mut().push(it.span);
-            true
-        };
-        let mut class = |it: &Class<'_>| {
-            functions.borrow_mut().push(it.span);
-            true
-        };
         let mut statement = |it: &Statement<'_>| {
             if let Statement::SwitchStatement(switch) = it {
                 cases.borrow_mut().extend(
@@ -215,14 +213,10 @@ pub(super) fn order(program: &Program<'_>, scoping: &Scoping) -> Order {
         Hooks {
             statement: Some(&mut statement),
             statements: Some(&mut statements),
-            function: Some(&mut function),
-            arrow: Some(&mut arrow),
-            class: Some(&mut class),
             ..Hooks::default()
         }
         .visit_program(program);
     }
-    order.functions = functions.into_inner();
     order.cases = cases.into_inner();
     order
 }
