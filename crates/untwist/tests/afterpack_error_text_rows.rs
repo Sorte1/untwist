@@ -59,13 +59,13 @@ fn quoted_equal(label: &str, source: &str) {
 }
 
 #[test]
-fn a_forwarder_picked_out_of_a_wrapped_call_folds_in_the_unsafe_lane() {
+fn a_forwarder_picked_out_of_a_wrapped_call_folds_once_built_ins_are_unpatched() {
     let source = opaque(
         "const F=(0||((rc)=>((p,f)=>(m^5||rc)(p,f))))((false&&[1]||[globalThis.RegExp])[0]);\
          t(()=>String(F(\"a+\",\"g\")));",
     );
     let [default, unsafe_code] = both_lanes(&source);
-    assert!(default.contains("m ^ 5 || rc"), "{default}");
+    assert!(!default.contains("m ^ 5"), "{default}");
     assert!(!unsafe_code.contains("m ^ 5"), "{unsafe_code}");
     assert!(!unsafe_code.contains("undefined"), "{unsafe_code}");
     node_equal("picked-forwarder.js", &source);
