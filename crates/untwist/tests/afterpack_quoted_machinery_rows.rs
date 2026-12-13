@@ -243,3 +243,70 @@ fn the_default_lane_keeps_every_quoted_opaque_text() {
     let code = default_lane(&chain);
     assert!(code.contains("return q = p"), "{code}");
 }
+
+#[test]
+fn a_predicate_pick_in_a_has_instance_key_folds_under_unsafe() {
+    let source = opaque(
+        "const j=((G)=>((sk)=>((a,b)=>b[((m*(m+3)%2|0)!==0&&[m^276]||[sk])[0]](a)))(G&&G.hasInstance))(globalThis.Symbol);\
+         class A{}t(()=>console.log(j(new A(),A)));t(()=>j(1,{}));",
+    );
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("% 2"), "{code}");
+    quoted_text_only_differs(
+        &source,
+        &["b[(((!((((m * (m + 3)) % 2) | 0) === 0)) && [(m ^ 276)]) || [sk])[0]] is not a function"],
+        &["b[sk] is not a function"],
+    );
+}
+
+#[test]
+fn a_predicate_pick_under_new_spread_or_destructuring_folds_under_unsafe() {
+    let source = opaque(
+        "const o={};t(()=>new (((m*(m+1)%2|0)===0&&[o]||[m])[0])());\
+         t(()=>[...((m*(m+1)%2|0)===0&&[o]||[m])[0]]);\
+         t(()=>{const [a]=((m*(m+2)*(m+4)%3|0)!==0&&[m]||[o])[0];});\
+         t(()=>console.log([...((m*(m+1)%2|0)===0&&[\"ab\"]||[m])[0]]));",
+    );
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("% 2"), "{code}");
+    assert!(!code.contains("% 3"), "{code}");
+    quoted_text_only_differs(
+        &source,
+        &["((((((m * (m + 1)) % 2) | 0) === 0) && [o]) || [m])[0] is not a constructor"],
+        &["o is not a constructor", "o is not iterable"],
+    );
+}
+
+#[test]
+fn a_predicate_pick_called_directly_keeps_the_array_as_this() {
+    let source = opaque(
+        "function f(){return Array.isArray(this);}\
+         t(()=>console.log(((m*(m+1)%2|0)===0&&[f]||[m])[0]()));",
+    );
+    let code = unsafe_lane(&source);
+    assert!(code.contains("[0]()"), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        node_rows::printed(&node, dir.path(), &source).unwrap(),
+        node_rows::printed(&node, dir.path(), &code).unwrap()
+    );
+}
+
+#[test]
+fn the_default_lane_keeps_every_quoted_predicate_pick() {
+    let sources = [
+        opaque(
+            "const j=((G)=>((sk)=>((a,b)=>b[((m*(m+3)%2|0)!==0&&[m^276]||[sk])[0]](a)))(G&&G.hasInstance))(globalThis.Symbol);t(()=>j(1,{}));",
+        ),
+        opaque("const o={};t(()=>new (((m*(m+1)%2|0)===0&&[o]||[m])[0])());"),
+        opaque("const o={};t(()=>[...((m*(m+1)%2|0)===0&&[o]||[m])[0]]);"),
+    ];
+    for (index, source) in sources.iter().enumerate() {
+        let code = default_lane(source);
+        assert!(code.contains("% 2"), "{code}");
+        default_equal(&format!("default-predicate-{index}.js"), source);
+    }
+}

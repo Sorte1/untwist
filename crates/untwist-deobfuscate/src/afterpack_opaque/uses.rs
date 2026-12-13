@@ -235,6 +235,7 @@ pub(super) fn opaque_tests(program: &Program<'_>) -> FxHashSet<Span> {
         ..Hooks::default()
     }
     .visit_program(program);
+    spans.extend(super::predicate::reads(program));
     spans
 }
 
