@@ -36,6 +36,7 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add wasm32-unknown-unknown
+          rustup component add rust-src
 
       - name: Cache cargo registry, wasm-bindgen and the targets
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
