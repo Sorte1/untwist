@@ -149,9 +149,8 @@ fn the_opaque_fold_keeps_a_callee_typed_by_a_delegating_split_in_the_default_lan
     let source = "(() => { var K = +globalThis.NaN & 7; \
                   try { (K ^ 0 || \"a,b\".split({ [Symbol.split]() { return 5; } }).map)((x) => x); } \
                   catch (e) { console.log(e.message); } })();";
-    for code in [default_lane(source)] {
-        assert!(code.contains("K ^"), "{code}");
-    }
+    let code = default_lane(source);
+    assert!(code.contains("K ^"), "{code}");
     quoted_equal("opaque-split.js", source);
 }
 

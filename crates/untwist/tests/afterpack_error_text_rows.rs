@@ -77,9 +77,8 @@ fn a_forwarder_picked_out_of_a_number_keeps_its_opaque_text_in_the_default_lane(
         "const F=(0||((rc)=>((p,f)=>(m^5||rc)(p,f))))((false&&[1]||[7])[0]);\
          t(()=>F(\"a+\",\"g\"));",
     );
-    for code in [default_lane(&source)] {
-        assert!(code.contains("m ^ 5 || rc"), "{code}");
-    }
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || rc"), "{code}");
     quoted_equal("picked-number.js", &source);
 }
 
@@ -103,9 +102,8 @@ fn a_trampoline_whose_guard_does_not_cover_the_call_keeps_its_opaque_text_in_the
          const ot=(u,w)=>{while(typeof w===\"function\"){w=(m^5||u)();}return w;};\
          t(()=>tr(()=>1));t(()=>ob({}));t(()=>ot(3,()=>1));",
     );
-    for code in [default_lane(&source)] {
-        assert_eq!(code.matches("m ^ 5 || u").count(), 3, "{code}");
-    }
+    let code = default_lane(&source);
+    assert_eq!(code.matches("m ^ 5 || u").count(), 3, "{code}");
     quoted_equal("unguarded-trampoline.js", &source);
 }
 
@@ -115,9 +113,8 @@ fn a_trampoline_guard_against_a_written_text_keeps_its_opaque_text_in_the_defaul
         "let g=\"x\";const tr=(u)=>{while(typeof u===g){u=(m^5||u)();}return u;};\
          g=\"function\";t(()=>tr(()=>()=>1));",
     );
-    for code in [default_lane(&source)] {
-        assert!(code.contains("m ^ 5 || u"), "{code}");
-    }
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || u"), "{code}");
     quoted_equal("changed-guard-text.js", &source);
 }
 
@@ -152,9 +149,8 @@ fn a_loop_helper_handed_a_number_keeps_its_opaque_text_in_the_default_lane() {
         "const each=0||((o,step)=>{for(const k in o){const s=(m^5||step)(k);if(s)return s;}return 0;});\
          t(()=>each({a:1},(k)=>k));t(()=>each({a:1},4));",
     );
-    for code in [default_lane(&source)] {
-        assert!(code.contains("m ^ 5 || step"), "{code}");
-    }
+    let code = default_lane(&source);
+    assert!(code.contains("m ^ 5 || step"), "{code}");
     quoted_equal("number-step.js", &source);
 }
 

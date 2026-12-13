@@ -115,9 +115,8 @@ fn a_declaration_that_writes_the_binding_keeps_the_printed_read_in_the_default_l
             "(() => {{ var k = +globalThis.NaN & 7; f = function (a) {{ return a; }}; {write} \
              try {{ (k ^ 0 || f)(1); }} catch (e) {{ console.log(e.message); }} }})();"
         );
-        for code in [default_lane(&source)] {
-            assert!(code.contains("k ^"), "{write}\n{code}");
-        }
+        let code = default_lane(&source);
+        assert!(code.contains("k ^"), "{write}\n{code}");
         quoted_equal("declared-write.js", &source);
     }
 }
@@ -126,9 +125,8 @@ fn a_declaration_that_writes_the_binding_keeps_the_printed_read_in_the_default_l
 fn a_parameter_rewritten_through_arguments_keeps_the_printed_read_in_the_default_lane() {
     let source = "(function (f) { var k = +globalThis.NaN & 7; f = function (a) { return a; }; arguments[0] = 5; \
                   try { (k ^ 0 || f)(1); } catch (e) { console.log(e.message); } })(0);";
-    for code in [default_lane(source)] {
-        assert!(code.contains("k ^"), "{code}");
-    }
+    let code = default_lane(source);
+    assert!(code.contains("k ^"), "{code}");
     quoted_equal("arguments-write.js", source);
 }
 
@@ -163,9 +161,8 @@ fn the_source_of_an_object_pattern_keeps_its_printed_text_in_the_default_lane() 
             "(() => {{ var K = +globalThis.NaN & 7; var u; var o = {{}}; \
              try {{ {statement} }} catch (e) {{ console.log(e.message); }} }})();"
         );
-        for code in [default_lane(&source)] {
-            assert!(code.contains("K ^"), "{statement}\n{code}");
-        }
+        let code = default_lane(&source);
+        assert!(code.contains("K ^"), "{statement}\n{code}");
         quoted_equal("object-pattern.js", &source);
     }
 }
