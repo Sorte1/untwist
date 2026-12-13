@@ -87,9 +87,17 @@ impl Walk {
 }
 
 pub fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_lane: bool) -> Slot {
+    walk_up(ctx, unsafe_lane && is_text(folded), unsafe_lane)
+}
+
+pub fn position_slot(ctx: &TraverseCtx<'_, ()>, unsafe_lane: bool) -> Slot {
+    walk_up(ctx, false, unsafe_lane)
+}
+
+fn walk_up(ctx: &TraverseCtx<'_, ()>, text: bool, unsafe_lane: bool) -> Slot {
     let mut walk = Walk {
         nested: false,
-        text: unsafe_lane && is_text(folded),
+        text,
         known_method: false,
         array: false,
         result: None,
