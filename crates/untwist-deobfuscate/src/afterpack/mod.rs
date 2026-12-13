@@ -29,6 +29,7 @@ pub(crate) fn forget_decoded() {
 }
 
 const KEPT_SAFE: &str = "AfterPack strings kept: the program, once decoded, may patch a built-in its string decoders read when they run";
+const KEPT_GLOBAL: &str = "AfterPack global parameter kept: the program may patch a built-in or rebind globalThis, so the parameter is not shown to be the global object";
 
 #[derive(Default)]
 pub struct DecodeAfterpack {
@@ -119,7 +120,12 @@ impl<'a> Pass<'a> for DecodeAfterpack {
             return;
         };
         if !cx.opts.unsafe_transforms && !view::intact_once_decoded(program, cx.scoping(), &plan) {
-            cx.note(KEPT_SAFE, None);
+            let kept = if envelope.decoders.is_some() {
+                KEPT_SAFE
+            } else {
+                KEPT_GLOBAL
+            };
+            cx.note(kept, None);
             return;
         }
         let rewritten = rewrite::rewrite(program, cx, &plan);

@@ -365,7 +365,9 @@ pub(super) fn find<'k, 'a>(
     if !before.iter().all(bare_declaration) {
         return None;
     }
-    let (peeled, outer_params) = wrapped(last, scoping)?;
+    let Some((peeled, outer_params)) = wrapped(last, scoping) else {
+        return bare_global(last, before.len(), scoping);
+    };
     let outer = peeled.call;
     let (arrow, _) = arrow_callee(outer)?;
     let first = sole_call(&arrow.body)?;
@@ -397,6 +399,33 @@ pub(super) fn find<'k, 'a>(
         decoder_params: layer.decoder_params,
         global: layer.global,
         global_param: layer.global_param,
+    })
+}
+
+fn bare_global<'k, 'a>(
+    statement: &'k Statement<'a>,
+    index: usize,
+    scoping: &Scoping,
+) -> Option<Envelope<'k, 'a>> {
+    let Statement::ExpressionStatement(statement) = statement else {
+        return None;
+    };
+    let Expression::CallExpression(call) = statement.expression.without_parentheses() else {
+        return None;
+    };
+    let peeled = unwrapped(call);
+    let (global, global_param) = global_call(peeled.call, scoping)?;
+    Some(Envelope {
+        statement: index,
+        wrappers: peeled.wrappers,
+        kept: peeled.kept,
+        outer: global,
+        outer_params: Vec::new(),
+        layers: 0,
+        decoders: None,
+        decoder_params: Vec::new(),
+        global,
+        global_param,
     })
 }
 
