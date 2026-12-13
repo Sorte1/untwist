@@ -201,8 +201,8 @@ pub fn load(extra: LibraryTables) -> bool {
         if extra.ids().iter().all(|id| loaded.ids.contains(id)) {
             return false;
         }
-        let (ids, table) = extra.into_parts();
-        loaded.base = Arc::new(Table::merge(vec![(*loaded.base).clone(), table]));
+        let (ids, parts) = extra.into_parts();
+        loaded.base = Arc::new(loaded.base.with_parts(parts));
         loaded.ids.extend(ids);
         loaded.rebuild();
         true

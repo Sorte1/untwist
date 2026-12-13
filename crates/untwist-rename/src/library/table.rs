@@ -1,7 +1,20 @@
 use rustc_hash::FxHashMap;
 
+use super::audit;
 use super::hash::mix;
-use super::lists::{number, Lists};
+use super::lists::Lists;
+
+mod inflate;
+mod parse;
+
+pub use inflate::inflate_with_limit;
+
+#[cfg(test)]
+use parse::parse_row;
+use parse::{parse_rows, parse_rows_by_fields, TextLines};
+
+#[cfg(test)]
+mod same_parse_tests;
 
 pub const HEADER: &str = "#untwist-library-table";
 pub const FORMAT: &str = "v2";
@@ -84,7 +97,7 @@ pub struct RowData {
     pub specific: u32,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
     pub loose: u32,
     pub exact: u64,
@@ -141,8 +154,14 @@ pub struct Table {
     pub rows: Vec<Row>,
     pub order: Vec<Row>,
     loose: rustc_hash::FxHashSet<u32>,
-    exact: FxHashMap<u64, (u32, u32)>,
     collection: bool,
+}
+
+#[derive(Clone)]
+pub(super) struct Parts {
+    strings: Vec<String>,
+    lists: Lists,
+    rows: Vec<Row>,
 }
 
 impl Table {
@@ -165,12 +184,23 @@ impl Table {
                 collection: false,
             })
             .collect();
-        Self::assemble(interner.strings, Lists::owned(&interner.lists), compact)
+        Self::assemble(Parts {
+            strings: interner.strings,
+            lists: Lists::owned(&interner.lists),
+            rows: compact,
+        })
     }
 
-    fn assemble(strings: Vec<String>, lists: Lists, rows: Vec<Row>) -> Self {
-        let (mut order, mut rows): (Vec<Row>, Vec<Row>) =
-            rows.into_iter().partition(|row| row.role == Role::Order);
+    fn assemble(
+        Parts {
+            strings,
+            lists,
+            mut rows,
+        }: Parts,
+    ) -> Self {
+        let is_order = |row: &Row| row.role == Role::Order;
+        let mut order: Vec<Row> = rows.iter().copied().filter(is_order).collect();
+        rows.retain(|row| !is_order(row));
         rows.sort_by_key(|row| row.exact);
         let mut table = Table {
             strings,
@@ -194,30 +224,58 @@ impl Table {
         });
         table.order = order;
         table.loose.reserve(table.rows.len());
-        table.exact.reserve(table.rows.len());
         table.collection = table.rows.iter().any(|row| row.collection);
-        for (index, row) in table.rows.iter().enumerate() {
-            table.loose.insert(row.loose);
-            let index = u32::try_from(index).unwrap_or(u32::MAX);
-            table
-                .exact
-                .entry(row.exact)
-                .and_modify(|(_, count)| *count += 1)
-                .or_insert((index, 1));
+        table.loose.extend(table.rows.iter().map(|row| row.loose));
+        if audit::auditing_tables() {
+            audit::check_exact_ranges(&table.rows);
         }
         table
     }
 
+    pub(super) fn into_parts(self) -> Parts {
+        Parts {
+            strings: self.strings,
+            lists: self.lists,
+            rows: self.rows.into_iter().chain(self.order).collect(),
+        }
+    }
+
+    pub(super) fn with_parts(&self, parts: Parts) -> Self {
+        let old = audit::auditing_tables()
+            .then(|| Table::merge(vec![self.clone(), Table::assemble(parts.clone())]));
+        let merged = Self::merge_parts(vec![self.clone().into_parts(), parts]);
+        if let Some(old) = old {
+            audit::check_merged_table(merged.same_as(&old));
+        }
+        merged
+    }
+
+    fn same_as(&self, other: &Table) -> bool {
+        self.strings == other.strings
+            && self.rows == other.rows
+            && self.order == other.order
+            && self.loose == other.loose
+            && self.collection == other.collection
+            && self.write("") == other.write("")
+    }
+
     pub fn merge(tables: Vec<Table>) -> Self {
+        Self::merge_parts(tables.into_iter().map(Table::into_parts).collect())
+    }
+
+    pub(super) fn merge_parts(mut parts: Vec<Parts>) -> Self {
+        if parts.len() == 1 {
+            return parts.pop().map(Self::assemble).unwrap_or_default();
+        }
         let mut strings: Vec<String> = Vec::new();
         let mut lists = Lists::default();
         let mut rows: Vec<Row> = Vec::new();
-        for table in tables {
+        for part in parts {
             let string_base = u32::try_from(strings.len()).unwrap_or(u32::MAX);
             let list_base = u32::try_from(lists.len()).unwrap_or(u32::MAX);
-            strings.extend(table.strings);
-            lists.append(table.lists, string_base);
-            rows.extend(table.rows.into_iter().chain(table.order).map(|row| Row {
+            strings.extend(part.strings);
+            lists.append(part.lists, string_base);
+            rows.extend(part.rows.into_iter().map(|row| Row {
                 label: row.label + string_base,
                 versions: row.versions + string_base,
                 module: row.module + string_base,
@@ -227,7 +285,11 @@ impl Table {
                 ..row
             }));
         }
-        Self::assemble(strings, lists, rows)
+        Self::assemble(Parts {
+            strings,
+            lists,
+            rows,
+        })
     }
 
     pub fn is_empty(&self) -> bool {
@@ -239,7 +301,13 @@ impl Table {
     }
 
     pub fn has_exact(&self, exact: u64) -> bool {
-        self.exact.contains_key(&exact)
+        self.rows
+            .binary_search_by_key(&exact, |row| row.exact)
+            .is_ok()
+    }
+
+    fn exact_range(&self, exact: u64) -> std::ops::Range<usize> {
+        exact_range(&self.rows, exact)
     }
 
     pub fn into_collection(self, known: &Table) -> Self {
@@ -253,7 +321,11 @@ impl Table {
                 ..row
             })
             .collect();
-        Self::assemble(self.strings, self.lists, rows)
+        Self::assemble(Parts {
+            strings: self.strings,
+            lists: self.lists,
+            rows,
+        })
     }
 
     pub fn has_loose(&self, key: u32) -> bool {
@@ -261,12 +333,7 @@ impl Table {
     }
 
     pub fn rows_for(&self, exact: u64) -> impl Iterator<Item = &Row> {
-        let (start, count) = self.exact.get(&exact).copied().unwrap_or((0, 0));
-        let start = start as usize;
-        self.rows
-            .get(start..start + count as usize)
-            .unwrap_or_default()
-            .iter()
+        self.rows[self.exact_range(exact)].iter()
     }
 
     pub fn text(&self, id: u32) -> &str {
@@ -377,10 +444,7 @@ impl Table {
             .into_iter()
             .map(|index| {
                 let exact = self.rows[index].exact;
-                let first = self
-                    .exact
-                    .get(&exact)
-                    .map_or(index as u32, |(first, _)| *first);
+                let first = self.exact_range(exact).start as u32;
                 let next = taken.entry(exact).or_default();
                 let row = self.rows[(first + *next) as usize];
                 *next += 1;
@@ -432,62 +496,61 @@ impl Table {
     }
 
     fn parse_in_chunks(text: &str, chunk: usize) -> Option<Self> {
-        let mut lines = TextLines { rest: text };
-        let mut header = lines.next()?.split('\t');
-        if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
-            return None;
+        parse_parts(text, chunk).map(Self::assemble)
+    }
+}
+
+pub(super) fn exact_range(rows: &[Row], exact: u64) -> std::ops::Range<usize> {
+    let start = rows.partition_point(|row| row.exact < exact);
+    let end = start + rows[start..].partition_point(|row| row.exact == exact);
+    start..end
+}
+
+fn parse_parts(text: &str, chunk: usize) -> Option<Parts> {
+    parse_parts_with(text, |lines, count, checked| {
+        let capacity = count.min(text.len() / MIN_ROW_BYTES);
+        let rows = parse_rows(
+            lines.clone(),
+            count,
+            Vec::with_capacity(capacity),
+            (checked, chunk),
+        );
+        if audit::auditing_tables() {
+            audit::check_parsed_rows(rows == parse_rows_by_fields(lines, count, checked));
         }
-        let checked = header.nth(1) == Some(COMPLETE_CHECKED);
-        let count = |line: Option<&str>, tag: &str| -> Option<usize> {
-            let (found, count) = line?.split_once('\t')?;
-            (found == tag).then(|| count.parse().ok()).flatten()
-        };
-        let strings_count = count(lines.next(), "#strings")?;
-        let strings: Vec<String> = lines
-            .by_ref()
-            .take(strings_count)
-            .map(str::to_string)
-            .collect();
-        let lists_count = count(lines.next(), "#lists")?;
-        let list_lines: Vec<&str> = lines.by_ref().take(lists_count).collect();
-        let lists = Lists::from_lines(&list_lines);
-        let rows_count = count(lines.next(), "#rows")?;
-        let rows = Vec::with_capacity(rows_count.min(text.len() / MIN_ROW_BYTES));
-        let rows = parse_rows(lines.take(rows_count), rows, (checked, chunk))?;
-        Some(Self::assemble(strings, lists, rows))
-    }
+        rows
+    })
 }
 
-fn parse_rows<'t>(
-    mut lines: impl Iterator<Item = &'t str>,
-    mut rows: Vec<Row>,
-    (checked, chunk): (bool, usize),
-) -> Option<Vec<Row>> {
-    while parse_row_chunk(&mut lines, &mut rows, checked, chunk.max(1))? {}
-    Some(rows)
-}
-
-#[inline(never)]
-fn parse_row_chunk<'t>(
-    lines: &mut impl Iterator<Item = &'t str>,
-    rows: &mut Vec<Row>,
-    checked: bool,
-    chunk: usize,
-) -> Option<bool> {
-    for _ in 0..chunk {
-        let Some(line) = lines.next() else {
-            return Some(false);
-        };
-        let row = parse_row(line)?;
-        rows.push(match (row.role, checked) {
-            (Role::Complete, false) => Row {
-                role: Role::Module,
-                ..row
-            },
-            _ => row,
-        });
+fn parse_parts_with<'t>(
+    text: &'t str,
+    read_rows: impl FnOnce(TextLines<'t>, usize, bool) -> Option<Vec<Row>>,
+) -> Option<Parts> {
+    let mut lines = TextLines { rest: text };
+    let mut header = lines.next()?.split('\t');
+    if header.next() != Some(HEADER) || header.next() != Some(FORMAT) {
+        return None;
     }
-    Some(true)
+    let checked = header.nth(1) == Some(COMPLETE_CHECKED);
+    let count = |line: Option<&str>, tag: &str| -> Option<usize> {
+        let (found, count) = line?.split_once('\t')?;
+        (found == tag).then(|| count.parse().ok()).flatten()
+    };
+    let strings_count = count(lines.next(), "#strings")?;
+    let strings: Vec<String> = lines
+        .by_ref()
+        .take(strings_count)
+        .map(str::to_string)
+        .collect();
+    let lists_count = count(lines.next(), "#lists")?;
+    let list_lines: Vec<&str> = lines.by_ref().take(lists_count).collect();
+    let lists = Lists::from_lines(&list_lines);
+    let rows_count = count(lines.next(), "#rows")?;
+    Some(Parts {
+        strings,
+        lists,
+        rows: read_rows(lines, rows_count, checked)?,
+    })
 }
 
 fn list_order<'r>(rows: impl Iterator<Item = &'r Row>, count: usize) -> Vec<u32> {
@@ -503,74 +566,12 @@ fn list_order<'r>(rows: impl Iterator<Item = &'r Row>, count: usize) -> Vec<u32>
     order
 }
 
-struct TextLines<'t> {
-    rest: &'t str,
-}
-
-impl<'t> Iterator for TextLines<'t> {
-    type Item = &'t str;
-
-    fn next(&mut self) -> Option<&'t str> {
-        if self.rest.is_empty() {
-            return None;
-        }
-        let Some(at) = memchr::memchr(b'\n', self.rest.as_bytes()) else {
-            return Some(std::mem::take(&mut self.rest));
-        };
-        let line = &self.rest[..at];
-        self.rest = &self.rest[at + 1..];
-        Some(line.strip_suffix('\r').unwrap_or(line))
-    }
-}
-
-const ROW_FIELDS: usize = 10;
-
-fn row_fields(line: &str) -> Option<[&str; ROW_FIELDS]> {
-    let mut fields = [""; ROW_FIELDS];
-    let (mut index, mut start) = (0, 0);
-    for (at, byte) in line.bytes().enumerate() {
-        if byte == b'\t' {
-            *fields.get_mut(index)? = line.get(start..at)?;
-            index += 1;
-            start = at + 1;
-        }
-    }
-    *fields.get_mut(index)? = line.get(start..)?;
-    (index + 1 == ROW_FIELDS).then_some(fields)
-}
-
-fn parse_row(line: &str) -> Option<Row> {
-    let [loose, exact, label, versions, module, role, own, inner, outer, specific] =
-        row_fields(line)?;
-    Some(Row {
-        loose: u32::from_str_radix(loose, 16).ok()?,
-        exact: u64::from_str_radix(exact, 16).ok()?,
-        label: number(label)?,
-        versions: number(versions)?,
-        module: number(module)?,
-        role: Role::from_code(role)?,
-        own: number(own)?,
-        inner: number(inner)?,
-        outer: number(outer)?,
-        specific: number(specific)?,
-        collection: false,
-    })
-}
-
 const MIN_ROW_BYTES: usize = 40;
 const ROW_CHUNK: usize = 1 << 10;
 pub const INFLATED_LIMIT: usize = 256 << 20;
-const GZIP_HEADER: usize = 10;
-const GZIP_TRAILER: usize = 8;
 
 pub fn inflate(data: &[u8]) -> Option<String> {
     inflate_with_limit(data, INFLATED_LIMIT)
-}
-
-pub fn inflate_with_limit(data: &[u8], limit: usize) -> Option<String> {
-    let body = data.get(GZIP_HEADER..data.len().checked_sub(GZIP_TRAILER)?)?;
-    let raw = miniz_oxide::inflate::decompress_to_vec_with_limit(body, limit).ok()?;
-    String::from_utf8(raw).ok()
 }
 
 fn builtin_sources() -> Vec<(&'static str, &'static [u8])> {
@@ -584,7 +585,7 @@ fn builtin_sources() -> Vec<(&'static str, &'static [u8])> {
 
 pub struct LibraryTables {
     ids: Vec<String>,
-    table: Table,
+    parts: Parts,
 }
 
 impl LibraryTables {
@@ -596,7 +597,7 @@ impl LibraryTables {
         let id = text.lines().next()?.split('\t').nth(2)?.to_string();
         Some(Self {
             ids: vec![id],
-            table: Table::parse(text)?,
+            parts: parse_parts(text, ROW_CHUNK)?,
         })
     }
 
@@ -604,26 +605,40 @@ impl LibraryTables {
         &self.ids
     }
 
-    pub(super) fn into_parts(self) -> (Vec<String>, Table) {
-        (self.ids, self.table)
+    pub(super) fn into_parts(self) -> (Vec<String>, Parts) {
+        (self.ids, self.parts)
     }
 }
 
 pub(super) fn builtin_tables() -> (Vec<String>, Table) {
     let mut ids = Vec::new();
-    let mut tables = Vec::new();
+    let mut parts = Vec::new();
     for (id, data) in builtin_sources() {
-        if let Some(table) = inflate(data).and_then(|text| Table::parse(&text)) {
+        if let Some(part) = inflate(data).and_then(|text| parse_parts(&text, ROW_CHUNK)) {
             ids.push(id.to_string());
-            tables.push(table);
+            parts.push(part);
         }
     }
-    let table = match tables.len() {
+    let table = match parts.is_empty() {
+        true => Table::default(),
+        false => Table::merge_parts(parts),
+    };
+    if audit::auditing_tables() {
+        audit::check_merged_table(table.same_as(&builtin_tables_one_by_one()));
+    }
+    (ids, table)
+}
+
+fn builtin_tables_one_by_one() -> Table {
+    let tables: Vec<Table> = builtin_sources()
+        .into_iter()
+        .filter_map(|(_, data)| inflate(data).and_then(|text| Table::parse(&text)))
+        .collect();
+    match tables.len() {
         0 => Table::default(),
         1 => tables.into_iter().next().unwrap_or_default(),
         _ => Table::merge(tables),
-    };
-    (ids, table)
+    }
 }
 
 pub use super::registry::{current, load, loaded_ids};

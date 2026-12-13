@@ -73,6 +73,7 @@ impl Switch {
 
 static NAMES: Switch = Switch::new("UNTWIST_NAMES_AUDIT");
 static SHAPES: Switch = Switch::new("UNTWIST_SHAPES_AUDIT");
+static TABLES: Switch = Switch::new("UNTWIST_TABLES_AUDIT");
 
 #[cfg(feature = "test-hooks")]
 static QUIET_HITS: AtomicU64 = AtomicU64::new(0);
@@ -80,12 +81,73 @@ static QUIET_HITS: AtomicU64 = AtomicU64::new(0);
 #[cfg(feature = "test-hooks")]
 static SHAPE_CHECKS: AtomicU64 = AtomicU64::new(0);
 
+#[cfg(feature = "test-hooks")]
+static TABLE_CHECKS: AtomicU64 = AtomicU64::new(0);
+
 pub fn auditing() -> bool {
     NAMES.on()
 }
 
 pub fn auditing_shapes() -> bool {
     SHAPES.on()
+}
+
+pub fn auditing_tables() -> bool {
+    TABLES.on()
+}
+
+#[doc(hidden)]
+pub fn audit_tables_for_tests(on: bool) {
+    TABLES.force(on);
+}
+
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub fn table_checks_for_tests() -> u64 {
+    TABLE_CHECKS.load(Ordering::SeqCst)
+}
+
+fn table_checked() {
+    #[cfg(feature = "test-hooks")]
+    TABLE_CHECKS.fetch_add(1, Ordering::SeqCst);
+}
+
+pub(super) fn check_parsed_rows(same: bool) {
+    table_checked();
+    if !same {
+        TABLES.violation("tables audit: the canonical row reader differs from the field split");
+    }
+}
+
+pub(super) fn check_exact_ranges(rows: &[super::table::Row]) {
+    table_checked();
+    let mut first: rustc_hash::FxHashMap<u64, (usize, usize)> = rustc_hash::FxHashMap::default();
+    for (index, row) in rows.iter().enumerate() {
+        first
+            .entry(row.exact)
+            .and_modify(|(_, count)| *count += 1)
+            .or_insert((index, 1));
+    }
+    let differs = first.iter().any(|(&exact, &(start, count))| {
+        super::table::exact_range(rows, exact) != (start..start + count)
+    });
+    if differs {
+        TABLES.violation("tables audit: a binary-searched exact range differs from the hashed one");
+    }
+}
+
+pub(super) fn check_inflated(same: bool) {
+    table_checked();
+    if !same {
+        TABLES.violation("tables audit: a table inflated into a stated-size buffer differs from the growing inflate");
+    }
+}
+
+pub(super) fn check_merged_table(same: bool) {
+    table_checked();
+    if !same {
+        TABLES.violation("tables audit: a table merged from parsed parts differs from one merged from whole tables");
+    }
 }
 
 #[doc(hidden)]
