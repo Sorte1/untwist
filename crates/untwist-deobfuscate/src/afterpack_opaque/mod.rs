@@ -1,3 +1,4 @@
+mod late;
 mod numeric;
 mod plan;
 mod prelude;
@@ -49,7 +50,11 @@ pub struct FoldAfterpackOpaque {
     settled: bool,
     before_decode: bool,
     rerun: bool,
+    module_tries: u8,
+    folded_once: bool,
 }
+
+const MODULE_TRIES: u8 = 4;
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(FoldAfterpackOpaque::default())
@@ -86,7 +91,7 @@ fn proven(program: &Program<'_>, scoping: &Scoping, mut preludes: Vec<Prelude>) 
     if patched_by_another_input(&GLOBAL_OBJECT) {
         return Vec::new();
     }
-    let module = has_module_syntax(program);
+    let module = has_module_syntax(program) || program.source_type.is_module();
     let first = (!module).then(|| prelude::runs_first(program)).flatten();
     let all_first = preludes.iter().all(|prelude| Some(prelude.scope) == first);
     if !all_first && !global_intact(program, scoping, module, &preludes) {
@@ -104,6 +109,9 @@ struct Known {
 
 fn known(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<Known> {
     let mut preludes = prelude::find(program, scoping);
+    if program.source_type.is_module() {
+        preludes.extend(late::find(program, scoping));
+    }
     if !unsafe_lane && !preludes.is_empty() {
         preludes = proven(program, scoping, preludes);
     }
@@ -113,7 +121,7 @@ fn known(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<
     let owners = owners(&preludes);
     let pieces: Vec<_> = preludes.iter().map(|p| p.pieces.clone()).collect();
     let uses = uses::scan(program, scoping, &owners, &pieces);
-    let folded = plan::foldable(&preludes, &uses);
+    let folded = plan::foldable(&preludes, &uses, false);
     Some(Known {
         preludes,
         owners,
@@ -139,10 +147,16 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
         mut uses,
         folded,
     } = known(program, scoping, unsafe_lane)?;
-    let callee = Callee::new(program, scoping, &folded, unsafe_lane);
+    let early = late::classify(program, scoping, &preludes, &owners, &mut uses);
+    let mut values = plan::foldable(&preludes, &uses, true);
+    values.extend(folded);
+    let callee = Callee::new(program, scoping, &values, unsafe_lane);
     let printed = ErrorText::of(program, &callee);
     uses.mark_printed(&printed);
+    let early = early.settle(&printed, &mut uses);
+    let folded = plan::foldable(&preludes, &uses, true);
     let mut plan = plan::plan(&preludes, &uses, &owners, folded);
+    plan.reads.extend(early);
     plan.callees = printed.callable_logicals().clone();
     Some(plan)
 }
@@ -185,9 +199,13 @@ impl<'a> Pass<'a> for FoldAfterpackOpaque {
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if !self.runs_now() {
+        let retry = program.source_type.is_module()
+            && !self.folded_once
+            && self.module_tries < MODULE_TRIES;
+        if !self.runs_now() && !retry {
             return;
         }
+        self.module_tries += 1;
         if !names_the_global(cx.scoping()) || scope_hazard(cx.scoping()).is_some() {
             return;
         }
@@ -198,6 +216,7 @@ impl<'a> Pass<'a> for FoldAfterpackOpaque {
         if changes == 0 {
             return;
         }
+        self.folded_once = true;
         FOLDED.with(|folded| folded.set(true));
         cx.changed_by(changes);
         *cx.scoping_mut() = untwist_core::semantic::build_scoping(program).scoping;

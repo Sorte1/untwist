@@ -38,7 +38,7 @@ fn global_keys() -> &'static [&'static str] {
     })
 }
 
-fn every_builtin() -> &'static Reliance {
+pub(super) fn every_builtin() -> &'static Reliance {
     static MEMBERS: OnceLock<[Members; 1]> = OnceLock::new();
     static RELIANCE: OnceLock<Reliance> = OnceLock::new();
     RELIANCE.get_or_init(|| Reliance {
@@ -85,14 +85,14 @@ impl<'a> Visit<'a> for Keys<'_> {
     }
 }
 
-fn constant_reads(program: &Program<'_>, scoping: &Scoping, plan: &Plan) -> Vec<(Span, Const)> {
+pub(super) fn constant_reads(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    decoded: &[(Span, Const)],
+) -> Vec<(Span, Const)> {
     let mut keys = Keys {
         scoping,
-        decoded: plan
-            .decoded
-            .iter()
-            .map(|(span, value)| (*span, value))
-            .collect(),
+        decoded: decoded.iter().map(|(span, value)| (*span, value)).collect(),
         constants: FxHashMap::default(),
         reads: Vec::new(),
     };
@@ -106,7 +106,7 @@ pub(super) fn intact_once_decoded(program: &Program<'_>, scoping: &Scoping, plan
     if !plan.unwrap {
         return false;
     }
-    let keys = constant_reads(program, scoping, plan);
+    let keys = constant_reads(program, scoping, &plan.decoded);
     let allocator = Allocator::default();
     let builder = AstBuilder::new(&allocator);
     let mut view = program.clone_in(&allocator);

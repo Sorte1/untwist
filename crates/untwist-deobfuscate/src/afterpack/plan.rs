@@ -61,7 +61,7 @@ impl Reach {
     }
 }
 
-fn call_text(callee: &str, call: &CallExpression<'_>) -> String {
+pub(super) fn call_text(callee: &str, call: &CallExpression<'_>) -> String {
     let arguments: Vec<String> = call
         .arguments
         .iter()
@@ -71,7 +71,7 @@ fn call_text(callee: &str, call: &CallExpression<'_>) -> String {
     format!("{callee}({})", arguments.join(", "))
 }
 
-fn literal_call(call: &CallExpression<'_>) -> bool {
+pub(super) fn literal_call(call: &CallExpression<'_>) -> bool {
     !call.optional
         && call.arguments.iter().all(|argument| {
             argument
@@ -245,7 +245,7 @@ fn global_name_free(scoping: &Scoping) -> bool {
     !declared && !written && !is_foreign_global(GLOBAL)
 }
 
-fn unprinted(
+pub(super) fn unprinted(
     program: &Program<'_>,
     scoping: &Scoping,
     found: Vec<(Span, Const, SymbolId)>,

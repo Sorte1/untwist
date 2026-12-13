@@ -14,6 +14,12 @@ All notable changes to this project are documented in this file. The format is b
   kept alone or paired with scopeDeepen, plus string, identifier, inflation, complexity and
   sourceType settings. Default lane 30 of 190, `--unsafe` 56 of 190; failures are only
   leftover machinery, never different output, and are ranked by cause in `EXPECT`.
+- AfterPack ES module output: `inline-afterpack-module-init` inlines the run-once init function
+  where the module calls it (only when every import is a `node:` built-in, so no import can call an
+  export first), counter steps are removed at module top level, the opaque key that the module sets
+  after its helpers is folded read by read (`undefined` before it is set, its value once every
+  caller runs after), and the top-level string decoders decode. All five module fixtures decode
+  under `--unsafe`; module-mode output of a classic script still keeps its top-level envelope.
 
 ### Changed
 

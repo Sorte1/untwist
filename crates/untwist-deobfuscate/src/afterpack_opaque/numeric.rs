@@ -5,7 +5,7 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::fold::{fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
@@ -20,12 +20,22 @@ enum Value {
     Global,
 }
 
+pub(super) enum Mode {
+    Leading,
+    Late {
+        aliases: FxHashSet<SymbolId>,
+        defining: Option<SymbolId>,
+    },
+    Early(FxHashSet<SymbolId>),
+}
+
 pub(super) struct Numeric<'s> {
     pub(super) scoping: &'s Scoping,
     pub(super) scope: ScopeId,
     pub(super) params: Span,
     pub(super) values: FxHashMap<SymbolId, Const>,
     pub(super) touched_global: Cell<bool>,
+    pub(super) mode: Mode,
 }
 
 fn is_numeric_unary(operator: UnaryOperator) -> bool {
@@ -75,11 +85,35 @@ impl Numeric<'_> {
             return Some(Value::Global);
         }
         let symbol = resolved_symbol(id, self.scoping).filter(|symbol| self.owns(*symbol))?;
+        match &self.mode {
+            Mode::Leading => self.leading_read(symbol),
+            Mode::Late { aliases, defining } => {
+                if aliases.contains(&symbol) {
+                    return Some(Value::Global);
+                }
+                if let Some(value) = self.values.get(&symbol) {
+                    return Some(Value::Plain(value.clone()));
+                }
+                (*defining == Some(symbol) && self.plain_var(symbol))
+                    .then_some(Value::Plain(Const::Undefined))
+            }
+            Mode::Early(chain) => (chain.contains(&symbol) && self.plain_var(symbol))
+                .then_some(Value::Plain(Const::Undefined)),
+        }
+    }
+
+    fn leading_read(&self, symbol: SymbolId) -> Option<Value> {
         if let Some(value) = self.values.get(&symbol) {
             return Some(Value::Plain(value.clone()));
         }
         self.hoisted_var(symbol)
             .then_some(Value::Plain(Const::Undefined))
+    }
+
+    fn plain_var(&self, symbol: SymbolId) -> bool {
+        self.scoping
+            .symbol_flags(symbol)
+            .contains(SymbolFlags::FunctionScopedVariable)
     }
 
     fn hoisted_var(&self, symbol: SymbolId) -> bool {

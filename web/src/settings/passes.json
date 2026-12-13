@@ -1,5 +1,10 @@
 [
   {
+    "name": "inline-afterpack-module-init",
+    "stage": "prepare",
+    "unsafe": false
+  },
+  {
     "name": "decode-afterpack-strings",
     "stage": "prepare",
     "unsafe": false
