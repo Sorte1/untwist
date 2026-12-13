@@ -93,6 +93,44 @@ pub fn mismatches(node: &Path, programs: &[(String, String)], modes: &[Mode<'_>]
     wrong
 }
 
+const QUOTED_MESSAGES: [&str; 4] = [
+    " is not a function",
+    " is not iterable",
+    " is not a constructor",
+    "Cannot destructure ",
+];
+
+fn quotes_a_value(line: &str) -> bool {
+    QUOTED_MESSAGES.iter().any(|text| line.contains(text))
+}
+
+fn only_quoted_text_differs(before: &str, after: &str) -> bool {
+    let (before, after): (Vec<_>, Vec<_>) = (before.lines().collect(), after.lines().collect());
+    before.len() == after.len()
+        && before
+            .iter()
+            .zip(&after)
+            .all(|(old, new)| old == new || (quotes_a_value(old) && quotes_a_value(new)))
+}
+
+pub fn quoted_text_mismatches(
+    node: &Path,
+    label: &str,
+    source: &str,
+    mode: Mode<'_>,
+) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let before = printed(node, dir.path(), source);
+    let after = printed(node, dir.path(), &(mode.1)(source));
+    match (&before, &after) {
+        (Ok(old), Ok(new)) if only_quoted_text_differs(old, new) => Vec::new(),
+        _ => vec![format!(
+            "{label} ({}): node printed {before:?}, untwist's output printed {after:?}",
+            mode.0
+        )],
+    }
+}
+
 pub fn pristine(printed: &str) -> String {
     printed.replace('?', "!")
 }

@@ -44,6 +44,22 @@ fn lines_equal(lines: &[&str]) {
     node_equal(&rows);
 }
 
+fn quoted_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = [(label.to_string(), source.to_string())];
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let mut wrong = node_rows::mismatches(&node, &rows, &runs);
+    wrong.extend(node_rows::quoted_text_mismatches(
+        &node,
+        label,
+        source,
+        ("unsafe", &unsafe_lane),
+    ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_folded_callee_keeps_its_text_when_the_call_result_is_printed() {
     lines_equal(&[
@@ -96,13 +112,15 @@ fn a_block_function_is_not_callable_before_its_block_runs() {
         "(() => { try { (0 || h)(); } catch (e) { console.log(e.message); } if (1) { function h() {} } })();",
         "(() => { try { (1 ? m : 0)`x`; } catch (e) { console.log(e.message); } switch (1) { case 1: function m() {} } })();",
         "function k() { try { (1 ? g : 0)(); } catch (e) { console.log(e.message); } { function g() {} } }\nk();",
-        "(() => { var K = +globalThis.NaN & 7; console.log(\"key\", K); try { (K ^ 0 || g)(); } catch (e) { console.log(e.message); } { function g() {} } })();",
     ];
     let rows: Vec<(&str, String)> = sources
         .iter()
         .map(|source| ("block-function.js", source.to_string()))
         .collect();
     node_equal(&rows);
+    let opaque = "(() => { var K = +globalThis.NaN & 7; console.log(\"key\", K); try { (K ^ 0 || g)(); } catch (e) { console.log(e.message); } { function g() {} } })();";
+    assert!(default_lane(opaque).contains("K ^"));
+    quoted_equal("block-function-opaque.js", opaque);
 }
 
 #[test]

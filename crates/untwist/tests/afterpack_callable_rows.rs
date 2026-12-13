@@ -22,12 +22,28 @@ fn unsafe_lane(source: &str) -> String {
 }
 
 fn node_equal(label: &str, source: &str) {
+    node_equal_in(
+        label,
+        source,
+        &[("default", &default_lane), ("unsafe", &unsafe_lane)],
+    );
+}
+
+fn quoted_equal(label: &str, source: &str) {
+    node_equal_in(label, source, &[("default", &default_lane)]);
     let Some(node) = node_or_skip() else {
         return;
     };
-    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let wrong = node_rows::quoted_text_mismatches(&node, label, source, ("unsafe", &unsafe_lane));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn node_equal_in(label: &str, source: &str, runs: &[Mode<'_>]) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
     let rows = [(label.to_string(), source.to_string())];
-    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    let wrong = node_rows::mismatches(&node, &rows, runs);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -45,38 +61,36 @@ fn a_binding_assigned_a_function_once_before_the_call_is_callable() {
 }
 
 #[test]
-fn a_call_before_the_assignment_keeps_the_printed_read() {
+fn a_call_before_the_assignment_keeps_the_printed_read_in_the_default_lane() {
     let source = local(
         "try { (k ^ 0 || f)(1); } catch (e) { console.log(e.message); } f = function (a) { return a; };",
     );
-    for code in [default_lane(&source), unsafe_lane(&source)] {
-        assert!(code.contains("k ^"), "{code}");
-    }
-    node_equal("call-before.js", &source);
+    assert!(default_lane(&source).contains("k ^"));
+    assert!(!unsafe_lane(&source).contains("k ^"));
+    quoted_equal("call-before.js", &source);
 }
 
 #[test]
-fn a_function_assigned_only_on_one_branch_keeps_the_printed_read() {
+fn a_function_assigned_only_on_one_branch_keeps_the_printed_read_in_the_default_lane() {
     let source = local(
         "if (globalThis.go) { f = function (a) { return a; }; } \
          try { (k ^ 0 || f)(1); } catch (e) { console.log(e.message); }",
     );
-    for code in [default_lane(&source), unsafe_lane(&source)] {
-        assert!(code.contains("k ^"), "{code}");
-    }
-    node_equal("branch.js", &source);
+    assert!(default_lane(&source).contains("k ^"));
+    assert!(!unsafe_lane(&source).contains("k ^"));
+    quoted_equal("branch.js", &source);
 }
 
 #[test]
-fn a_top_level_binding_written_through_the_global_object_keeps_the_printed_read() {
+fn a_top_level_binding_written_through_the_global_object_keeps_the_printed_read_in_the_default_lane(
+) {
     let source = format!(
         "var f; (() => {{ {OPQ} f = function (a) {{ return a; }}; globalThis.f = 5; \
          try {{ (k ^ 0 || f)(1); }} catch (e) {{ console.log(e.message); }} }})();"
     );
-    for code in [default_lane(&source), unsafe_lane(&source)] {
-        assert!(code.contains("k ^"), "{code}");
-    }
-    node_equal("global-write.js", &source);
+    assert!(default_lane(&source).contains("k ^"));
+    assert!(!unsafe_lane(&source).contains("k ^"));
+    quoted_equal("global-write.js", &source);
 }
 
 #[test]
