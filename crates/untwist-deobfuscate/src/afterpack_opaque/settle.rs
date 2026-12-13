@@ -51,6 +51,68 @@ fn value(expr: &Expression<'_>) -> Option<Const> {
     }
 }
 
+fn index_of(key: &Expression<'_>) -> Option<usize> {
+    match value(key)? {
+        Const::Num(number) if number >= 0.0 && number.fract() == 0.0 => Some(number as usize),
+        _ => None,
+    }
+}
+
+fn truthiness(expr: &Expression<'_>) -> Option<bool> {
+    if let Some(known) = value(expr) {
+        return Some(truthy(&known));
+    }
+    match expr {
+        Expression::ParenthesizedExpression(inner) => truthiness(&inner.expression),
+        Expression::ArrayExpression(_) | Expression::ObjectExpression(_) => Some(true),
+        Expression::LogicalExpression(logical) => {
+            let left = truthiness(&logical.left)?;
+            match (logical.operator, left) {
+                (LogicalOperator::And, false) | (LogicalOperator::Or, true) => Some(left),
+                (LogicalOperator::Coalesce, _) => None,
+                _ => truthiness(&logical.right),
+            }
+        }
+        _ => None,
+    }
+}
+
+fn inert(expr: &Expression<'_>) -> bool {
+    match expr {
+        Expression::ParenthesizedExpression(inner) => inert(&inner.expression),
+        Expression::ArrayExpression(array) => array
+            .elements
+            .iter()
+            .all(|element| element.as_expression().is_some_and(is_literal)),
+        Expression::LogicalExpression(logical) => {
+            logical.operator != LogicalOperator::Coalesce
+                && inert(&logical.left)
+                && inert(&logical.right)
+        }
+        other => value(other).is_some(),
+    }
+}
+
+fn picked_array<'k, 'a>(object: &'k mut Expression<'a>) -> Option<&'k mut ArrayExpression<'a>> {
+    match object {
+        Expression::ArrayExpression(array) => Some(array),
+        Expression::ParenthesizedExpression(inner) => picked_array(&mut inner.expression),
+        Expression::LogicalExpression(logical) => {
+            let left = truthiness(&logical.left)?;
+            match (logical.operator, left) {
+                (LogicalOperator::Or, true) => picked_array(&mut logical.left),
+                (LogicalOperator::Or, false) | (LogicalOperator::And, true)
+                    if inert(&logical.left) =>
+                {
+                    picked_array(&mut logical.right)
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 fn is_literal(expr: &Expression<'_>) -> bool {
     matches!(
         expr,
@@ -104,7 +166,36 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         self.folded += 1;
     }
 
+    fn pick_element(&mut self, it: &mut Expression<'a>) {
+        let Expression::ComputedMemberExpression(member) = it else {
+            return;
+        };
+        if !self.callees.contains(&member.span) {
+            return;
+        }
+        let Some(index) = index_of(&member.expression) else {
+            return;
+        };
+        let Some(array) = picked_array(&mut member.object) else {
+            return;
+        };
+        let literal_rest =
+            array.elements.iter().enumerate().all(|(at, element)| {
+                at == index || element.as_expression().is_some_and(is_literal)
+            });
+        let picked = array
+            .elements
+            .get_mut(index)
+            .and_then(|e| e.as_expression_mut());
+        let Some(picked) = picked.filter(|_| literal_rest) else {
+            return;
+        };
+        *it = picked.take_in(self.cx);
+        self.folded += 1;
+    }
+
     fn pick(&mut self, it: &mut Expression<'a>) {
+        self.pick_element(it);
         let Expression::LogicalExpression(logical) = it else {
             return;
         };
