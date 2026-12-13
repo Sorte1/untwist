@@ -26,6 +26,32 @@ pub(super) fn call_of<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k CallEx
     }
 }
 
+pub(super) fn returned_call<'k, 'a>(
+    statement: &'k Statement<'a>,
+) -> Option<&'k CallExpression<'a>> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return None;
+    };
+    let [declarator] = declaration.declarations.as_slice() else {
+        return None;
+    };
+    match declarator.init.as_ref()?.without_parentheses() {
+        Expression::CallExpression(call) => Some(call),
+        _ => None,
+    }
+}
+
+fn into_returned_call(statement: Statement<'_>) -> Option<CallExpression<'_>> {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return None;
+    };
+    let declarator = declaration.unbox().declarations.into_iter().next()?;
+    match stripped(declarator.init?) {
+        Expression::CallExpression(call) => Some(call.unbox()),
+        _ => None,
+    }
+}
+
 fn suspends(expr: &Expression<'_>) -> bool {
     let mut found = false;
     let mut expression = |it: &Expression<'_>| {
@@ -117,13 +143,43 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
             self.settled(sentinels, arrow.body.into_expression(), &mut statements);
             return Some(self.block(statements));
         }
-        let mut statements = into_body(arrow);
-        let Statement::ReturnStatement(ret) = statements.pop()? else {
-            return None;
-        };
-        let value = ret.unbox().argument?;
-        self.settled(sentinels, value, &mut statements);
+        let statements = self.settled_tail(into_body(arrow), sentinels)?;
         Some(self.block(statements))
+    }
+
+    fn settled_branch(&self, branch: Statement<'a>, sentinels: Sentinels) -> Option<Statement<'a>> {
+        let statements = match branch {
+            Statement::BlockStatement(block) => block.unbox().body.into_iter().collect(),
+            other => vec![other],
+        };
+        Some(self.block(self.settled_tail(statements, sentinels)?))
+    }
+
+    fn settled_tail(
+        &self,
+        mut statements: Vec<Statement<'a>>,
+        sentinels: Sentinels,
+    ) -> Option<Vec<Statement<'a>>> {
+        match statements.pop()? {
+            Statement::ReturnStatement(ret) => {
+                let value = ret.unbox().argument?;
+                self.settled(sentinels, value, &mut statements);
+            }
+            Statement::IfStatement(branch) => {
+                let branch = branch.unbox();
+                let consequent = self.settled_branch(branch.consequent, sentinels)?;
+                let alternate = self.settled_branch(branch.alternate?, sentinels)?;
+                statements.push(Statement::new_if_statement(
+                    branch.span,
+                    branch.test,
+                    consequent,
+                    Some(alternate),
+                    self.cx,
+                ));
+            }
+            _ => return None,
+        }
+        Some(statements)
     }
 
     fn param(&self, arrow: &mut ArrowFunctionExpression<'a>) -> Option<BindingPattern<'a>> {
@@ -334,11 +390,10 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
 
     fn built(
         &self,
-        statement: Statement<'a>,
+        call: CallExpression<'a>,
         kind: Kind,
         sentinels: Sentinels,
     ) -> Option<Statement<'a>> {
-        let call = into_call(statement)?;
         match kind {
             Kind::EachOf | Kind::EachOfHeld | Kind::EachIn => self.each(call, kind, sentinels),
             Kind::While => self.looped(call, sentinels),
@@ -350,14 +405,45 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
 
 impl<'a> Rewrite<'_, 'a, '_> {
     fn statements(&mut self, it: &mut AVec<'a, Statement<'a>>) {
+        let returning = it.iter().any(|statement| {
+            returned_call(statement).is_some_and(|call| self.sites.contains_key(&call.span))
+        });
         for statement in it.iter_mut() {
             let Some(site) = call_of(statement).and_then(|call| self.sites.remove(&call.span))
             else {
                 continue;
             };
-            let taken = statement.take_in(self.cx);
-            if let Some(built) = self.built(taken, site.kind, site.sentinels) {
+            let Some(call) = into_call(statement.take_in(self.cx)) else {
+                continue;
+            };
+            if let Some(built) = self.built(call, site.kind, site.sentinels) {
                 *statement = built;
+                self.changes += 1;
+            }
+        }
+        if returning {
+            self.returning(it);
+        }
+    }
+
+    fn returning(&mut self, it: &mut AVec<'a, Statement<'a>>) {
+        let taken = it.take_in(self.cx);
+        let mut skip_next = false;
+        for statement in taken {
+            if std::mem::take(&mut skip_next) {
+                continue;
+            }
+            let site = returned_call(&statement).and_then(|call| self.sites.remove(&call.span));
+            let Some(site) = site else {
+                it.push(statement);
+                continue;
+            };
+            let Some(call) = into_returned_call(statement) else {
+                continue;
+            };
+            if let Some(built) = self.built(call, site.kind, site.sentinels) {
+                it.push(built);
+                skip_next = true;
                 self.changes += 1;
             }
         }

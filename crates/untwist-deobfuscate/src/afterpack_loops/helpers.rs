@@ -27,6 +27,7 @@ pub(super) struct Sentinels {
     pub(super) undefined: SymbolId,
     pub(super) skip: SymbolId,
     pub(super) stop: SymbolId,
+    pub(super) boxed: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -225,6 +226,7 @@ impl Known {
             undefined: self.sentinel(pending, b'U', Value::Undefined)?,
             skip: self.sentinel(pending, b'C', Value::Fresh)?,
             stop: self.sentinel(pending, b'B', Value::Fresh)?,
+            boxed: false,
         };
         (found.skip != found.stop && pending.free.len() == 3).then_some(found)
     }

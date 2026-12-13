@@ -415,7 +415,8 @@ taken for such a value. Engine error messages print the source text of a callee,
 an iterated value and the source of an array or object pattern (`m is not a function`,
 `Cannot destructure property 'a' of 'm' as it is undefined.`), so both lanes keep a read there, and the statements
 it needs, unless the call provably reaches a function: one declared or bound to a function
-literal, or, in the unsafe lane, a built-in such as `RegExp` or `Reflect.construct`. The counter
+literal, or, in the unsafe lane, a built-in such as `RegExp`, `isNaN` or `Reflect.construct`, or
+the function a call of the built-in `Function` returns. The counter
 steps above stay in such a place for the same reason; the counter's other steps still go, since
 nothing reads the count. The unsafe lane takes as a premise that no code reads how such a message
 spells the opaque test, an opaque predicate pick or a copy chain, so it folds `k ^ C || x` to `x`,
@@ -442,23 +443,33 @@ as in `[a ? x : y].map(f).join(",")`, is still fine).
 With the opaque value folded, the medium and harder presets' state machines
 (`let s = 2; while ((s ^ 0) !== 3) s = (s ^ 0) === 1 ? (b(), 3) : (s ^ 0) === 0 ? (a(), 1) : ...`)
 are plain sequences. Both lanes replace the loop by the branches' statements in the order the states
-run when the state starts at a number, every branch ends in a number, no state is reached twice and
+run when the state starts at a number, every branch ends in a number, a choice `c ? 4 : 7` between
+two numbers or an arrow called at once that only throws, no state can be reached again and
 nothing but the loop reads or writes the state, which is a `let` or `var` inside a function and
-not one of its parameters (`arguments` would see it); they
+not one of its parameters (`arguments` would see it). A choice becomes an `if`, whose arms meet
+again at the nearest state both reach, a throwing branch becomes `throw`, and a state that ends the
+loop from inside an arm becomes a `break` out of a labelled block around the whole machine; a
+graph that would need a state written twice keeps the loop. They
 look once, and only in a program whose opaque value they have just folded.
 The same presets write loops as calls of helpers that run a step arrow until it returns a sentinel
 (`const U = [][0], C = {}, B = {}`; `for`, `while`, `do`, `for-in` and `for-of` helpers) or as a
 self-applied arrow under a trampoline (`run(((d) => d(d))((r) => i < n ? ... : U))`). Once the
 helper or the dispatcher is recognised exactly, the cleanup stage (once, and only in a program
 whose AfterPack strings or opaque value were just undone) writes the loop back with
-`continue` for `C` and `break` for `B`, when every value the step returns is one of the sentinels,
-it writes no parameter and declares no `var` or function, and drops the helpers and sentinels
-nothing reads any more. A call is kept when it may run before the helper and sentinels are
-initialised (it must come after their declarations and inside the statement list that holds them,
-so not in a later `switch` case, and when it sits in a nested function the list must not be a
-`switch` case, whose function declarations a case test or another case can call first, and every
-statement up to them must run no code and so throw nothing: an assignment there counts only when its target is a `var`,
-a parameter or a `let` declared before it in that list), when the moved arrows name `yield` or `await` or hold a
+`continue` for `C` and `break` for `B`, when every value the step returns is one of the sentinels
+(a block-bodied step may end in `if (...) { ...; return x; } else { ...; return y; }`), it writes
+no parameter and declares no `var` or function, and drops the helpers and sentinels nothing reads
+any more. A loop that returns from its function is written `const R = each(...); if (R !== U)
+return R[0];`, its step returning `[v]`; when `R` is a `const` or `let` read only there, the pair
+becomes the loop with `return v` in the step. A call is kept when it may run before the helper and
+sentinels are initialised (it must come after their declarations and inside the statement list
+that holds them, so not in a later `switch` case, and when it sits in a function declared directly
+in that list, which is created before the list runs and may be called from it, the list must not
+be a `switch` case, whose function declarations a case test or another case can call first, and
+every statement up to them must run no code and so throw nothing: an assignment there counts only
+when its target is a `var`, a parameter or a `let` declared before it in that list; a function
+or arrow made by a later statement, such as a bundle's module function, exists only once they are
+initialised), when the moved arrows name `yield` or `await` or hold a
 label, or when the `next` arrow of a counted loop makes a closure. A `for-of` over anything but an
 array or string literal iterates a `const o` holding the value, so a value that is not iterable
 still reports `o is not iterable`; a top-level helper or sentinel that another input names is not

@@ -193,3 +193,62 @@ fn a_function_expression_that_escapes_and_runs_again_restores_its_loop() {
     }
     node_agrees(&[("escaping-function.js".to_string(), source)]);
 }
+
+const RETURNING: [(&str, &str); 4] = [
+    (
+        "while-returns-from-a-branch.js",
+        "const find = (xs, want) => { let i = 0; let v; { const R = loop(() => i < xs.length, () => { v = xs[i++]; if (v === want) { globalThis.console.log(\"hit\", i); return [v * 10]; } else { return U; } }, false); if (R !== U) { return R[0]; } } return -1; }; globalThis.console.log(find([1, 2, 3], 2), find([1, 2, 3], 9));",
+    ),
+    (
+        "while-returns-a-boxed-value.js",
+        "const first = (xs) => { let i = -1; { const R = loop(() => ++i < xs.length, () => xs[i] > 1 ? (globalThis.console.log(\"at\", i), [xs[i]]) : U, false); if (R !== U) return R[0]; } return null; }; globalThis.console.log(first([0, 1, 5, 7]), first([]));",
+    ),
+    (
+        "trampoline-returns.js",
+        "const last = (xs, want) => { let i = xs.length - 1; { const R = run(((d) => d(d))((r) => i >= 0 ? ((s) => s === B ? U : s !== U && s !== C ? s : (() => { --i; return r(r); }))(xs[i] === want ? (globalThis.console.log(\"found\", i), [i]) : U) : U)); if (R !== U) { return R[0]; } } return \"none\"; }; globalThis.console.log(last([4, 5, 4], 4), last([1], 2));",
+    ),
+    (
+        "each-returns.js",
+        "const has = (xs) => { { const R = each(xs, (x) => x === \"b\" ? [true] : U); if (R !== U) { return R[0]; } } return false; }; globalThis.console.log(has([\"a\", \"b\"]), has([\"c\"]));",
+    ),
+];
+
+const RETURNING_KEPT: [(&str, &str); 2] = [
+    (
+        "result-read-again.js",
+        "const f = (xs) => { const R = each(xs, (x) => x > 1 ? [x] : U); if (R !== U) { return R[0]; } return R; }; globalThis.console.log(f([1, 2]), f([0]));",
+    ),
+    (
+        "unboxed-result.js",
+        "const f = (xs) => { const R = each(xs, (x) => x > 1 ? x : U); if (R !== U) { return R[0]; } return 0; }; globalThis.console.log(f([1, \"ab\"]), f([0]));",
+    ),
+];
+
+#[test]
+fn loop_helpers_that_return_become_loops_that_return() {
+    let programs: Vec<(String, String)> = RETURNING
+        .iter()
+        .map(|(label, body)| (label.to_string(), wrapped(body)))
+        .collect();
+    for (label, source) in &programs {
+        for code in [default_lane(source), unsafe_lane(source)] {
+            assert!(!code.contains("step"), "{label}\n{code}");
+            assert!(!code.contains("R[0]"), "{label}\n{code}");
+        }
+    }
+    node_agrees(&programs);
+}
+
+#[test]
+fn loop_helpers_whose_result_is_not_only_returned_stay_calls() {
+    let programs: Vec<(String, String)> = RETURNING_KEPT
+        .iter()
+        .map(|(label, body)| (label.to_string(), wrapped(body)))
+        .collect();
+    for (label, source) in &programs {
+        for code in [default_lane(source), unsafe_lane(source)] {
+            assert!(code.contains("R[0]"), "{label}\n{code}");
+        }
+    }
+    node_agrees(&programs);
+}
