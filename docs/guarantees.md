@@ -177,9 +177,10 @@ README lists them in full; in short:
   to numbers, and `decode-afterpack-strings` writes `globalThis` for the wrapper's global-object
   parameter, although the program may reach the global object through a value the scan does not
   follow; a program that deletes `globalThis` or assigns it as a name or as a property of that
-  parameter, of `this` or of `globalThis` (`globalThis.globalThis = ...`, or a computed key) keeps
-  the parameter; a strict function's `this` counts when the program calls a member of the global
-  object (other than a built-in such as `parseInt`) or uses the global object as a value, not when
+  parameter, of `this` or of `globalThis` (`globalThis.globalThis = ...`, or a computed key that
+  is not a constant whose string value the scan knows) keeps the parameter; a strict function's
+  `this` counts when the program calls a member of the global object (other than a built-in such
+  as `parseInt`) or uses the global object as a value other than a `typeof` operand, not when
   only a host callback could hand it the global object;
 - no code reads how an engine message spells AfterPack's opaque value test, opaque predicate pick
   or copy chain where a call, `new`, spread, `for...of` or destructuring fails: the unsafe lane

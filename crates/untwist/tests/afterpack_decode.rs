@@ -392,3 +392,23 @@ fn keyed_fixtures_lose_their_envelope_and_loop_helpers_in_the_default_lane() {
         }
     }
 }
+
+#[test]
+fn a_global_write_under_a_known_constant_key_writes_global_this_under_unsafe() {
+    let decoder = "An=>An.split(\"\").map(c=>P(c.charCodeAt(0)+1)).join(\"\")";
+    let bodies = [
+        ("constant-key.js", "const k=\"note\";Q[k]=1;Q.console.log(G8(\"gdkkn\"),Q.note);"),
+        ("decoded-key.js", "const k=G8(\"mnsd\");Q[k]=2;Q.console.log(G8(\"gdkkn\"),Q.note);"),
+        (
+            "typeof-and-strict-this.js",
+            "class C{set(k,v){this[k]=v;return typeof Q;}}Q.console.log(new C().set(\"a\",1),G8(\"gdkkn\"));",
+        ),
+    ];
+    for (label, body) in bodies {
+        let source = light_envelope(body, decoder);
+        let code = unsafe_lane(&source);
+        assert!(code.contains("\"hello\""), "{label}\n{code}");
+        assert!(code.contains("globalThis.console"), "{label}\n{code}");
+        node_equal_in_both(label, &source);
+    }
+}

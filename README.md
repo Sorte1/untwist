@@ -351,7 +351,9 @@ literal conditionals, `0 || x` and `(0, x)` as that string, `[x][0]` and `([x] |
 and `true ? a : b`, `0 || x` and `1 && x` as the operand they take.
 Both lanes then drop the wrapper and write `globalThis` for its global-object parameter when no
 binding named `globalThis` exists and nothing assigns or deletes it, as a name or as a property of
-that parameter, of `this` or of `globalThis`. Engine messages print the source of a callee that is
+that parameter, of `this` or of `globalThis`; a computed key counts unless it is a string literal
+or a constant whose string value the scan knows, a literal or a decoded string, other than
+`"globalThis"`. Engine messages print the source of a callee that is
 not provably a function, a `new` target, a tag, a spread or iterated value and a destructured
 source (`G8(...) is not a function`), so a decoder call there stays a call, and the wrapper with
 it, unless every call whose printed callee holds it provably reaches a function: a method that
