@@ -151,13 +151,22 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     let mut values = plan::foldable(&preludes, &uses, true);
     values.extend(folded);
     let callee = Callee::new(program, scoping, &values, unsafe_lane);
-    let printed = ErrorText::of_machinery(program, &callee, unsafe_lane);
-    uses.mark_printed(&printed);
+    let printed = ErrorText::of(program, &callee);
+    let quoted = unsafe_lane.then(|| ErrorText::of_machinery(program, &callee, true));
+    let tests = quoted
+        .as_ref()
+        .map(|_| uses::opaque_tests(program))
+        .unwrap_or_default();
+    uses.mark_printed(&printed, quoted.as_ref(), &tests);
     let early = early.settle(&printed, &mut uses);
     let folded = plan::foldable(&preludes, &uses, true);
     let mut plan = plan::plan(&preludes, &uses, &owners, folded);
     plan.reads.extend(early);
-    plan.callees = printed.callable_logicals().clone();
+    plan.callees = quoted
+        .as_ref()
+        .unwrap_or(&printed)
+        .callable_logicals()
+        .clone();
     Some(plan)
 }
 

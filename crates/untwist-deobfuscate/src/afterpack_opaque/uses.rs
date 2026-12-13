@@ -118,11 +118,88 @@ impl<'a> Visit<'a> for Scan<'_> {
 }
 
 impl Uses {
-    pub(super) fn mark_printed(&mut self, printed: &ErrorText) {
+    pub(super) fn mark_printed(
+        &mut self,
+        printed: &ErrorText,
+        quoted: Option<&ErrorText>,
+        tests: &FxHashSet<Span>,
+    ) {
         for read in self.reads.values_mut().flatten() {
-            read.printed = printed.prints(read.span);
+            let text = match quoted {
+                Some(quoted) if tests.contains(&read.span) => quoted,
+                _ => printed,
+            };
+            read.printed = text.prints(read.span);
         }
     }
+}
+
+fn is_number(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::NumericLiteral(_) => true,
+        Expression::UnaryExpression(unary) => {
+            unary.operator == UnaryOperator::UnaryNegation
+                && matches!(unary.argument, Expression::NumericLiteral(_))
+        }
+        _ => false,
+    }
+}
+
+fn tested_read(expr: &Expression<'_>) -> Option<Span> {
+    let Expression::BinaryExpression(binary) = expr.without_parentheses() else {
+        return None;
+    };
+    if binary.operator != BinaryOperator::BitwiseXOR {
+        return None;
+    }
+    match (
+        binary.left.without_parentheses(),
+        binary.right.without_parentheses(),
+    ) {
+        (Expression::Identifier(id), other) | (other, Expression::Identifier(id))
+            if is_number(other) =>
+        {
+            Some(id.span)
+        }
+        _ => None,
+    }
+}
+
+fn chain_of_tests(expr: &Expression<'_>) -> bool {
+    if tested_read(expr).is_some() {
+        return true;
+    }
+    match expr.without_parentheses() {
+        Expression::LogicalExpression(logical) => {
+            logical.operator == LogicalOperator::Or
+                && chain_of_tests(&logical.left)
+                && chain_of_tests(&logical.right)
+        }
+        _ => false,
+    }
+}
+
+#[derive(Default)]
+struct Tests {
+    spans: FxHashSet<Span>,
+}
+
+impl<'a> Visit<'a> for Tests {
+    fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
+        if it.operator == LogicalOperator::Or {
+            self.spans.extend(tested_read(&it.left));
+            if chain_of_tests(&it.left) {
+                self.spans.extend(tested_read(&it.right));
+            }
+        }
+        walk::walk_logical_expression(self, it);
+    }
+}
+
+pub(super) fn opaque_tests(program: &Program<'_>) -> FxHashSet<Span> {
+    let mut tests = Tests::default();
+    tests.visit_program(program);
+    tests.spans
 }
 
 pub(super) fn scan(
