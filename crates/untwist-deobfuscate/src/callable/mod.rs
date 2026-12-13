@@ -19,7 +19,7 @@ mod guard;
 
 const GLOBAL: &str = "globalThis";
 const MAX_DEPTH: u32 = 16;
-const CALLABLE_BUILT_INS: [&str; 11] = [
+const CALLABLE_BUILT_INS: [&str; 15] = [
     "Array",
     "Boolean",
     "Date",
@@ -31,7 +31,12 @@ const CALLABLE_BUILT_INS: [&str; 11] = [
     "String",
     "Symbol",
     "TypeError",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
 ];
+const FUNCTION_MAKER: &str = "Function";
 const NAMESPACES: [&str; 1] = ["Reflect"];
 const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
     (
@@ -468,6 +473,10 @@ impl<'s> Callee<'s> {
         }
         match reduced {
             Expression::Identifier(id) => self.symbol_bound(resolved_symbol(id, self.scoping)?),
+            Expression::CallExpression(call) if !call.optional => {
+                self.makes_function(&call.callee, depth)
+            }
+            Expression::NewExpression(made) => self.makes_function(&made.callee, depth),
             Expression::ComputedMemberExpression(_) => {
                 let member = reduced.as_member_expression()?;
                 self.method(member, depth).map(|_| Bound::Callable)
@@ -488,6 +497,11 @@ impl<'s> Callee<'s> {
             }
             _ => None,
         }
+    }
+
+    fn makes_function(&self, callee: &Expression<'_>, depth: u32) -> Option<Bound> {
+        (self.bound_of(callee, depth + 1)? == Bound::BuiltIn(FUNCTION_MAKER))
+            .then_some(Bound::Callable)
     }
 
     fn symbol_bound(&self, symbol: SymbolId) -> Option<Bound> {
