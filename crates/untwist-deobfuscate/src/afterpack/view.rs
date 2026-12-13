@@ -38,6 +38,14 @@ fn global_keys() -> &'static [&'static str] {
     })
 }
 
+pub(crate) fn built_ins_unpatched(program: &Program<'_>) -> bool {
+    let allocator = Allocator::default();
+    let mut view = program.clone_in(&allocator);
+    helpers::simplify(&mut view, &allocator);
+    let view_scoping = build_scoping(&view).scoping;
+    unpatched_in_every_input(&view, &view_scoping, every_builtin())
+}
+
 pub(super) fn every_builtin() -> &'static Reliance {
     static MEMBERS: OnceLock<[Members; 1]> = OnceLock::new();
     static RELIANCE: OnceLock<Reliance> = OnceLock::new();

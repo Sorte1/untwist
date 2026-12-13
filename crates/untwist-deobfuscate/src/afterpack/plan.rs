@@ -310,7 +310,7 @@ pub(super) fn unprinted(
         .map(|(span, value, _)| (*span, value.clone()))
         .collect();
     let values = crate::afterpack_opaque::known_values(program, scoping, unsafe_lane);
-    let callee = Callee::decoding(program, scoping, &values, &strings, unsafe_lane);
+    let callee = Callee::decoding(program, scoping, &values, &strings, true);
     let printed = ErrorText::of(program, &callee);
     let mut counted: FxHashMap<SymbolId, usize> = FxHashMap::default();
     let decoded = found
