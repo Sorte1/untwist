@@ -59,7 +59,26 @@ const UNROLLED: [(&str, &str); 3] = [
     ),
 ];
 
-const KEPT: [(&str, &str); 6] = [
+const BRANCHED: [(&str, &str); 3] = [
+    (
+        "forks-and-throws.js",
+        "function f(t, j) { let r; let g = 6; while ((g ^ 0) !== 8) { g = (g ^ 0) === 7 ? (globalThis.console.log(\"seven\"), 1) : (g ^ 0) === 0 ? j === \"throw\" ? 5 : 4 : (g ^ 0) === 3 ? t === 2 ? 0 : 7 : (g ^ 0) === 4 ? (r = [j], 8) : (g ^ 0) === 2 ? (() => { throw new Error(\"running\"); })() : (g ^ 0) === 5 ? (() => { throw j; })() : (g ^ 0) === 6 ? t === 1 ? 2 : 3 : (globalThis.console.log(\"one\"), 8); } return r ? r[0] : \"end\"; } for (const [t, j] of [[1, \"a\"], [2, \"throw\"], [2, \"x\"], [3, \"y\"]]) { try { globalThis.console.log(f(t, j)); } catch (e) { globalThis.console.log(\"caught\", String(e)); } }",
+    ),
+    (
+        "merge-after-fork.js",
+        "function f(a) { let s = 2; while ((s ^ 0) !== 6) { s = (s ^ 0) === 2 ? a > 1 ? 3 : 4 : (s ^ 0) === 3 ? (globalThis.console.log(\"big\"), 1) : (s ^ 0) === 4 ? (globalThis.console.log(\"small\"), a < 0 ? 5 : 1) : (s ^ 0) === 5 ? (globalThis.console.log(\"negative\"), 1) : (globalThis.console.log(\"joined\", a), 6); } } f(2); f(0); f(-1);",
+    ),
+    (
+        "early-exit.js",
+        "function f(a) { let out; let s = 0; while ((s ^ 0) !== 9) { s = (s ^ 0) === 0 ? a ? 1 : 3 : (s ^ 0) === 1 ? (globalThis.console.log(\"in\"), a > 1 ? 2 : 3) : (s ^ 0) === 2 ? (out = \"early\", 9) : (out = \"late\", 9); } return out; } globalThis.console.log(f(0), f(1), f(2));",
+    ),
+];
+
+const KEPT: [(&str, &str); 7] = [
+    (
+        "needs-duplication.js",
+        "(() => { const f = (a, b) => { let s = 0; while ((s ^ 0) !== 4) { s = (s ^ 0) === 0 ? a ? 1 : 2 : (s ^ 0) === 1 ? b ? 3 : 2 : (s ^ 0) === 2 ? (globalThis.console.log(\"two\"), 3) : (globalThis.console.log(\"three\"), 4); } }; f(1, 1); f(1, 0); f(0, 0); })();",
+    ),
     (
         "cycle.js",
         "(() => { let s = 0, n = 0; while ((s ^ 0) !== 2) { s = (s ^ 0) === 0 ? (n++, n > 3 ? 2 : 1) : (s ^ 0) === 1 ? (globalThis.console.log(n), 0) : 2; } })();",
@@ -94,6 +113,16 @@ fn proven_state_machines_become_their_sequence() {
         }
     }
     node_agrees(&rows(&UNROLLED));
+}
+
+#[test]
+fn branching_state_machines_become_ifs() {
+    for (label, source) in rows(&BRANCHED) {
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert!(!code.contains("while"), "{label}\n{code}");
+        }
+    }
+    node_agrees(&rows(&BRANCHED));
 }
 
 #[test]

@@ -1,4 +1,5 @@
 mod machine;
+mod plan;
 mod rewrite;
 
 use oxc_ast::ast::*;

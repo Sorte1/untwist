@@ -13,12 +13,16 @@ const MAX_BRANCHES: usize = 256;
 
 pub(super) struct Machine {
     pub(super) looped: Span,
-    pub(super) order: Vec<usize>,
+    pub(super) guards: usize,
+    pub(super) plan: Vec<Step>,
 }
 
-struct Chain {
-    guards: Vec<(i32, i32)>,
-    nexts: Vec<i32>,
+pub(super) use super::plan::Step;
+use super::plan::{plan, Next};
+
+pub(super) struct Chain {
+    pub(super) guards: Vec<(i32, i32)>,
+    pub(super) nexts: Vec<Next>,
 }
 
 fn int(expr: &Expression<'_>) -> Option<i32> {
@@ -76,11 +80,53 @@ pub(super) fn assignment<'k, 'a>(body: &'k Statement<'a>) -> Option<&'k Assignme
     (assignment.operator == AssignmentOperator::Assign).then_some(assignment)
 }
 
-fn next(branch: &Expression<'_>) -> Option<i32> {
+pub(super) fn last<'k, 'a>(branch: &'k Expression<'a>) -> &'k Expression<'a> {
     match branch.without_parentheses() {
-        Expression::SequenceExpression(sequence) => int(sequence.expressions.last()?),
-        other => int(other),
+        Expression::SequenceExpression(sequence) => sequence
+            .expressions
+            .last()
+            .map_or(branch, |expr| expr.without_parentheses()),
+        other => other,
     }
+}
+
+pub(super) fn thrown<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+    let Expression::CallExpression(call) = expr.without_parentheses() else {
+        return None;
+    };
+    let Expression::ArrowFunctionExpression(arrow) = call.callee.without_parentheses() else {
+        return None;
+    };
+    if call.optional || !call.arguments.is_empty() || arrow.r#async {
+        return None;
+    }
+    if !arrow.params.items.is_empty() || arrow.params.rest.is_some() {
+        return None;
+    }
+    let ArrowFunctionBody::FunctionBody(body) = &arrow.body else {
+        return None;
+    };
+    if !body.directives.is_empty() {
+        return None;
+    }
+    match body.statements.as_slice() {
+        [Statement::ThrowStatement(throw)] => Some(&throw.argument),
+        _ => None,
+    }
+}
+
+fn next(branch: &Expression<'_>) -> Option<Next> {
+    let value = last(branch);
+    if let Some(state) = int(value) {
+        return Some(Next::Goto(state));
+    }
+    if thrown(value).is_some() {
+        return Some(Next::Throw);
+    }
+    let Expression::ConditionalExpression(fork) = value else {
+        return None;
+    };
+    Some(Next::Fork(int(&fork.consequent)?, int(&fork.alternate)?))
 }
 
 fn chain(value: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<Chain> {
@@ -88,8 +134,11 @@ fn chain(value: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<
     let mut nexts = Vec::new();
     let mut current = value.without_parentheses();
     while let Expression::ConditionalExpression(conditional) = current {
-        let (read, mask, key) =
-            compared(&conditional.test, BinaryOperator::StrictEquality, scoping)?;
+        let Some((read, mask, key)) =
+            compared(&conditional.test, BinaryOperator::StrictEquality, scoping)
+        else {
+            break;
+        };
         if read != symbol || guards.len() == MAX_BRANCHES {
             return None;
         }
@@ -99,24 +148,6 @@ fn chain(value: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<
     }
     nexts.push(next(current)?);
     Some(Chain { guards, nexts })
-}
-
-fn order(init: i32, end: (i32, i32), chain: &Chain) -> Option<Vec<usize>> {
-    let mut state = init;
-    let mut order = Vec::new();
-    while state ^ end.0 != end.1 {
-        let index = chain
-            .guards
-            .iter()
-            .position(|(mask, key)| state ^ mask == *key)
-            .unwrap_or(chain.guards.len());
-        if order.contains(&index) {
-            return None;
-        }
-        order.push(index);
-        state = chain.nexts[index];
-    }
-    Some(order)
 }
 
 fn initial(statements: &[Statement<'_>], symbol: SymbolId) -> Option<i32> {
@@ -185,10 +216,11 @@ fn machine(
         return None;
     }
     let init = initial(&statements[..index], symbol)?;
-    let order = order(init, (end_mask, end), &chain)?;
+    let plan = plan(init, (end_mask, end), &chain)?;
     Some(Machine {
         looped: looped.span,
-        order,
+        guards: chain.guards.len(),
+        plan,
     })
 }
 
