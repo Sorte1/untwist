@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::prelude::{piece_of, Piece};
 use crate::bindings::resolved_symbol;
 use crate::error_text::ErrorText;
+use crate::hooked::Hooks;
 use untwist_core::semantic::AnnexBWrites;
 
 pub(super) struct Read {
@@ -179,27 +180,26 @@ fn chain_of_tests(expr: &Expression<'_>) -> bool {
     }
 }
 
-#[derive(Default)]
-struct Tests {
-    spans: FxHashSet<Span>,
-}
-
-impl<'a> Visit<'a> for Tests {
-    fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
-        if it.operator == LogicalOperator::Or {
-            self.spans.extend(tested_read(&it.left));
-            if chain_of_tests(&it.left) {
-                self.spans.extend(tested_read(&it.right));
-            }
-        }
-        walk::walk_logical_expression(self, it);
-    }
-}
-
 pub(super) fn opaque_tests(program: &Program<'_>) -> FxHashSet<Span> {
-    let mut tests = Tests::default();
-    tests.visit_program(program);
-    tests.spans
+    let mut spans = FxHashSet::default();
+    let mut expression = |it: &Expression<'_>| {
+        let Expression::LogicalExpression(logical) = it else {
+            return;
+        };
+        if logical.operator != LogicalOperator::Or {
+            return;
+        }
+        spans.extend(tested_read(&logical.left));
+        if chain_of_tests(&logical.left) {
+            spans.extend(tested_read(&logical.right));
+        }
+    };
+    Hooks {
+        expression: Some(&mut expression),
+        ..Hooks::default()
+    }
+    .visit_program(program);
+    spans
 }
 
 pub(super) fn scan(
