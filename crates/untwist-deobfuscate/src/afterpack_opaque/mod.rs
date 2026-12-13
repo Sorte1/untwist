@@ -151,7 +151,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     let mut values = plan::foldable(&preludes, &uses, true);
     values.extend(folded);
     let callee = Callee::new(program, scoping, &values, unsafe_lane);
-    let printed = ErrorText::of(program, &callee);
+    let printed = ErrorText::of_machinery(program, &callee, unsafe_lane);
     uses.mark_printed(&printed);
     let early = early.settle(&printed, &mut uses);
     let folded = plan::foldable(&preludes, &uses, true);
@@ -164,7 +164,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
 fn rewrite<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>, plan: &Plan) -> usize {
     let reads: FxHashMap<_, _> = plan.reads.iter().cloned().collect();
     let wanted = reads.len();
-    let mut settle = Settle::new(cx, reads, &plan.callees);
+    let mut settle = Settle::new(cx, reads, &plan.callees, cx.opts.unsafe_transforms);
     settle.visit_program(program);
     let changes = settle.replaced + settle.folded;
     if settle.replaced != wanted {

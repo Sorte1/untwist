@@ -52,10 +52,16 @@ pub(super) struct Rewrite<'c, 'a, 'x> {
     pub(super) changes: usize,
     position: Option<Position>,
     printed: ErrorText,
+    chains: ErrorText,
 }
 
 impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
-    pub(super) fn new(cx: &'c Cx<'a, 'x>, collapse: bool, printed: ErrorText) -> Self {
+    pub(super) fn new(
+        cx: &'c Cx<'a, 'x>,
+        collapse: bool,
+        printed: ErrorText,
+        chains: ErrorText,
+    ) -> Self {
         Rewrite {
             cx,
             steps: FxHashSet::default(),
@@ -64,6 +70,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
             changes: 0,
             position: None,
             printed,
+            chains,
         }
     }
 
@@ -93,7 +100,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
         let Expression::CallExpression(call) = it else {
             return;
         };
-        if self.printed.prints(call.span) {
+        if self.chains.prints(call.span) {
             return;
         }
         let cx = self.cx;

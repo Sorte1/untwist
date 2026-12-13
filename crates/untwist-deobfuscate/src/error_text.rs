@@ -15,8 +15,21 @@ pub(crate) struct ErrorText {
 
 impl ErrorText {
     pub(crate) fn of(program: &Program<'_>, callee: &Callee<'_>) -> Self {
+        Self::scan(program, callee, false)
+    }
+
+    pub(crate) fn of_machinery(
+        program: &Program<'_>,
+        callee: &Callee<'_>,
+        unsafe_lane: bool,
+    ) -> Self {
+        Self::scan(program, callee, unsafe_lane)
+    }
+
+    fn scan(program: &Program<'_>, callee: &Callee<'_>, quoted_machinery: bool) -> Self {
         let mut scan = Scan {
             callee,
+            quoted_machinery,
             printed: 0,
             guarded: FxHashSet::default(),
             spans: FxHashSet::default(),
@@ -40,6 +53,7 @@ impl ErrorText {
 
 struct Scan<'c, 's> {
     callee: &'c Callee<'s>,
+    quoted_machinery: bool,
     printed: usize,
     guarded: FxHashSet<Span>,
     spans: FxHashSet<Span>,
@@ -112,6 +126,10 @@ impl<'a> Scan<'_, '_> {
         self.printed = outer;
     }
 
+    fn visit_site(&mut self, expr: &Expression<'a>, printed: bool) {
+        self.visit_maybe_printed(expr, printed && !self.quoted_machinery);
+    }
+
     fn visit_maybe_printed(&mut self, expr: &Expression<'a>, printed: bool) {
         match printed {
             true => self.visit_printed(expr),
@@ -155,17 +173,17 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         let callable = self.guarded.contains(&it.span) || self.callee.callable(&it.callee);
-        if callable && self.printed == 0 {
+        if (callable || self.quoted_machinery) && self.printed == 0 {
             if let Some(span) = picked_callee(&it.callee) {
                 self.callable_logicals.insert(span);
             }
         }
-        self.visit_maybe_printed(&it.callee, !callable);
+        self.visit_site(&it.callee, !callable);
         self.unprinted(|scan| scan.visit_arguments(&it.arguments));
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        self.visit_printed(&it.callee);
+        self.visit_site(&it.callee, true);
         self.unprinted(|scan| scan.visit_arguments(&it.arguments));
     }
 
@@ -175,14 +193,14 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
     }
 
     fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
-        self.visit_printed(&it.argument);
+        self.visit_site(&it.argument, true);
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.visit_for_statement_left(&it.left);
-        self.visit_printed(&it.right);
+        self.visit_site(&it.right, true);
         if let Expression::ConditionalExpression(conditional) = it.right.without_parentheses() {
-            self.visit_printed(&conditional.test);
+            self.visit_site(&conditional.test, true);
         }
         self.visit_statement(&it.body);
     }
@@ -196,29 +214,29 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         self.visit_binding_pattern(&it.id);
         if let Some(init) = &it.init {
-            self.visit_maybe_printed(init, destructures(&it.id));
+            self.visit_site(init, destructures(&it.id));
         }
     }
 
     fn visit_assignment_pattern(&mut self, it: &AssignmentPattern<'a>) {
         self.visit_binding_pattern(&it.left);
-        self.visit_maybe_printed(&it.right, destructures(&it.left));
+        self.visit_site(&it.right, destructures(&it.left));
     }
 
     fn visit_formal_parameter(&mut self, it: &FormalParameter<'a>) {
         self.visit_binding_pattern(&it.pattern);
         if let Some(initializer) = &it.initializer {
-            self.visit_maybe_printed(initializer, destructures(&it.pattern));
+            self.visit_site(initializer, destructures(&it.pattern));
         }
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         self.visit_assignment_target(&it.left);
-        self.visit_maybe_printed(&it.right, destructures_target(&it.left));
+        self.visit_site(&it.right, destructures_target(&it.left));
     }
 
     fn visit_assignment_target_with_default(&mut self, it: &AssignmentTargetWithDefault<'a>) {
         self.visit_assignment_target(&it.binding);
-        self.visit_maybe_printed(&it.init, destructures_target(&it.binding));
+        self.visit_site(&it.init, destructures_target(&it.binding));
     }
 }
