@@ -68,6 +68,20 @@ The promise holds under these premises, which no rewrite checks:
     failing call's message may read `globalThis.note is not a function` where the input's reads
     `Q.note is not a function`. Only the quoted name differs: the same error type is thrown at the
     same point, after the same effects ([deobfuscate](known-divergences/deobfuscate.md)).
+15. **No code reads how an engine message spells a right-nested `||`, `&&` or `??`, a computed
+    member key that folds to a constant, or a `for...of` source that starts with a comma
+    sequence.** The printer writes `a || (b || c)` as `a || b || c`; both lanes merge
+    `o["splic" + "e"]` (obfuscator.io's split strings) into `o.splice`; and `sequence` moves the
+    leading parts of `for (x of (a(), b))` in front of the loop, the way minifiers merge them in.
+    The value is the same, but a failing call, construction, destructuring or iteration of it
+    quotes `(a || b || c)`, `o.splice` or `b` where the input's message quoted `(a || (b || c))`,
+    `o[("splic" + "e")]` or `(a() , b)` ([unminify](known-divergences/unminify.md)).
+16. **A string or array constant calls the built-in `String.prototype`, `Array.prototype` or
+    `RegExp.prototype` method.** Both lanes fold `("a" + "b").split("|")` to `"ab".split("|")` and
+    `[1 + 2].map(f)` to `[3].map(f)` even where a failed call would quote the receiver. A program
+    that replaced `split` with something that is not a function would throw the same `TypeError`
+    at the same point, but quoting `"ab".split` where the input quoted `("a" + "b").split`
+    ([unminify](known-divergences/unminify.md)).
 
 Inside those premises the default lane also keeps:
 

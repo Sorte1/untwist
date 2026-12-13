@@ -12,7 +12,6 @@ pub mod call_checks;
 mod callable;
 mod callable_facts;
 mod callable_globals;
-mod callable_methods;
 mod callable_regexp;
 pub mod calls;
 mod class_this;

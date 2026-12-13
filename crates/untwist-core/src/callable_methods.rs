@@ -1,5 +1,5 @@
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
+pub enum Kind {
     Text,
     List,
 }
@@ -59,11 +59,11 @@ const LIST_OTHER: [&str; 12] = [
 
 const DELEGATING: [&str; 4] = ["match", "replace", "replaceAll", "split"];
 
-pub(crate) fn delegates(method: &str) -> bool {
+pub fn delegates(method: &str) -> bool {
     DELEGATING.contains(&method)
 }
 
-pub(crate) fn has(kind: Kind, method: &str) -> bool {
+pub fn has(kind: Kind, method: &str) -> bool {
     let lists: [&[&str]; 3] = match kind {
         Kind::Text => [&TEXT_TO_TEXT, &TEXT_TO_LIST, &TEXT_OTHER],
         Kind::List => [&LIST_TO_LIST, &LIST_TO_TEXT, &LIST_OTHER],
@@ -71,7 +71,7 @@ pub(crate) fn has(kind: Kind, method: &str) -> bool {
     lists.iter().any(|list| list.contains(&method))
 }
 
-pub(crate) fn result(kind: Kind, method: &str) -> Option<Kind> {
+pub fn result(kind: Kind, method: &str) -> Option<Kind> {
     let (to_text, to_list): (&[&str], &[&str]) = match kind {
         Kind::Text => (&TEXT_TO_TEXT, &TEXT_TO_LIST),
         Kind::List => (&LIST_TO_TEXT, &LIST_TO_LIST),

@@ -8,6 +8,7 @@ use untwist_core::ast_util::global::references_are_global;
 use untwist_core::ast_util::matcher::call_parts;
 use untwist_core::ast_util::prop::member_parts;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass};
+use untwist_core::printed_slot::quotes_constant;
 use untwist_core::semantic::builtins::{self, Reliance};
 use untwist_eval::fold::{const_to_expression, fold_literal_chain, fold_literal_chain_expression};
 
@@ -533,6 +534,9 @@ fn fold_call<'a>(
     let Some(replacement) = const_to_expression(&folded, span, &*cx) else {
         return;
     };
+    if quotes_constant(cx.tcx, &replacement) {
+        return;
+    }
     *expr = replacement;
     cx.changed();
 }
@@ -604,6 +608,9 @@ fn fold_char_code<'a>(
     let Some(replacement) = fold_literal_chain_expression(expr, expr.span(), &*cx) else {
         return;
     };
+    if quotes_constant(cx.tcx, &replacement) {
+        return;
+    }
     *expr = replacement;
     cx.changed();
 }

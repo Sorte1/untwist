@@ -3,6 +3,7 @@ use oxc_span::{GetSpan, SPAN};
 use oxc_str::Str;
 use oxc_traverse::Ancestor;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quotes_constant;
 
 #[derive(Default)]
 pub struct MergeStrings;
@@ -145,6 +146,9 @@ impl<'a> Pass<'a> for MergeStrings {
         let Some(chain) = chain(expr) else {
             return;
         };
+        if quotes_constant(cx.tcx, expr) {
+            return;
+        }
         if chain.starts_with_literal {
             let span = expr.span();
             let value = Str::from_str_in(&chain.text, cx);

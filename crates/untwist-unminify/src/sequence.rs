@@ -10,6 +10,7 @@ use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, StatementKind,
     StatementVariants,
 };
+use untwist_core::printed_slot::{prints, quotes_constant};
 use untwist_core::visit_js::VisitJs;
 
 use crate::sequence_hazard::is_hoist_order_safe;
@@ -112,10 +113,38 @@ fn split_value<'a>(expr: &mut Expression<'a>, out: &mut AVec<'a, Statement<'a>>,
 
 fn declarator_has_sequence_init(declaration: &VariableDeclaration<'_>) -> bool {
     declaration.declarations.len() == 1
-        && declaration
-            .declarations
-            .first()
-            .is_some_and(|declarator| declarator.init.as_ref().is_some_and(is_splittable_value))
+        && declaration.declarations.first().is_some_and(|declarator| {
+            declarator.init.as_ref().is_some_and(|init| {
+                is_splittable_value(init) && destructures_without_printing(&declarator.id, init)
+            })
+        })
+}
+
+fn destructures_without_printing(pattern: &BindingPattern<'_>, init: &Expression<'_>) -> bool {
+    let Expression::SequenceExpression(seq) = init else {
+        return true;
+    };
+    match pattern {
+        BindingPattern::ObjectPattern(_) => seq.expressions.last().is_some_and(is_never_nullish),
+        BindingPattern::ArrayPattern(_) => false,
+        _ => true,
+    }
+}
+
+fn is_never_nullish(expr: &Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::ObjectExpression(_)
+            | Expression::ArrayExpression(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrowFunctionExpression(_)
+            | Expression::ClassExpression(_)
+            | Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::TemplateLiteral(_)
+            | Expression::RegExpLiteral(_)
+    )
 }
 
 fn hoist_declarator<'a>(
@@ -404,6 +433,9 @@ fn collapse_literal_sequence<'a>(expr: &mut Expression<'a>, cx: &Cx<'a, '_>) -> 
     if seq.expressions.len() < 2 || !seq.expressions.iter().all(is_safe_literal) {
         return false;
     }
+    if quotes_constant(cx.tcx, expr) {
+        return false;
+    }
     let Some((_, last)) = take_sequence_parts(expr, cx) else {
         return false;
     };
@@ -412,6 +444,11 @@ fn collapse_literal_sequence<'a>(expr: &mut Expression<'a>, cx: &Cx<'a, '_>) -> 
 }
 
 fn hoist_assignment_sequence<'a>(expr: &mut Expression<'a>, cx: &Cx<'a, '_>) -> bool {
+    let assigns_sequence =
+        matches!(&*expr, Expression::AssignmentExpression(assign) if is_sequence(&assign.right));
+    if !assigns_sequence || prints(cx.tcx, expr, cx.opts.unsafe_transforms) {
+        return false;
+    }
     let leading = {
         let Expression::AssignmentExpression(assign) = &mut *expr else {
             return false;

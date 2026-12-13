@@ -129,13 +129,27 @@
   mode lower optional chains with the loose test (`x == null ? void 0 : x.y` for a repeatable `x`
   too). It differs from `x?.y` for `document.all` only, which `?.` reads through; the same
   assumption as `x != null ? x : y` above.
-- **Some rewrites change the source text an engine `TypeError` message quotes, in every lane.**
-  V8 quotes the source of the value it complains about (`(void 0) is not a function`,
-  `Cannot destructure property 'q' of '(u , F(...))'`). The sequence split of a destructured
-  initialiser or a `for...of` right side, string and constant folding (`("a" + "b").c()`,
-  `"abc".slice(1)()`, `({ a: 1 }).a()`), `(void 0)` becoming `undefined`, `nullish-coalescing`
-  and the printer dropping the parentheses of a right-nested `||`, `&&` or `??` all rewrite
-  inside such positions, so `e.message` can read differently (`F(...)`, `"ab".c`, `undefined`,
-  `u || u || null`). The error type and the point where it is thrown are unchanged. This is
-  older than 0.9.0 (0.8.1 behaves the same); the dead-code and AfterPack folds already keep these
-  positions.
+- **An engine message may spell a right-nested logical, a constant computed key or a `for...of`
+  source differently, in every lane.** V8 quotes the source of a value it complains about. The
+  printer (oxc's code generator) drops the parentheses of a right-nested `||`, `&&` or `??`, so
+  `u || (u || null)` is printed as `u || u || null`, which parses as `(u || u) || null`, and
+  `var { q } = u || (u || null)` throws `Cannot destructure property 'q' of '(u || u || null)'`
+  where the input said `'(u || (u || null))'`. `merge-strings`, `number-expressions`,
+  `fold-literal-chains` and `sequence` fold a computed member key even where its text is quoted,
+  since obfuscator.io's split strings put `"splic" + "e"` in nearly every method call:
+  `o["splic" + "e"](1)` on an `o` without `splice` says `o.splice is not a function` where the
+  input said `o[("splic" + "e")] is not a function`. `sequence` still moves the leading parts of a
+  `for...of` source in front of the loop, since minifiers merge statements into that head
+  (`for (const r of (t.e = null, n))`): a source that is not iterable then says `n is not
+  iterable` where the input said `(t.e = null , n) is not iterable`. The error type and the point
+  where it is thrown are unchanged; premise 15 in [guarantees](../guarantees.md) covers all three.
+  The other rewrites that used to change such text (the sequence split of a destructured
+  initialiser, string and constant folds elsewhere, `void-to-undefined`, `nullish-coalescing`,
+  `inline-object-props`, `fold-literal-chains`) keep every position an engine message quotes.
+- **A constant whose string or array method is called is folded, in every lane.**
+  `("a" + "b").split("|")` becomes `"ab".split("|")` and `[1 + 2].map(f)` becomes `[3].map(f)`,
+  as obfuscator.io's split strings and number expressions need. Only a program that replaces that
+  `String.prototype`, `Array.prototype` or `RegExp.prototype` method with a non-function (or one
+  whose result is of another kind) sees a different message text: `"ab".split is not a function`
+  where the input said `("a" + "b").split is not a function`. Premise 16 in
+  [guarantees](../guarantees.md) covers it.

@@ -1,6 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_span::{ContentEq, GetSpan};
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quotes_constant;
 use untwist_eval::fold::{const_from_literal, const_to_expression, fold_binary, fold_unary, Const};
 
 use crate::merge_strings::{literal_chain, waits_for_its_chain_root};
@@ -96,6 +97,9 @@ impl<'a> Pass<'a> for NumberExpressions {
             return;
         }
         if let Some((text, links)) = literal_chain(expr, cx) {
+            if quotes_constant(cx.tcx, expr) {
+                return;
+            }
             let span = expr.span();
             if let Some(merged) = const_to_expression(&Const::Str(text), span, &*cx) {
                 *expr = merged;
@@ -115,7 +119,7 @@ impl<'a> Pass<'a> for NumberExpressions {
         let Some(replacement) = const_to_expression(&value, span, &*cx) else {
             return;
         };
-        if expr.content_eq(&replacement) {
+        if expr.content_eq(&replacement) || quotes_constant(cx.tcx, expr) {
             return;
         }
         *expr = replacement;

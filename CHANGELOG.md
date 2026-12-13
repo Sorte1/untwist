@@ -43,21 +43,32 @@ All notable changes to this project are documented in this file. The format is b
   calls go through `true ? step : n` or a `(0, helper)` call site are recognised. AfterPack option
   matrix: default lane 30 -> 35 of 190, `--unsafe` 59 -> 79; `fixtures/afterpack` `--unsafe`
   23 -> 24 of 32.
+- In both lanes, `sequence`, `merge-strings`, `number-expressions`, `void-to-undefined`,
+  `nullish-coalescing`, `inline-object-props` and `fold-literal-chains` no longer rewrite an
+  expression whose source an engine `TypeError` message quotes (a callee, `new` target, tag, spread
+  or iterated value, a destructured initialiser, or an operand of one), so `(void 0)()`,
+  `("a" + "b").c()`, `"abc".slice(1)()`, `(1, 2)()`, `({ a: 1 }).a()` and `var { q } = (u, F())`
+  print the same message as the input. The sequence split of a destructured initialiser still runs
+  when its last value cannot be `null` or `undefined`, a computed member key still folds and a
+  `for...of` source still splits (premise 15), and a constant whose string or array method is called
+  still folds (premise 16). In Krunker this keeps a few `??` rewrites whose value is called through
+  a member (`(x.s ?? (x.s = [])).push(v)` stays the transpiled conditional).
 
 ## [0.9.0] - 2026-12-12
 
-This release is about speed and new obfuscators. Krunker 10.0.7 runs about 6% fewer instructions
-than in 0.8.1 with byte-identical output: stages, passes and whole-program scans that would find
-nothing new on an unchanged program are now skipped or remembered, each with an audit mode that
-reruns them and checks the answer. The playground's wasm build scans text with SIMD and runs its
-long loops in chunks the browser can optimise. New coverage: javascript-obfuscator-lite 1.0.4 (all
-16 option cells under `--unsafe`, 11 in the default lane), Google Closure Compiler `SIMPLE` and
-`ADVANCED` output (42 of 42 matrix fixtures under `--unsafe`), AfterPack 1.2.2 (23 of 32 under
-`--unsafe`, 15 in the default lane), and much more of js-confuser's control flow flattening and its
-presets (perfect fixtures 447 -> 669 under `--unsafe` and 410 -> 546 in the default lane, over a
-matrix that grew from 525 to 759 fixtures). Eight review rounds of the new passes closed every
-confirmed wrong-output and blowup finding before the release (see Fixed). The 5 s playground
-target for Krunker 10.0.7 was not reached (see Known gaps).
+This release is about speed and new obfuscators. Measured at the tag against 0.8.1, Krunker 10.0.7
+runs 16.1% fewer native instructions in the default lane and 12.6% fewer under `--unsafe`, with
+byte-identical output (9.06 s in the playground's wasm build). Stages, passes and whole-program
+scans that would find nothing new on an unchanged program are now skipped or remembered, each with
+an audit mode that reruns them and checks the answer. The playground's wasm build scans text with
+SIMD and runs its long loops in chunks the browser can optimise. New coverage:
+javascript-obfuscator-lite 1.0.4 (all 16 option cells under `--unsafe`, 11 in the default lane),
+Google Closure Compiler `SIMPLE` and `ADVANCED` output (42 of 42 matrix fixtures under `--unsafe`),
+AfterPack 1.2.2 (23 of 32 under `--unsafe`, 15 in the default lane), and much more of js-confuser's
+control flow flattening and its presets (perfect fixtures 447 -> 669 under `--unsafe` and 410 -> 546
+in the default lane, over a matrix that grew from 525 to 759 fixtures). Eight review rounds of the
+new passes closed every confirmed wrong-output and blowup finding before the release (see Fixed).
+The 5 s playground target for Krunker 10.0.7 was not reached (see Known gaps).
 
 ### Added
 
@@ -301,12 +312,12 @@ target for Krunker 10.0.7 was not reached (see Known gaps).
   (`UNTWIST_SKIP_AUDIT`, `UNTWIST_MEMO_AUDIT`, `UNTWIST_SCAN_AUDIT`, `UNTWIST_NAMES_AUDIT`,
   `UNTWIST_ORDER_AUDIT`, `UNTWIST_ROUND_AUDIT`, `UNTWIST_DECODE_AUDIT`, `UNTWIST_JSX_AUDIT`)
   that recomputes it and stops on any difference, and the fixture corpus runs under each. With
-  the earlier entries, Krunker 10.0.7 runs about 6% fewer instructions than in 0.8.1. Output is
-  byte-identical.
+  the earlier entries, Krunker 10.0.7 runs 16.1% fewer native instructions than in 0.8.1 (12.6%
+  fewer under `--unsafe`). Output is byte-identical.
 - The playground's wasm build uses `simd128` and memchr for whole-program text scans, and runs the
   depth scanner, the alias solve and the library table parse in chunks so V8 can move them out of
   its baseline tier. The playground now needs Chrome 91, Firefox 89 or Safari 16.4 or later.
-  Krunker 10.0.7 takes about 8.5 s in the playground (10.1 s in 0.8.1).
+  Krunker 10.0.7 takes 9.06 s in the playground at the tag (10.1 s in 0.8.1).
 - The library collection costs less to load: fingerprints decode a word at a time, loaded shards
   are merged once, and shard rows are grouped by module so they compress better (about 7% smaller
   downloads). Krunker with the collection loaded runs fewer instructions than before the ES5 lanes
@@ -355,7 +366,7 @@ target for Krunker 10.0.7 was not reached (see Known gaps).
 
 ### Known gaps
 
-- The 5 s target for Krunker 10.0.7 in the playground was not reached: it takes about 8.5 s.
+- The 5 s target for Krunker 10.0.7 in the playground was not reached: it takes 9.06 s.
 - Closure Compiler:
   - A generator that calls `jumpThroughFinallyBlocks` or `forIn` keeps its state machine.
   - An async generator whose yielded or returned value may be a thenable keeps
