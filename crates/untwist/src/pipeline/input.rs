@@ -615,7 +615,10 @@ impl Pipeline {
                             ..mapped
                         });
                 }
-                let (respelled, raws) = respelling_with_raws(&parsed.program, printed.text());
+                let (respelled, raws) = match self.options.library_keys {
+                    true => respelling_with_raws(&parsed.program, printed.text()),
+                    false => (respelling(&parsed.program, printed.text()), false),
+                };
                 result.respelling = respelled;
                 result.untidied = untidied.map(|mut program| {
                     let printed = self.printed(&alloc, &mut program, errors == 0);

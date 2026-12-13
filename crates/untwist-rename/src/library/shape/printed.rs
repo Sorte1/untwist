@@ -27,24 +27,12 @@ pub fn as_printed<R>(shape: impl FnOnce() -> R) -> Option<R> {
     (read == Reading::Printed).then_some(shaped)
 }
 
-fn printed() -> bool {
+pub(super) fn printed() -> bool {
     READING.with(Cell::get) != Reading::Memory
 }
 
 pub(super) fn reshaped(value: f64) -> bool {
-    printed() && (value.is_sign_negative() || !value.is_finite())
-}
-
-pub(super) fn negated(value: f64) -> bool {
-    printed() && value.is_sign_negative() && value.is_finite()
-}
-
-pub(super) fn named(value: f64) -> bool {
-    printed() && !value.is_finite()
-}
-
-pub(super) fn signed_big_int(value: &str) -> bool {
-    printed() && value.starts_with('-')
+    value.is_sign_negative() || !value.is_finite()
 }
 
 pub(super) fn unprintable() {

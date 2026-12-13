@@ -369,6 +369,7 @@ struct Emitter<'n, 'a> {
     deferred: Vec<&'n Function<'a>>,
     inlined_spans: Vec<Span>,
     expand: bool,
+    printed: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -403,15 +404,15 @@ fn number_token(value: f64) -> u64 {
     mix(u64::from(TAG_NUMBER) << 56 ^ value.to_bits())
 }
 
-fn is_literal(expr: &Expression<'_>) -> bool {
+fn is_literal(expr: &Expression<'_>, printed: bool) -> bool {
     match expr.without_parentheses() {
-        Expression::NumericLiteral(number) => !printed::reshaped(number.value),
+        Expression::NumericLiteral(number) => !(printed && printed::reshaped(number.value)),
         Expression::StringLiteral(_)
         | Expression::NullLiteral(_)
         | Expression::BooleanLiteral(_) => true,
         Expression::Identifier(id) => id.name == "undefined",
         Expression::UnaryExpression(unary) => {
-            unary.operator == UnaryOperator::Void && is_literal(&unary.argument)
+            unary.operator == UnaryOperator::Void && is_literal(&unary.argument, printed)
         }
         _ => false,
     }
@@ -511,6 +512,7 @@ impl<'n, 'a: 'n> Emitter<'n, 'a> {
             deferred: Vec::new(),
             inlined_spans: Vec::new(),
             expand: false,
+            printed: printed::printed(),
         }
     }
 
@@ -1022,7 +1024,9 @@ impl<'n, 'a: 'n> VisitJs<'a> for Emitter<'n, 'a> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         let literal = match it.argument.without_parentheses() {
-            Expression::NumericLiteral(number) if !printed::reshaped(number.value) => {
+            Expression::NumericLiteral(number)
+                if !(self.printed && printed::reshaped(number.value)) =>
+            {
                 Some(number.value)
             }
             _ => None,
@@ -1043,10 +1047,11 @@ impl<'n, 'a: 'n> VisitJs<'a> for Emitter<'n, 'a> {
     }
 
     fn visit_numeric_literal(&mut self, it: &NumericLiteral<'a>) {
-        if printed::named(it.value) {
-            printed::unprintable();
+        if !self.printed || !printed::reshaped(it.value) {
+            return walk_js::walk_numeric_literal(self, it);
         }
-        if !printed::negated(it.value) {
+        if !it.value.is_finite() {
+            printed::unprintable();
             return walk_js::walk_numeric_literal(self, it);
         }
         self.open(AstType::UnaryExpression);
@@ -1058,7 +1063,7 @@ impl<'n, 'a: 'n> VisitJs<'a> for Emitter<'n, 'a> {
     }
 
     fn visit_big_int_literal(&mut self, it: &BigIntLiteral<'a>) {
-        if printed::signed_big_int(it.value.as_str()) {
+        if self.printed && it.value.starts_with('-') {
             printed::unprintable();
         }
         walk_js::walk_big_int_literal(self, it);
@@ -1068,7 +1073,7 @@ impl<'n, 'a: 'n> VisitJs<'a> for Emitter<'n, 'a> {
         let mut operator = it.operator;
         let (mut left, mut right) = (&it.left, &it.right);
         if is_equality(operator) {
-            if is_literal(left) && !is_literal(right) {
+            if is_literal(left, self.printed) && !is_literal(right, self.printed) {
                 std::mem::swap(&mut left, &mut right);
             }
             if (is_typeof(left) && is_string(right)) || (is_string(left) && is_typeof(right)) {
