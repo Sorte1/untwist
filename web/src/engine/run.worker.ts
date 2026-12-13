@@ -96,22 +96,24 @@ function engineRun(source: string, flags: string, refused: boolean, extras: stri
   return output;
 }
 
-async function withLibraries(libraryStage: LibraryStage, source: string, once: () => Output): Promise<{ readonly output: Output; readonly reran: boolean }> {
+const LIBRARY_KEYS = 'libraries';
+
+async function withLibraries(libraryStage: LibraryStage, source: string, once: (extra: string) => Output): Promise<{ readonly output: Output; readonly reran: boolean }> {
   await libraryStage.take([source], MARK.scan);
-  const output = once();
-  const found = await libraryStage.take([output.stdout, ...modulesOf(output)], MARK.scanOutput);
+  const output = once(LIBRARY_KEYS);
+  const found = await libraryStage.takeWanted(() => output.library_wanted(), MARK.scanOutput);
   if (found === 0) {
     return { output, reran: false };
   }
   output.free();
   stage(MARK.rerun);
-  return { output: once(), reran: true };
+  return { output: once(''), reran: true };
 }
 
 async function run(source: string, flags: string, refused: boolean, extras: string, wasm: readonly SuppliedWasm[], libraries: CollectionFiles | null): Promise<void> {
   const started = performance.now();
   try {
-    const once = () => engineRun(source, flags, refused, extras, wasm);
+    const once = (extra = '') => engineRun(source, flags, refused, extra === '' ? extras : `${extras} ${extra}`, wasm);
     const libraryStage = libraries === null ? null : new LibraryStage(LIBRARY_API, libraries, stage, fetchShards);
     const { output, reran } = libraryStage === null ? { output: once(), reran: false } : await withLibraries(libraryStage, source, once);
     stage(MARK.transfer);
