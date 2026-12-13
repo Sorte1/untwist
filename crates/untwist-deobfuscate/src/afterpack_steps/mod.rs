@@ -38,7 +38,11 @@ fn rewrite<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>, counters: &[Counter])
     let removable = sites::removable(program, cx.scoping(), &wanted, &printed);
     let chains = ErrorText::of_machinery(program, &callee, cx.opts.unsafe_transforms);
     let mut rewrite = Rewrite::new(cx, true, printed, chains);
-    for counter in counters.iter().filter(|c| removable.contains(&c.step)) {
+    for counter in counters {
+        if !removable.contains(&counter.step) {
+            rewrite.partial.insert(counter.step);
+            continue;
+        }
         rewrite.steps.insert(counter.step);
         rewrite.declarators.extend(counter.declarators);
     }

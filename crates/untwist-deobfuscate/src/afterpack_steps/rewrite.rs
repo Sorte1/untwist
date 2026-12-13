@@ -47,6 +47,7 @@ fn is_reference(expr: &Expression<'_>) -> bool {
 pub(super) struct Rewrite<'c, 'a, 'x> {
     pub(super) cx: &'c Cx<'a, 'x>,
     pub(super) steps: FxHashSet<SymbolId>,
+    pub(super) partial: FxHashSet<SymbolId>,
     pub(super) declarators: FxHashSet<Span>,
     pub(super) collapse: bool,
     pub(super) changes: usize,
@@ -65,6 +66,7 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
         Rewrite {
             cx,
             steps: FxHashSet::default(),
+            partial: FxHashSet::default(),
             declarators: FxHashSet::default(),
             collapse,
             changes: 0,
@@ -75,7 +77,15 @@ impl<'c, 'a, 'x> Rewrite<'c, 'a, 'x> {
     }
 
     fn is_step(&self, symbol: Option<SymbolId>) -> bool {
-        symbol.is_some_and(|symbol| self.steps.contains(&symbol))
+        symbol.is_some_and(|symbol| self.steps.contains(&symbol) || self.partial.contains(&symbol))
+    }
+
+    fn drops_step(&self, expr: &Expression<'a>) -> bool {
+        let Some(symbol) = step_of(expr, self.cx.scoping()) else {
+            return false;
+        };
+        self.steps.contains(&symbol)
+            || self.partial.contains(&symbol) && !self.printed.prints(expr.span())
     }
 
     fn pinned(&self, value: Expression<'a>, position: Option<Position>) -> Expression<'a> {
@@ -161,14 +171,17 @@ impl<'a> VisitMut<'a> for Rewrite<'_, 'a, '_> {
     }
 
     fn visit_sequence_expression(&mut self, it: &mut SequenceExpression<'a>) {
-        let scoping = self.cx.scoping();
         let last = it.expressions.len().saturating_sub(1);
         let before = it.expressions.len();
-        let steps = &self.steps;
+        let dropped: Vec<bool> = it
+            .expressions
+            .iter()
+            .enumerate()
+            .map(|(index, expr)| index != last && self.drops_step(expr))
+            .collect();
         let mut index = 0;
-        it.expressions.retain(|expr| {
-            let keep = index == last
-                || !step_of(expr, scoping).is_some_and(|symbol| steps.contains(&symbol));
+        it.expressions.retain(|_| {
+            let keep = !dropped[index];
             index += 1;
             keep
         });

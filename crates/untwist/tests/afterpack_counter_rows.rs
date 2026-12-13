@@ -164,3 +164,18 @@ fn a_step_inside_a_callee_keeps_the_error_text() {
     );
     node_equal("callee-step.js", &source);
 }
+
+#[test]
+fn a_step_at_a_quoted_site_stays_while_the_other_steps_go() {
+    let source = counted(
+        "var u=5,o=void 0;var a=((p,q)=>((p=(ug(),[1,2])),(q=(ug(),p))))();(ug(),console.log(a.join(\"-\")));\
+         try{console.log([...(ug(),u)]);}catch(e){console.log(e.message);}\
+         try{const {k}=(ug(),o);}catch(e){console.log(e.message);}",
+    );
+    for code in both_lanes(&source) {
+        assert!(code.contains(STEP), "{code}");
+        assert_eq!(code.matches("ug()").count(), 2, "{code}");
+        assert_eq!(code.matches("=>").count(), 2, "{code}");
+    }
+    node_equal("quoted-step-partial.js", &source);
+}
