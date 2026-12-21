@@ -27,12 +27,20 @@ impl SplitHint {
     }
 
     pub fn splits_when_assumed(self, output: &Output) -> bool {
+        self.text_of(output).is_some_and(|code| self.splits(code))
+    }
+
+    pub fn text_of(self, output: &Output) -> Option<&str> {
         if !self.asked || output.bundle.is_some() {
-            return false;
+            return None;
         }
-        let [code] = output.codes.as_slice() else {
-            return false;
-        };
+        match output.codes.as_slice() {
+            [code] => Some(code),
+            _ => None,
+        }
+    }
+
+    pub fn splits(self, code: &str) -> bool {
         if !admits_reparse(code) {
             return false;
         }

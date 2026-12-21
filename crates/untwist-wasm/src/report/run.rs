@@ -31,6 +31,28 @@ pub struct RunReport {
     svelte: String,
     solid: String,
     library_keys: Option<untwist::libraries::PrintedKeys>,
+    pending_split: Option<PendingSplit>,
+}
+
+struct PendingSplit {
+    hint: SplitHint,
+    text: Option<String>,
+}
+
+impl PendingSplit {
+    fn of(hint: SplitHint, result: &untwist::Output, stdout: &str) -> Option<Self> {
+        let code = hint.text_of(result)?;
+        let printed = stdout.strip_suffix('\n') == Some(code);
+        Some(Self {
+            hint,
+            text: (!printed).then(|| code.to_string()),
+        })
+    }
+
+    fn splits(self, stdout: &str) -> bool {
+        let printed = stdout.strip_suffix('\n').unwrap_or(stdout);
+        self.hint.splits(self.text.as_deref().unwrap_or(printed))
+    }
 }
 
 #[wasm_bindgen]
@@ -110,6 +132,12 @@ impl RunReport {
         self.snapshots.get(index).cloned().flatten()
     }
 
+    pub fn assumed_split(&mut self) -> bool {
+        self.pending_split
+            .take()
+            .is_some_and(|pending| pending.splits(&self.stdout))
+    }
+
     pub fn library_wanted(&self) -> String {
         let keys = self.library_keys.as_ref();
         let printed = untwist::libraries::wanted_printed(&self.stdout, keys);
@@ -132,7 +160,13 @@ pub fn engine_info() -> String {
     serde_json::to_string(&super::schema::engine()).unwrap_or_default()
 }
 
-fn report_with(source: &str, options: Options, wasm: &WasmFiles, maps: MapFlags) -> RunReport {
+fn report_with(
+    source: &str,
+    options: Options,
+    wasm: &WasmFiles,
+    maps: MapFlags,
+    split_later: bool,
+) -> RunReport {
     clock::register();
     let fuel = options
         .fuel
@@ -150,6 +184,9 @@ fn report_with(source: &str, options: Options, wasm: &WasmFiles, maps: MapFlags)
     let stderr = stderr_of(&result);
     let code = exit_code(&result);
     let limits = limits_of(&result, fired);
+    let pending_split = split_later
+        .then(|| PendingSplit::of(hint, &result, &stdout))
+        .flatten();
     let facts = RunFacts {
         source,
         stdout: &stdout,
@@ -157,7 +194,7 @@ fn report_with(source: &str, options: Options, wasm: &WasmFiles, maps: MapFlags)
         limits: &limits,
         fuel,
         max_iterations,
-        assumed_split: hint.splits_when_assumed(&result),
+        assumed_split: !split_later && hint.splits_when_assumed(&result),
     };
     let report = report_json(&result, &facts);
     let bundle_json = result
@@ -209,6 +246,7 @@ fn report_with(source: &str, options: Options, wasm: &WasmFiles, maps: MapFlags)
         svelte,
         solid,
         library_keys: result.library_keys.take(),
+        pending_split,
     }
 }
 
@@ -298,6 +336,7 @@ fn report_for_with(
             },
             wasm,
             map_flags(flags),
+            extras.split_later,
         ),
         Err(message) => RunReport {
             stdout: String::new(),
@@ -316,6 +355,7 @@ fn report_for_with(
             svelte: String::new(),
             solid: String::new(),
             library_keys: None,
+            pending_split: None,
         },
     }
 }
