@@ -144,3 +144,22 @@ fn a_patched_built_in_keeps_the_printed_read_in_the_default_lane() {
         node_equal_in(label, &source, &[("default", &default_lane)]);
     }
 }
+
+#[test]
+fn a_helper_behind_a_literal_sequence_binds_its_parameters_from_every_call() {
+    let source = local("const h = (0, (c) => (k ^ 0 || c)()); console.log(h(() => 3), h(() => 4));");
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("k ^"), "{code}");
+    }
+    node_equal("sequence-helper.js", &source);
+}
+
+#[test]
+fn a_helper_behind_a_literal_sequence_called_with_a_number_keeps_the_printed_read() {
+    let source = local(
+        "const h = (0, (c) => (k ^ 0 || c)()); console.log(h(() => 3)); \
+         try { h(5); } catch (e) { console.log(e.message); }",
+    );
+    assert!(default_lane(&source).contains("k ^"));
+    quoted_equal("sequence-helper-number.js", &source);
+}

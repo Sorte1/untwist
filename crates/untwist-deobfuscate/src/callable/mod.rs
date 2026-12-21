@@ -599,6 +599,14 @@ fn literal_value(expr: &Expression<'_>) -> Option<Const> {
 }
 
 fn literally_picked<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
+    if let Expression::SequenceExpression(sequence) = expr.without_parentheses() {
+        return match sequence.expressions.split_last() {
+            Some((last, before)) if before.iter().all(|part| literal_value(part).is_some()) => {
+                literally_picked(last)
+            }
+            _ => expr,
+        };
+    }
     let Expression::LogicalExpression(logical) = expr.without_parentheses() else {
         return expr;
     };
