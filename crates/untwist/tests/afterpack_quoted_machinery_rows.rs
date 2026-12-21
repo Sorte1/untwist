@@ -295,6 +295,74 @@ fn a_predicate_pick_called_directly_keeps_the_array_as_this() {
     );
 }
 
+fn unsafe_code_like_node(source: &str) -> String {
+    let code = unsafe_lane(source);
+    let Some(node) = node_or_skip() else {
+        return code;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        node_rows::printed(&node, dir.path(), source).unwrap(),
+        node_rows::printed(&node, dir.path(), &code).unwrap(),
+        "{code}"
+    );
+    code
+}
+
+#[test]
+fn a_predicate_pick_under_typeof_still_throws_for_a_missing_name() {
+    for pick in [
+        "((m*(m+1)%2|0)===0&&[missing]||[m])[0]",
+        "(((m*(m+1)%2|0)!==0&&[m]||[missing])[0])",
+    ] {
+        let code = unsafe_code_like_node(&opaque(&format!("t(()=>console.log(typeof {pick}));")));
+        assert!(!code.contains("typeof missing"), "{code}");
+    }
+}
+
+#[test]
+fn a_predicate_pick_under_delete_removes_only_the_array_element() {
+    let source = opaque(
+        "globalThis.gy=1;const o={a:1};\
+         t(()=>console.log(delete ((m*(m+1)%2|0)===0&&[gy]||[m])[0],typeof gy));\
+         t(()=>console.log(delete (((m*(m+1)%2|0)===0&&[o.a]||[m])[0]),o.a));",
+    );
+    let code = unsafe_code_like_node(&source);
+    assert!(!code.contains("delete gy"), "{code}");
+    assert!(!code.contains("delete o.a"), "{code}");
+}
+
+#[test]
+fn a_predicate_pick_under_delete_still_parses_in_strict_code() {
+    unsafe_code_like_node(&opaque(
+        "t(()=>{\"use strict\";let q=Date.now();q++;\
+         console.log(delete ((m*(m+1)%2|0)===0&&[q]||[m])[0],typeof q);});",
+    ));
+}
+
+#[test]
+fn a_predicate_pick_of_a_method_never_gains_its_object_as_this() {
+    unsafe_code_like_node(&opaque(
+        "const o={f(){\"use strict\";return this===o;}};\
+         t(()=>console.log((0,((m*(m+1)%2|0)===0&&[o.f]||[m])[0])()));\
+         t(()=>console.log((m^5||((m*(m+1)%2|0)===0&&[o.f]||[m])[0])()));\
+         t(()=>console.log(((m*(m+1)%2|0)===0&&[o.f]||[m])[0]?.()));\
+         t(()=>console.log(((m*(m+1)%2|0)===0&&[o.f]||[m])[0]`x`));\
+         t(()=>console.log(((m*(m+1)%2|0)===0&&[o]||[m])[0].f()));",
+    ));
+}
+
+#[test]
+fn a_predicate_pick_in_a_function_that_runs_again_keeps_its_value() {
+    let source = opaque(
+        "let later;const n={};\
+         const e=(function r(v){later=r;return v?((m*(m+1)%2|0)===0&&[v]||[m])[0]:0;})(0);\
+         t(()=>console.log(e,later(3)));t(()=>[...later(n)]);",
+    );
+    let code = unsafe_code_like_node(&source);
+    assert!(!code.contains("% 2"), "{code}");
+}
+
 #[test]
 fn the_default_lane_keeps_every_quoted_predicate_pick() {
     let sources = [

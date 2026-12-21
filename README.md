@@ -421,7 +421,8 @@ picks `y` from `((k * (k + 3) % 2 | 0) !== 0 && [x] || [y])[0]` when the key's v
 test false, and collapses a copy-chain call in a callee, a `new` target, a spread, a `for-of`
 source or a destructuring source too: the same error is thrown at the same point, and only its
 quoted text changes (`b[sk] is not a function` for `((k ^ C) || b)[((k ^ C) || sk)] is not a
-function`). A pick that is itself the callee keeps its array, which is the call's `this`. A
+function`). A pick that is itself the callee keeps its array, which is the call's `this`, and so does
+the operand of `typeof` or `delete`. A
 tagged template's tag and a `yield*` operand keep the read in both lanes.
 A conditional in one of those places prints as `(intermediate value)...` whatever its test, and a
 `for-of` prints a literal-test conditional that way but not one whose test is a read, so no lane

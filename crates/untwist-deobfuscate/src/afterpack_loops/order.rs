@@ -28,6 +28,7 @@ pub(super) struct Order {
 fn hoisted(statement: &Statement<'_>) -> bool {
     match statement {
         Statement::FunctionDeclaration(_) => true,
+        Statement::LabeledStatement(labeled) => hoisted(&labeled.body),
         Statement::ExportDeclaration(export) => {
             matches!(export.declaration, Declaration::FunctionDeclaration(_))
         }

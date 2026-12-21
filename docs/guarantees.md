@@ -196,7 +196,8 @@ README lists them in full; in short:
   sk)] is not a function`, `b[(((!((((k * (k + 3)) % 2) | 0) === 0)) && [(k ^ 276)]) || [sk])[0]]
   is not a function` or `(intermediate value)(intermediate value) is not a function or its return
   value is not iterable`. A predicate pick that is itself the callee keeps its array, which is the
-  call's `this`, and may keep part of its text; a tagged template's tag and a `yield*` operand keep
+  call's `this`, and may keep part of its text, and so does one that is the operand of `typeof` or
+  `delete`, where the bare element would behave differently; a tagged template's tag and a `yield*` operand keep
   the opaque text, and the default lane keeps it everywhere a message quotes it;
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed

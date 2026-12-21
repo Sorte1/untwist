@@ -170,3 +170,26 @@ fn a_hoisted_function_that_may_run_before_the_helpers_keeps_its_call() {
     }
     node_agrees(&[("hoisted-before-helpers.js".to_string(), source)]);
 }
+
+#[test]
+fn a_labelled_function_hoists_and_keeps_its_call() {
+    let source = format!(
+        "(() => {{ {OPAQUE} try {{ f(); }} catch (e) {{ globalThis.console.log(e.name); }} {PRELUDE} \
+         a: b: function f() {{ each([1], (x) => {{ globalThis.console.log(x); return U; }}); }} f(); }})();"
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(code.contains("each(["), "{code}");
+    }
+    node_agrees(&[("labelled-before-helpers.js".to_string(), source)]);
+}
+
+#[test]
+fn a_function_expression_that_escapes_and_runs_again_restores_its_loop() {
+    let source = wrapped(
+        "let later; (function r(n) { later = r; each([n], (x) => { globalThis.console.log(\"ran\", x); return U; }); })(1); later(2);",
+    );
+    for code in [default_lane(&source), unsafe_lane(&source)] {
+        assert!(!code.contains("each("), "{code}");
+    }
+    node_agrees(&[("escaping-function.js".to_string(), source)]);
+}
