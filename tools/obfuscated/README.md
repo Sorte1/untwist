@@ -38,7 +38,12 @@ object the callback reads its method names from), so it does nothing and there i
 protection to remove. Every node run preloads a `document`
 on `example.com`, so the domain lock passes and stays testable. A file with debug protection on an
 interval never exits, so for those node runs stop after `--hang-timeout` seconds instead of
-`--timeout`, and the output must print the same and keep running. Then it runs Untwist in both lanes
+`--timeout`, and the output must print the same and keep running. Several layers of debug or
+self-defending protection can keep a working file busy for longer than that before its next line, so
+a run that is cut off while everything it printed is still a prefix of the expected output is
+repeated once with a budget of `--slow-cpu` seconds of CPU time (60) instead of a wall-clock limit,
+so the load of the machine does not decide, and that run counts. A file that uses up the budget
+before its last line is skipped as `obfuscated-too-slow`, not as broken. Then it runs Untwist in both lanes
 with `--report json`, runs node on each output, and looks for leftover machinery: Untwist run again
 with `--unsafe` on the output must find no string array, decoder, wrapper, self-defending, debug
 protection or console code, and the output must hold none of the protection fingerprints (string
@@ -71,7 +76,8 @@ combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) an
 `--layer-stride N` runs the layered chains for one source in N, `--expect FILE` fails the run when
 a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
-harness error, and when a listed case did not run; `--write-expect FILE` writes the allowed
+harness error, and when a listed case did not run (a case listed as `obfuscated-too-slow` needs more
+than half the CPU budget, so either outcome is fine, but when it runs both lanes are judged); `--write-expect FILE` writes the allowed
 failures and skips from the run. `--obfuscator NAME` runs the sweep on another pinned package
 (`javascript-obfuscator-5.11` for 5.11.0; the default and the EXPECT list are
 `javascript-obfuscator-5`, 5.9.1). `tools/obfuscated/EXPECT` is the list the
