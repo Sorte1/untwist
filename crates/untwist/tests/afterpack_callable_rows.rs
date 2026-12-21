@@ -164,3 +164,33 @@ fn a_helper_behind_a_literal_sequence_called_with_a_number_keeps_the_printed_rea
     assert!(default_lane(&source).contains("k ^"));
     quoted_equal("sequence-helper-number.js", &source);
 }
+
+const TRIES: &str = "try { (k ^ 0 || c)(\"a\"); console.log(\"ok\"); } \
+     catch (e) { console.log(e.message); }";
+
+#[test]
+fn a_function_that_escapes_through_its_own_name_and_runs_again_keeps_the_printed_read() {
+    for (label, body) in [
+        (
+            "named-iife.js",
+            format!("(function r(c) {{ later = r; {TRIES} }})(globalThis.RegExp); later(5);"),
+        ),
+        (
+            "named-sequence-helper.js",
+            format!("const h = (0, function r(c) {{ later = r; {TRIES} }}); h(() => 1); later(5);"),
+        ),
+        (
+            "escaping-sequence-helper.js",
+            format!("const h = (0, (c) => {{ later = h; {TRIES} }}); h(() => 1); later(5);"),
+        ),
+        (
+            "callee-iife.js",
+            format!("(function (c) {{ later = arguments.callee; {TRIES} }})(() => 1); later(5);"),
+        ),
+    ] {
+        let source = local(&format!("let later; {body}"));
+        let code = default_lane(&source);
+        assert!(code.contains("k ^"), "{label}: {code}");
+        quoted_equal(label, &source);
+    }
+}
