@@ -194,7 +194,11 @@ fn a_function_expression_that_escapes_and_runs_again_restores_its_loop() {
     node_agrees(&[("escaping-function.js".to_string(), source)]);
 }
 
-const RETURNING: [(&str, &str); 4] = [
+const RETURNING: [(&str, &str); 5] = [
+    (
+        "escapes-and-runs-again.js",
+        "let later; const e = (function r(want) { later = r; { const R = each([1, 2], (x) => x === want ? [typeof this + x] : U); if (R !== U) { return R[0]; } } return \"none\"; })(1); globalThis.console.log(e, later(2), later(3));",
+    ),
     (
         "while-returns-from-a-branch.js",
         "const find = (xs, want) => { let i = 0; let v; { const R = loop(() => i < xs.length, () => { v = xs[i++]; if (v === want) { globalThis.console.log(\"hit\", i); return [v * 10]; } else { return U; } }, false); if (R !== U) { return R[0]; } } return -1; }; globalThis.console.log(find([1, 2, 3], 2), find([1, 2, 3], 9));",

@@ -59,7 +59,11 @@ const UNROLLED: [(&str, &str); 3] = [
     ),
 ];
 
-const BRANCHED: [(&str, &str); 3] = [
+const BRANCHED: [(&str, &str); 4] = [
+    (
+        "escapes-and-runs-again.js",
+        "let later; globalThis.console.log((function r(a) { later = r; let out; let s = 0; while ((s ^ 0) !== 9) { s = (s ^ 0) === 0 ? a ? 1 : 2 : (s ^ 0) === 1 ? (out = \"yes\", 9) : (s ^ 0) === 2 ? a === null ? 3 : 4 : (s ^ 0) === 3 ? (() => { throw new Error(\"null\"); })() : (out = \"no\", 9); } return out; })(0)); globalThis.console.log(later(1), later(0)); try { later(null); } catch (e) { globalThis.console.log(e.message); }",
+    ),
     (
         "forks-and-throws.js",
         "function f(t, j) { let r; let g = 6; while ((g ^ 0) !== 8) { g = (g ^ 0) === 7 ? (globalThis.console.log(\"seven\"), 1) : (g ^ 0) === 0 ? j === \"throw\" ? 5 : 4 : (g ^ 0) === 3 ? t === 2 ? 0 : 7 : (g ^ 0) === 4 ? (r = [j], 8) : (g ^ 0) === 2 ? (() => { throw new Error(\"running\"); })() : (g ^ 0) === 5 ? (() => { throw j; })() : (g ^ 0) === 6 ? t === 1 ? 2 : 3 : (globalThis.console.log(\"one\"), 8); } return r ? r[0] : \"end\"; } for (const [t, j] of [[1, \"a\"], [2, \"throw\"], [2, \"x\"], [3, \"y\"]]) { try { globalThis.console.log(f(t, j)); } catch (e) { globalThis.console.log(\"caught\", String(e)); } }",
