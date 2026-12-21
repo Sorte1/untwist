@@ -77,7 +77,7 @@ combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) an
 a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
 harness error, and when a listed case did not run (a case listed as `obfuscated-too-slow` needs more
-than half the CPU budget, so either outcome is fine, but when it runs both lanes are judged); `--write-expect FILE` writes the allowed
+than a third of the CPU budget, so either outcome is fine, but when it runs both lanes are judged); `--write-expect FILE` writes the allowed
 failures and skips from the run. `--obfuscator NAME` runs the sweep on another pinned package
 (`javascript-obfuscator-5.11` for 5.11.0; the default and the EXPECT list are
 `javascript-obfuscator-5`, 5.9.1). `tools/obfuscated/EXPECT` is the list the

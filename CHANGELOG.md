@@ -30,6 +30,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
+  A run that stopped in the middle of the right output is repeated with a CPU-time budget, and a
+  file that needs more than that is reported as `obfuscated-too-slow`, not as broken.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling

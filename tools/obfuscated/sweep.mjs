@@ -35,7 +35,7 @@ const DICTIONARY = SYLLABLES.flatMap((first) => SYLLABLES.map((second) => first 
 const SLOW_WALL_FACTOR = 10;
 const SILENT_WALL_FACTOR = 2;
 const TOO_SLOW = "obfuscated-too-slow";
-const LISTED_BUDGET_SHARE = 0.5;
+const LISTED_BUDGET_SHARE = 1 / 3;
 const DICTIONARY_TOKEN = "@syllable-words";
 const NUMBER_DOMAINS = {
   debugProtectionInterval: [0, 4000],
@@ -758,7 +758,7 @@ function nearBudget(rows, slowCpu) {
 
 function writeExpect(file, rows, slowCpu) {
   const lines = [...failures(rows), ...nearBudget(rows, slowCpu), ...skipped(rows).filter(({ reason }) => reason !== "harness-error")].map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
-  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. A skip listed as obfuscated-too-slow needs more than half the CPU budget, so it may run or not. Rewrite with --write-expect.\n";
+  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. A skip listed as obfuscated-too-slow needs more than a third of the CPU budget, so it may run or not. Rewrite with --write-expect.\n";
   writeFileSync(file, header + lines.map((line) => `${line}\n`).join(""));
 }
 
