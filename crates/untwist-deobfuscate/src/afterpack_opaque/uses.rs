@@ -12,6 +12,8 @@ use crate::error_text::ErrorText;
 use crate::hooked::Hooks;
 use untwist_core::semantic::AnnexBWrites;
 
+const SELF_REACHING: [&str; 2] = ["arguments", "eval"];
+
 pub(super) struct Read {
     pub(super) span: Span,
     pub(super) piece: Option<usize>,
@@ -29,22 +31,56 @@ struct Scan<'s> {
     scoping: &'s Scoping,
     owners: &'s FxHashMap<SymbolId, usize>,
     pieces: &'s [Vec<Piece>],
+    self_reaching: Vec<Span>,
     uses: Uses,
     depth: u32,
     immediate: Option<Span>,
 }
 
-fn invoked_now(call: &CallExpression<'_>) -> Option<Span> {
-    match call.callee.without_parentheses() {
-        Expression::ArrowFunctionExpression(arrow) if !arrow.r#async => Some(arrow.span),
-        Expression::FunctionExpression(function) if !function.r#async && !function.generator => {
-            Some(function.span)
+fn self_reaching(program: &Program<'_>) -> Vec<Span> {
+    let mut found = Vec::new();
+    let mut reference = |it: &IdentifierReference<'_>| {
+        if SELF_REACHING.contains(&it.name.as_str()) {
+            found.push(it.span);
         }
-        _ => None,
+    };
+    Hooks {
+        reference: Some(&mut reference),
+        ..Hooks::default()
     }
+    .visit_program(program);
+    found.sort_by_key(|span| (span.start, span.end));
+    found
 }
 
 impl Scan<'_> {
+    fn runs_again(&self, function: &Function<'_>) -> bool {
+        let at = self
+            .self_reaching
+            .partition_point(|span| span.start < function.span.start);
+        function.id.is_some()
+            || self
+                .self_reaching
+                .first()
+                .is_some_and(|span| span.is_empty())
+            || self
+                .self_reaching
+                .get(at)
+                .is_some_and(|span| span.end <= function.span.end)
+    }
+
+    fn invoked_once(&self, call: &CallExpression<'_>) -> Option<Span> {
+        match call.callee.without_parentheses() {
+            Expression::ArrowFunctionExpression(arrow) if !arrow.r#async => Some(arrow.span),
+            Expression::FunctionExpression(function)
+                if !function.r#async && !function.generator && !self.runs_again(function) =>
+            {
+                Some(function.span)
+            }
+            _ => None,
+        }
+    }
+
     fn symbol(&self, id: &IdentifierReference<'_>) -> Option<(SymbolId, usize)> {
         let symbol = resolved_symbol(id, self.scoping)?;
         Some((symbol, *self.owners.get(&symbol)?))
@@ -81,7 +117,7 @@ impl<'a> Visit<'a> for Scan<'_> {
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if !it.optional {
-            self.immediate = invoked_now(it);
+            self.immediate = self.invoked_once(it);
         }
         walk::walk_call_expression(self, it);
     }
@@ -212,6 +248,7 @@ pub(super) fn scan(
         scoping,
         owners,
         pieces,
+        self_reaching: self_reaching(program),
         uses: Uses::default(),
         depth: 0,
         immediate: None,

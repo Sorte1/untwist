@@ -18,6 +18,7 @@ pub(super) struct Settle<'c, 'a, 'x> {
     reads: FxHashMap<Span, Const>,
     callees: &'c FxHashSet<Span>,
     quoted: bool,
+    operands: FxHashSet<Span>,
     touched: bool,
     pub(super) replaced: usize,
     pub(super) folded: usize,
@@ -31,6 +32,20 @@ fn is_numeric_unary(operator: UnaryOperator) -> bool {
             | UnaryOperator::BitwiseNot
             | UnaryOperator::LogicalNot
     )
+}
+
+fn reads_a_reference(operator: UnaryOperator) -> bool {
+    matches!(operator, UnaryOperator::Typeof | UnaryOperator::Delete)
+}
+
+fn operand_spans(argument: &Expression<'_>) -> Vec<Span> {
+    let mut spans = vec![argument.span()];
+    let mut operand = argument;
+    while let Expression::ParenthesizedExpression(inner) = operand {
+        operand = &inner.expression;
+        spans.push(operand.span());
+    }
+    spans
 }
 
 fn value(expr: &Expression<'_>) -> Option<Const> {
@@ -150,6 +165,7 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
             reads,
             callees,
             quoted,
+            operands: FxHashSet::default(),
             touched: false,
             replaced: 0,
             folded: 0,
@@ -166,6 +182,9 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         else {
             return false;
         };
+        if matches!(literal, Expression::Identifier(_)) && self.operands.contains(&span) {
+            return false;
+        }
         *it = literal;
         self.replaced += 1;
         true
@@ -267,7 +286,9 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
             LogicalOperator::Coalesce => return,
         };
         let plain = match &logical.right {
-            Expression::Identifier(id) => id.name != "eval",
+            Expression::Identifier(id) => {
+                id.name != "eval" && !self.operands.contains(&logical.span)
+            }
             other => !callee && !is_reference(other),
         };
         if !right_wins || !plain {
@@ -291,6 +312,13 @@ impl<'a> VisitMut<'a> for Settle<'_, 'a, '_> {
             }
         }
         self.touched |= outer;
+    }
+
+    fn visit_unary_expression(&mut self, it: &mut UnaryExpression<'a>) {
+        if reads_a_reference(it.operator) {
+            self.operands.extend(operand_spans(&it.argument));
+        }
+        walk_mut::walk_unary_expression(self, it);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {

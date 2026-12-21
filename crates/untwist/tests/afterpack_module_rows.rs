@@ -156,6 +156,54 @@ fn a_module_key_stays_when_a_closure_that_reads_it_runs_before_it_is_set() {
 }
 
 #[test]
+fn a_module_key_stays_when_the_function_that_reads_it_early_can_run_again() {
+    let key = "var k = +(k === k ? globalThis : 0).NaN | 7; k = k * 3 + 1;";
+    let sources = [
+        ("own-name.js", "var later; var e = (function r(n) { later = r; return k ^ 7; })(0); KEY export const x = 1; console.log(e, later(1));"),
+        ("own-name-property.js", "var o = {}; var e = [(function r(n) { o.f = r; return k ^ 7; })(0), k]; KEY export const x = 1; console.log(e, [o.f(1), k]);"),
+        ("own-name-nested.js", "var later; var e = (function r(n) { later = () => r(0); return ((z) => k ^ 7)(1); })(0); KEY export const x = 1; console.log(e, later(1));"),
+    ];
+    let programs = rows(&sources)
+        .into_iter()
+        .map(|(label, source)| (label, source.replace("KEY", key)))
+        .collect::<Vec<_>>();
+    for (label, source) in &programs {
+        for code in [default_lane(source), unsafe_lane(source)] {
+            assert!(code.contains("NaN"), "{label}\n{code}");
+        }
+    }
+    node_agrees(&programs);
+}
+
+#[test]
+fn a_module_key_stays_when_the_function_that_reads_it_early_names_its_arguments() {
+    let source = "var c; try { (function (n) { c = arguments.callee; return k ^ 7; })(0); } \
+catch (e) { console.log(e.constructor.name); } \
+var k = +(k === k ? globalThis : 0).NaN | 7; k = k * 3 + 1; export const x = 1; console.log(k);";
+    for code in [default_lane(source), unsafe_lane(source)] {
+        assert!(code.contains("NaN"), "{code}");
+    }
+    node_agrees(&rows(&[("own-arguments.js", source)]));
+}
+
+#[test]
+fn an_early_module_key_read_under_delete_stays_valid_strict_code() {
+    let source = "console.log(delete (k * 1), typeof (k * 1), delete ((k + 0))); \
+var k = +(k === k ? globalThis : 0).NaN | 7; k = k * 3 + 1; export const x = 1; console.log(k);";
+    node_agrees(&rows(&[("early-delete.js", source)]));
+}
+
+#[test]
+fn a_module_key_folds_when_the_function_that_reads_it_early_runs_once() {
+    let source = "var e = [(function (n) { return k ^ 7; })(0), ((n) => k ^ 7)(0)]; \
+var k = +(k === k ? globalThis : 0).NaN | 7; k = k * 3 + 1; export const x = 1; console.log(e, k);";
+    for code in [default_lane(source), unsafe_lane(source)] {
+        assert!(!code.contains("NaN"), "{code}");
+    }
+    node_agrees(&rows(&[("runs-once.js", source)]));
+}
+
+#[test]
 fn keyed_module_output_decodes_after_its_late_key_folds_under_unsafe() {
     let names = [
         "medium--module-1.js",

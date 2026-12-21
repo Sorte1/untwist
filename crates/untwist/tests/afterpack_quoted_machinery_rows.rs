@@ -181,6 +181,48 @@ fn a_tagged_template_or_yield_star_keeps_its_opaque_text_under_unsafe() {
     );
 }
 
+fn unsafe_equal(label: &str, source: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
+    let rows = [(label.to_string(), source.to_string())];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_opaque_test_under_typeof_or_delete_never_becomes_a_bare_name() {
+    let source = opaque(
+        "globalThis.a1=1;globalThis.a2=2;globalThis.a3=3;\
+         t(()=>console.log(typeof (m^5||gone1)));t(()=>console.log(typeof (m^4&&gone2)));\
+         t(()=>console.log(typeof ((m^5||(gone3)))));t(()=>console.log(typeof (m^5||(m^5||gone4))));\
+         t(()=>console.log(delete (m^5||a1),typeof a1));t(()=>console.log(delete (m^4&&a2),typeof a2));\
+         t(()=>console.log(delete ((m^5||a3)),typeof a3));\
+         t(()=>{const r=typeof (m^5||late);let late=1;console.log(r);});",
+    );
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("globalThis.undefined"), "{code}");
+    unsafe_equal("typeof-delete-operand.js", &source);
+}
+
+#[test]
+fn an_opaque_test_under_delete_stays_valid_strict_code() {
+    let source = format!(
+        "\"use strict\";{}",
+        opaque("let q=Date.now();q++;console.log(delete (m^5||q),delete ((m^4&&q)),typeof q);")
+    );
+    unsafe_equal("strict-delete-operand.js", &source);
+}
+
+#[test]
+fn an_opaque_test_under_typeof_or_delete_still_settles_to_a_value() {
+    let source = opaque("console.log(typeof (m^5||\"text\"),delete (m^5||7),typeof (m^4||gone));");
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("m ^"), "{code}");
+    unsafe_equal("typeof-value.js", &source);
+}
+
 #[test]
 fn the_default_lane_keeps_every_quoted_opaque_text() {
     let sources = [
