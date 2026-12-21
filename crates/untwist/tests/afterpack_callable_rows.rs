@@ -147,7 +147,8 @@ fn a_patched_built_in_keeps_the_printed_read_in_the_default_lane() {
 
 #[test]
 fn a_helper_behind_a_literal_sequence_binds_its_parameters_from_every_call() {
-    let source = local("const h = (0, (c) => (k ^ 0 || c)()); console.log(h(() => 3), h(() => 4));");
+    let source =
+        local("const h = (0, (c) => (k ^ 0 || c)()); console.log(h(() => 3), h(() => 4));");
     for code in [default_lane(&source), unsafe_lane(&source)] {
         assert!(!code.contains("k ^"), "{code}");
     }
