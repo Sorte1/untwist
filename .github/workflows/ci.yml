@@ -97,14 +97,29 @@ jobs:
           path: target/stage-work.tsv
           if-no-files-found: ignore
 
+  wasm-unwind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22.23.1
+      - name: Rust toolchain from rust-toolchain.toml, with rust-src
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup component add rust-src
+      - run: node --test crates/untwist-wasm/test/unwind-module.test.mjs
+
   test:
-    needs: [lint, release-differential, shard, stage-work]
+    needs: [lint, release-differential, shard, stage-work, wasm-unwind]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - run: |
-          echo "lint=${{ needs.lint.result }} release-differential=${{ needs.release-differential.result }} shard=${{ needs.shard.result }} stage-work=${{ needs.stage-work.result }}"
+          echo "lint=${{ needs.lint.result }} release-differential=${{ needs.release-differential.result }} shard=${{ needs.shard.result }} stage-work=${{ needs.stage-work.result }} wasm-unwind=${{ needs.wasm-unwind.result }}"
           test "${{ needs.lint.result }}" = success
           test "${{ needs.release-differential.result }}" = success
           test "${{ needs.shard.result }}" = success
           test "${{ needs.stage-work.result }}" = success
+          test "${{ needs.wasm-unwind.result }}" = success
