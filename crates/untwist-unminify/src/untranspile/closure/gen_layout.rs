@@ -124,6 +124,8 @@ fn try_op(lead: Lead) -> Option<(Option<u32>, Option<u32>)> {
     }
 }
 
+type Nesting<'p> = &'p [(usize, Part)];
+
 #[derive(Clone, Copy)]
 struct Leaving {
     ix: Ix,
@@ -136,7 +138,7 @@ impl Leaving {
     }
 }
 
-fn enclosing_finally(regions: &[Region], place: &[(usize, Part)]) -> Option<u32> {
+fn enclosing_finally(regions: &[Region], place: Nesting<'_>) -> Option<u32> {
     for (index, part) in place.iter().rev() {
         let region = regions.get(*index)?;
         match region.finally {
@@ -449,11 +451,7 @@ fn context(layout: &Layout, ix: Ix) -> Option<&Place> {
     }
 }
 
-fn passes(
-    layout: &Layout,
-    (exited, to): (&[(usize, Part)], &[(usize, Part)]),
-    address: u32,
-) -> Option<bool> {
+fn passes(layout: &Layout, (exited, to): (Nesting<'_>, Nesting<'_>), address: u32) -> Option<bool> {
     let mut crossed = true;
     for (index, part) in exited {
         if let (Some((_, finally)), true) =
