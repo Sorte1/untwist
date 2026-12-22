@@ -251,3 +251,24 @@ fn a_builtin_changed_through_a_key_of_the_global_object_is_never_intact() {
         assert_ne!(verdict(source), Builtins::Intact, "{source}");
     }
 }
+
+#[test]
+fn a_binding_the_engine_fills_without_a_visible_write_is_never_a_plain_key() {
+    let sources = [
+        "function hole(v) { var arguments; return v[arguments]; } hole([]).isArray = Symbol;",
+        "function hole(v, k) { var k; return v[k]; } hole([], 'constructor').isArray = Symbol;",
+        "function hole(v, k = 'constructor') { var k; return v[k]; } hole([]).isArray = Symbol;",
+        "function hole(v, k) { k = Symbol('a'); return v[k]; } hole([]).isArray = Symbol;",
+        "function hole(v, k) { var k = Symbol('a'); arguments[1] = 'constructor'; return v[k]; } \
+         hole([], 1).isArray = f;",
+        "function hole(v) { var k; { function k() {} } return v[k]; } hole([]).isArray = Symbol;",
+        "function hole(v) { var k; for (k in v) ; return v[k]; } hole([]).isArray = Symbol;",
+        "function hole(v) { let k; [k] = v; return v[k]; } hole([]).isArray = Symbol;",
+        "function hole(v) { let k; k ??= v; return v[k]; } hole([]).isArray = Symbol;",
+        "const hole = function k(v) { return v[k]; }; hole([]).isArray = Symbol;",
+        "const hole = (v) => { try { v(); } catch (k) { return v[k]; } }; hole([]).isArray = Symbol;",
+    ];
+    for source in sources {
+        assert_ne!(verdict(source), Builtins::Intact, "{source}");
+    }
+}

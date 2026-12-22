@@ -4,6 +4,9 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::numeric::ARGUMENTS;
+use crate::semantic::AnnexBWrites;
+
 const EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 pub(super) type ConstKeys = FxHashMap<SymbolId, String>;
@@ -96,18 +99,26 @@ pub(super) fn symbol_keys(
         declared: FxHashSet::default(),
         assigned: FxHashMap::default(),
         spoiled: FxHashSet::default(),
+        bindings: FxHashMap::default(),
+        declarators: FxHashMap::default(),
     };
     found.visit_program(program);
     let Symbols {
         declared,
         assigned,
         spoiled,
+        bindings,
+        declarators,
         ..
     } = found;
+    let annex_b = AnnexBWrites::of(program, scoping);
     declared
         .into_iter()
         .filter(|symbol| {
             !spoiled.contains(symbol)
+                && bindings.get(symbol) == declarators.get(symbol)
+                && scoping.symbol_name(*symbol) != ARGUMENTS
+                && !annex_b.may_write(*symbol)
                 && plain_binding(scoping, *symbol, module)
                 && assigned.get(symbol).copied().unwrap_or(0) == write_count(scoping, *symbol)
         })
@@ -144,6 +155,8 @@ struct Symbols<'s> {
     declared: SymbolKeys,
     assigned: FxHashMap<SymbolId, usize>,
     spoiled: SymbolKeys,
+    bindings: FxHashMap<SymbolId, usize>,
+    declarators: FxHashMap<SymbolId, usize>,
 }
 
 fn global_reference(scoping: &oxc_semantic::Scoping, id: &IdentifierReference<'_>) -> bool {
@@ -205,8 +218,17 @@ impl Symbols<'_> {
 }
 
 impl<'a> VisitJs<'a> for Symbols<'_> {
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if let Some(symbol) = it.symbol_id.get() {
+            *self.bindings.entry(symbol).or_default() += 1;
+        }
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let BindingPattern::BindingIdentifier(id) = &it.id {
+            if let Some(symbol) = id.symbol_id.get() {
+                *self.declarators.entry(symbol).or_default() += 1;
+            }
             let fresh = it
                 .init
                 .as_ref()
