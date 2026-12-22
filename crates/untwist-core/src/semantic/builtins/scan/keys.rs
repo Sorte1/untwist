@@ -1,6 +1,6 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
-use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
+use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
@@ -128,20 +128,6 @@ pub(super) fn symbol_keys(
         .collect()
 }
 
-struct DeletesSymbol<'s> {
-    scoping: &'s oxc_semantic::Scoping,
-    found: bool,
-}
-
-impl<'a> VisitJs<'a> for DeletesSymbol<'_> {
-    fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
-        self.found |= it.operator == UnaryOperator::Delete
-            && matches!(it.argument.without_parentheses(), Expression::Identifier(id)
-                if id.name == SYMBOL && global_reference(self.scoping, id));
-        walk_js::walk_unary_expression(self, it);
-    }
-}
-
 pub(super) fn symbol_is_kept(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> bool {
     if crate::semantic::every_global_foreign() || crate::semantic::is_foreign_global(SYMBOL) {
         return false;
@@ -156,15 +142,7 @@ pub(super) fn symbol_is_kept(program: &Program<'_>, scoping: &oxc_semantic::Scop
         .functions()
         .iter()
         .any(|function| scoping.symbol_name(function.function) == SYMBOL);
-    if written || redeclared {
-        return false;
-    }
-    let mut deletes = DeletesSymbol {
-        scoping,
-        found: false,
-    };
-    deletes.visit_program(program);
-    !deletes.found
+    !written && !redeclared
 }
 
 const PLAIN_BINDING: SymbolFlags = SymbolFlags::FunctionScopedVariable

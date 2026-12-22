@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use oxc_allocator::{Allocator, CloneIn};
@@ -36,8 +35,8 @@ fn root_names() -> &'static [&'static str] {
     static ROOTS: OnceLock<Vec<&'static str>> = OnceLock::new();
     ROOTS.get_or_init(|| {
         let modelled = untwist_eval::builtins::all_root_names();
-        let names: BTreeSet<_> = modelled.iter().copied().chain(trusted_globals()).collect();
-        untwist_core::budget::outlasting(|| names.into_iter().collect())
+        let trusted = trusted_globals().filter(|name| !modelled.contains(name));
+        untwist_core::budget::outlasting(|| modelled.iter().copied().chain(trusted).collect())
     })
 }
 

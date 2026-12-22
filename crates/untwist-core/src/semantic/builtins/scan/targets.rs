@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::walk_js;
 
-use super::Scan;
+use super::{Scan, SYMBOL};
 
 impl Scan<'_> {
     pub(super) fn visit_delete(&mut self, it: &UnaryExpression<'_>) {
@@ -21,7 +21,9 @@ impl Scan<'_> {
 
     fn deletes_a_root_name(&self, argument: &Expression<'_>) -> bool {
         match argument.without_parentheses() {
-            Expression::Identifier(id) => self.global_named(id, self.reliance.roots),
+            Expression::Identifier(id) => {
+                self.global_named(id, self.reliance.roots) || self.global_named(id, &[SYMBOL])
+            }
             _ => false,
         }
     }
