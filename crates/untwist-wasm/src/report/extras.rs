@@ -7,6 +7,7 @@ pub struct Extras {
     pub strings: bool,
     pub links: bool,
     pub libraries: bool,
+    pub split_later: bool,
 }
 
 impl Extras {
@@ -32,6 +33,10 @@ impl Extras {
                 },
                 "libraries" => Self {
                     libraries: true,
+                    ..extras
+                },
+                "split-later" => Self {
+                    split_later: true,
                     ..extras
                 },
                 _ => extras,
@@ -62,5 +67,7 @@ mod tests {
         assert!(Extras::from_words("links").links);
         assert!(Extras::from_words("links libraries").libraries);
         assert!(!Extras::from_words("links").libraries);
+        assert!(Extras::from_words("links split-later").split_later);
+        assert!(!Extras::from_words("links").split_later);
     }
 }

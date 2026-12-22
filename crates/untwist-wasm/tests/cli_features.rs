@@ -1,4 +1,4 @@
-use untwist_wasm::report::run_report;
+use untwist_wasm::report::{run_report, run_report_staged};
 
 const CORE_JS: &[u8] = include_bytes!("../../untwist-libraries-corejs/data/core-js.table.gz");
 
@@ -138,6 +138,78 @@ fn the_report_says_when_only_the_assumption_would_split_the_bundle() {
     assert!(!assumed_split(
         &run_report("var a = !0;", "", false).report_json()
     ));
+}
+
+fn without_timings(json: serde_json::Value) -> serde_json::Value {
+    match json {
+        serde_json::Value::Object(fields) => fields
+            .into_iter()
+            .filter(|(key, _)| !key.ends_with("_ms") && key != "heapPeak")
+            .map(|(key, value)| (key, without_timings(value)))
+            .collect(),
+        serde_json::Value::Array(items) => items.into_iter().map(without_timings).collect(),
+        other => other,
+    }
+}
+
+fn without_split(report: &str) -> serde_json::Value {
+    let mut json = without_timings(serde_json::from_str(report).unwrap());
+    if let Some(detection) = json["detection"].as_object_mut() {
+        detection.remove("assumedSplit");
+    }
+    json
+}
+
+fn split_flags() -> [&'static str; 7] {
+    [
+        "",
+        "--unsafe",
+        "--unsafe --split-hoisted",
+        "--unsafe --split-hoisted --split-assume-modules",
+        "--unsafe --single-file",
+        "--unsafe --source-map=inline",
+        "--no-unpack",
+    ]
+}
+
+#[test]
+fn a_split_hint_asked_for_later_equals_the_hint_in_the_report() {
+    let sources = [
+        fixture("unpack-rollup-boundaries/synthetic-rollup3-wrapped/index.js"),
+        include_str!("../../../fixtures/reference/unpack/webpack-5-object.js").to_string(),
+        "var a = !0;".to_string(),
+        "var a = ;".to_string(),
+        String::new(),
+    ];
+    let mut hinted = 0;
+    for source in &sources {
+        for flags in split_flags() {
+            let _warm = run_report(source, flags, false);
+            let now = run_report(source, flags, false);
+            let mut later = run_report_staged(source, flags, false, "split-later");
+            assert_eq!(later.stdout(), now.stdout(), "{flags}");
+            assert_eq!(later.stderr(), now.stderr(), "{flags}");
+            assert!(!assumed_split(&later.report_json()), "{flags}");
+            assert_eq!(
+                without_split(&later.report_json()),
+                without_split(&now.report_json()),
+                "{flags}"
+            );
+            let expected = assumed_split(&now.report_json());
+            hinted += usize::from(expected);
+            assert_eq!(later.assumed_split(), expected, "{flags}");
+            assert!(!later.assumed_split(), "the hint is given once");
+        }
+    }
+    assert!(hinted >= 3, "{hinted}");
+}
+
+#[test]
+fn a_run_that_did_not_ask_for_a_later_hint_has_none_pending() {
+    let source = fixture("unpack-rollup-boundaries/synthetic-rollup3-wrapped/index.js");
+    let mut out = run_report(&source, "--unsafe", false);
+    assert!(assumed_split(&out.report_json()));
+    assert!(!out.assumed_split());
 }
 
 #[test]
