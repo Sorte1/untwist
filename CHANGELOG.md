@@ -57,6 +57,8 @@ All notable changes to this project are documented in this file. The format is b
   opaque test or key under `typeof` or `delete` no longer becomes a bare name.
 - Playground: the header buttons no longer move left when the GitHub star count arrives, which could
   make a click on Settings miss and a click on the theme button start a run.
+- Playground: "Turn on and run again" in the libraries panel no longer loses a click made while the
+  library list is still loading.
 - Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
   `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
   and a literal `var` before the runtime no longer keeps the default lane's polyfill
