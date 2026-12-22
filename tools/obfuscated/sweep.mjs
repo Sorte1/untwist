@@ -6,6 +6,7 @@ import { cpus, homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
+import { isTooSlow, runUntilSettled, runWithCpuBudget } from "./hanging.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -31,6 +32,10 @@ const NO_CODE_EFFECT = ["advertisement", "config", "exclude", "identifierNamesCa
 const THRESHOLD_DOMAIN = [0, 0.5, 1];
 const SYLLABLES = "bcdfghklmnprstvz".split("").flatMap((consonant) => "aeiou".split("").map((vowel) => consonant + vowel));
 const DICTIONARY = SYLLABLES.flatMap((first) => SYLLABLES.map((second) => first + second + "n"));
+const SLOW_WALL_FACTOR = 10;
+const SILENT_WALL_FACTOR = 2;
+const TOO_SLOW = "obfuscated-too-slow";
+const LISTED_BUDGET_SHARE = 1 / 3;
 const DICTIONARY_TOKEN = "@syllable-words";
 const NUMBER_DOMAINS = {
   debugProtectionInterval: [0, 4000],
@@ -507,7 +512,7 @@ function laneRun(lane, obfFile, dir, config, expect) {
   writeFileSync(outFile, report.code.endsWith("\n") ? report.code : `${report.code}\n`);
   const notes = report.notes ?? [];
   const matches = (stdout) => stdout === expect.source.stdout;
-  const printed = runNode(outFile, dir, config, expect.hangs ? config.hangTimeout : config.timeout);
+  const printed = runLane(lane, outFile, dir, config, expect);
   const second = untwist(outFile, "unsafe", dir, config);
   const residue = { ...fingerprints(report.code), rerun: machineryCounts(second.report) };
   const leftover = residue.hits.length > 0 || Object.keys(residue.rerun).length > 0;
@@ -521,8 +526,46 @@ function laneRun(lane, obfFile, dir, config, expect) {
   return judge({ ...out, sameAsSource, sameAsObf: sameAsObf || hangsLikeObf, consoleSilenced });
 }
 
+function limitOf(hang, config) {
+  return hang ? config.hangTimeout : config.timeout;
+}
+
+function nodeArgs(file, config, preload) {
+  return ["--no-warnings", `--max-old-space-size=${config.nodeHeapMb}`, "--max-semi-space-size=8", "--require", join(config.out, preload), file];
+}
+
+function runSlow(file, dir, config, wanted, hang, preload, wallSeconds = config.slowCpu * SLOW_WALL_FACTOR) {
+  const run = runWithCpuBudget({ command: process.execPath, args: nodeArgs(file, config, preload), cwd: dir, wanted, neverExits: hang, cpuSeconds: config.slowCpu, graceSeconds: config.hangTimeout, wallSeconds });
+  return { ...run, slow: true };
+}
+
+function settle(file, dir, config, wanted, hang, preload) {
+  return runUntilSettled(() => runNode(file, dir, config, limitOf(hang, config), preload), () => runSlow(file, dir, config, wanted, hang, preload), wanted, hang);
+}
+
+function silentWall(pinned) {
+  return Math.ceil((pinned.ms / 1000) * SILENT_WALL_FACTOR);
+}
+
+function runObfuscated(file, dir, config, source, hang, silencing) {
+  if (!silencing) return { obf: settle(file, dir, config, source.stdout, hang, "host.cjs"), pinned: null };
+  const plain = { ...runNode(file, dir, config, limitOf(hang, config)), slow: false };
+  if (printsLike(plain, source, hang)) return { obf: plain, pinned: null };
+  const pinned = settle(file, dir, config, source.stdout, hang, "host-pinned.cjs");
+  const cutShort = pinned.slow || (!hang && plain.timedOut);
+  if (!cutShort || !printsLike(pinned, source, hang)) return { obf: plain, pinned };
+  const wallSeconds = hang ? silentWall(pinned) : undefined;
+  return { obf: { ...runSlow(file, dir, config, source.stdout, hang, "host.cjs", wallSeconds), wallSeconds }, pinned };
+}
+
+function runLane(lane, file, dir, config, expect) {
+  if (lane === "unsafe") return runNode(file, dir, config, limitOf(expect.hangs, config));
+  if (expect.obf.slow) return runSlow(file, dir, config, expect.source.stdout, expect.hangs, "host.cjs", expect.obf.wallSeconds);
+  return settle(file, dir, config, expect.obf.stdout, expect.hangs, "host.cjs");
+}
+
 function printsSourcePinned(file, dir, config, expect) {
-  const pinned = runNode(file, dir, config, expect.hangs ? config.hangTimeout : config.timeout, "host-pinned.cjs");
+  const pinned = runNode(file, dir, config, limitOf(expect.hangs, config), "host-pinned.cjs");
   return printsLike(pinned, expect.source, expect.hangs);
 }
 
@@ -530,10 +573,10 @@ function printsLike(run, source, hang) {
   return run.stdout === source.stdout && (hang ? run.timedOut : !run.timedOut && run.status === source.status);
 }
 
-function writesConsole(file, dir, config, hang) {
+function writesConsole(file, dir, config, limit) {
   const mark = join(dir, CONSOLE_MARK);
   rmSync(mark, { force: true });
-  runNode(file, dir, config, hang ? config.hangTimeout : config.timeout, "host-watched.cjs");
+  runNode(file, dir, config, limit, "host-watched.cjs");
   return existsSync(mark);
 }
 
@@ -579,16 +622,15 @@ function runCase(item, config, expected) {
   item = { ...item, obfSha: sha(made.code).slice(0, 16) };
   const source = expected[item.source];
   const hang = hangs(item.layers);
-  const obf = runNode(obfFile, dir, config, hang ? config.hangTimeout : config.timeout);
+  const { obf, pinned } = runObfuscated(obfFile, dir, config, source, hang, silences(item.layers));
   timings.nodeObf = obf.ms;
-  const settled = hang ? obf.timedOut : !obf.timedOut;
-  const same = obf.stdout === source.stdout && (hang || obf.status === source.status) && settled;
-  const pinned = !same && silences(item.layers) ? runNode(obfFile, dir, config, hang ? config.hangTimeout : config.timeout, "host-pinned.cjs") : null;
+  const same = printsLike(obf, source, hang);
   const silenced = pinned !== null && printsLike(pinned, source, hang);
   if (!same && !silenced) {
-    return finish({ ...item, verdict: "skip", reason: "obfuscated-differs", detail: `exit ${(pinned ?? obf).status}${(pinned ?? obf).timedOut ? " timeout" : ""}: ${(pinned ?? obf).stderr.split("\n")[0] || (pinned ?? obf).stdout.slice(0, 120)}`, bytes: made.code.length });
+    const reason = isTooSlow(pinned ?? obf, source.stdout, hang) ? TOO_SLOW : "obfuscated-differs";
+    return finish({ ...item, verdict: "skip", reason, detail: `exit ${(pinned ?? obf).status}${(pinned ?? obf).timedOut ? " timeout" : ""}: ${(pinned ?? obf).stderr.split("\n")[0] || (pinned ?? obf).stdout.slice(0, 120)}`, bytes: made.code.length });
   }
-  if (same && silences(item.layers) && !writesConsole(obfFile, dir, config, hang)) {
+  if (same && silences(item.layers) && !writesConsole(obfFile, dir, config, obf.slow ? silentWall(obf) : limitOf(hang, config))) {
     return finish({ ...item, verdict: "skip", reason: "console-disable-broken", detail: "a layer sets disableConsoleOutput, but the obfuscated file assigns no console method", bytes: made.code.length });
   }
   const expect = { source, obf, hangs: hang, silences: silences(item.layers) };
@@ -598,7 +640,7 @@ function runCase(item, config, expected) {
     timings[`untwist-${lane}`] = lanes[lane].untwistMs;
     timings[`node-${lane}`] = lanes[lane].nodeMs;
   }
-  return finish({ ...item, verdict: "ran", bytes: made.code.length, obfRun: `${obf.stdout === source.stdout ? "same" : "silenced"}${hang ? "+hangs" : ""}`, obfEnding: ending(obf), lanes, timings });
+  return finish({ ...item, verdict: "ran", bytes: made.code.length, obfRun: `${obf.stdout === source.stdout ? "same" : "silenced"}${hang ? "+hangs" : ""}`, obfEnding: ending(obf), obfCpu: (pinned ?? obf).printedAt, lanes, timings });
 
   function finish(row) {
     row.ms = performance.now() - started;
@@ -618,6 +660,7 @@ function parseArgs(argv) {
     seed: 51,
     timeout: 30,
     hangTimeout: 8,
+    slowCpu: 60,
     nodeHeapMb: 96,
     untwistMemory: "768MiB",
     untwistTimeout: 120,
@@ -646,6 +689,7 @@ function parseArgs(argv) {
     else if (flag === "--seed") config.seed = Number(value());
     else if (flag === "--timeout") config.timeout = Number(value());
     else if (flag === "--hang-timeout") config.hangTimeout = Number(value());
+    else if (flag === "--slow-cpu") config.slowCpu = Number(value());
     else if (flag === "--untwist-timeout") config.untwistTimeout = Number(value());
     else if (flag === "--max-bytes") config.maxBytes = Number(value());
     else if (flag === "--big-jobs") config.bigJobs = Number(value());
@@ -694,12 +738,13 @@ function failures(rows) {
 }
 
 function readExpect(file) {
-  return new Set(
+  return new Map(
     readFileSync(file, "utf8")
       .split("\n")
       .map((line) => line.replace(/#.*/, "").trim())
       .filter(Boolean)
-      .map((line) => line.split(/\s+/).slice(0, 2).join(" ")),
+      .map((line) => line.split(/\s+/))
+      .map(([id, lane, reason]) => [`${id} ${lane}`, reason]),
   );
 }
 
@@ -707,9 +752,13 @@ function skipped(rows) {
   return rows.filter((row) => row.verdict === "skip").map((row) => ({ key: `${row.id} skip`, reason: row.reason }));
 }
 
-function writeExpect(file, rows) {
-  const lines = [...failures(rows), ...skipped(rows).filter(({ reason }) => reason !== "harness-error")].map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
-  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. Rewrite with --write-expect.\n";
+function nearBudget(rows, slowCpu) {
+  return rows.filter((row) => row.verdict === "ran" && row.obfCpu > slowCpu * LISTED_BUDGET_SHARE).map((row) => ({ key: `${row.id} skip`, reason: TOO_SLOW }));
+}
+
+function writeExpect(file, rows, slowCpu) {
+  const lines = [...failures(rows), ...nearBudget(rows, slowCpu), ...skipped(rows).filter(({ reason }) => reason !== "harness-error")].map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
+  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. A skip listed as obfuscated-too-slow needs more than a third of the CPU budget, so it may run or not. Rewrite with --write-expect.\n";
   writeFileSync(file, header + lines.map((line) => `${line}\n`).join(""));
 }
 
@@ -720,12 +769,12 @@ function checkExpect(file, rows, planned, complete) {
   const ran = new Set(rows.filter((row) => row.verdict === "ran").flatMap((row) => LANE_NAMES.map((lane) => `${row.id} ${lane}`)));
   const ranIds = new Set(rows.filter((row) => row.verdict === "ran").map((row) => row.id));
   const unexpected = failing.filter(({ key }) => !allowed.has(key));
-  const fixed = [...allowed].filter((key) => ran.has(key) && !failingKeys.has(key));
+  const fixed = [...allowed.keys()].filter((key) => ran.has(key) && !failingKeys.has(key));
   const skips = skipped(rows);
   const harness = skips.filter(({ reason }) => reason === "harness-error");
   const newSkips = skips.filter(({ key, reason }) => reason !== "harness-error" && !allowed.has(key));
-  const nowRuns = [...allowed].filter((key) => key.endsWith(" skip") && ranIds.has(key.slice(0, -" skip".length)));
-  const missing = [...allowed].filter((key) => {
+  const nowRuns = [...allowed.keys()].filter((key) => key.endsWith(" skip") && allowed.get(key) !== TOO_SLOW && ranIds.has(key.slice(0, -" skip".length)));
+  const missing = [...allowed.keys()].filter((key) => {
     const [id, lane] = key.split(" ");
     if (!planned.has(id)) return complete;
     return lane !== "skip" && !ranIds.has(id);
@@ -808,7 +857,7 @@ async function main() {
   const summary = { ...summarise(rows), seconds: Math.round((performance.now() - started) / 1000), jobs: config.jobs, untwist: config.untwist, node: process.version };
   writeFileSync(join(config.out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  if (config.writeExpect) writeExpect(config.writeExpect, rows);
+  if (config.writeExpect) writeExpect(config.writeExpect, rows, config.slowCpu);
   const complete = !config.filter && config.limit === Infinity;
   if (config.expect && !checkExpect(config.expect, rows, new Set(cases.map((item) => item.id)), complete)) process.exitCode = 1;
 }
