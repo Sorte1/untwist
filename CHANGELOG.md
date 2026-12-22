@@ -136,6 +136,10 @@ All notable changes to this project are documented in this file. The format is b
   through its own context argument (`context.constructor.prototype.yield = ...`) keeps its state
   machine, but the other generators become `function*` and no longer see the replaced method. The
   default lane is not affected. 0.9.0 does the same.
+- In both lanes, `new (P || (P = Promise))(...)` becomes `new (P ||= Promise)(...)`, so when
+  `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
+  `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
+  already the case in 0.9.
 
 ## [0.9.0] - 2026-12-12
 
