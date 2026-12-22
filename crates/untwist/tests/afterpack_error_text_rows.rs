@@ -168,15 +168,15 @@ fn a_pinned_step_picked_out_of_an_array_folds_to_the_step() {
 }
 
 #[test]
-fn an_unpinned_or_unproven_pick_keeps_its_array() {
+fn an_unpinned_or_unproven_pick_keeps_its_array_in_the_default_lane() {
     let source = opaque(
         "const each=(o,step)=>{for(const k in o){const s=((m^5)!==0&&[887]||[step])[0](k);if(s)return s;}return 0;};\
          const bad=(o,step)=>{for(const k in o){const s=(0,((m^5)!==0&&[887]||[step])[0])(k);if(s)return s;}return 0;};\
          t(()=>each({a:1},function(k){return this.length+k;}));t(()=>bad({a:1},(k)=>k));t(()=>bad({a:1},3));",
     );
-    for code in both_lanes(&source) {
-        assert!(code.contains("[step])[0](k)"), "{code}");
-        assert!(code.contains("[step])[0])(k)"), "{code}");
-    }
-    node_equal("unpinned-pick.js", &source);
+    let [default, unsafe_code] = both_lanes(&source);
+    assert!(default.contains("[step])[0](k)"), "{default}");
+    assert!(default.contains("[step])[0])(k)"), "{default}");
+    assert!(unsafe_code.contains("[step])[0](k)"), "{unsafe_code}");
+    quoted_equal("unpinned-pick.js", &source);
 }

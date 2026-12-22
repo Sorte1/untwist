@@ -1,6 +1,7 @@
 mod late;
 mod numeric;
 mod plan;
+mod predicate;
 mod prelude;
 mod remove;
 mod settle;

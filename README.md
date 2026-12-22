@@ -414,11 +414,15 @@ an iterated value and the source of an array or object pattern (`m is not a func
 `Cannot destructure property 'a' of 'm' as it is undefined.`), so both lanes keep a read there, and the statements
 it needs, unless the call provably reaches a function: one declared or bound to a function
 literal, or, in the unsafe lane, a built-in such as `RegExp` or `Reflect.construct`. The counter
-steps above stay in such a callee for the same reason. The unsafe lane takes as a premise that no
-code reads how such a message spells the opaque test or a copy chain, so it folds `k ^ C || x` to
-`x` and collapses a copy-chain call in a callee, a `new` target, a spread, a `for-of` source or a
-destructuring source too: the same error is thrown at the same point, and only its quoted text
-changes (`b[sk] is not a function` for `((k ^ C) || b)[((k ^ C) || sk)] is not a function`). A
+steps above stay in such a place for the same reason; the counter's other steps still go, since
+nothing reads the count. The unsafe lane takes as a premise that no code reads how such a message
+spells the opaque test, an opaque predicate pick or a copy chain, so it folds `k ^ C || x` to `x`,
+picks `y` from `((k * (k + 3) % 2 | 0) !== 0 && [x] || [y])[0]` when the key's value makes the
+test false, and collapses a copy-chain call in a callee, a `new` target, a spread, a `for-of`
+source or a destructuring source too: the same error is thrown at the same point, and only its
+quoted text changes (`b[sk] is not a function` for `((k ^ C) || b)[((k ^ C) || sk)] is not a
+function`). A pick that is itself the callee keeps its array, which is the call's `this`, and so does
+the operand of `typeof` or `delete`. A
 tagged template's tag and a `yield*` operand keep the read in both lanes.
 A conditional in one of those places prints as `(intermediate value)...` whatever its test, and a
 `for-of` prints a literal-test conditional that way but not one whose test is a read, so no lane

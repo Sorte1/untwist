@@ -181,17 +181,24 @@ README lists them in full; in short:
   the parameter; a strict function's `this` counts when the program calls a member of the global
   object (other than a built-in such as `parseInt`) or uses the global object as a value, not when
   only a host callback could hand it the global object;
-- no code reads how an engine message spells AfterPack's opaque value test or copy chain where a
-  call, `new`, spread, `for...of` or destructuring fails: the unsafe lane folds the opaque test
-  `k ^ C || x` that `fold-afterpack-opaque` settles to `x`, and collapses a copy-chain call
-  `((a, b) => (a = v, b = a))()` that `remove-afterpack-steps` reads to `v`, also where the value is
-  a callee, a `new` target, a spread or `for...of` operand or a destructuring source. When that value
-  is not callable, not a constructor or not iterable, the output throws the same error type at the
-  same point, after the same effects; only the quoted text differs, `b[sk] is not a function` or
-  `g is not a function or its return value is not iterable` where the input's message quoted
-  `((k ^ C) || b)[((k ^ C) || sk)] is not a function` or `(intermediate value)(intermediate value)
-  is not a function or its return value is not iterable`. A tagged template's tag and a `yield*`
-  operand keep the opaque text, and the default lane keeps it everywhere a message quotes it;
+- no code reads how an engine message spells AfterPack's opaque value test, opaque predicate pick
+  or copy chain where a call, `new`, spread, `for...of` or destructuring fails: the unsafe lane
+  folds the opaque test `k ^ C || x` that `fold-afterpack-opaque` settles to `x`, settles an opaque
+  predicate pick `((P) === 0 && [x] || [y])[0]` or `((P) !== 0 && [x] || [y])[0]`, where `P` is
+  integer arithmetic over the opaque key alone such as `k * (k + 3) % 2 | 0`, to the element its
+  test picks once the key's exact value is computed with the engine's own number arithmetic, and
+  collapses a copy-chain call `((a, b) => (a = v, b = a))()` that `remove-afterpack-steps` reads to
+  `v`, also where the value is a callee, a `new` target, a spread or `for...of` operand or a
+  destructuring source, or the key of a member callee. When that value is not callable, not a
+  constructor or not iterable, the output throws the same error type at the same point, after the
+  same effects; only the quoted text differs, `b[sk] is not a function` or `g is not a function or
+  its return value is not iterable` where the input's message quoted `((k ^ C) || b)[((k ^ C) ||
+  sk)] is not a function`, `b[(((!((((k * (k + 3)) % 2) | 0) === 0)) && [(k ^ 276)]) || [sk])[0]]
+  is not a function` or `(intermediate value)(intermediate value) is not a function or its return
+  value is not iterable`. A predicate pick that is itself the callee keeps its array, which is the
+  call's `this`, and may keep part of its text, and so does one that is the operand of `typeof` or
+  `delete`, where the bare element would behave differently; a tagged template's tag and a `yield*` operand keep
+  the opaque text, and the default lane keeps it everywhere a message quotes it;
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;

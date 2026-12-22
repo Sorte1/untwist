@@ -8,6 +8,7 @@ use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::pass::Cx;
 use untwist_eval::fold::{const_from_literal, const_to_expression, fold_binary, fold_unary, Const};
 
+use super::predicate;
 use crate::callable::truthy;
 
 const NAN: &str = "NaN";
@@ -20,6 +21,8 @@ pub(super) struct Settle<'c, 'a, 'x> {
     quoted: bool,
     operands: FxHashSet<Span>,
     touched: bool,
+    picks: FxHashSet<Span>,
+    called: FxHashSet<Span>,
     pub(super) replaced: usize,
     pub(super) folded: usize,
 }
@@ -167,6 +170,8 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
             quoted,
             operands: FxHashSet::default(),
             touched: false,
+            picks: FxHashSet::default(),
+            called: FxHashSet::default(),
             replaced: 0,
             folded: 0,
         }
@@ -244,7 +249,7 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         let Expression::ComputedMemberExpression(member) = it else {
             return;
         };
-        if !self.callees.contains(&member.span) {
+        if !self.callees.contains(&member.span) && !self.quoted_pick(member.span) {
             return;
         }
         let Some(index) = index_of(&member.expression) else {
@@ -266,6 +271,19 @@ impl<'c, 'a, 'x> Settle<'c, 'a, 'x> {
         };
         *it = picked.take_in(self.cx);
         self.folded += 1;
+    }
+
+    fn quoted_pick(&self, span: Span) -> bool {
+        let kept = self.called.contains(&span) || self.operands.contains(&span);
+        self.quoted && self.picks.contains(&span) && !kept
+    }
+
+    fn note_pick(&mut self, it: &Expression<'a>) {
+        if let Expression::ComputedMemberExpression(member) = it {
+            if self.quoted && predicate::is_pick(member) {
+                self.picks.insert(member.span);
+            }
+        }
     }
 
     fn pick(&mut self, it: &mut Expression<'a>) {
@@ -305,6 +323,7 @@ impl<'a> VisitMut<'a> for Settle<'_, 'a, '_> {
         if self.replace(it) {
             self.touched = true;
         } else {
+            self.note_pick(it);
             walk_mut::walk_expression(self, it);
             if self.touched {
                 self.fold(it);
@@ -319,6 +338,16 @@ impl<'a> VisitMut<'a> for Settle<'_, 'a, '_> {
             self.operands.extend(operand_spans(&it.argument));
         }
         walk_mut::walk_unary_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &mut CallExpression<'a>) {
+        self.called.insert(it.callee.without_parentheses().span());
+        walk_mut::walk_call_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, it: &mut TaggedTemplateExpression<'a>) {
+        self.called.insert(it.tag.without_parentheses().span());
+        walk_mut::walk_tagged_template_expression(self, it);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
