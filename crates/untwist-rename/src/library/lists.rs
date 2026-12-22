@@ -86,7 +86,7 @@ impl Lists {
         let part = &self.parts[at];
         let (start, end) = *part.lines.get((list - part.first) as usize)?;
         let line = part.text.get(start as usize..end as usize)?;
-        Some(ids(line).map(|id| id + part.base).collect())
+        Some(ids(line).map(|id| id.saturating_add(part.base)).collect())
     }
 
     pub(super) fn append(&mut self, other: Lists, string_base: u32) {
