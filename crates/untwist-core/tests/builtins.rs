@@ -513,10 +513,11 @@ fn a_built_in_beside_a_primitive_global_is_still_judged() {
 }
 
 #[test]
-fn a_const_holding_a_fresh_symbol_is_a_harmless_key() {
+fn a_binding_that_only_holds_a_fresh_symbol_is_a_harmless_key() {
     for source in [
         "const tag = Symbol('tag'); const o = { [tag]: 1 }; f(o[tag]);",
         "const tag = Symbol(); x = [][tag];",
+        "let tag = Symbol('tag'); x = [][tag];",
         "const tag = Symbol(`t`); o[tag] = 1; x = o[tag];",
     ] {
         assert_eq!(verdict(source), Builtins::Intact, "{source}");
@@ -526,7 +527,6 @@ fn a_const_holding_a_fresh_symbol_is_a_harmless_key() {
 #[test]
 fn a_symbol_key_that_may_not_be_fresh_still_aliases() {
     for source in [
-        "let tag = Symbol('tag'); x = [][tag];",
         "var tag = Symbol('tag'); x = [][tag];",
         "const tag = Symbol(name); x = [][tag];",
         "const tag = Symbol.for('tag'); x = [][tag];",
