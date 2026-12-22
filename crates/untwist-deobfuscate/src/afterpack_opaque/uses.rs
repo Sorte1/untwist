@@ -203,7 +203,7 @@ impl Tests<'_> {
         let (id, other) = test_parts(expr)?;
         let known = self.values.get(&resolved_symbol(id, self.scoping)?)?;
         match fold_binary(BinaryOperator::BitwiseXOR, known, &other)? {
-            Const::Num(number) if number == 0.0 => Some(id.span),
+            Const::Num(0.0) => Some(id.span),
             _ => None,
         }
     }
