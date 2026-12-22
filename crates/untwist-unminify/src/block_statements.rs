@@ -2,7 +2,6 @@ use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_span::{GetSpan, SPAN};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
-use oxc_traverse::{Ancestor, TraverseCtx};
 use untwist_core::pass::{Cx, Interest, Locality, Pass, StatementKind, StatementVariants};
 use untwist_core::printed_slot::{position_slot, Slot};
 
@@ -61,23 +60,6 @@ fn wrap_in_block<'a>(slot: &mut Statement<'a>, parent_scope: ScopeId, cx: &mut C
     let inner = std::mem::replace(slot, placeholder);
     let body = AVec::from_iter_in([inner], &*cx);
     *slot = Statement::new_block_statement_with_scope_id(SPAN, body, scope_id, &*cx);
-}
-
-fn quoted_by_new(ctx: &TraverseCtx<'_, ()>) -> bool {
-    let outside = ctx.ancestors().find(|ancestor| {
-        !matches!(
-            ancestor,
-            Ancestor::ParenthesizedExpressionExpression(_)
-                | Ancestor::SequenceExpressionExpressions(_)
-                | Ancestor::LogicalExpressionLeft(_)
-                | Ancestor::LogicalExpressionRight(_)
-                | Ancestor::ConditionalExpressionTest(_)
-                | Ancestor::ConditionalExpressionConsequent(_)
-                | Ancestor::ConditionalExpressionAlternate(_)
-                | Ancestor::AssignmentExpressionRight(_)
-        )
-    });
-    matches!(outside, Some(Ancestor::NewExpressionCallee(_)))
 }
 
 fn is_string_statement(stmt: &Statement<'_>) -> bool {
@@ -186,11 +168,11 @@ impl<'a> Pass<'a> for BlockStatements {
         arrow: &mut ArrowFunctionExpression<'a>,
         cx: &mut Cx<'a, '_>,
     ) {
-        if !matches!(arrow.body, ArrowFunctionBody::SequenceExpression(_)) || quoted_by_new(cx.tcx)
-        {
+        if !matches!(arrow.body, ArrowFunctionBody::SequenceExpression(_)) {
             return;
         }
-        if position_slot(cx.tcx, cx.opts.unsafe_transforms) == Slot::Printed {
+        let slot = position_slot(cx.tcx, cx.opts.unsafe_transforms);
+        if matches!(slot, Slot::Printed | Slot::Constructed) {
             return;
         }
         let span = arrow.body.span();
