@@ -139,7 +139,13 @@ fn the_unminify_rewrites_still_fire_where_no_message_quotes_them() {
         "console.log((0, f)(1), (0, f)(2));",
         "(0, f)",
     );
-    rewritten("var e = { c: u };", "console.log({ ...e, d: 1 });", "...e");
+}
+
+#[test]
+fn an_object_spread_is_not_a_quoted_position() {
+    let source = caught("var extra = { c: 3 };", "console.log({ ...extra, d: 1 });");
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("...extra"), "{code}");
 }
 
 #[test]
