@@ -4,7 +4,7 @@
 extreme	8	4/8	8/8	-	0	afterpack-aliased (4)
 hard	8	4/8	8/8	-	0	afterpack-aliased (3), afterpack-error-text (1)
 light	8	7/8	8/8	-	0	afterpack-aliased (1)
-medium	8	6/8	8/8	-	0	afterpack-aliased (2)
+medium	8	7/8	8/8	-	0	afterpack-aliased (1)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-afterpack-aliased	4	10	10	0	the decoded program passes built-ins around as values (class super helpers that read prototypes through Reflect.get and Object.getPrototypeOf, a this that may be the global object, a key that is not a known name read off the global object), so the default lane cannot prove the decoders' built-ins unpatched
+afterpack-aliased	4	9	9	0	the decoded program passes built-ins around as values (class super helpers that read prototypes through Reflect.get and Object.getPrototypeOf, a this that may be the global object, a key that is not a known name read off the global object), so the default lane cannot prove the decoders' built-ins unpatched
 afterpack-error-text	1	1	1	0	an opaque read or copy chain sits where a TypeError would print it (a callee such as `b[k ^ C || sk]` or `(a ^ C || rc)`, a spread) and the value cannot be shown to be a function or iterable

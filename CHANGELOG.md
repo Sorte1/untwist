@@ -165,6 +165,10 @@ All notable changes to this project are documented in this file. The format is b
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
   already the case in 0.9.
+- A script that never hands out the global object keeps its built-ins in the built-ins scan even when
+  its methods write through `this`, and `remove-afterpack-steps` collapses a copy chain in a spread
+  whose value is proven iterable. AfterPack option matrix: default lane 85 -> 103 of 190;
+  `fixtures/afterpack` default lane 21 -> 22 of 32.
 
 ## [0.9.0] - 2026-12-12
 
