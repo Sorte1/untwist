@@ -32,7 +32,7 @@ fn build_native_labels() -> Vec<Option<String>> {
 
 pub fn native_label(id: NativeId) -> Option<&'static str> {
     NATIVE_LABELS
-        .get_or_init(build_native_labels)
+        .get_or_init(|| untwist_core::budget::outlasting(build_native_labels))
         .get(id.0 as usize)?
         .as_deref()
 }

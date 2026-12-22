@@ -681,7 +681,7 @@ fn load() -> Templates {
 
 fn templates() -> &'static Templates {
     static LOADED: OnceLock<Templates> = OnceLock::new();
-    LOADED.get_or_init(load)
+    LOADED.get_or_init(|| untwist_core::budget::outlasting(load))
 }
 
 pub(crate) fn is_protection_callback(

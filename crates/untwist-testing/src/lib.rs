@@ -140,6 +140,11 @@ pub fn read_fixture(dir: &str, name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing fixture {}", path.display()))
 }
 
+pub fn read_workspace_file(dir: &str, name: &str) -> String {
+    let path = workspace_path(dir, name);
+    std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing file {}", path.display()))
+}
+
 pub fn read_gap_fixture(name: &str) -> String {
     let path = workspace_path("fixtures/deobfuscate-gaps", name);
     std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("missing fixture {}", path.display()))

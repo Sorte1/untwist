@@ -175,8 +175,10 @@ fn listed_at(entries: &[Entry], at: usize) -> bool {
 pub fn builtin() -> &'static Compat {
     static COMPAT: OnceLock<Compat> = OnceLock::new();
     COMPAT.get_or_init(|| {
-        crate::library::table::inflate(TABLE_GZ)
-            .and_then(|text| Compat::parse(&text))
-            .unwrap_or_default()
+        untwist_core::budget::outlasting(|| {
+            crate::library::table::inflate(TABLE_GZ)
+                .and_then(|text| Compat::parse(&text))
+                .unwrap_or_default()
+        })
     })
 }

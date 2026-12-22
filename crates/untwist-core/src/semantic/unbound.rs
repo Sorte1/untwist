@@ -22,3 +22,7 @@ pub fn is_unbound_name(name: &str) -> bool {
 pub(crate) fn forget() {
     UNBOUND.with(|unbound| unbound.borrow_mut().clear());
 }
+
+pub(super) fn release() {
+    UNBOUND.with(|unbound| drop(std::mem::take(&mut *unbound.borrow_mut())));
+}

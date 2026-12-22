@@ -34,7 +34,7 @@ fn global_keys() -> &'static [&'static str] {
     static KEYS: OnceLock<Vec<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
         let roots = untwist_eval::builtins::all_root_names().iter().copied();
-        roots.chain(GLOBAL_KEYS).collect()
+        untwist_core::budget::outlasting(|| roots.chain(GLOBAL_KEYS).collect())
     })
 }
 

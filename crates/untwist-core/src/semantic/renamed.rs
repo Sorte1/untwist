@@ -57,7 +57,7 @@ pub(crate) fn forget_program(program: &Program<'_>) {
 }
 
 pub(super) fn forget() {
-    JOURNAL.with(|journal| journal.borrow_mut().clear());
+    JOURNAL.with(|journal| drop(std::mem::take(&mut *journal.borrow_mut())));
 }
 
 pub(super) fn replay(program: &Program<'_>, scoping: &mut Scoping) -> bool {

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use rustc_hash::FxHashSet;
+use untwist_core::budget::outlasting;
 
 use super::collection::{sha256_hex, shard_table, Collection, CollectionError, ProgramKeys, Shard};
 use super::table::{builtin_tables, LibraryTables, Table};
@@ -110,7 +111,7 @@ impl Loaded {
 
     fn table(&mut self) -> Arc<Table> {
         if self.stale {
-            self.rebuild();
+            outlasting(|| self.rebuild());
         }
         Arc::clone(&self.table)
     }
@@ -126,6 +127,27 @@ impl Loaded {
         ));
         if !self.ids.contains(&id) {
             self.ids.push(id);
+        }
+    }
+
+    fn fetch_all(&mut self, wanted: &[(usize, usize)]) {
+        let Some(attached) = self.attached.as_mut() else {
+            return;
+        };
+        let before = attached.loaded.len();
+        let mut adopted = Vec::new();
+        for &slot in wanted {
+            if let Some(table) = attached.fetch(slot, &self.ids) {
+                let id = attached.collection.packages()[slot.0].id.clone();
+                adopted.push((id, vec![table]));
+            }
+        }
+        let changed = attached.loaded.len() != before || !adopted.is_empty();
+        for (id, tables) in adopted {
+            self.adopt(id, tables);
+        }
+        if changed {
+            self.rebuild();
         }
     }
 
@@ -174,7 +196,7 @@ fn write() -> RwLockWriteGuard<'static, Option<Loaded>> {
 
 fn with_loaded<T>(change: impl FnOnce(&mut Loaded) -> T) -> T {
     let mut guard = write();
-    change(guard.get_or_insert_with(builtin_loaded))
+    change(guard.get_or_insert_with(|| outlasting(builtin_loaded)))
 }
 
 pub fn current() -> Arc<Table> {
@@ -261,21 +283,7 @@ pub fn wanting(keys: &ProgramKeys) -> Arc<Table> {
         if wanted.is_empty() {
             return loaded.table();
         }
-        let before = attached.loaded.len();
-        let mut adopted = Vec::new();
-        for slot in wanted {
-            if let Some(table) = attached.fetch(slot, &loaded.ids) {
-                let id = attached.collection.packages()[slot.0].id.clone();
-                adopted.push((id, vec![table]));
-            }
-        }
-        let changed = attached.loaded.len() != before || !adopted.is_empty();
-        for (id, tables) in adopted {
-            loaded.adopt(id, tables);
-        }
-        if changed {
-            loaded.rebuild();
-        }
+        outlasting(|| loaded.fetch_all(&wanted));
         loaded.table()
     })
 }

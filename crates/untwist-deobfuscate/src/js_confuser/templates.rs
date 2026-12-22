@@ -119,9 +119,11 @@ fn compiled(template: &'static str) -> Option<&'static str> {
     static COMPILED: OnceLock<FxHashMap<usize, Option<String>>> = OnceLock::new();
     COMPILED
         .get_or_init(|| {
-            all_templates()
-                .map(|t| (t.as_ptr() as usize, compile(t)))
-                .collect()
+            untwist_core::budget::outlasting(|| {
+                all_templates()
+                    .map(|t| (t.as_ptr() as usize, compile(t)))
+                    .collect()
+            })
         })
         .get(&(template.as_ptr() as usize))?
         .as_deref()

@@ -343,7 +343,7 @@ pub fn integrity_text_changed(output: &str) -> bool {
 }
 
 pub fn forget_kept_integrity() {
-    KEPT_TEXTS.with(|kept| kept.borrow_mut().clear());
+    KEPT_TEXTS.with(|kept| drop(std::mem::take(&mut *kept.borrow_mut())));
 }
 
 fn keep_checked_texts(texts: Vec<String>) {
