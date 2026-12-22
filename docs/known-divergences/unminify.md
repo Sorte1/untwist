@@ -153,9 +153,9 @@
     `[...t || (t = 5)]` says `t is not iterable` where the input said `(t || t) is not iterable`.
     Library matching reads the `||=` form: keeping the long form hides tslib's `__awaiter` and a
     core-js module in real bundles.
-  - `unminify-booleans` writes `!0`, `!1` and `![]` as `true` and `false`, so `(!0)()` says
-    `true is not a function` where the input said `(!0) is not a function`. JSFuck builds nearly
-    every key and receiver from `![]`, and keeping them there keeps that spelling in its output.
+  - `unminify-booleans` writes `![]` as `false`, so `(![])()` says `false is not a function` where
+    the input said `(![]) is not a function` (V8 itself reports `!0` as `true`). JSFuck builds
+    nearly every key and receiver from `![]`, and keeping it there keeps that spelling in its output.
   - `inline-wrappers` replaces a wrapper call where it is called or read from, so `id(1)()` says
     `1 is not a function` where the input said `id(...) is not a function`. Keeping those calls
     leaves the string decoder and its wrappers in the output.
