@@ -15,6 +15,12 @@ mod shadowed_numbers;
 
 pub use shadowed_numbers::Numbers;
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seen {
+    pub numbers: Numbers,
+    pub jsx: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintStyle {
     Pretty,
@@ -38,10 +44,13 @@ fn options(style: PrintStyle) -> CodegenOptions {
     }
 }
 
-fn may_shadow_numbers(code: &str, program: &Program<'_>, known: Option<Numbers>) -> bool {
+fn may_shadow_numbers(code: &str, program: &Program<'_>, known: Option<Seen>) -> bool {
     let names = |name: &str| memchr::memmem::find(code.as_bytes(), name.as_bytes()).is_some();
     (names("Infinity") || names("NaN"))
-        && known.map_or_else(|| shadowed_numbers::needed(program), Numbers::needed)
+        && known.map_or_else(
+            || shadowed_numbers::needed(program),
+            |seen| seen.numbers.needed(),
+        )
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
@@ -54,11 +63,14 @@ fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
 fn built(
     program: &Program<'_>,
     options: CodegenOptions,
-    known: Option<Numbers>,
+    known: Option<Seen>,
 ) -> (String, Option<OwnedSourceMap>) {
     let printed = Codegen::new().with_options(options.clone()).build(program);
     let shadowed = may_shadow_numbers(&printed.code, program, known);
-    let jsx = jsx_parens::in_program(&printed.code, program);
+    let jsx = known.map_or_else(
+        || jsx_parens::in_program(&printed.code, program),
+        |seen| seen.jsx,
+    );
     if !shadowed && !jsx {
         return owned(printed);
     }
@@ -74,7 +86,7 @@ fn built(
     owned(Codegen::new().with_options(options).build(&safe))
 }
 
-fn codegen(program: &Program<'_>, style: PrintStyle, known: Option<Numbers>) -> String {
+fn codegen(program: &Program<'_>, style: PrintStyle, known: Option<Seen>) -> String {
     let (mut code, _) = built(program, options(style), known);
     code.truncate(code.trim_end().len());
     code.shrink_to_fit();
@@ -85,8 +97,8 @@ pub fn pretty_codegen(program: &Program<'_>) -> String {
     codegen(program, PrintStyle::Pretty, None)
 }
 
-pub fn pretty_codegen_with(program: &Program<'_>, numbers: Numbers) -> String {
-    codegen(program, PrintStyle::Pretty, Some(numbers))
+pub fn pretty_codegen_with(program: &Program<'_>, seen: Seen) -> String {
+    codegen(program, PrintStyle::Pretty, Some(seen))
 }
 
 pub fn mapped_codegen(program: &Program<'_>, source: &str) -> (String, Option<OwnedSourceMap>) {

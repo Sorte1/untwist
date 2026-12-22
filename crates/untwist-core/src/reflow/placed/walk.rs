@@ -12,7 +12,7 @@ use super::super::guards::{
     statement_guard, GuardRecord,
 };
 use crate::guard_shape::{holder_read_target, may_be_a_guard, read_target};
-use crate::print::Numbers;
+use crate::print::Seen;
 use crate::print::{function_text, pretty_function_text};
 
 pub(super) const MARKER: &str = "\u{E000}";
@@ -58,7 +58,7 @@ pub(super) struct Placer<'a> {
     candidate: bool,
     method: bool,
     pending: Option<Pending<'a>>,
-    pub(super) numbers: Numbers,
+    pub(super) seen: Seen,
 }
 
 fn placed<'a>(alloc: &'a Allocator, name: &'static str) -> BindingIdentifier<'a> {
@@ -120,7 +120,7 @@ impl<'a> Placer<'a> {
             candidate: false,
             method: false,
             pending: None,
-            numbers: Numbers::default(),
+            seen: Seen::default(),
         }
     }
 
@@ -220,15 +220,25 @@ impl<'a> Placer<'a> {
 
 impl<'a> VisitJsMut<'a> for Placer<'a> {
     fn visit_binding_identifier(&mut self, it: &mut BindingIdentifier<'a>) {
-        self.numbers.binding(it.name.as_str());
+        self.seen.numbers.binding(it.name.as_str());
     }
 
     fn visit_numeric_literal(&mut self, it: &mut NumericLiteral<'a>) {
-        self.numbers.literal(it.value);
+        self.seen.numbers.literal(it.value);
+    }
+
+    fn visit_jsx_element(&mut self, it: &mut JSXElement<'a>) {
+        self.seen.jsx = true;
+        walk_js_mut::walk_jsx_element(self, it);
+    }
+
+    fn visit_jsx_fragment(&mut self, it: &mut JSXFragment<'a>) {
+        self.seen.jsx = true;
+        walk_js_mut::walk_jsx_fragment(self, it);
     }
 
     fn visit_with_statement(&mut self, it: &mut WithStatement<'a>) {
-        self.numbers.with_statement();
+        self.seen.numbers.with_statement();
         walk_js_mut::walk_with_statement(self, it);
     }
 
