@@ -145,7 +145,10 @@ unminify pass, on the program as the deobfuscate stage left it.
   later one needs the built-in scan (outside the runtime and the removed calls) to find the
   built-ins unwritten. When that scan fails, the later ones stay, the scan runs again with them
   in it, and that result decides the other rewrites. A script that declares the name of a built-in
-  the runtime uses (`var Map`, `function Map() {}`) has no registration in the first group. The feature-tested ones also need no kept registration for a name node
+  the runtime uses (`var Map`, `function Map() {}`) has no registration in the first group. With
+  several scripts in one run, nothing of this is removed when another script declares, writes or
+  may patch a built-in the runtime uses, or binds a name of the runtime, in whichever order they
+  are given. Another Closure output counts as such a script. The feature-tested ones also need no kept registration for a name node
   has. Anything else stays, with one note.
 - **Iterator helpers (`--unsafe` only).** `var it = $jscomp.makeIterator(x), step = it.next();
   try { for (; !step.done; step = it.next()) { … } } finally { $jscomp.iteratorClose(it, step); }`

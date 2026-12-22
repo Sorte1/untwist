@@ -7,9 +7,11 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass, PassCtor};
-use untwist_core::semantic::builtins::{declares_a_builtin, scan_outside, Builtins, Reliance};
+use untwist_core::semantic::builtins::{
+    declares_a_builtin, patched_by_another_input, scan_outside, Builtins, Reliance,
+};
 use untwist_core::semantic::{
-    has_module_syntax, is_shared_global, scope_hazard, top_level_is_local,
+    has_module_syntax, is_foreign_global, is_shared_global, scope_hazard, top_level_is_local,
 };
 
 mod advanced;
@@ -155,13 +157,35 @@ fn may_hold_namespace(program: &Program<'_>) -> bool {
 }
 
 fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
-    if may_hold_namespace(program) {
-        return namespace::identify(program, scoping);
-    }
-    if may_hold_renamed(program, scoping) {
-        return advanced::identify(program, scoping);
-    }
-    None
+    let runtime = if may_hold_namespace(program) {
+        namespace::identify(program, scoping)
+    } else if may_hold_renamed(program, scoping) {
+        advanced::identify(program, scoping)
+    } else {
+        None
+    };
+    runtime.filter(|runtime| {
+        top_level_is_local(program) || !written_by_another_input(runtime, scoping)
+    })
+}
+
+fn written_by_another_input(runtime: &Runtime, scoping: &Scoping) -> bool {
+    runtime_symbols(runtime)
+        .iter()
+        .any(|symbol| is_foreign_global(scoping.symbol_name(*symbol)))
+}
+
+fn runtime_symbols(runtime: &Runtime) -> FxHashSet<SymbolId> {
+    runtime
+        .definitions
+        .iter()
+        .filter(|definition| definition.recognised)
+        .filter_map(|definition| match definition.key {
+            runtime::Key::Symbol(symbol) => Some(symbol),
+            runtime::Key::Path(_) => None,
+        })
+        .chain(runtime.namespace)
+        .collect()
 }
 
 fn inert(
@@ -281,7 +305,7 @@ fn has_with(scoping: &Scoping) -> bool {
 }
 
 fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: &Scoping) -> usize {
-    if declares_a_builtin(program, scoping, &RELIED_ON) {
+    if declares_a_builtin(program, scoping, &RELIED_ON) || patched_by_another_input(&RELIED_ON) {
         return 0;
     }
     let prototypes = prototypes::Prototypes::new(scoping);
@@ -337,16 +361,7 @@ fn class_roles(runtime: &mut Runtime, program: &Program<'_>, scoping: &Scoping) 
 }
 
 fn replaced_through_global(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> bool {
-    let names: FxHashSet<SymbolId> = runtime
-        .definitions
-        .iter()
-        .filter(|definition| definition.recognised)
-        .filter_map(|definition| match definition.key {
-            runtime::Key::Symbol(symbol) => Some(symbol),
-            runtime::Key::Path(_) => None,
-        })
-        .chain(runtime.namespace)
-        .collect();
+    let names = runtime_symbols(runtime);
     let recognised = runtime.trusted_spans().into_iter().collect();
     !top_level_is_local(program) && global_reads::names(program, &names, &recognised, scoping)
 }
@@ -386,6 +401,9 @@ fn builtins_verdict(
     skipped: &FxHashSet<Span>,
     reliance: &Reliance,
 ) -> Builtins {
+    if patched_by_another_input(reliance) {
+        return Builtins::Written;
+    }
     scan_outside(
         program,
         scoping,
