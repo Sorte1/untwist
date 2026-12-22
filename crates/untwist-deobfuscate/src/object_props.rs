@@ -7,7 +7,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::StmtEdits;
 use untwist_core::ast_util::prop::{literal_member_parts, prop_name};
-use untwist_core::ast_util::readonly::{is_readonly_object, ObjectUses, PropRead};
+use untwist_core::ast_util::readonly::{is_readonly_object, readonly_uses, ObjectUses, PropRead};
 use untwist_core::ast_util::respan::fresh_spans_expression;
 use untwist_core::pass::{Carried, Cx, ExpressionKind, ExpressionVariants, Interest, Pass, Watch};
 use untwist_core::printed_slot::prints;
@@ -15,12 +15,13 @@ use untwist_core::semantic::scope_hazard;
 
 use crate::bindings::unexposed_globals;
 use crate::init_order::{
-    lend_order_and_readonly_uses, pass_done, reads_are_initialised, refuse_read_before_declaration,
+    lend_order_and_uses, pass_done, reads_are_initialised, refuse_read_before_declaration,
     InitOrder, LentOrder,
 };
 use crate::notes;
 use untwist_core::semantic::pins::keeps_script_top_level;
 
+mod called;
 mod keyed;
 mod spans;
 
@@ -63,10 +64,7 @@ pub fn literal_props<'k, 'a>(
     let Expression::ObjectExpression(object) = expr else {
         return None;
     };
-    if ambiguous_key(expr).is_some() {
-        return None;
-    }
-    let mut props = Vec::with_capacity(object.properties.len());
+    let mut props: Vec<(String, &'k Expression<'a>)> = Vec::with_capacity(object.properties.len());
     for property in &object.properties {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             return None;
@@ -75,7 +73,7 @@ pub fn literal_props<'k, 'a>(
             return None;
         }
         let name = prop_name(&property.key)?;
-        if !is_word_key(&name) {
+        if !is_word_key(&name) || name == PROTO_KEY {
             return None;
         }
         if !matches!(
@@ -84,12 +82,19 @@ pub fn literal_props<'k, 'a>(
         ) {
             return None;
         }
-        props.push((name.into_owned(), &property.value));
+        set_last(&mut props, name.into_owned(), &property.value);
     }
     if props.is_empty() {
         return None;
     }
     Some(props)
+}
+
+fn set_last<T>(props: &mut Vec<(String, T)>, name: String, value: T) {
+    match props.iter_mut().find(|(known, _)| *known == name) {
+        Some((_, held)) => *held = value,
+        None => props.push((name, value)),
+    }
 }
 
 struct Declared {
@@ -251,20 +256,31 @@ fn record_strict(order: &InitOrder, uses: &UsesBySymbol) {
     crate::fused::check::record_order_and_uses("object-props", order, &strict);
 }
 
+#[derive(Clone, Copy)]
+struct Wants {
+    keyed: bool,
+    called_aliases: bool,
+}
+
 fn order_and_uses(
     program: &Program<'_>,
     cx: &mut Cx<'_, '_>,
     symbols: &FxHashSet<SymbolId>,
-    wants_keyed: bool,
-) -> (LentOrder, UsesBySymbol) {
+    wants: Wants,
+) -> (LentOrder, UsesBySymbol, FxHashSet<SymbolId>) {
     let shares = cx.opts.shares_init_order;
-    let (order, mut uses) = lend_order_and_readonly_uses(shares, program, cx, symbols);
+    let (order, mut uses) = lend_order_and_uses(shares, program, cx, symbols);
+    let aliased = match wants.called_aliases {
+        true => called::forgive_called_aliases(program, cx.scoping(), &mut uses.uses),
+        false => FxHashSet::default(),
+    };
+    let mut uses = readonly_uses(uses);
     #[cfg(debug_assertions)]
     record_strict(&order, &uses);
     if uses.values().all(is_readonly_object) {
-        return (order, uses);
+        return (order, uses, aliased);
     }
-    if wants_keyed {
+    if wants.keyed {
         keyed::resolve_keyed(
             program,
             cx.scoping(),
@@ -276,7 +292,7 @@ fn order_and_uses(
         uses.retain(|_, uses| is_readonly_object(uses));
     }
     uses.shrink_to_fit();
-    (order, uses)
+    (order, uses, aliased)
 }
 
 fn candidate_reads(uses: &ObjectUses) -> Reads<'_> {
@@ -313,6 +329,14 @@ fn unreferenced_statements(
 #[derive(Default)]
 pub struct InlineObjectProps {
     superset_only: bool,
+    called_aliases: bool,
+}
+
+pub fn boxed_past_called_aliases<'a>() -> Box<dyn Pass<'a> + 'a> {
+    Box::new(InlineObjectProps {
+        called_aliases: true,
+        ..InlineObjectProps::default()
+    })
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -322,6 +346,7 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 pub fn boxed_superset<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(InlineObjectProps {
         superset_only: true,
+        ..InlineObjectProps::default()
     })
 }
 
@@ -344,7 +369,10 @@ impl<'a> Pass<'a> for InlineObjectProps {
     }
 
     fn carried(&self) -> Carried {
-        skip_state::carried(&[], &[u64::from(self.superset_only)])
+        skip_state::carried(
+            &[],
+            &[u64::from(self.superset_only) | u64::from(self.called_aliases) << 1],
+        )
     }
 
     fn carry(&mut self, carried: &Carried) {
@@ -383,8 +411,11 @@ impl<'a> Pass<'a> for InlineObjectProps {
         let symbols: FxHashSet<SymbolId> =
             candidates.iter().map(|declared| declared.symbol).collect();
         let shares = cx.opts.shares_init_order;
-        let wants_keyed = self.superset_only && !cx.opts.rule_disabled(KEYED_RULE);
-        let (order, uses) = order_and_uses(program, cx, &symbols, wants_keyed);
+        let wants = Wants {
+            keyed: self.superset_only && !cx.opts.rule_disabled(KEYED_RULE),
+            called_aliases: self.called_aliases,
+        };
+        let (order, uses, aliased) = order_and_uses(program, cx, &symbols, wants);
         let keeps_root = keeps_script_top_level(program, cx.opts);
         let unreferenced = unreferenced_statements(&candidates, keeps_root, cx.scoping());
         candidates.retain(|declared| uses.contains_key(&declared.symbol));
@@ -418,10 +449,9 @@ impl<'a> Pass<'a> for InlineObjectProps {
             removals.remove(statement);
         }
         for (candidate, reads) in admitted {
-            let kept = keeps_root && {
-                let scoping = cx.scoping();
-                scoping.symbol_scope_id(candidate.symbol) == scoping.root_scope_id()
-            };
+            let scoping = cx.scoping();
+            let is_root = scoping.symbol_scope_id(candidate.symbol) == scoping.root_scope_id();
+            let kept = keeps_root && is_root || aliased.contains(&candidate.symbol);
             let candidate = (candidate, kept);
             inline_declared_object(&values, candidate, reads, cx, &mut edits, &mut removals);
         }
@@ -446,11 +476,10 @@ impl<'a> Pass<'a> for InlineObjectProps {
             let Some((object, name)) = literal_member_parts(expr) else {
                 return;
             };
-            if let Some(duplicate) = ambiguous_key(object) {
-                cx.note(notes::object_ambiguous_key(&duplicate), Some(object.span()));
-                return;
-            }
             let Some(props) = literal_props(object) else {
+                if let Some(duplicate) = ambiguous_key(object) {
+                    cx.note(notes::object_ambiguous_key(&duplicate), Some(object.span()));
+                }
                 return;
             };
             let Some((_, value)) = props.into_iter().find(|(key, _)| *key == name) else {

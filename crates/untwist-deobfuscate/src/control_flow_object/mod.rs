@@ -101,6 +101,8 @@ fn binary_operator_pair_in_order(function: &Function<'_>, names: &[&str]) -> boo
         .is_some_and(|(left, right)| left == names[0] && right == names[1])
 }
 
+const MINIMUM_FORWARDERS: usize = 2;
+
 fn forwards_a_binary_pair(function: &Function<'_>) -> bool {
     if function.params.rest.is_some() {
         return false;
@@ -132,6 +134,32 @@ fn dispatch_call(function: &Function<'_>, names: &[&str]) -> bool {
                 .and_then(identifier_name)
                 .is_some_and(|actual| actual == *name)
         })
+}
+
+fn forwards_a_call(function: &Function<'_>) -> bool {
+    function.params.rest.is_none()
+        && param_names(function)
+            .is_some_and(|names| names_are_distinct(&names) && dispatch_call(function, &names))
+}
+
+pub fn is_forwarder_object(expr: &Expression<'_>) -> bool {
+    let Expression::ObjectExpression(object) = expr else {
+        return false;
+    };
+    object
+        .properties
+        .iter()
+        .filter(|property| match property {
+            ObjectPropertyKind::ObjectProperty(property) => match &property.value {
+                Expression::FunctionExpression(function) => {
+                    forwards_a_binary_pair(function) || forwards_a_call(function)
+                }
+                _ => false,
+            },
+            ObjectPropertyKind::SpreadProperty(_) => false,
+        })
+        .count()
+        >= MINIMUM_FORWARDERS
 }
 
 fn spread_call(function: &Function<'_>) -> bool {

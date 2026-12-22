@@ -345,16 +345,18 @@ fn cleanup_due(site: &StageCx<'_, '_>, round: Round) -> bool {
     scan.found
 }
 
-struct SurvivingController {
+struct SurvivingMachinery {
     found: bool,
 }
 
-impl<'a> VisitJs<'a> for SurvivingController {
+impl<'a> VisitJs<'a> for SurvivingMachinery {
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if self.found {
             return;
         }
-        if untwist_deobfuscate::self_defending::is_call_controller(it) {
+        if untwist_deobfuscate::self_defending::is_call_controller(it)
+            || untwist_deobfuscate::control_flow_object::is_forwarder_object(it)
+        {
             self.found = true;
             return;
         }
@@ -367,7 +369,7 @@ fn controller_due(site: &StageCx<'_, '_>, round: Round) -> bool {
     if removals(stages, &LAYER_PASSES) == 0 || settled_rewrites(stages) == 0 {
         return false;
     }
-    let mut scan = SurvivingController { found: false };
+    let mut scan = SurvivingMachinery { found: false };
     scan.visit_program(site.program);
     scan.found
 }

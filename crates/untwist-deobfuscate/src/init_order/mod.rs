@@ -22,8 +22,7 @@ use tables::{at, id, some, Site, Sites, SpanSlots};
 
 pub use kept::{audit_orders_for_tests, clear_kept_order, pass_done};
 pub(crate) use kept::{
-    lend_order, lend_order_and_readonly_uses, lend_order_with, note_overflow, sharing_mark,
-    LentOrder,
+    lend_order, lend_order_and_uses, lend_order_with, note_overflow, sharing_mark, LentOrder,
 };
 #[cfg(feature = "test-hooks")]
 pub use kept::{order_reuses_for_tests, stale_order_marks_for_tests};

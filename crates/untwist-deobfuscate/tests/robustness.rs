@@ -98,7 +98,7 @@ const WRONG_REWRITES: &[(&str, &[&str], &str)] = &[
         "may be read before its initialiser runs",
     ),
     (
-        "var o = { k: 0x1, k: 0x2 };\nconsole[b(0x0)](o.k);",
+        "var o = { k: f(), k: 0x2 };\nconsole[b(0x0)](o.k);",
         &["k: 2", "o.k"],
         "more than once or through __proto__",
     ),
