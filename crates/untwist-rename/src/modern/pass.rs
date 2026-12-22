@@ -2,7 +2,7 @@ use oxc_allocator::{Allocator, GetAllocator};
 use oxc_ast::ast::{CommentNewlines, Program};
 use oxc_ast::{Comment, CommentKind, CommentPosition};
 use oxc_span::GetSpan;
-use untwist_core::pass::{Cx, Interest, NoteKind, Pass};
+use untwist_core::pass::{edited, Cx, Interest, NoteKind, Pass};
 
 use super::baseline::Baseline;
 use super::collect::collect;
@@ -93,11 +93,13 @@ impl ModernPass {
         program: &Program<'_>,
         scoping: &Scoping,
         cx: &mut Cx<'_, '_>,
-        library: &[Span],
+        rounds: &Rounds,
     ) -> Option<(Plan, FxHashMap<Span, Site>)> {
         let found = match_program(program, scoping);
         if !found.hits.iter().any(|hit| hit.label == LABEL) {
-            cx.progress("no core-js module was recognised", None);
+            if rounds.last.is_none() {
+                cx.progress("no core-js module was recognised", None);
+            }
             return None;
         }
         let facts = collect(program, scoping);
@@ -128,7 +130,7 @@ impl ModernPass {
             compat: compat::builtin(),
             baseline: &self.baseline,
             pinned: &pinned,
-            library,
+            library: &rounds.library,
         };
         let plan = plan(&units, &inputs);
         let rewrites = rewrite::Inputs {
@@ -152,7 +154,7 @@ impl ModernPass {
         rewrite: bool,
     ) -> bool {
         let alloc = cx.allocator();
-        let Some((mut plan, sites)) = self.planned(program, scoping, cx, &rounds.library) else {
+        let Some((mut plan, sites)) = self.planned(program, scoping, cx, rounds) else {
             return false;
         };
         let removing = !plan.regions.is_empty() || plan.regions.has_unplaced();
@@ -185,7 +187,11 @@ impl ModernPass {
         rounds.rewritten |= rewrite;
         rounds.library.extend(plan.library.iter().copied());
         rounds.last = Some(plan);
-        removing || !rewritten.is_empty()
+        let changed = removing || !rewritten.is_empty();
+        if changed {
+            edited();
+        }
+        changed
     }
 
     fn notes(&self, rounds: &Rounds, cx: &mut Cx<'_, '_>) {
