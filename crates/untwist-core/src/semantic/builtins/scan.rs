@@ -578,7 +578,7 @@ impl Scan<'_> {
         self.functions
             .get_or_init(|| functions::function_bindings(self.program))
             .contains(&symbol)
-            && !self.scoping.symbol_is_mutated(symbol)
+            && crate::semantic::never_rebound(self.scoping, symbol)
     }
 
     fn record(&self, fact: &'static str) {

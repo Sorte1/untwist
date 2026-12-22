@@ -114,10 +114,7 @@ impl<'a> VisitJs<'a> for Registers<'_> {
             .get_binding_identifier()
             .and_then(|id| id.symbol_id.get());
         if let (Some(length), Some(symbol)) = (length, symbol) {
-            let fixed = !self
-                .scoping
-                .get_resolved_references(symbol)
-                .any(|reference| reference.is_write());
+            let fixed = untwist_core::semantic::never_rebound(self.scoping, symbol);
             if !fixed {
                 self.broken = true;
             }

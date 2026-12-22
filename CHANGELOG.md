@@ -69,6 +69,10 @@ All notable changes to this project are documented in this file. The format is b
   `var`, a `for...in` or `for...of` head, a destructuring `var`, a function in a block) is no longer
   read as its first value. For the wrapper parameter that stands for the global object this also
   went wrong in the default lane, and in 0.9.0.
+- A variable that a `for (var k = 1 in ...)` head initialises no longer counts as constant: under
+  `--unsafe` a string decoder call that used it decoded with the initial value (also in 0.9.0). The
+  built-in proofs and decoder passes share one check for this, which also covers a second `var`, loop
+  heads, destructuring and functions in blocks.
 - Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
   `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
   and a literal `var` before the runtime no longer keeps the default lane's polyfill

@@ -19,10 +19,7 @@ fn is_global_object_identifier(scoping: &Scoping, expr: &Expression<'_>) -> bool
 }
 
 fn never_written(scoping: &Scoping, symbol: SymbolId) -> bool {
-    scoping
-        .get_resolved_reference_ids(symbol)
-        .iter()
-        .all(|r| !scoping.get_reference(*r).is_write())
+    untwist_core::semantic::never_rebound(scoping, symbol)
 }
 
 struct GlobalAliasScan<'s> {

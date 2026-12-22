@@ -183,6 +183,7 @@ fn unnamed_kept<'a>(
     early: Option<Early>,
 ) -> Parsed<'a> {
     unnamed::keep_unnamed(alloc, source, &mut program);
+    crate::semantic::loop_heads::note_parsed(&program);
     Parsed {
         program,
         diagnostics,

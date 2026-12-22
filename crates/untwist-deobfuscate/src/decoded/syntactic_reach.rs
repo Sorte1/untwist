@@ -318,10 +318,7 @@ impl Aliases<'_> {
     }
 
     fn never_reassigned(&self, symbol: SymbolId) -> bool {
-        self.scoping
-            .get_resolved_reference_ids(symbol)
-            .iter()
-            .all(|reference| !self.scoping.get_reference(*reference).is_write())
+        untwist_core::semantic::never_rebound(self.scoping, symbol)
     }
 }
 

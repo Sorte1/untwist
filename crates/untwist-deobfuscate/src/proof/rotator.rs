@@ -193,11 +193,8 @@ fn literal_binding(declarator: &VariableDeclarator<'_>, scoping: &Scoping) -> Op
         return None;
     };
     let symbol = id.symbol_id.get()?;
-    let written = scoping
-        .get_resolved_reference_ids(symbol)
-        .iter()
-        .any(|reference| scoping.get_reference(*reference).is_write());
-    (is_primitive_literal(init) && !written).then_some(symbol)
+    let fixed = untwist_core::semantic::never_rebound(scoping, symbol);
+    (is_primitive_literal(init) && fixed).then_some(symbol)
 }
 
 impl LiteralBindings {
