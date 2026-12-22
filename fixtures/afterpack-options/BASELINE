@@ -42,7 +42,7 @@ medium-strings-min8	4	2/4	4/4	-	0	afterpack-aliased (2)
 medium-strings-off	4	2/4	3/4	-	0	afterpack-aliased (1), afterpack-error-text (2)
 minify	8	8/8	8/8	-	0	-
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
-afterpack-aliased	37	91	91	0	the decoded program passes built-ins around as values (a RegExp helper called with non-literal arguments, a Symbol.hasInstance method call, a write through this), so the default lane cannot prove the decoders' built-ins unpatched
+afterpack-aliased	37	91	91	0	the decoded program passes built-ins around as values (class super helpers that read prototypes through Reflect.get and Object.getPrototypeOf, a this that may be the global object, a key that is not a known name read off the global object), so the default lane cannot prove the decoders' built-ins unpatched
 afterpack-error-text	8	14	19	0	an opaque read or copy chain sits where a TypeError would print it (a callee such as `b[k ^ C || sk]` or `(a ^ C || rc)`, a spread) and the value cannot be shown to be a function or iterable
 afterpack-helper-shape	2	2	2	0	the loop helpers stay although their markers are plain: the helper's iterable or callee is wrapped in an argument-free arrow call or a constant `true ? x : n` that no pass folds
 afterpack-script-root	1	4	8	0	module-mode output of a classic script keeps the counter, opaque key, decoders and copy chains as top-level bindings, which are properties of the global object, and no AfterPack pass reads a top-level envelope in a classic script
