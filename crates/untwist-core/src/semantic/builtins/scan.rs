@@ -79,6 +79,13 @@ fn literal_key<'k>(expression: &'k Expression<'_>) -> Option<&'k str> {
     }
 }
 
+fn targeted_member<'k, 'a>(target: &'k Expression<'a>) -> Option<&'k MemberExpression<'a>> {
+    match target.without_parentheses() {
+        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
+        member => member.as_member_expression(),
+    }
+}
+
 fn member_path<'k>(expression: &'k Expression<'_>, path: &mut Vec<&'k str>) -> bool {
     match expression.without_parentheses() {
         Expression::Identifier(id) => {
@@ -802,11 +809,11 @@ impl Scan<'_> {
     }
 
     fn member_write(&mut self, target: &Expression<'_>) -> bool {
-        match target.without_parentheses() {
-            Expression::StaticMemberExpression(member) => {
+        match targeted_member(target) {
+            Some(MemberExpression::StaticMemberExpression(member)) => {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
-            Expression::ComputedMemberExpression(member) => {
+            Some(MemberExpression::ComputedMemberExpression(member)) => {
                 self.judge_write(&member.object, literal_key(&member.expression))
             }
             _ => false,
@@ -814,11 +821,11 @@ impl Scan<'_> {
     }
 
     fn deletes_window_key(&self, target: &Expression<'_>) -> bool {
-        match target.without_parentheses() {
-            Expression::StaticMemberExpression(member) => {
+        match targeted_member(target) {
+            Some(MemberExpression::StaticMemberExpression(member)) => {
                 self.writes_window_name(&member.object, member.property.name.as_str())
             }
-            Expression::ComputedMemberExpression(member) => {
+            Some(MemberExpression::ComputedMemberExpression(member)) => {
                 self.writes_window_key(&member.object, Some(&member.expression))
             }
             _ => false,
@@ -881,9 +888,27 @@ impl Scan<'_> {
                     }
                     member.object.without_parentheses()
                 }
+                Expression::ChainExpression(_) => match targeted_member(current) {
+                    Some(member) if self.names_promise(member) => return true,
+                    Some(member) => member.object().without_parentheses(),
+                    None => return false,
+                },
                 _ => return false,
             };
         }
+    }
+
+    fn names_promise(&self, member: &MemberExpression<'_>) -> bool {
+        let named = match member {
+            MemberExpression::StaticMemberExpression(member) => {
+                member.property.name.as_str() == PROMISE
+            }
+            MemberExpression::ComputedMemberExpression(member) => {
+                literal_key(&member.expression) == Some(PROMISE)
+            }
+            MemberExpression::PrivateFieldExpression(_) => false,
+        };
+        named && self.is_global_object(member.object())
     }
 
     fn promise_target(&self, target: &SimpleAssignmentTarget<'_>) -> bool {

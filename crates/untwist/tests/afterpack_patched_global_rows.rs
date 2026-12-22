@@ -182,3 +182,64 @@ fn a_deleted_or_replaced_member_keeps_the_printed_read() {
     }
     node_equal(&rows);
 }
+
+const CHAINED: [(&str, &str); 16] = [
+    ("delete Object?.freeze;", "(k ^ 0 || Object.freeze)({})"),
+    (
+        "delete Object?.[\"freeze\"];",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    ("delete Object?.[`freeze`];", "(k ^ 0 || Object.freeze)({})"),
+    (
+        "const n = \"freeze\"; delete Object?.[n];",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    ("delete (Object?.freeze);", "(k ^ 0 || Object.freeze)({})"),
+    (
+        "delete globalThis?.Object.freeze;",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    (
+        "delete globalThis.Object?.freeze;",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    (
+        "delete (globalThis?.Object).freeze;",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    (
+        "delete (globalThis?.Object)?.freeze;",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    (
+        "(globalThis?.Object).freeze = 5;",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    (
+        "[(globalThis?.Object).freeze] = [5];",
+        "(k ^ 0 || Object.freeze)({})",
+    ),
+    ("delete globalThis?.isNaN;", "(k ^ 0 || isNaN)(1)"),
+    ("delete globalThis?.[\"isNaN\"];", "(k ^ 0 || isNaN)(1)"),
+    (
+        "delete String?.fromCharCode;",
+        "(k ^ 0 || String.fromCharCode)(65)",
+    ),
+    ("delete Reflect?.has;", "(k ^ 0 || Reflect.has)({}, \"a\")"),
+    (
+        "(globalThis?.String).fromCharCode = 5;",
+        "(k ^ 0 || String.fromCharCode)(65)",
+    ),
+];
+
+#[test]
+fn a_patch_through_an_optional_chain_keeps_the_printed_read() {
+    let mut rows = Vec::new();
+    for (patch, read) in CHAINED {
+        let source = local(&format!("{patch} {}", printed(read)));
+        let code = default_lane(&source);
+        assert!(code.contains("k ^ 0"), "{source}\n{code}");
+        rows.push(("chained.js".to_string(), source));
+    }
+    node_equal(&rows);
+}
