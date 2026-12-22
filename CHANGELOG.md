@@ -57,6 +57,8 @@ All notable changes to this project are documented in this file. The format is b
   and a literal `var` before the runtime no longer keeps the default lane's polyfill
   registrations. The default lane's built-in scan skips the parts of the runtime that cannot run
   or are recognised, so more array destructuring and loops are restored.
+- Closure Compiler output: after polyfill registrations were removed, the search for runtime
+  definitions still used the old statement count and could reach past the first user statement.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling

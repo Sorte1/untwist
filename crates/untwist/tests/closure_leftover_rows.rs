@@ -75,6 +75,36 @@ fn a_leading_var_that_folds_does_not_keep_the_polyfills() {
     assert!(!code.contains("$jscomp.polyfill(\""), "{code}");
 }
 
+const LATE_METHODS: [&str; 2] = [
+    "T.prototype.first=function(){if(this.C)return this.C.frame;",
+    "U.prototype.next=function(",
+];
+
+fn defined_last(start: &str) -> String {
+    let text = fixture(LEFTOVERS[3]);
+    let from = text.find(start).expect("the fixture defines the method");
+    let mut depth = 0;
+    let length = text[from..]
+        .char_indices()
+        .find(|(_, ch)| {
+            depth += i32::from(*ch == '{') - i32::from(*ch == '}');
+            depth == 0 && *ch == '}'
+        })
+        .map(|(at, _)| at + 1)
+        .expect("the method ends");
+    let (before, rest) = text.split_at(from);
+    let (method, after) = rest.split_at(length);
+    format!("{before}{after}\n{method};\n")
+}
+
+#[test]
+fn a_runtime_method_defined_after_the_user_code_keeps_the_runtime() {
+    for start in LATE_METHODS {
+        let code = transformed(true, false, &defined_last(start));
+        assert!(!code.contains("async function*"), "{start}: {code}");
+    }
+}
+
 const LOCAL: &str = "simple-es5--class-static-block-1.js";
 
 #[test]
@@ -101,6 +131,7 @@ fn programs() -> Vec<(String, String)> {
         .chain([&LOCAL])
         .map(|name| (name.to_string(), fixture(name)))
         .collect();
+    programs.extend(LATE_METHODS.map(|start| (start.to_string(), defined_last(start))));
     programs.push(("folded var".to_string(), behind_a_folded_var(LATE)));
     programs.push((
         "read helper".to_string(),
@@ -127,7 +158,7 @@ fn every_lane_runs_like_node() {
     let run_safe = |text: &str| transformed(false, false, text);
     let run_unsafe = |text: &str| transformed(true, false, text);
     let modes: [Mode<'_>; 2] = [("default", &run_safe), ("unsafe", &run_unsafe)];
-    let wrong = node_rows::mismatches(&node, &programs()[..7], &modes);
+    let wrong = node_rows::mismatches(&node, &programs()[..9], &modes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

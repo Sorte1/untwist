@@ -61,6 +61,7 @@ pub struct Runtime {
     pub namespace: Option<SymbolId>,
     pub definitions: Vec<Definition>,
     pub opaque_at: usize,
+    pub known_end: usize,
     pub user: rustc_hash::FxHashSet<Span>,
 }
 

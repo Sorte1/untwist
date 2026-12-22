@@ -385,6 +385,15 @@ fn sweeps_locals(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) ->
             .all(|definition| definition.at < runtime.opaque_at)
 }
 
+fn known_end(program: &Program<'_>, opaque_at: usize, removed: &FxHashSet<Span>) -> usize {
+    program
+        .body
+        .iter()
+        .take(opaque_at)
+        .filter(|statement| !removed.contains(&oxc_span::GetSpan::span(*statement)))
+        .count()
+}
+
 fn remove_calls<'a>(program: &mut Program<'a>, spans: &FxHashSet<Span>, cx: &Cx<'a, '_>) -> usize {
     let old = std::mem::replace(&mut program.body, AVec::new_in(cx));
     let before = old.len();
@@ -410,6 +419,7 @@ impl ClosureRuntime {
         };
         let calls = polyfill::calls(program, &runtime, cx.scoping());
         runtime.opaque_at = opaque_at(program, &runtime, &calls, cx.scoping());
+        runtime.known_end = runtime.opaque_at;
         runtime.user = program
             .body
             .iter()
@@ -439,6 +449,7 @@ impl ClosureRuntime {
             true => orphans::definitions(program, &runtime, &spans, cx.scoping()),
             false => Vec::new(),
         };
+        runtime.known_end = known_end(program, runtime.opaque_at, &spans);
         changes += remove_calls(program, &spans, cx);
         if !unsafe_transforms && scanned_ok {
             let lane = generators::Lane {

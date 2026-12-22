@@ -144,6 +144,7 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         namespace: None,
         definitions,
         opaque_at: 0,
+        known_end: 0,
         user: rustc_hash::FxHashSet::default(),
     };
     let fits: Vec<bool> = runtime

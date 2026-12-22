@@ -404,7 +404,7 @@ fn named_elsewhere(finder: &Finder<'_, '_, '_>) -> bool {
 }
 
 pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> Option<Roles> {
-    let pieces = gen_pieces::collect(program, runtime.opaque_at, scoping);
+    let pieces = gen_pieces::collect(program, runtime.known_end, scoping);
     let mut finder = Finder {
         pieces: &pieces,
         runtime,
