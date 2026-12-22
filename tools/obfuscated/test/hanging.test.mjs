@@ -30,7 +30,7 @@ test("a program that ends by itself is settled by the first run", () => {
   assert.equal(settle({ stdout: "one\n", status: 1, timedOut: false }).slow, false);
 });
 
-const BUSY = "const busy = (ms) => { const end = process.cpuUsage().user + ms * 1000; while (process.cpuUsage().user < end); };";
+const BUSY = "const used = () => { const { user, system } = process.cpuUsage(); return user + system; }; const busy = (ms) => { const end = used() + ms * 1000; while (used() < end); };";
 const budgeted = (code, options = {}) =>
   runWithCpuBudget({ command: process.execPath, args: ["-e", `${BUSY}${code}`], cwd: process.cwd(), wanted: WANTED, neverExits: true, cpuSeconds: 5, graceSeconds: 1, wallSeconds: 60, ...options });
 
