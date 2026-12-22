@@ -223,10 +223,12 @@ fn printed_keys_agree_on_the_afterpack_options_that_print_nested_comma_expressio
 }
 
 #[test]
-fn a_comma_expression_printed_bare_in_jsx_has_no_printed_keys() {
+fn jsx_that_prints_as_unreadable_text_has_no_printed_keys() {
     for source in [
         "console.log(function (f) { return <b a={(f(1), f(2))} />; });",
         "console.log(function (f) { return <b>{(f(1), f(2))}</b>; });",
+        "console.log(function (f) { return (<b a={f} />)[0]; });",
+        "console.log(function (f) { return (<b>t</b>)?.a.b; });",
     ] {
         let output = as_parsed(source);
         assert!(output.library_keys.is_none(), "{}", output.code());
