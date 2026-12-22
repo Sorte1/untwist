@@ -7,7 +7,8 @@ import type { LibraryClient } from '../libraries/lazy';
 import type { CollectionShard } from '../libraries/collection-format';
 import { MARK, tablesOn, type StageMark } from '../progress';
 
-export const REPORT_EXTRAS = 'refusals strings links';
+export const SPLIT_LATER = 'split-later';
+export const REPORT_EXTRAS = `refusals strings links ${SPLIT_LATER}`;
 
 export class Cancelled extends Error {
   constructor() {
@@ -24,6 +25,8 @@ interface Warm {
 
 export type OnProgress = (mark: StageMark) => void;
 
+export type OnSplit = (assumed: boolean) => void;
+
 const NO_PROGRESS: OnProgress = () => undefined;
 
 interface Attempt {
@@ -32,6 +35,7 @@ interface Attempt {
   readonly wasm: readonly SuppliedWasm[];
   readonly onProgress: OnProgress;
   readonly libraries: CollectionFiles | null;
+  readonly onSplit: OnSplit | null;
 }
 
 function marker(onProgress: OnProgress): (name: string) => void {
@@ -72,6 +76,7 @@ export class Engine {
   readonly #libraries: LibraryClient | null;
   #warm: Warm | null = null;
   #current: Current | null = null;
+  #hinting: Worker | null = null;
   #generation = 0;
 
   constructor(source: string | Promise<WebAssembly.Module> = wasmUrl, keepWarm = true, libraries: LibraryClient | null = null) {
@@ -92,12 +97,13 @@ export class Engine {
     return this.#current !== null;
   }
 
-  async run(source: string, flags: string, onProgress: OnProgress = NO_PROGRESS, extras = REPORT_EXTRAS, wasm: readonly SuppliedWasm[] = []): Promise<RunResult> {
+  async run(source: string, flags: string, onProgress: OnProgress = NO_PROGRESS, extras = REPORT_EXTRAS, wasm: readonly SuppliedWasm[] = [], onSplit: OnSplit | null = null): Promise<RunResult> {
+    this.#dropHint();
     const generation = this.#generation;
     const collection = tablesOn(flags) ? this.#libraries : null;
     const libraries = collection === null ? null : await collection.files().catch(() => null);
     this.#stillCurrent(generation);
-    return this.#runTrapped(source, { flags, extras, wasm, onProgress, libraries });
+    return this.#runTrapped(source, { flags, extras, wasm, onProgress, libraries, onSplit });
   }
 
   #sendShards(worker: Worker, request: number, shards: readonly CollectionShard[]): void {
@@ -133,8 +139,31 @@ export class Engine {
     return { ...refused.result, trap: first.trap, workerMs: first.wallMs + refused.wallMs };
   }
 
+  #dropHint(): void {
+    this.#hinting?.terminate();
+    this.#hinting = null;
+  }
+
+  #askSplit(worker: Worker, onSplit: OnSplit): void {
+    this.#hinting = worker;
+    const answer = (assumed: boolean) => {
+      if (this.#hinting === worker) {
+        this.#dropHint();
+        onSplit(assumed);
+      }
+    };
+    worker.onmessage = (event: MessageEvent<WorkerReply>) => {
+      if (event.data.kind === 'split') {
+        answer(event.data.assumed);
+      }
+    };
+    worker.onerror = () => answer(false);
+    worker.postMessage({ kind: 'split' });
+  }
+
   cancel(): void {
     this.#generation += 1;
+    this.#dropHint();
     const current = this.#current;
     if (current === null) {
       return;
@@ -162,12 +191,13 @@ export class Engine {
   }
 
   async #runOnce(source: string, attempt: Attempt, refused: boolean): Promise<Finished> {
-    const { flags, extras, wasm, onProgress, libraries } = attempt;
+    const { flags, extras, wasm, onProgress, libraries, onSplit } = attempt;
+    let hinting = false;
     marker(onProgress)(MARK.start);
     const { worker, ready } = this.#prewarm();
     this.#warm = null;
     try {
-      return await new Promise<Finished>((resolve, reject) => {
+      const finished = await new Promise<Finished>((resolve, reject) => {
         this.#current = { worker, reject };
         const start = () => {
           if (this.#current?.worker !== worker) {
@@ -192,8 +222,15 @@ export class Engine {
         };
         ready.then(start, reject);
       });
+      if (finished.kind === 'done' && onSplit !== null) {
+        hinting = true;
+        this.#askSplit(worker, onSplit);
+      }
+      return finished;
     } finally {
-      worker.terminate();
+      if (!hinting) {
+        worker.terminate();
+      }
       if (this.#current?.worker === worker) {
         this.#current = null;
       }

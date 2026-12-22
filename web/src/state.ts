@@ -33,6 +33,7 @@ export interface RunState {
   readonly ranInput: InputState | null;
   readonly outputInput: InputState | null;
   readonly stages: readonly StageMark[];
+  readonly assumedSplit: boolean;
 }
 
 export type CompareStatus = 'idle' | 'running' | 'done' | 'failed';
@@ -108,7 +109,7 @@ export function initialState(theme: Theme, settings: Settings = DEFAULTS, settin
     engine: 'loading',
     engineError: null,
     input: inputOf('', 'untitled.js', 0),
-    run: { status: 'idle', startedAt: 0, elapsedMs: 0, result: null, error: null, ranFlags: null, outputFlags: null, ranInput: null, outputInput: null, stages: [] },
+    run: { status: 'idle', startedAt: 0, elapsedMs: 0, result: null, error: null, ranFlags: null, outputFlags: null, ranInput: null, outputInput: null, stages: [], assumedSplit: false },
     compare: NO_COMPARE,
     steps: NO_STEPS,
     wasm: [],
@@ -153,7 +154,14 @@ export function runFinished(state: AppState, result: RunResult, now: number): Ap
     return state;
   }
   const elapsedMs = now - state.run.startedAt;
-  return { ...state, selectedModule: null, run: { ...state.run, status: statusOf(result), elapsedMs, result, error: null, outputFlags: state.run.ranFlags, outputInput: state.run.ranInput } };
+  return { ...state, selectedModule: null, run: { ...state.run, status: statusOf(result), elapsedMs, result, error: null, outputFlags: state.run.ranFlags, outputInput: state.run.ranInput, assumedSplit: false } };
+}
+
+export function splitHinted(state: AppState, result: RunResult, assumed: boolean): AppState {
+  if (state.run.result !== result || state.run.assumedSplit === assumed) {
+    return state;
+  }
+  return { ...state, run: { ...state.run, assumedSplit: assumed } };
 }
 
 export function runCancelled(state: AppState, now: number): AppState {
