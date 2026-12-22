@@ -5,7 +5,7 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::numeric::ARGUMENTS;
-use crate::semantic::AnnexBWrites;
+use crate::semantic::{block_function_symbols, AnnexBWrites};
 
 const EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
 
@@ -114,17 +114,27 @@ pub(super) fn symbol_keys(
         declarators,
         ..
     } = found;
-    let annex_b = AnnexBWrites::of(program, scoping);
-    declared
+    let candidates: SymbolKeys = declared
         .into_iter()
         .filter(|symbol| {
             !spoiled.contains(symbol)
                 && bindings.get(symbol) == declarators.get(symbol)
                 && scoping.symbol_name(*symbol) != ARGUMENTS
-                && !annex_b.may_write(*symbol)
                 && plain_binding(scoping, *symbol, module)
                 && assigned.get(symbol).copied().unwrap_or(0) == write_count(scoping, *symbol)
         })
+        .collect();
+    let names = candidates
+        .iter()
+        .map(|symbol| scoping.symbol_name(*symbol))
+        .collect();
+    if !block_function_named(scoping, &names) {
+        return candidates;
+    }
+    let annex_b = AnnexBWrites::of(program, scoping);
+    candidates
+        .into_iter()
+        .filter(|symbol| !annex_b.may_write(*symbol))
         .collect()
 }
 
@@ -138,11 +148,22 @@ pub(super) fn symbol_is_kept(program: &Program<'_>, scoping: &oxc_semantic::Scop
         .filter(|(name, _)| name.as_str() == SYMBOL)
         .flat_map(|(_, references)| references)
         .any(|reference| scoping.get_reference(*reference).is_write());
-    let redeclared = AnnexBWrites::of(program, scoping)
-        .functions()
-        .iter()
-        .any(|function| scoping.symbol_name(function.function) == SYMBOL);
-    !written && !redeclared
+    !written && !redeclares_symbol(program, scoping)
+}
+
+fn block_function_named(scoping: &oxc_semantic::Scoping, names: &FxHashSet<&str>) -> bool {
+    !names.is_empty()
+        && block_function_symbols(scoping)
+            .iter()
+            .any(|symbol| names.contains(scoping.symbol_name(*symbol)))
+}
+
+fn redeclares_symbol(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> bool {
+    block_function_named(scoping, &FxHashSet::from_iter([SYMBOL]))
+        && AnnexBWrites::of(program, scoping)
+            .functions()
+            .iter()
+            .any(|function| scoping.symbol_name(function.function) == SYMBOL)
 }
 
 const PLAIN_BINDING: SymbolFlags = SymbolFlags::FunctionScopedVariable

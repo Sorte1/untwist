@@ -67,17 +67,18 @@ struct Closed<'c, 's> {
 }
 
 pub(super) fn never_hands_out_the_global_object(scan: &Scan<'_>) -> bool {
-    !scan.module && !declares_a_script_global(scan) && holds(scan, Question::Receivers)
+    !scan.module
+        && only_language_names(scan, Question::Receivers)
+        && !declares_a_script_global(scan)
+        && opens_nowhere(scan, Question::Receivers)
 }
 
 pub(super) fn never_writes_a_global_by_another_name(scan: &Scan<'_>) -> bool {
-    scan.local_top || holds(scan, Question::Names)
+    scan.local_top
+        || (only_language_names(scan, Question::Names) && opens_nowhere(scan, Question::Names))
 }
 
-fn holds(scan: &Scan<'_>, question: Question) -> bool {
-    if !only_language_names(scan, question) {
-        return false;
-    }
+fn opens_nowhere(scan: &Scan<'_>, question: Question) -> bool {
     let mut closed = Closed {
         scan,
         question,
