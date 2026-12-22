@@ -6,7 +6,8 @@ use crate::semantic::has_module_syntax;
 mod scan;
 
 pub use scan::{
-    audit_scans_for_tests, const_global_aliases, declares_a_builtin, intact, scan, scan_outside,
+    audit_scans_for_tests, const_global_aliases, declares_a_builtin, global_object_keeps_its_names,
+    intact, scan, scan_outside,
     scan_outside_with_regexp_statics, scan_with_unknown_keys_plain,
 };
 #[cfg(feature = "test-hooks")]

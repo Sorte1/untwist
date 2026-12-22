@@ -17,6 +17,7 @@ use crate::semantic::{
 mod aliases;
 mod allow;
 mod audit;
+mod closed;
 mod escapes;
 mod functions;
 mod keys;
@@ -213,6 +214,7 @@ struct Scan<'s> {
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
     aliases: OnceCell<aliases::GlobalAliases>,
+    closed: OnceCell<bool>,
     numeric: OnceCell<numeric::KeyBindings>,
     reached: RefCell<FxHashMap<usize, bool>>,
     scoping: &'s Scoping,
@@ -383,6 +385,16 @@ pub fn intact(program: &Program<'_>, scoping: &Scoping, module: bool, reliance: 
     run(program, scoping, (module, reliance), mode).verdict == Builtins::Intact
 }
 
+const NOTHING: Reliance = Reliance {
+    roots: &[],
+    members: &[],
+};
+
+pub fn global_object_keeps_its_names(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let module = crate::semantic::has_module_syntax(program) || program.source_type.is_module();
+    closed::never_writes_a_global_by_another_name(&Scan::new(program, scoping, module, &NOTHING))
+}
+
 fn run<'s>(
     program: &'s Program<'s>,
     scoping: &'s Scoping,
@@ -419,6 +431,7 @@ impl<'s> Scan<'s> {
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
             aliases: OnceCell::new(),
+            closed: OnceCell::new(),
             numeric: OnceCell::new(),
             reached: RefCell::new(FxHashMap::default()),
             scoping,
@@ -494,6 +507,17 @@ impl Scan<'_> {
             .is_some_and(|symbol| symbols.contains(&symbol))
     }
 
+    fn either_key_is_plain(&self, key: &Expression<'_>) -> bool {
+        let plain = |branch: &Expression<'_>| matches!(self.sharpen(key_of(branch)), Key::Other);
+        match key.without_parentheses() {
+            Expression::LogicalExpression(logical) => plain(&logical.left) && plain(&logical.right),
+            Expression::ConditionalExpression(choice) => {
+                plain(&choice.consequent) && plain(&choice.alternate)
+            }
+            _ => false,
+        }
+    }
+
     fn instance_check_key(&self, key: &Expression<'_>) -> bool {
         let named = matches!(
             member_of(key),
@@ -541,7 +565,8 @@ impl Scan<'_> {
                 if self.plain_key(expression)
                     || self.numeric_key(expression)
                     || self.symbol_key(expression)
-                    || self.instance_check_key(expression) =>
+                    || self.instance_check_key(expression)
+                    || self.either_key_is_plain(expression) =>
             {
                 Key::Other
             }
@@ -1367,6 +1392,15 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.written();
             return;
         }
+        if let Some((object, rest)) = self.reflected_read(it) {
+            match self.prototype_subject(object) {
+                Some(subject) => self.visit_argument(subject),
+                None => self.visit_member_object(object, Key::Other),
+            }
+            rest.iter()
+                .for_each(|argument| self.visit_argument(argument));
+            return;
+        }
         if self.runs_code(&it.callee, &it.arguments) {
             self.aliased();
         }
@@ -1572,7 +1606,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         let strict = self.frame().strict || it.has_use_strict_directive();
         let frame = Frame {
             strict,
-            this: if strict && !self.escapes(it) {
+            this: if strict && (!self.escapes(it) || self.is_closed()) {
                 This::NotGlobal
             } else {
                 This::MaybeGlobal
