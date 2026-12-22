@@ -16,7 +16,7 @@ const QUOTED_OBJECT_READS: [&str; 9] = [
     "var { q } = v.a.z;",
 ];
 
-const QUOTED_REWRITES: [&str; 28] = [
+const QUOTED_REWRITES: [&str; 25] = [
     "(!(u && o))();",
     "(1 == u)();",
     "o[1 == u]();",
@@ -31,9 +31,6 @@ const QUOTED_REWRITES: [&str; 28] = [
     "[...(u == null ? void 0 : u.a)];",
     "(u == null ? void 0 : u.a).b();",
     "var t; [...t ?? (t = 5)];",
-    "(0, u)();",
-    "(0, v)(5);",
-    "[...(0, Number)(5)];",
     "(u, (function () { return 5; })())();",
     "(!0)();",
     "(!1)();",

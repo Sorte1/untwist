@@ -3,7 +3,6 @@ use oxc_semantic::Scoping;
 use untwist_core::ast_util::global::pure_value_reads_globals;
 use untwist_core::ast_util::literal::{is_pure_value, is_undefined_like};
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
-use untwist_core::printed_slot::{callable, quoted};
 use untwist_core::semantic::scope_hazard;
 
 pub const PASS: &str = "unwrap-comma-call";
@@ -13,7 +12,6 @@ pub use crate::notes::UNWRAP_COMMA_CALL_SCOPE_HAZARD as SCOPE_HAZARD;
 #[derive(Default)]
 pub struct UnwrapCommaCall {
     hazardous: bool,
-    script: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -41,14 +39,13 @@ fn is_droppable(expr: &Expression<'_>, scoping: &Scoping) -> bool {
     (is_pure_value(expr) || is_undefined_like(expr)) && pure_value_reads_globals(expr, scoping)
 }
 
-fn droppable_prefix(sequence: &SequenceExpression<'_>, scoping: &Scoping, script: bool) -> bool {
+fn droppable_prefix(sequence: &SequenceExpression<'_>, scoping: &Scoping) -> bool {
     let Some((last, prefix)) = sequence.expressions.split_last() else {
         return false;
     };
     !prefix.is_empty()
         && prefix.iter().all(|expr| is_droppable(expr, scoping))
         && unwrappable_callee(last)
-        && callable(last, scoping, script)
 }
 
 const ACTED_ON_EXPRESSIONS: ExpressionVariants =
@@ -75,8 +72,7 @@ impl<'a> Pass<'a> for UnwrapCommaCall {
         self.hazardous = false;
     }
 
-    fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        self.script = !program.source_type.is_module();
+    fn enter_program(&mut self, _program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         self.hazardous = scope_hazard(cx.scoping()).is_some();
         if self.hazardous {
             cx.note(SCOPE_HAZARD, None);
@@ -84,7 +80,7 @@ impl<'a> Pass<'a> for UnwrapCommaCall {
     }
 
     fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
-        if self.hazardous || quoted(cx.tcx) {
+        if self.hazardous {
             return;
         }
         let Expression::CallExpression(call) = expr else {
@@ -96,7 +92,7 @@ impl<'a> Pass<'a> for UnwrapCommaCall {
         let Expression::SequenceExpression(sequence) = &mut call.callee else {
             return;
         };
-        if !droppable_prefix(sequence, cx.scoping(), self.script) {
+        if !droppable_prefix(sequence, cx.scoping()) {
             return;
         }
         let Some(callee) = sequence.expressions.pop() else {

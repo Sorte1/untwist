@@ -65,7 +65,7 @@ All notable changes to this project are documented in this file. The format is b
 - Closure Compiler output: after polyfill registrations were removed, the search for runtime
   definitions still used the old statement count and could reach past the first user statement.
 - Minifier cleanups, constant folds and object inlining keep the source text that an engine error
-  message quotes (`(1 == u)()`, `[...v.a]`, `(0, u)()`, `new (u == null ? void 0 : u.a)()`), and a
+  message quotes (`(1 == u)()`, `[...v.a]`, `new (u == null ? void 0 : u.a)()`), and a
   constant under `delete` is no longer turned into a name (`delete void 0`). A program that
   replaces the global `RegExp` keeps the receiver text of `split(new RegExp(...))`.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI

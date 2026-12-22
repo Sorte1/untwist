@@ -147,7 +147,7 @@
   The other unminify rewrites, constant folds elsewhere, `inline-object-props`,
   `merge-object-assignments` and `inline-immediate-calls` keep every position an engine message
   quotes, except the open gaps in the next entry.
-- **Open gaps: five rewrites still change the text an engine message quotes, in every lane.** No
+- **Open gaps: six rewrites still change the text an engine message quotes, in every lane.** No
   premise covers them; the error type and the point where it is thrown are unchanged.
   - `logical-assignments` writes `(t || (t = [])).push(x)` as `(t ||= []).push(x)`, so
     `[...t || (t = 5)]` says `t is not iterable` where the input said `(t || t) is not iterable`.
@@ -156,6 +156,9 @@
   - `unminify-booleans` writes `![]` as `false`, so `(![])()` says `false is not a function` where
     the input said `(![]) is not a function` (V8 itself reports `!0` as `true`). JSFuck builds
     nearly every key and receiver from `![]`, and keeping it there keeps that spelling in its output.
+  - `unwrap-comma-call` writes `(0, f)(x)` as `f(x)`, so a callee that is not a function is quoted
+    as `f` where the input's message quoted `(0 , f)`. Parcel writes every call between modules
+    that way, and keeping the prefix also stops such a call from being folded under `--unsafe`.
   - `inline-wrappers` replaces a wrapper call where it is called or read from, so `id(1)()` says
     `1 is not a function` where the input said `id(...) is not a function`. Keeping those calls
     leaves the string decoder and its wrappers in the output.

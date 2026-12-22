@@ -6,11 +6,9 @@ use crate::ast_util::global::{global_is_written, is_global_reference};
 use crate::callable_methods::{delegates, has, result, Kind};
 
 mod above;
-mod callee;
 mod spans;
 
 use above::{Above, End};
-pub use callee::{callable, constructible};
 pub use spans::quoted_reads;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -18,26 +18,9 @@ fn run(source: &str, extended: bool) -> String {
     )
 }
 
-fn calling(call: &str) -> String {
-    format!("(function (a, b, g) {{\n  function f() {{}}\n  {call};\n}})();")
-}
-
 #[test]
-fn a_zero_prefixed_call_of_a_declared_function_is_unwrapped() {
-    assert_eq!(run(&calling("(0, f)(a, b)"), true), calling("f(a, b)"));
-}
-
-#[test]
-fn a_callee_an_engine_message_may_quote_keeps_its_prefix() {
-    for kept in [
-        "(0, g)(a)",
-        "(0, f)(a)()",
-        "[...(0, f)(a)]",
-        "new ((0, f)(a))()",
-    ] {
-        let source = calling(kept);
-        assert_eq!(run(&source, true), source);
-    }
+fn a_zero_prefixed_identifier_call_is_unwrapped() {
+    assert_eq!(run("(0, f)(a, b);", true), "f(a, b);");
 }
 
 #[test]
@@ -47,15 +30,14 @@ fn conservative_leaves_it_alone() {
 
 #[test]
 fn any_pure_literal_prefix_works() {
-    for prefix in ["void 0", "\"\"", "null"] {
-        let source = calling(&format!("({prefix}, f)(a)"));
-        assert_eq!(run(&source, true), calling("f(a)"));
-    }
+    assert_eq!(run("(void 0, f)(a);", true), "f(a);");
+    assert_eq!(run("(\"\", f)(a);", true), "f(a);");
+    assert_eq!(run("(null, f)(a);", true), "f(a);");
 }
 
 #[test]
 fn several_pure_prefixes_are_all_dropped() {
-    assert_eq!(run(&calling("(0, 1, f)(a)"), true), calling("f(a)"));
+    assert_eq!(run("(0, 1, f)(a);", true), "f(a);");
 }
 
 #[test]
