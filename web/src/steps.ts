@@ -2,7 +2,7 @@ import type { RunResult } from './engine/types';
 import type { AppState } from './state';
 import { reportField } from './report-json';
 
-export const SNAPSHOT_EXTRAS = 'snapshots';
+export const SNAPSHOT_EXTRAS = 'snapshots split-later';
 
 export type StepsStatus = 'idle' | 'running' | 'done' | 'failed';
 export type Against = number | 'prev' | 'none';

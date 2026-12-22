@@ -110,6 +110,18 @@ async function withLibraries(libraryStage: LibraryStage, source: string, once: (
   return { output: once(''), reran: true };
 }
 
+let finished: Output | null = null;
+
+function splitHint(): boolean {
+  const output = finished;
+  finished = null;
+  try {
+    return output?.assumed_split() ?? false;
+  } catch {
+    return false;
+  }
+}
+
 async function run(source: string, flags: string, refused: boolean, extras: string, wasm: readonly SuppliedWasm[], libraries: CollectionFiles | null): Promise<void> {
   const started = performance.now();
   try {
@@ -138,7 +150,7 @@ async function run(source: string, flags: string, refused: boolean, extras: stri
       tablesLoaded: library_tables(),
       ...(libraryStage === null ? {} : { libraryTables: libraryStage.used(reran) }),
     };
-    output.free();
+    finished = output;
     reply({ kind: 'done', result });
   } catch (error) {
     const trap = trapKind(error);
@@ -154,6 +166,8 @@ self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   if (request.kind === 'init') {
     init(request.module);
+  } else if (request.kind === 'split') {
+    reply({ kind: 'split', assumed: splitHint() });
   } else if (request.kind === 'shards') {
     pending.get(request.request)?.(request.results);
     pending.delete(request.request);
