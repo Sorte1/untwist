@@ -36,22 +36,15 @@ enum Made {
 }
 
 pub(crate) fn spreads_a_copy_chain(program: &Program<'_>) -> bool {
-    let mut chains = Chains(false);
-    chains.visit_program(program);
-    chains.0
+    facts(program, None).chained
 }
 
 pub(crate) fn iterable_spreads(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<Span> {
     let names = Names {
         scoping,
-        texts: texts(program),
+        texts: facts(program, None).texts,
     };
-    let mut shapes = Shapes {
-        names: &names,
-        changed: false,
-        bare: FxHashSet::default(),
-    };
-    shapes.visit_program(program);
+    let shapes = facts(program, Some(&names));
     if shapes.changed {
         return FxHashSet::default();
     }
@@ -60,7 +53,7 @@ pub(crate) fn iterable_spreads(program: &Program<'_>, scoping: &Scoping) -> FxHa
         names: &names,
         root_kept: global_object_keeps_its_names(program, scoping),
         annex_b: AnnexBWrites::of(program, scoping),
-        bare: shapes.bare,
+        bare: shapes.bare.difference(&shapes.looped).copied().collect(),
         made: FxHashMap::default(),
         found: FxHashMap::default(),
     };
@@ -72,80 +65,84 @@ pub(crate) fn iterable_spreads(program: &Program<'_>, scoping: &Scoping) -> FxHa
         .collect()
 }
 
-struct Texts(FxHashMap<SymbolId, String>);
-
-impl<'a> Visit<'a> for Texts {
-    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
-        if it.kind == VariableDeclarationKind::Const {
-            for declarator in &it.declarations {
-                let (BindingPattern::BindingIdentifier(id), Some(Expression::StringLiteral(text))) =
-                    (&declarator.id, &declarator.init)
-                else {
-                    continue;
-                };
-                if let (Some(symbol), Some(text)) = (id.symbol_id.get(), text.value.as_str()) {
-                    self.0.insert(symbol, text.to_string());
-                }
-            }
-        }
-        walk::walk_variable_declaration(self, it);
-    }
-}
-
-fn texts(program: &Program<'_>) -> FxHashMap<SymbolId, String> {
-    let mut texts = Texts(FxHashMap::default());
-    texts.visit_program(program);
-    texts.0
-}
-
-struct Chains(bool);
-
-impl<'a> Visit<'a> for Chains {
-    fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
-        self.0 |= chain_arrow(&it.argument).is_some();
-        walk::walk_spread_element(self, it);
-    }
-}
-
-struct Shapes<'s> {
-    names: &'s Names<'s>,
+#[derive(Default)]
+struct Facts<'s> {
+    names: Option<&'s Names<'s>>,
+    texts: FxHashMap<SymbolId, String>,
+    chained: bool,
     changed: bool,
     bare: FxHashSet<SymbolId>,
+    looped: FxHashSet<SymbolId>,
 }
 
-impl Shapes<'_> {
+fn facts<'s>(program: &Program<'_>, names: Option<&'s Names<'s>>) -> Facts<'s> {
+    let mut facts = Facts {
+        names,
+        ..Facts::default()
+    };
+    facts.visit_program(program);
+    facts
+}
+
+impl Facts<'_> {
     fn name(&mut self, name: &str) {
         self.changed |= DEFINERS.contains(&name);
     }
 
     fn defines(&self, member: &MemberExpression<'_>) -> bool {
-        let Some(root) = self.names.global(member.object()) else {
+        let Some((names, root)) = self
+            .names
+            .and_then(|names| Some((names, names.global(member.object())?)))
+        else {
             return false;
         };
         DEFINING_ROOTS.contains(&root)
-            && self
-                .names
+            && names
                 .key(member)
                 .is_none_or(|key| root == REFLECT && key == REFLECT_SET)
     }
 
+    fn writes(&mut self, member: &MemberExpression<'_>) {
+        if let Some(names) = self.names {
+            self.changed |= names
+                .key(member)
+                .is_none_or(|key| ITERATION_KEYS.contains(&key));
+        }
+    }
+
+    fn constant(&mut self, declarator: &VariableDeclarator<'_>) {
+        let (BindingPattern::BindingIdentifier(id), Some(Expression::StringLiteral(text))) =
+            (&declarator.id, &declarator.init)
+        else {
+            return;
+        };
+        if let (Some(symbol), Some(text)) = (id.symbol_id.get(), text.value.as_str()) {
+            self.texts.insert(symbol, text.to_string());
+        }
+    }
+
     fn field(&mut self, key: &PropertyKey<'_>) {
+        let Some(names) = self.names else {
+            return;
+        };
         let known = match key {
             PropertyKey::StaticIdentifier(name) => Some(name.name.as_str()),
             PropertyKey::PrivateIdentifier(_) => return,
-            _ => key.as_expression().and_then(|key| self.names.text(key)),
+            _ => key.as_expression().and_then(|key| names.text(key)),
         };
         self.changed |= known.is_none_or(|key| ITERATION_KEYS.contains(&key));
     }
 }
 
-impl<'a> Visit<'a> for Shapes<'_> {
+impl<'a> Visit<'a> for Facts<'_> {
+    fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
+        self.chained |= chain_arrow(&it.argument).is_some();
+        walk::walk_spread_element(self, it);
+    }
+
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         if let Some(member) = it.as_member_expression() {
-            self.changed |= self
-                .names
-                .key(member)
-                .is_none_or(|key| ITERATION_KEYS.contains(&key));
+            self.writes(member);
         }
         walk::walk_simple_assignment_target(self, it);
     }
@@ -153,6 +150,13 @@ impl<'a> Visit<'a> for Shapes<'_> {
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         self.changed |= it.operator == UnaryOperator::Delete;
         walk::walk_unary_expression(self, it);
+    }
+
+    fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
+        if it.kind == VariableDeclarationKind::Const {
+            it.declarations.iter().for_each(|it| self.constant(it));
+        }
+        walk::walk_variable_declaration(self, it);
     }
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
@@ -163,9 +167,14 @@ impl<'a> Visit<'a> for Shapes<'_> {
     }
 
     fn visit_for_statement_left(&mut self, it: &ForStatementLeft<'a>) {
-        if it.as_assignment_target().is_some() {
-            walk::walk_for_statement_left(self, it);
+        if let ForStatementLeft::VariableDeclaration(declaration) = it {
+            for declarator in &declaration.declarations {
+                if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+                    self.looped.extend(id.symbol_id.get());
+                }
+            }
         }
+        walk::walk_for_statement_left(self, it);
     }
 
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
@@ -208,7 +217,7 @@ impl<'a> Visit<'a> for Shapes<'_> {
 
 fn plain_template<'k>(template: &'k TemplateLiteral<'_>) -> Option<&'k str> {
     match template.quasis.as_slice() {
-        [only] if template.expressions.is_empty() => only.value.cooked.as_ref()?.as_str().into(),
+        [only] if template.expressions.is_empty() => only.value.cooked.as_ref()?.as_str(),
         _ => None,
     }
 }

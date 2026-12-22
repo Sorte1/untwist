@@ -337,3 +337,21 @@ fn a_class_with_ordinary_fields_leaves_a_spread_chain_collapsible() {
         "local(3)",
     );
 }
+
+#[test]
+fn a_write_inside_a_loop_head_keeps_its_chain() {
+    for (index, write) in [
+        "for (const [z = Object.defineProperty(local, Symbol.iterator, { value: 5 })] of [[]]);",
+        "for (const { z = Object[`setPrototypeOf`](local, null) } of [{}]);",
+        "for (const [z = (local[Symbol.iterator] = 5)] of [[]]);",
+        "for (const { z = delete Set.prototype[Symbol.iterator] } of [{}]);",
+        "for (const [z = class { static x = Object.assign(local, { [Symbol.iterator]: 5 }); }] of [[]]);",
+        "for (var { [Object.defineProperty(local, Symbol.iterator, { value: 5 })]: z } in { a: 1 });",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let before = format!("local = new Set([1]); {write}");
+        keeps(&format!("head-{index}.js"), &before, "local", "");
+    }
+}

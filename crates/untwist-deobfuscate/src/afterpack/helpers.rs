@@ -2,10 +2,11 @@ use oxc_allocator::{Allocator, CloneIn, TakeIn, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
-use oxc_span::SPAN;
+use oxc_span::{Span, SPAN};
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::coerce::to_int32;
+use untwist_eval::fold::{const_to_expression, Const};
 
 const GLOBAL: &str = "globalThis";
 const ROUNDS: usize = 4;
@@ -49,12 +50,19 @@ struct Scan<'n, 'a> {
     names: FxHashMap<String, usize>,
     watch: Option<&'n str>,
     touched: bool,
+    read: Option<FxHashSet<String>>,
     forwarders: Option<(&'a Allocator, FxHashMap<String, Forwarder<'a>>)>,
 }
 
 impl<'a> Visit<'a> for Scan<'_, 'a> {
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
         *self.names.entry(it.name.to_string()).or_default() += 1;
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        if let Some(read) = self.read.as_mut() {
+            read.insert(it.name.to_string());
+        }
     }
 
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
@@ -283,6 +291,8 @@ enum Mode<'s, 'a> {
     Inline,
     Forward(&'s FxHashMap<String, Forwarder<'a>>),
     Construct,
+    DropUnread(&'s FxHashSet<String>),
+    Pin(&'s FxHashMap<Span, Const>),
 }
 
 struct Rewrite<'s, 'a> {
@@ -384,11 +394,42 @@ fn unboxed<'a>(it: &mut Expression<'a>, builder: &AstBuilder<'a>) -> Option<Expr
     Some(element.as_expression_mut()?.take_in(builder))
 }
 
+fn pinned<'a>(
+    it: &Expression<'a>,
+    known: &FxHashMap<Span, Const>,
+    builder: &AstBuilder<'a>,
+) -> Option<Expression<'a>> {
+    let Expression::Identifier(id) = it else {
+        return None;
+    };
+    const_to_expression(known.get(&id.span)?, id.span, builder)
+}
+
 impl<'a> VisitMut<'a> for Rewrite<'_, 'a> {
+    fn visit_function_body(&mut self, it: &mut FunctionBody<'a>) {
+        walk_mut::walk_function_body(self, it);
+        let Mode::DropUnread(read) = self.mode else {
+            return;
+        };
+        let before = it.statements.len();
+        it.statements.retain(|statement| {
+            !matches!(statement, Statement::VariableDeclaration(declaration)
+                if declaration.kind == VariableDeclarationKind::Const
+                    && declaration.declarations.iter().all(|it| never_runs(it, read)))
+        });
+        self.changed |= it.statements.len() != before;
+    }
+
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         if let Mode::Substitute(name, with) = self.mode {
             if matches!(it, Expression::Identifier(id) if id.name == name) {
                 *it = with.clone_in(self.alloc);
+                return;
+            }
+        }
+        if let Mode::Pin(known) = self.mode {
+            if let Some(literal) = pinned(it, known, &self.builder) {
+                *it = literal;
                 return;
             }
         }
@@ -411,7 +452,11 @@ impl<'a> VisitMut<'a> for Rewrite<'_, 'a> {
             return;
         };
         let replaced = match &self.mode {
-            Mode::Substitute(..) | Mode::Select | Mode::Unbox => None,
+            Mode::Substitute(..)
+            | Mode::Select
+            | Mode::Unbox
+            | Mode::DropUnread(_)
+            | Mode::Pin(_) => None,
             Mode::Inline => inlined(call, self.alloc),
             Mode::Forward(found) => {
                 forwarded(call, found, self.alloc, &self.builder);
@@ -437,31 +482,15 @@ fn rewrite<'s, 'a>(program: &mut Program<'a>, alloc: &'a Allocator, mode: Mode<'
     rewrite.changed
 }
 
-#[derive(Default)]
-struct Referenced(FxHashSet<String>);
-
-impl<'a> Visit<'a> for Referenced {
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.0.insert(it.name.to_string());
-    }
-}
-
-struct DropUnread<'s> {
-    read: &'s FxHashSet<String>,
-    changed: bool,
-}
-
-impl DropUnread<'_> {
-    fn never_runs(&self, declarator: &VariableDeclarator<'_>) -> bool {
-        let BindingPattern::BindingIdentifier(id) = &declarator.id else {
-            return false;
-        };
-        let function = matches!(
-            declarator.init.as_ref().map(last_value),
-            Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
-        );
-        function && !self.read.contains(id.name.as_str())
-    }
+fn never_runs(declarator: &VariableDeclarator<'_>, read: &FxHashSet<String>) -> bool {
+    let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+        return false;
+    };
+    let function = matches!(
+        declarator.init.as_ref().map(last_value),
+        Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
+    );
+    function && !read.contains(id.name.as_str())
 }
 
 fn last_value<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
@@ -475,32 +504,30 @@ fn last_value<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
     }
 }
 
-impl<'a> VisitMut<'a> for DropUnread<'_> {
-    fn visit_function_body(&mut self, it: &mut FunctionBody<'a>) {
-        walk_mut::walk_function_body(self, it);
-        let before = it.statements.len();
-        it.statements.retain(|statement| {
-            !matches!(statement, Statement::VariableDeclaration(declaration)
-                if declaration.kind == VariableDeclarationKind::Const
-                    && declaration.declarations.iter().all(|it| self.never_runs(it)))
-        });
-        self.changed |= it.statements.len() != before;
-    }
+fn names_read(program: &Program<'_>) -> FxHashSet<String> {
+    let mut scan = Scan {
+        read: Some(FxHashSet::default()),
+        ..Scan::default()
+    };
+    scan.visit_program(program);
+    scan.read.unwrap_or_default()
 }
 
-fn drop_unread_functions(program: &mut Program<'_>) {
+fn drop_unread_functions<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
     for _ in 0..ROUNDS {
-        let mut read = Referenced::default();
-        read.visit_program(program);
-        let mut unread = DropUnread {
-            read: &read.0,
-            changed: false,
-        };
-        unread.visit_program(program);
-        if !unread.changed {
+        let read = names_read(program);
+        if !rewrite(program, alloc, Mode::DropUnread(&read)) {
             return;
         }
     }
+}
+
+pub(super) fn pin<'a>(
+    program: &mut Program<'a>,
+    alloc: &'a Allocator,
+    known: &FxHashMap<Span, Const>,
+) {
+    rewrite(program, alloc, Mode::Pin(known));
 }
 
 pub(crate) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
@@ -529,5 +556,5 @@ pub(crate) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
         .collect();
     rewrite(program, alloc, Mode::Forward(&found));
     rewrite(program, alloc, Mode::Construct);
-    drop_unread_functions(program);
+    drop_unread_functions(program, alloc);
 }

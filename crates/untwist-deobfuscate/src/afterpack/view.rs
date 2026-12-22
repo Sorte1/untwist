@@ -3,14 +3,14 @@ use std::sync::OnceLock;
 use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
+use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
-use oxc_span::{GetSpan, Span};
+use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::build_scoping;
 use untwist_core::semantic::builtins::{unpatched_in_every_input, Members, Reliance};
-use untwist_eval::fold::{const_to_expression, Const};
+use untwist_eval::fold::Const;
 
 use super::envelope::chosen;
 use super::helpers;
@@ -50,35 +50,13 @@ fn global_keys() -> &'static [&'static str] {
     })
 }
 
-struct Pin<'k, 'a> {
-    known: &'k FxHashMap<Span, Const>,
-    builder: AstBuilder<'a>,
-}
-
-impl<'a> VisitMut<'a> for Pin<'_, 'a> {
-    fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        let value = match it {
-            Expression::Identifier(id) => self.known.get(&id.span),
-            _ => None,
-        };
-        match value.and_then(|value| const_to_expression(value, it.span(), &self.builder)) {
-            Some(literal) => *it = literal,
-            None => walk_mut::walk_expression(self, it),
-        }
-    }
-}
-
 pub(super) fn simplify<'a>(
     view: &mut Program<'a>,
     allocator: &'a Allocator,
     known: &FxHashMap<Span, Const>,
 ) {
     if !known.is_empty() {
-        Pin {
-            known,
-            builder: AstBuilder::new(allocator),
-        }
-        .visit_program(view);
+        helpers::pin(view, allocator, known);
     }
     helpers::simplify(view, allocator);
 }
