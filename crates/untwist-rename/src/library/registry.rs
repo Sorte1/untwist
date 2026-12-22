@@ -9,6 +9,8 @@ use super::table::{builtin_tables, LibraryTables, Table};
 
 pub trait ShardSource: Send + Sync {
     fn read(&self, shard: &Shard) -> Result<Vec<u8>, String>;
+
+    fn prepare(&self, _shards: &[&Shard]) {}
 }
 
 struct Attached {
@@ -54,6 +56,20 @@ impl Attached {
     fn built_in(&self, package: usize, built_in: &[String]) -> bool {
         let entry = &self.collection.packages()[package];
         entry.curated && built_in.contains(&entry.id) && !self.has_loaded(package)
+    }
+
+    fn prepare(&self, slots: &[(usize, usize)], built_in: &[String]) {
+        let Some(source) = &self.source else {
+            return;
+        };
+        let shards: Vec<&Shard> = slots
+            .iter()
+            .filter(|(package, _)| !self.built_in(*package, built_in))
+            .map(|&(package, index)| &self.collection.packages()[package].shards[index])
+            .collect();
+        if !shards.is_empty() {
+            source.prepare(&shards);
+        }
     }
 
     fn fetch(&mut self, (package, index): (usize, usize), built_in: &[String]) -> Option<Table> {
@@ -134,6 +150,7 @@ impl Loaded {
         let Some(attached) = self.attached.as_mut() else {
             return;
         };
+        attached.prepare(wanted, &self.ids);
         let before = attached.loaded.len();
         let mut adopted = Vec::new();
         for &slot in wanted {
