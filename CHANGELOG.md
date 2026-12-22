@@ -42,6 +42,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
+  as an object, callee, template tag or parent class, and a comma expression inside JSX braces
+  were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.
 - More layered obfuscator.io output decodes fully under `--unsafe` (found with sweep seeds 52 and 53): an
   object literal of plain strings and numbers that names a key twice is read with its last value, an
   object alias that is only ever called no longer keeps its object, and another round runs when

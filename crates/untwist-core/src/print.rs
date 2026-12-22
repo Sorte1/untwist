@@ -1,4 +1,4 @@
-use oxc_allocator::Allocator;
+use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::{Expression, Function, Program};
 use oxc_codegen::{
     Codegen, CodegenOptions, CodegenReturn, CommentOptions, Context, Gen, IndentChar,
@@ -10,6 +10,7 @@ use oxc_sourcemap::{OwnedSourceMap, SourceMap};
 
 use crate::reflow::reflow;
 
+mod jsx_parens;
 mod shadowed_numbers;
 
 pub use shadowed_numbers::Numbers;
@@ -56,11 +57,20 @@ fn built(
     known: Option<Numbers>,
 ) -> (String, Option<OwnedSourceMap>) {
     let printed = Codegen::new().with_options(options.clone()).build(program);
-    if !may_shadow_numbers(&printed.code, program, known) {
+    let shadowed = may_shadow_numbers(&printed.code, program, known);
+    let jsx = jsx_parens::in_program(&printed.code, program);
+    if !shadowed && !jsx {
         return owned(printed);
     }
     let allocator = Allocator::default();
-    let safe = shadowed_numbers::rewritten(program, &allocator);
+    let mut safe = program.clone_in(&allocator);
+    if shadowed {
+        shadowed_numbers::rewrite(&mut safe, &allocator);
+    }
+    let parenthesized = jsx && jsx_parens::add_to_program(&mut safe, &allocator, options.minify);
+    if !shadowed && !parenthesized {
+        return owned(printed);
+    }
     owned(Codegen::new().with_options(options).build(&safe))
 }
 
@@ -100,10 +110,23 @@ fn unwrapped(text: String) -> String {
     }
 }
 
-fn printed_alone(function: &Function<'_>, options: CodegenOptions) -> String {
+fn function_source(function: &Function<'_>, options: CodegenOptions) -> String {
     let mut codegen = Codegen::new().with_options(options);
     function.print(&mut codegen, Context::empty());
     unwrapped(codegen.into_source_text())
+}
+
+fn printed_alone(function: &Function<'_>, options: CodegenOptions) -> String {
+    let printed = function_source(function, options.clone());
+    if !jsx_parens::in_function(&printed, function) {
+        return printed;
+    }
+    let allocator = Allocator::default();
+    let mut safe = function.clone_in(&allocator);
+    if jsx_parens::add_to_function(&mut safe, &allocator, options.minify) {
+        return function_source(&safe, options);
+    }
+    printed
 }
 
 pub fn function_text(function: &Function<'_>, minify: bool) -> String {
