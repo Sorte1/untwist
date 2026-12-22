@@ -1,6 +1,7 @@
 mod helpers;
 mod order;
 mod proof;
+mod returning;
 mod rewrite;
 mod settle;
 mod sites;
@@ -8,10 +9,12 @@ mod template;
 mod unused;
 mod unwrap;
 
+use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_ast_visit::Visit;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
+use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::scope_hazard;
@@ -56,21 +59,32 @@ fn sites(program: &Program<'_>, scoping: &Scoping) -> (FxHashMap<Span, Site>, Kn
     }
     let order = order::order(program, scoping);
     let mut repeated = FxHashSet::default();
-    let mut statement = |it: &Statement<'_>| {
-        let Some(call) = call_of(it) else {
+    let mut take = |call: &CallExpression<'_>, boxed: Option<SymbolId>| {
+        let Some(site) = sites::site(call, &known, scoping, boxed.is_some()) else {
             return;
         };
-        let Some(site) = sites::site(call, &known, scoping) else {
-            return;
-        };
+        let undefined = boxed.is_none_or(|symbol| symbol == site.sentinels.undefined);
         let placed = declarators(call, &site, &known, scoping)
             .is_some_and(|spans| order.initialised(call.span, &spans));
-        if placed && found.insert(call.span, site).is_some() {
+        if undefined && placed && found.insert(call.span, site).is_some() {
             repeated.insert(call.span);
         }
     };
+    let mut statements = |it: &AVec<'_, Statement<'_>>| {
+        for (index, statement) in it.iter().enumerate() {
+            if let Some(call) = call_of(statement) {
+                take(call, None);
+            }
+            let guard = it.get(index + 1);
+            if let Some((call, undefined)) =
+                guard.and_then(|guard| returning::returned(statement, guard, scoping))
+            {
+                take(call, Some(undefined));
+            }
+        }
+    };
     Hooks {
-        statement: Some(&mut statement),
+        statements: Some(&mut statements),
         ..Hooks::default()
     }
     .visit_program(program);

@@ -88,6 +88,9 @@ fn settles_at(expr: &Expression<'_>, sentinels: &Sentinels, scoping: &Scoping, d
     if exit(expr, sentinels, scoping).is_some() {
         return true;
     }
+    if sentinels.boxed && super::sites::boxed(expr).is_some() {
+        return true;
+    }
     let deeper = |e: &Expression<'_>| settles_at(e, sentinels, scoping, depth + 1);
     match expr.without_parentheses() {
         Expression::SequenceExpression(sequence) => sequence.expressions.last().is_some_and(deeper),
@@ -165,6 +168,13 @@ impl<'a> Settle<'_, 'a, '_> {
                 return;
             }
             None => {}
+        }
+        if self.sentinels.boxed && super::sites::boxed(&expr).is_some() {
+            if let Expression::ArrayExpression(mut array) = stripped(expr) {
+                let value = array.elements[0].to_expression_mut().take_in(self.cx);
+                out.push(Statement::new_return_statement(SPAN, Some(value), self.cx));
+            }
+            return;
         }
         match stripped(expr) {
             Expression::SequenceExpression(sequence) => {

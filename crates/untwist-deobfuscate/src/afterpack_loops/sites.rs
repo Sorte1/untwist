@@ -15,6 +15,16 @@ pub(super) struct Site {
     pub(super) sentinels: Sentinels,
 }
 
+pub(super) fn boxed<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+    match expr.without_parentheses() {
+        Expression::ArrayExpression(array) => match array.elements.as_slice() {
+            [only] => only.as_expression(),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 pub(super) fn arrow<'k, 'a>(argument: &'k Argument<'a>) -> Option<&'k ArrowFunctionExpression<'a>> {
     match argument.as_expression()?.without_parentheses() {
         Expression::ArrowFunctionExpression(arrow)
@@ -56,6 +66,7 @@ fn names(expr: &Expression<'_>, name: &str) -> bool {
 }
 
 const CONTEXT_NAMES: [&str; 2] = ["yield", "await"];
+const MAX_TAIL_DEPTH: u32 = 32;
 pub(super) const ITERATED: &str = "o";
 
 fn moves_unsafely(call: &CallExpression<'_>) -> bool {
@@ -151,17 +162,44 @@ fn step_settles(
     let Some(function) = arrow.get_function_body() else {
         return false;
     };
-    let Some((last, before)) = function.statements.split_last() else {
+    function.directives.is_empty() && tail_settles(&function.statements, sentinels, scoping, 0)
+}
+
+fn branch_settles(
+    statement: &Statement<'_>,
+    sentinels: &Sentinels,
+    scoping: &Scoping,
+    depth: u32,
+) -> bool {
+    match statement {
+        Statement::BlockStatement(block) => tail_settles(&block.body, sentinels, scoping, depth),
+        other => tail_settles(std::slice::from_ref(other), sentinels, scoping, depth),
+    }
+}
+
+fn tail_settles(
+    statements: &[Statement<'_>],
+    sentinels: &Sentinels,
+    scoping: &Scoping,
+    depth: u32,
+) -> bool {
+    let Some((last, before)) = statements.split_last() else {
         return false;
     };
-    let Statement::ReturnStatement(ret) = last else {
+    if depth > MAX_TAIL_DEPTH || returns_or_hoists(before) {
         return false;
-    };
-    let directives = !function.directives.is_empty();
-    let value = ret.argument.as_ref();
-    !directives
-        && !returns_or_hoists(before)
-        && value.is_some_and(|v| settles(v, sentinels, scoping))
+    }
+    match last {
+        Statement::ReturnStatement(ret) => ret
+            .argument
+            .as_ref()
+            .is_some_and(|v| settles(v, sentinels, scoping)),
+        Statement::IfStatement(branch) => branch.alternate.as_ref().is_some_and(|alternate| {
+            branch_settles(&branch.consequent, sentinels, scoping, depth + 1)
+                && branch_settles(alternate, sentinels, scoping, depth + 1)
+        }),
+        _ => false,
+    }
 }
 
 fn bound_step(arrow: &ArrowFunctionExpression<'_>, scoping: &Scoping) -> Option<String> {
@@ -263,7 +301,12 @@ fn self_applied<'k, 'a>(
     ok.then(|| arrow(inner)).flatten()
 }
 
-fn recursion(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) -> Option<Sentinels> {
+fn recursion(
+    call: &CallExpression<'_>,
+    known: &Known,
+    scoping: &Scoping,
+    boxed: bool,
+) -> Option<Sentinels> {
     let [only] = call.arguments.as_slice() else {
         return None;
     };
@@ -286,6 +329,7 @@ fn recursion(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) -> Opt
         _ => return None,
     };
     let (sentinels, thunk) = recursion_dispatch(dispatcher, known, scoping)?;
+    let sentinels = Sentinels { boxed, ..sentinels };
     thunk_update(thunk, again, scoping)?;
     let undefined = matches!(step.alternate.without_parentheses(), Expression::Identifier(id) if resolved_symbol(id, scoping) == Some(sentinels.undefined));
     let body = body.as_expression()?;
@@ -364,6 +408,7 @@ fn recursion_dispatch<'k, 'a>(
             undefined,
             skip,
             stop,
+            boxed: false,
         },
         thunk,
     ))
@@ -411,15 +456,20 @@ pub(super) fn helper_callee<'k, 'a>(
     }
 }
 
-pub(super) fn site(call: &CallExpression<'_>, known: &Known, scoping: &Scoping) -> Option<Site> {
+pub(super) fn site(
+    call: &CallExpression<'_>,
+    known: &Known,
+    scoping: &Scoping,
+    boxed: bool,
+) -> Option<Site> {
     let callee = helper_callee(call)?;
     if call.optional || moves_unsafely(call) {
         return None;
     }
     let Helper { kind, sentinels } = *known.helpers.get(&resolved_symbol(callee, scoping)?)?;
     let sentinels = match (kind, sentinels) {
-        (Kind::Trampoline, _) => recursion(call, known, scoping)?,
-        (_, Some(sentinels)) => sentinels,
+        (Kind::Trampoline, _) => recursion(call, known, scoping, boxed)?,
+        (_, Some(sentinels)) => Sentinels { boxed, ..sentinels },
         _ => return None,
     };
     let fits = match kind {

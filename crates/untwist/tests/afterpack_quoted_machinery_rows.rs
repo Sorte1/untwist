@@ -378,3 +378,22 @@ fn the_default_lane_keeps_every_quoted_predicate_pick() {
         default_equal(&format!("default-predicate-{index}.js"), source);
     }
 }
+
+#[test]
+fn an_opaque_value_before_a_built_in_callee_folds_under_unsafe() {
+    let source = opaque(
+        "t(()=>console.log((m^5,globalThis.isNaN)(\"x\"),(m^5,globalThis.parseInt)(\"7\")));\
+         t(()=>console.log((m^5,globalThis.Function)(\"r\",\"return r*2\")(21)));",
+    );
+    let code = unsafe_lane(&source);
+    assert!(!code.contains("m ^ 5"), "{code}");
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(
+        node_rows::printed(&node, dir.path(), &source).unwrap(),
+        node_rows::printed(&node, dir.path(), &code).unwrap()
+    );
+    default_equal("built-in-callee.js", &source);
+}

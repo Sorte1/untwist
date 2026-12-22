@@ -39,6 +39,7 @@ struct Uses<'s, 'x> {
     outer: &'s [SymbolId],
     global: SymbolId,
     decoded: Vec<(Span, Const, SymbolId)>,
+    keys: FxHashMap<SymbolId, KeyInit>,
     outer_used: bool,
     globals: Vec<Span>,
     global_unbound: bool,
@@ -122,6 +123,11 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
     }
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
+        if it.operator == UnaryOperator::Typeof {
+            if let Expression::Identifier(id) = it.argument.without_parentheses() {
+                self.reach.objects += usize::from(self.global_value(id));
+            }
+        }
         if it.operator == UnaryOperator::Delete {
             self.global_unbound |= match it.argument.without_parentheses() {
                 Expression::Identifier(id) => {
@@ -132,7 +138,7 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
                     self.global_key_write(&member.object, member.property.name == GLOBAL)
                 }
                 Expression::ComputedMemberExpression(member) => {
-                    self.global_key_write(&member.object, may_name_global(&member.expression))
+                    self.global_key_write(&member.object, self.may_name_global(&member.expression))
                 }
                 _ => false,
             };
@@ -162,13 +168,18 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
         self.strict = outer;
     }
 
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        walk::walk_variable_declarator(self, it);
+        self.note_key(it);
+    }
+
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
         self.global_unbound |= match it {
             SimpleAssignmentTarget::StaticMemberExpression(member) => {
                 self.global_key_write(&member.object, member.property.name == GLOBAL)
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
-                self.global_key_write(&member.object, may_name_global(&member.expression))
+                self.global_key_write(&member.object, self.may_name_global(&member.expression))
             }
             _ => false,
         };
@@ -189,15 +200,58 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
     }
 }
 
-fn may_name_global(key: &Expression<'_>) -> bool {
-    match key.without_parentheses() {
-        Expression::StringLiteral(literal) => literal.value == GLOBAL,
-        Expression::NumericLiteral(_) => false,
-        _ => true,
+enum KeyInit {
+    Text(String),
+    Call(Span),
+}
+
+fn key_init(init: &Expression<'_>) -> Option<KeyInit> {
+    match init.without_parentheses() {
+        Expression::StringLiteral(literal) => literal
+            .value
+            .as_str()
+            .map(|text| KeyInit::Text(text.to_string())),
+        Expression::CallExpression(call) => Some(KeyInit::Call(call.span)),
+        _ => None,
     }
 }
 
 impl Uses<'_, '_> {
+    fn note_key(&mut self, it: &VariableDeclarator<'_>) {
+        let BindingPattern::BindingIdentifier(id) = &it.id else {
+            return;
+        };
+        let (Some(symbol), Some(init)) = (id.symbol_id.get(), it.init.as_ref()) else {
+            return;
+        };
+        if let Some(key) = key_init(init).filter(|_| every_reference_read(self.scoping, symbol)) {
+            self.keys.insert(symbol, key);
+        }
+    }
+
+    fn known_key(&self, id: &IdentifierReference<'_>) -> Option<String> {
+        let span = match self.keys.get(&resolved_symbol(id, self.scoping)?)? {
+            KeyInit::Text(text) => return Some(text.clone()),
+            KeyInit::Call(span) => *span,
+        };
+        self.decoded
+            .iter()
+            .find(|(decoded, _, _)| *decoded == span)
+            .and_then(|(_, value, _)| match value {
+                Const::Str(text) => Some(text.clone()),
+                _ => None,
+            })
+    }
+
+    fn may_name_global(&self, key: &Expression<'_>) -> bool {
+        match key.without_parentheses() {
+            Expression::StringLiteral(literal) => literal.value == GLOBAL,
+            Expression::NumericLiteral(_) => false,
+            Expression::Identifier(id) => self.known_key(id).is_none_or(|text| text == GLOBAL),
+            _ => true,
+        }
+    }
+
     fn global_value(&self, id: &IdentifierReference<'_>) -> bool {
         let symbol = resolved_symbol(id, self.scoping);
         symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
@@ -305,6 +359,7 @@ pub(super) fn plan(
         outer: &envelope.outer_params,
         global: envelope.global_param,
         decoded: Vec::new(),
+        keys: FxHashMap::default(),
         outer_used: false,
         globals: Vec::new(),
         global_unbound: false,
