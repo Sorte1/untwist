@@ -6,6 +6,7 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::assembled::{assembled_tables, AssembledTables};
 use super::bootstrap::{self, Resolve};
@@ -983,7 +984,7 @@ impl<'a> VisitJs<'a> for Bindings<'_, 'a> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.member_written(member);
             }
         }

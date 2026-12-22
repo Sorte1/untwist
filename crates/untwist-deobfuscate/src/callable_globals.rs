@@ -6,6 +6,7 @@ use oxc_str::Ident;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::targeted_member;
 
 use crate::bindings::resolved_symbol;
 use crate::class_this::{self, ClassThis};
@@ -271,7 +272,7 @@ impl<'a> Visit<'a> for Scan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.written(member);
             }
         }

@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::exports::{
     context_import, declarator_export, export_call, is_export_call, value, Call, Value,
@@ -180,7 +181,7 @@ impl<'s, 'a> Scan<'s, 'a> {
     }
 
     fn mark_bad(&mut self, expression: &Expression<'_>) {
-        if !self.namespaces.is_empty() && expression.is_member_expression() {
+        if !self.namespaces.is_empty() && targeted_member(expression).is_some() {
             self.bad_members.insert(expression.span());
         }
     }

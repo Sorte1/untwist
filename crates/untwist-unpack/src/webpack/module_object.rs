@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::ast_util::prop::targeted_member;
 
 use crate::matcher::{const_member, literal_id, Factory};
 use crate::webpack::buildin::Buildin;
@@ -588,13 +589,9 @@ impl<'a> VisitJs<'a> for ModuleUses<'_> {
         if it.operator == UnaryOperator::Typeof && held {
             return;
         }
-        let member = match it.argument.without_parentheses() {
-            Expression::StaticMemberExpression(member) => Some(&member.object),
-            Expression::ComputedMemberExpression(member) => Some(&member.object),
-            _ => None,
-        };
         let deleted = it.operator == UnaryOperator::Delete
-            && member.is_some_and(|object| self.held_object(object).is_some());
+            && targeted_member(&it.argument)
+                .is_some_and(|member| self.held_object(member.object()).is_some());
         if deleted {
             self.refuse("a delete of a member of module");
             return;

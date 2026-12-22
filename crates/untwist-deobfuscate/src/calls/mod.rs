@@ -11,7 +11,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use rustc_hash::FxHashMap;
 use untwist_core::ast_util::matcher::is_literal_argument;
-use untwist_core::ast_util::prop::identifier_name;
+use untwist_core::ast_util::prop::{identifier_name, targeted_member};
 
 use crate::proof::{
     record_definer_patch, record_identifier_patch, record_member_patch, PatchSite, RotatorSite,
@@ -186,12 +186,7 @@ impl<'p> VisitJs<'p> for Collector<'p> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'p>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(site) = it
-                .argument
-                .without_parentheses()
-                .as_member_expression()
-                .and_then(record_member_patch)
-            {
+            if let Some(site) = targeted_member(&it.argument).and_then(record_member_patch) {
                 self.patches.push(site);
             }
         }

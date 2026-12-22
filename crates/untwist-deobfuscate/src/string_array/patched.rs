@@ -4,6 +4,7 @@ use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::ast_util::search::statements_at;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
@@ -42,12 +43,8 @@ impl<'a> VisitJs<'a> for PatchScan<'a> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            self.sites.extend(
-                it.argument
-                    .without_parentheses()
-                    .as_member_expression()
-                    .and_then(record_member_patch),
-            );
+            self.sites
+                .extend(targeted_member(&it.argument).and_then(record_member_patch));
         }
         walk_js::walk_unary_expression(self, it);
     }

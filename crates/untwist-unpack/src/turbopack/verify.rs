@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::semantic::build_scoping;
 
 use super::layout::{Def, Id, Layout};
@@ -150,7 +151,7 @@ impl<'a> Policy<'a> for Rules<'_, '_> {
 
     fn unary(&mut self, it: &UnaryExpression<'a>) -> Step {
         if it.operator == UnaryOperator::Delete {
-            if let Expression::StaticMemberExpression(member) = &it.argument {
+            if let Expression::StaticMemberExpression(member) = through_chain(&it.argument) {
                 self.ok &= !self.is_param(&member.object, 0);
             }
         }

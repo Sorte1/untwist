@@ -1,4 +1,5 @@
 use oxc_ast::ast::*;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::writes::{definer_args_site, is_getter_definer, is_owned_definer, PatchSite};
 
@@ -7,7 +8,7 @@ fn is_named(expr: &Expression<'_>, names: &[&str]) -> bool {
 }
 
 fn definer_value<'a>(expr: &Expression<'a>) -> Option<&'a str> {
-    let member = expr.without_parentheses().as_member_expression()?;
+    let member = targeted_member(expr)?;
     let method = member
         .static_property_name()
         .and_then(|name| name.as_str())?;
@@ -72,7 +73,7 @@ pub(super) fn bound_definer_patch<'a>(
     let Expression::CallExpression(bind) = callee else {
         return None;
     };
-    let member = bind.callee.without_parentheses().as_member_expression()?;
+    let member = targeted_member(&bind.callee)?;
     if member
         .static_property_name()
         .and_then(|name| name.as_str())?

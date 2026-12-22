@@ -6,6 +6,7 @@ use oxc_semantic::Scoping;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::resolved;
@@ -155,8 +156,7 @@ impl<'a> VisitJs<'a> for Registers<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Expression::ComputedMemberExpression(member) = it.argument.without_parentheses()
-            {
+            if let Expression::ComputedMemberExpression(member) = through_chain(&it.argument) {
                 if self.register(&member.object).is_some() {
                     self.broken = true;
                     return;

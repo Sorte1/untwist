@@ -578,6 +578,8 @@ fn a_segment_that_replaces_the_namespace_on_the_global_refuses() {
         "globalThis._s = {};",
         "self[\"_s\"] = null;",
         "delete window._s;",
+        "delete window?._s;",
+        "delete globalThis?.[\"_s\"];",
         "this._s = null;",
         "[window._s] = [{}];",
     ] {

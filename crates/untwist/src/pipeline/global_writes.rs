@@ -6,6 +6,7 @@ use oxc_ast::ast::{
 use oxc_ast_visit::{walk, Visit};
 use oxc_syntax::operator::UnaryOperator;
 use std::collections::HashSet;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::parse::{has_error, parse_program};
 use untwist_core::semantic::build_scoping;
 use untwist_core::semantic::builtins::Reliance;
@@ -193,7 +194,7 @@ impl Walk<'_> {
     }
 
     fn defines(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) {
-        let Some(member) = callee.without_parentheses().as_member_expression() else {
+        let Some(member) = targeted_member(callee) else {
             return;
         };
         let definer = member
@@ -226,7 +227,7 @@ impl<'a> Visit<'a> for Walk<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 let key = member
                     .static_property_name()
                     .and_then(|name| name.as_str())

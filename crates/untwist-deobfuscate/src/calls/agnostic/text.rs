@@ -3,6 +3,7 @@ use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::roles::*;
 use super::sites::*;
@@ -281,7 +282,7 @@ impl<'s, 'a> Sites<'s, 'a> {
                 })
             }
             other => {
-                let member = other.as_member_expression()?;
+                let member = targeted_member(other)?;
                 if self.table_element(member) {
                     return None;
                 }

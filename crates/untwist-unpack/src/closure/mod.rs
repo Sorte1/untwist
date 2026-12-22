@@ -16,6 +16,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::pass::{Note, NoteKind};
 use untwist_core::semantic::build_scoping;
 use untwist_core::visit_js::VisitJs;
@@ -113,11 +114,7 @@ impl<'a> VisitJs<'a> for RootWrite<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         self.found |= it.operator == UnaryOperator::Delete
-            && it
-                .argument
-                .without_parentheses()
-                .as_member_expression()
-                .is_some_and(|member| self.root_member(member));
+            && targeted_member(&it.argument).is_some_and(|member| self.root_member(member));
         untwist_core::visit_js::walk_js::walk_unary_expression(self, it);
     }
 

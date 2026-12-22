@@ -7,6 +7,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::super::node_builtins::{loaded_builtin, loader_is_real, Builtin};
 use super::record::{sealed_record, Record};
@@ -368,7 +369,7 @@ impl<'a> VisitJs<'a> for RequireBody<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.targets.insert(member.span());
             }
         }

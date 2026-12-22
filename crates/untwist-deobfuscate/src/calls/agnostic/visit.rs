@@ -3,6 +3,7 @@ use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use std::borrow::Cow;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::fresh::KeyedSource;
 use super::keys::Keys;
@@ -379,7 +380,7 @@ impl<'s, 'a> VisitJs<'a> for Sites<'s, 'a> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = expr_member(&it.argument) {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.direct.insert(span_key(member.span()));
                 self.write_site(member, "delete");
             }
