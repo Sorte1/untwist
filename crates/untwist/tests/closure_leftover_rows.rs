@@ -63,6 +63,18 @@ fn the_default_lane_removes_the_polyfills_behind_a_null_binding() {
     assert!(code.contains(HELPERS), "{code}");
 }
 
+const LATE: &str = "simple-es5--async-await-1.js";
+
+fn behind_a_folded_var(name: &str) -> String {
+    format!("var sum = 1 + 1;\n{}\nconsole.log(sum);\n", fixture(name))
+}
+
+#[test]
+fn a_leading_var_that_folds_does_not_keep_the_polyfills() {
+    let code = transformed(false, false, &behind_a_folded_var(LATE));
+    assert!(!code.contains("$jscomp.polyfill(\""), "{code}");
+}
+
 const LOCAL: &str = "simple-es5--class-static-block-1.js";
 
 #[test]
@@ -89,6 +101,7 @@ fn programs() -> Vec<(String, String)> {
         .chain([&LOCAL])
         .map(|name| (name.to_string(), fixture(name)))
         .collect();
+    programs.push(("folded var".to_string(), behind_a_folded_var(LATE)));
     programs.push((
         "read helper".to_string(),
         format!(
@@ -114,7 +127,7 @@ fn every_lane_runs_like_node() {
     let run_safe = |text: &str| transformed(false, false, text);
     let run_unsafe = |text: &str| transformed(true, false, text);
     let modes: [Mode<'_>; 2] = [("default", &run_safe), ("unsafe", &run_unsafe)];
-    let wrong = node_rows::mismatches(&node, &programs()[..6], &modes);
+    let wrong = node_rows::mismatches(&node, &programs()[..7], &modes);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

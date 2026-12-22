@@ -276,7 +276,9 @@ unminify pass, on the program as the deobfuscate stage left it.
   {}; t[Symbol.iterator] = function () { … };`. When the built-in scan, outside the runtime, finds
   `Object` and `Symbol` unwritten, `Symbol` is the global and the function does not name `t`, the
   assignment moves into the literal it directly follows. Only `Symbol.iterator` and
-  `Symbol.asyncIterator` keys are taken.
+  `Symbol.asyncIterator` keys are taken. A program with a function that hands out its bare `this`
+  (`[Symbol.iterator]() { return this; }`) keeps the assignments: in a sloppy function `this` can
+  be the global object, so the scan cannot clear `Symbol`.
 - **Classes (`--unsafe` only).** Closure compiles a class to a constructor function, method
   assignments to its `prototype` or to the function itself, accessors defined with
   `$jscomp.global.Object.defineProperties` (both `configurable` and `enumerable` true), and for a

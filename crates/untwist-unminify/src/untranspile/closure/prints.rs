@@ -348,12 +348,12 @@ pub const FACTORIES: &[Factory] = &[
     },
     Factory {
         target: "Promise",
-        hash: 0x5e76a62bdc5a842ceee2be914301d0f4,
+        hash: 0x60c9662ef6eaa6af525c7cd299b97414,
         external: &[],
     },
     Factory {
         target: "Promise",
-        hash: 0x60c9662ef6eaa6af525c7cd299b97414,
+        hash: 0x82ace24ae928c01f4812b45437c3becb,
         external: &[],
     },
     Factory {
