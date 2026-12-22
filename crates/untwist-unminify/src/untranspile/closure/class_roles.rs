@@ -104,7 +104,7 @@ pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> 
     if runtime.namespace.is_some() || runtime.role(Role::Inherits).is_some() {
         return None;
     }
-    let pieces = gen_pieces::collect(program, runtime.opaque_at, scoping);
+    let pieces = gen_pieces::collect(program, runtime.known_end, scoping);
     let (piece, symbol, set_proto) = inherits_piece(&pieces.pieces, runtime, scoping)?;
     let probe = probe_of(set_proto, program, runtime, scoping)?;
     let named = [symbol, probe.alias, probe.source]

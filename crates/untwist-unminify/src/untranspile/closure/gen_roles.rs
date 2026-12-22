@@ -390,7 +390,7 @@ fn inline_async(finder: &Finder<'_, '_, '_>) -> Option<InlineAsync> {
 fn usable(method: Method) -> bool {
     !matches!(
         method,
-        Method::Next | Method::Throw | Method::JumpThrough | Method::ForIn | Method::GetNext
+        Method::Next | Method::Throw | Method::ForIn | Method::GetNext
     )
 }
 
@@ -404,7 +404,7 @@ fn named_elsewhere(finder: &Finder<'_, '_, '_>) -> bool {
 }
 
 pub fn identify(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> Option<Roles> {
-    let pieces = gen_pieces::collect(program, runtime.opaque_at, scoping);
+    let pieces = gen_pieces::collect(program, runtime.known_end, scoping);
     let mut finder = Finder {
         pieces: &pieces,
         runtime,

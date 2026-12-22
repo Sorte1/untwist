@@ -44,12 +44,16 @@ pub enum Edge {
     Plain(Ix),
     LeaveTry(Ix, u32),
     LeaveFinally(Ix),
+    Through(Ix, u32),
 }
 
 impl Edge {
     pub fn target(self) -> Ix {
         match self {
-            Edge::Plain(target) | Edge::LeaveTry(target, _) | Edge::LeaveFinally(target) => target,
+            Edge::Plain(target)
+            | Edge::LeaveTry(target, _)
+            | Edge::LeaveFinally(target)
+            | Edge::Through(target, _) => target,
         }
     }
 }
@@ -71,6 +75,7 @@ impl Graph {
             Tail::Exit(Exit::LeaveFinally(next, _)) => {
                 vec![Edge::LeaveFinally(self.node_of(next)?)]
             }
+            Tail::Exit(Exit::Through(next)) => vec![Edge::Through(self.node_of(next)?, next)],
             Tail::Exit(Exit::Return(_)) | Tail::Stop | Tail::Finish => Vec::new(),
         })
     }
@@ -180,17 +185,42 @@ fn apply(lead: Lead, incoming: State) -> State {
 }
 
 impl Graph {
+    fn after_finally_blocks(&self, post: State, target: u32) -> Option<State> {
+        let mut state = post;
+        for _ in 0..=self.nodes.len() {
+            if state.1 < target {
+                return Some(state);
+            }
+            let entry = self.nodes.get(self.node_of(state.1)?)?;
+            let Lead::Op(Op::EnterFinally { catch, finally, .. }) = entry.lead else {
+                return None;
+            };
+            state = (catch, finally);
+        }
+        None
+    }
+
+    fn arrival(&self, edge: Edge, post: State) -> Option<(Ix, State)> {
+        Some(match edge {
+            Edge::LeaveTry(target, catch) => (target, (catch, post.1)),
+            Edge::Through(target, address) => (target, self.after_finally_blocks(post, address)?),
+            other => (other.target(), post),
+        })
+    }
+
     fn flows(&self, ix: Ix, post: State) -> Option<Vec<(Ix, State)>> {
         let mut out: Vec<(Ix, State)> = self
             .edges(ix)?
             .into_iter()
-            .map(|edge| match edge {
-                Edge::LeaveTry(target, catch) => (target, (catch, post.1)),
-                other => (other.target(), post),
-            })
-            .collect();
+            .map(|edge| self.arrival(edge, post))
+            .collect::<Option<_>>()?;
         let node = self.nodes.get(ix)?;
-        if matches!(node.tail, Tail::Exit(Exit::Return(_))) && post.1 != 0 {
+        let runs_finally = match node.tail {
+            Tail::Exit(Exit::Return(_)) => post.1 != 0,
+            Tail::Exit(Exit::Through(target)) => post.1 >= target,
+            _ => false,
+        };
+        if runs_finally {
             out.push((self.node_of(post.1)?, post));
         }
         let handler = if post.0 != 0 { post.0 } else { post.1 };

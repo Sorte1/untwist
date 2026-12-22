@@ -20,6 +20,18 @@ All notable changes to this project are documented in this file. The format is b
   after its helpers is folded read by read (`undefined` before it is set, its value once every
   caller runs after), and the top-level string decoders decode. All five module fixtures decode
   under `--unsafe`; module-mode output of a classic script still keeps its top-level envelope.
+- `--unsafe` restores Closure Compiler generators and async functions whose loops `break` or
+  `continue` out of a `try` with a `finally` (`jumpThroughFinallyBlocks`), in `SIMPLE` and
+  `ADVANCED` output, and a loop whose `try` block is the last thing in its body. A `break` that
+  ends a `for...of` loop from inside such a `try` keeps the state machine: Closure's output
+  closes the iterator twice. So do `forIn` generators and an `ADVANCED` async function that only
+  throws (Closure drops the parameter the pass reads the program through).
+- In the default lane, a Closure Compiler `t[Symbol.iterator] = function ...` directly after
+  `var t = {...}` moves into the object literal when the built-in scan finds `Object` and `Symbol`
+  unwritten, and an unread `$jscomp` runtime is removed from CommonJS and module inputs, where its
+  names are local. A classic script keeps it: another script can read the names.
+- Closure matrix: `tools/closure/features` adds sources for generators that jump through
+  `finally` blocks or loop with `for...in` and for async functions that only throw (50 fixtures).
 
 ### Changed
 
@@ -40,6 +52,13 @@ All notable changes to this project are documented in this file. The format is b
 - An AfterPack module key read inside a function that is called on the spot but can run again
   (through its own name or `arguments`) is no longer folded to its early value, and a settled
   opaque test or key under `typeof` or `delete` no longer becomes a bare name.
+- Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
+  `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
+  and a literal `var` before the runtime no longer keeps the default lane's polyfill
+  registrations. The default lane's built-in scan skips the parts of the runtime that cannot run
+  or are recognised, so more array destructuring and loops are restored.
+- Closure Compiler output: after polyfill registrations were removed, the search for runtime
+  definitions still used the old statement count and could reach past the first user statement.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling

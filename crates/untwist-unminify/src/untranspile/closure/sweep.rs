@@ -12,14 +12,14 @@ use super::walk::Walk;
 
 const OWN_PREFIX: &str = "$jscomp$";
 
-fn declarator_symbol(declarator: &VariableDeclarator<'_>) -> Option<SymbolId> {
+pub fn declarator_symbol(declarator: &VariableDeclarator<'_>) -> Option<SymbolId> {
     match &declarator.id {
         BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
         _ => None,
     }
 }
 
-fn own_helper(statement: &Statement<'_>, scoping: &Scoping) -> bool {
+pub fn own_helper(statement: &Statement<'_>, scoping: &Scoping) -> bool {
     let Statement::VariableDeclaration(declaration) = statement else {
         return false;
     };

@@ -106,6 +106,7 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         namespace: Some(root),
         definitions: gathered.definitions,
         opaque_at: 0,
+        known_end: 0,
         user: rustc_hash::FxHashSet::default(),
     };
     refuse_rewritten(&mut runtime, &gathered.writes);

@@ -41,7 +41,7 @@ pub(super) fn probe_of(
     let at = program
         .body
         .iter()
-        .take(runtime.opaque_at)
+        .take(runtime.known_end)
         .position(|statement| {
             matches!(statement, Statement::IfStatement(_))
                 && writes_in(statement, source, scoping) == writes
@@ -129,7 +129,7 @@ fn alias_source(
     program
         .body
         .iter()
-        .take(runtime.opaque_at)
+        .take(runtime.known_end)
         .filter_map(|statement| match statement {
             Statement::VariableDeclaration(declaration) => Some(declaration),
             _ => None,

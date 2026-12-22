@@ -10,9 +10,18 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+const FOLDS_AFTER_THE_FIRST_ROUND: &str = "var sum = 1 + 1;\n";
+
 fn prints_of(fixture: &Path) -> BTreeSet<String> {
     let source = std::fs::read_to_string(fixture)
         .unwrap_or_else(|err| panic!("read {}: {err}", fixture.display()));
+    let kept = format!("{FOLDS_AFTER_THE_FIRST_ROUND}{source}");
+    let mut seen = prints_of_source(&source);
+    seen.extend(prints_of_source(&kept));
+    seen
+}
+
+fn prints_of_source(source: &str) -> BTreeSet<String> {
     let mut seen = BTreeSet::new();
     for unsafe_transforms in [false, true] {
         let options = Options {
@@ -22,7 +31,7 @@ fn prints_of(fixture: &Path) -> BTreeSet<String> {
             ..Options::default()
         };
         record_for_tests(true);
-        Pipeline::new(options).run(&source);
+        Pipeline::new(options).run(source);
         seen.extend(take_for_tests());
         record_for_tests(false);
     }
