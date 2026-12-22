@@ -55,6 +55,8 @@ All notable changes to this project are documented in this file. The format is b
 - An AfterPack module key read inside a function that is called on the spot but can run again
   (through its own name or `arguments`) is no longer folded to its early value, and a settled
   opaque test or key under `typeof` or `delete` no longer becomes a bare name.
+- Playground: the header buttons no longer move left when the GitHub star count arrives, which could
+  make a click on Settings miss and a click on the theme button start a run.
 - Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
   `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
   and a literal `var` before the runtime no longer keeps the default lane's polyfill

@@ -136,6 +136,52 @@ test('a rate-limited API leaves the link without a count and is not asked again 
   pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !/403|Failed to load resource/.test(error)));
 });
 
+const HEADER_WIDTHS = [1440, 1024, 800, 600, 390];
+const HEADER_CONTROLS = '#examples, #recent, #mode-group, #settings-toggle, #theme, #run';
+
+async function headerPlaces(page: Page): Promise<Record<string, string[]>> {
+  const places: Record<string, string[]> = {};
+  for (const width of HEADER_WIDTHS) {
+    await page.setViewportSize({ width, height: 900 });
+    places[width] = await page.locator(HEADER_CONTROLS).evaluateAll((controls) =>
+      controls.map((control) => {
+        const { left, top, width: wide, height } = control.getBoundingClientRect();
+        return `${control.id} ${[left, top, wide, height].map((value) => value.toFixed(1)).join(' ')}`;
+      }),
+    );
+  }
+  return places;
+}
+
+for (const { answer, count, label } of [
+  { answer: 'a short count', count: 5, label: '5' },
+  { answer: 'a usual count', count: 321, label: '321' },
+  { answer: 'a long count', count: 999_499, label: '999k' },
+  { answer: 'a count over a million', count: 1_250_000, label: '1250k' },
+  { answer: 'an error', count: null, label: '' },
+]) {
+  test(`the header buttons stay where they are when GitHub answers late with ${answer}`, async ({ page, context, pageErrors }) => {
+    let answerNow = () => {};
+    const held = new Promise<void>((resolve) => (answerNow = resolve));
+    await context.route(GITHUB_API, async (route) => {
+      await held;
+      await route.fulfill(count === null ? { status: 403, json: { message: 'API rate limit exceeded' } } : { json: { stargazers_count: count } });
+    });
+    await openApp(page);
+    const before = await headerPlaces(page);
+    await expect(page.locator('#github-stars')).toBeHidden();
+    answerNow();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('untwist.githubStars'))).toContain(`"count":${count}`);
+    await expect(page.locator('#github-stars')).toHaveText(label);
+    expect(await headerPlaces(page)).toEqual(before);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const run = await page.locator('#run').boundingBox();
+    const link = await page.locator('#github-link').boundingBox();
+    expect(link!.x).toBeGreaterThanOrEqual(run!.x + run!.width);
+    pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !/403|Failed to load resource/.test(error)));
+  });
+}
+
 test('the GitHub link stays usable at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });
   await openApp(page);
