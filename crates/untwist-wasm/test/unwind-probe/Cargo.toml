@@ -1,0 +1,14 @@
+[package]
+name = "unwind-probe"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[workspace]
+
+[profile.release]
+lto = "fat"
+codegen-units = 1

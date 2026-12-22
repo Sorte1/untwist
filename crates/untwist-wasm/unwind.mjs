@@ -5,7 +5,7 @@ const UNWIND_RUSTFLAGS = ['-Cpanic=unwind', '-Ctarget-feature=+exception-handlin
 const HEADER_BYTES = 8;
 const TAG_SECTION = 13;
 
-export function wasmCargoArgs(features = []) {
+export function wasmCargoArgs(features = [], crate = 'untwist-wasm') {
   return [
     '--config',
     `target.${WASM_TARGET}.rustflags=${JSON.stringify(UNWIND_RUSTFLAGS)}`,
@@ -15,7 +15,7 @@ export function wasmCargoArgs(features = []) {
     WASM_TARGET,
     '-Zbuild-std=std,panic_unwind',
     '-p',
-    'untwist-wasm',
+    crate,
     ...features,
   ];
 }
