@@ -146,6 +146,14 @@ impl<'a> Registry<'a> {
         self.next_compaction = (self.objects.len() + self.scopes.len()) * 2;
     }
 
+    fn shed(&mut self) {
+        self.objects.retain(|weak| weak.strong_count() > 0);
+        self.scopes.retain(|weak| weak.strong_count() > 0);
+        self.objects.shrink_to_fit();
+        self.scopes.shrink_to_fit();
+        self.next_compaction = 0;
+    }
+
     fn teardown(&mut self) {
         let objects: Vec<ObjRef<'a>> = self
             .objects
@@ -303,12 +311,14 @@ static ALL_ROOT_NAMES: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceL
 pub fn all_root_names() -> &'static [&'static str] {
     ALL_ROOT_NAMES
         .get_or_init(|| {
-            let (_realm, globals) = Realm::with_globals();
-            globals
-                .objects()
-                .into_iter()
-                .map(|(_, name)| name)
-                .collect()
+            untwist_core::budget::outlasting(|| {
+                let (_realm, globals) = Realm::with_globals();
+                globals
+                    .objects()
+                    .into_iter()
+                    .map(|(_, name)| name)
+                    .collect()
+            })
         })
         .as_slice()
 }
@@ -535,6 +545,10 @@ impl<'a> Realm<'a> {
         {
             obj.borrow_mut().props.shrink_to_fit();
         }
+    }
+
+    pub(crate) fn shed_dead(&self) {
+        self.registry.borrow_mut().shed();
     }
 
     pub(crate) fn link_sink_constructors(&mut self, constructors: [Option<Value<'a>>; 3]) {

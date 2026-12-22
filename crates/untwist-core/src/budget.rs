@@ -263,6 +263,7 @@ pub fn enter(limits: Limits) -> Scope {
             .map_or(i64::MAX, |bytes| used.saturating_add(signed_u64(bytes)));
         meter.limit.set(own.min(limit));
         meter.high.set(next_high(used, meter.limit.get()));
+        meter.low.set(used.saturating_sub(DRIFT));
         meter.open(used);
         Scope {
             base: used,
@@ -272,6 +273,48 @@ pub fn enter(limits: Limits) -> Scope {
             deadline: meter.deadline.replace(limits.deadline),
         }
     })
+}
+
+struct Outside {
+    used: i64,
+    high: i64,
+    low: i64,
+    peak: i64,
+    limit: i64,
+}
+
+impl Outside {
+    fn begin() -> Self {
+        METER.with(|meter| {
+            let used = meter.used.get();
+            Self {
+                used,
+                high: meter.high.replace(next_high(used, i64::MAX)),
+                low: meter.low.replace(used.saturating_sub(DRIFT)),
+                peak: meter.peak.get(),
+                limit: meter.limit.replace(i64::MAX),
+            }
+        })
+    }
+}
+
+impl Drop for Outside {
+    fn drop(&mut self) {
+        METER.with(|meter| {
+            let kept = meter.used.get().wrapping_sub(self.used);
+            meter.used.set(self.used);
+            meter.flushed.set(meter.flushed.get().wrapping_sub(kept));
+            meter.high.set(self.high);
+            meter.low.set(self.low);
+            meter.peak.set(self.peak);
+            meter.limit.set(self.limit);
+        });
+    }
+}
+
+pub fn outlasting<T>(build: impl FnOnce() -> T) -> T {
+    let _outside = Outside::begin();
+    build()
 }
 
 fn signed_u64(bytes: u64) -> i64 {

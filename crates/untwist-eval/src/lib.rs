@@ -45,3 +45,8 @@ pub use interp::sink::{function_text, run_sink, SinkCallee, SinkOutcome, SinkRun
 pub use interp::{
     closed_script_value, closed_script_value_untouched, reprinted_script_run_checked, ClosedRun,
 };
+
+pub fn reset_run_state() {
+    fold::shed_shared_host();
+    object::forget_builtin_roots();
+}

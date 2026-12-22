@@ -230,6 +230,10 @@ pub fn note_builtin_roots(names: Vec<&'static str>) {
     ROOT_NAMES.with(|table| *table.borrow_mut() = names);
 }
 
+pub(crate) fn forget_builtin_roots() {
+    note_builtin_roots(Vec::new());
+}
+
 pub fn decoding() -> bool {
     DECODING.with(Cell::get)
 }

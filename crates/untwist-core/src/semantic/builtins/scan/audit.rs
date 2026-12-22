@@ -88,7 +88,7 @@ pub fn take_built_facts_for_tests() -> Vec<&'static str> {
 
 #[cfg(feature = "test-hooks")]
 pub(super) fn built(fact: &'static str) {
-    BUILT.with(|built| built.borrow_mut().push(fact));
+    crate::budget::outlasting(|| BUILT.with(|built| built.borrow_mut().push(fact)));
 }
 
 #[cfg(not(feature = "test-hooks"))]

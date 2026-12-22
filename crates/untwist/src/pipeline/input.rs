@@ -168,6 +168,15 @@ fn settle(
     }
 }
 
+pub(super) fn forget_earlier_inputs() {
+    untwist_deobfuscate::reset_run_state();
+    untwist_deobfuscate::init_order::reset_capacity_hint();
+    untwist_rename::library::cache::forget_last_match();
+    #[cfg(feature = "test-hooks")]
+    let _ = untwist_core::pass::take_work_for_tests();
+    forget_failures();
+}
+
 impl Pipeline {
     fn named(&self, index: usize, extension: &str) -> bool {
         self.options
@@ -207,10 +216,8 @@ impl Pipeline {
             self.options.progress(Progress::InputBegins(index));
         }
         reset_synthetic_spans();
-        untwist_deobfuscate::reset_run_state();
+        forget_earlier_inputs();
         let _ = crate::stats::RunStats::taken();
-        untwist_deobfuscate::init_order::reset_capacity_hint();
-        forget_failures();
         let budget = untwist_core::budget::enter(reservation.limits);
         let _observers = assume_observers(self.observers());
         let _flow_rules = untwist_deobfuscate::value_flow::assume_disabled_flow_rules(

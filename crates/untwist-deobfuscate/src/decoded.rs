@@ -98,10 +98,12 @@ fn drained(evaluator: &mut InterpEvaluator) -> Vec<(String, Option<Span>)> {
 fn all_root_names_set() -> &'static FxHashSet<&'static str> {
     static SET: OnceLock<FxHashSet<&'static str>> = OnceLock::new();
     SET.get_or_init(|| {
-        untwist_eval::builtins::all_root_names()
-            .iter()
-            .copied()
-            .collect()
+        untwist_core::budget::outlasting(|| {
+            untwist_eval::builtins::all_root_names()
+                .iter()
+                .copied()
+                .collect()
+        })
     })
 }
 
@@ -768,7 +770,7 @@ thread_local! {
 }
 
 pub(crate) fn forget_alias_refusals() {
-    ALIAS_REFUSED.with(|refused| refused.borrow_mut().clear());
+    ALIAS_REFUSED.with(|refused| drop(std::mem::take(&mut *refused.borrow_mut())));
     crate::proof::forget_points_to_gave_up();
 }
 

@@ -264,6 +264,7 @@ impl Pipeline {
         parts: &mut OutputParts,
         limits: Limits,
     ) -> Option<BundleOutput> {
+        super::input::forget_earlier_inputs();
         let budget = untwist_core::budget::enter(limits);
         let ready = untwist_core::budget::check().is_ok();
         let bundle = ready.then(|| self.unpack_admitted(parts)).flatten();

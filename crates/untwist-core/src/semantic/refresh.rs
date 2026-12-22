@@ -236,7 +236,7 @@ fn remember_failure(passes: u64) {
 pub fn forget_failures() {
     FAILED.with(|cell| cell.set(([0; REMEMBERED], 0)));
     super::renamed::forget();
-    super::unbound::forget();
+    super::unbound::release();
 }
 
 pub fn refresh_scoping(

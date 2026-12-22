@@ -6,7 +6,7 @@ use untwist::{
     BudgetHit, CountingAlloc, Options, Output, Pipeline, BUDGET_MEMORY_REACHED,
     BUDGET_TIME_REACHED, TOO_LARGE_FOR_THE_BUDGET,
 };
-use untwist_testing::read_fixture;
+use untwist_testing::{read_fixture, read_workspace_file};
 
 #[global_allocator]
 static ALLOCATOR: CountingAlloc<System> = CountingAlloc(System);
@@ -307,4 +307,79 @@ fn the_memory_peak_does_not_depend_on_whether_its_input_ran_first_on_a_worker() 
     let high_first = peak_under_jobs(1, &[&high, &small]);
     let high_second = peak_under_jobs(1, &[&small, &high]);
     assert_eq!(high_second, high_first);
+}
+
+const SMALL_PEAK_FIXTURES: [(&str, &str); 8] = [
+    ("fixtures/obfuscator-io", "domain-lock--greeting-3.js"),
+    (
+        "fixtures/reference/deobfuscate",
+        "obfuscator.io-memo-reset-rc4.js",
+    ),
+    ("fixtures/libraries/tslib", "rollup-cjs.terser.obf.js"),
+    ("fixtures/libraries/tslib", "esbuild.min.js"),
+    ("fixtures/libraries/regenerator-runtime", "webpack5.prod.js"),
+    (
+        "fixtures/afterpack-options",
+        "medium-only-opaquePredicate--strings-1.js",
+    ),
+    (
+        "fixtures/afterpack-options",
+        "medium-only-opaquePredicate--classes-1.js",
+    ),
+    (
+        "fixtures/library-collection/inputs",
+        "eventemitter3.rollup-cjs.terser.js",
+    ),
+];
+
+const FOLDED_CHAIN: &str = "console.log([1,2].map(function(q){return q+1}));";
+
+#[test]
+fn the_memory_peak_of_a_batch_does_not_depend_on_the_order_of_its_inputs_or_on_the_workers() {
+    let mut sources: Vec<String> = SMALL_PEAK_FIXTURES
+        .iter()
+        .map(|(dir, name)| read_workspace_file(dir, name))
+        .collect();
+    sources.push(FOLDED_CHAIN.to_string());
+    for (index, first) in sources.iter().enumerate() {
+        let alone = peak_under_jobs(1, &[first]);
+        assert_eq!(peak_under_jobs(1, &[first]), alone, "{index} run again");
+        for (other, second) in sources.iter().enumerate().skip(index + 1) {
+            let forward = peak_under_jobs(1, &[first, second]);
+            assert_eq!(
+                peak_under_jobs(1, &[second, first]),
+                forward,
+                "{index} and {other} the other way round"
+            );
+            assert_eq!(
+                peak_under_jobs(2, &[first, second]),
+                forward,
+                "{index} and {other} on two workers"
+            );
+        }
+    }
+}
+
+#[test]
+fn what_outlasts_an_input_is_not_charged_to_it() {
+    use untwist_core::budget::{enter, hit, outlasting, process_total, room, Limits};
+    const LIMIT: usize = 1 << 20;
+    const KEPT: usize = 4 << 20;
+    let budget = enter(Limits {
+        memory: Some(LIMIT as u64),
+        deadline: None,
+    });
+    let before = (budget.peak(), room());
+    let kept = outlasting(|| {
+        let transient = vec![1u8; 2 * KEPT];
+        vec![transient[0]; KEPT]
+    });
+    assert_eq!((budget.peak(), room()), before);
+    assert_eq!(hit(), None);
+    assert!(process_total() >= KEPT as u64);
+    outlasting(move || drop(kept));
+    assert_eq!((budget.peak(), room()), before);
+    let own = vec![1u8; 2 * LIMIT];
+    assert_eq!(hit(), Some(BudgetHit::Memory));
+    assert!(budget.peak() >= own.len() as u64);
 }

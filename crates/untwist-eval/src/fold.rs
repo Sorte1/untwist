@@ -12,6 +12,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::budget::outlasting;
 
 use crate::bail::{Bail, ErrorKind, EvalResult};
 use crate::budget::Budget;
@@ -96,14 +97,29 @@ impl PureHost {
 }
 
 thread_local! {
-    static SHARED_PURE_HOST: RefCell<PureHost> = RefCell::new(PureHost::new());
+    static SHARED_PURE_HOST: RefCell<Option<PureHost>> = const { RefCell::new(None) };
+}
+
+fn shared_pure_host() -> PureHost {
+    let host = PureHost::new();
+    host.realm.shed_dead();
+    host
+}
+
+pub(crate) fn shed_shared_host() {
+    SHARED_PURE_HOST.with(|cell| {
+        if let Some(host) = cell.borrow().as_ref() {
+            host.realm.shed_dead();
+        }
+    });
 }
 
 fn with_pure_host<R>(body: impl FnOnce(&mut PureHost) -> R) -> R {
     SHARED_PURE_HOST.with(|cell| match cell.try_borrow_mut() {
-        Ok(mut host) => {
+        Ok(mut shared) => {
+            let host = shared.get_or_insert_with(|| outlasting(shared_pure_host));
             host.reset();
-            body(&mut host)
+            body(host)
         }
         Err(_) => body(&mut PureHost::new()),
     })
