@@ -279,6 +279,11 @@ unminify pass, on the program as the deobfuscate stage left it.
   `Symbol.asyncIterator` keys are taken. A program with a function that hands out its bare `this`
   (`[Symbol.iterator]() { return this; }`) keeps the assignments: in a sloppy function `this` can
   be the global object, so the scan cannot clear `Symbol`.
+- **What the default lane's built-in scan skips.** The scan leaves out the recognised runtime, and
+  also `$jscomp$` helper functions nothing reads and definitions only a removed polyfill
+  registration read. It skips those last two only when the program has no direct `eval` or `with`
+  and no member of `this` or of an undeclared name that could name one of them
+  (`globalThis.$jscomp$helper()`, or a key that is not known statically).
 - **Classes (`--unsafe` only).** Closure compiles a class to a constructor function, method
   assignments to its `prototype` or to the function itself, accessors defined with
   `$jscomp.global.Object.defineProperties` (both `configurable` and `enumerable` true), and for a
