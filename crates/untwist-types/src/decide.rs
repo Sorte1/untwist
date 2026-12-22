@@ -11,6 +11,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::builtins::{self, Owner, Param};
 use crate::facts::{Slot, SlotKind, Source};
 use crate::infer::{global_name, resolved, Env};
+use crate::shapes::parent_past_chain;
 use crate::stats::{Position, TypeStats};
 use crate::ty::{Kind, Ty, Val};
 use crate::view::{binary_view, static_name, Annotations, View, Viewer};
@@ -693,7 +694,7 @@ impl<'e, 'f, 'a> Decider<'e, 'f, 'a> {
     fn is_write_target(&self, member: NodeId) -> bool {
         let nodes = self.cx().nodes;
         let span = nodes.kind(member).span();
-        match nodes.parent_kind(member) {
+        match nodes.kind(parent_past_chain(nodes, member)) {
             AstKind::AssignmentExpression(assign) => assign.left.span() == span,
             AstKind::UpdateExpression(_) => true,
             AstKind::UnaryExpression(unary) => unary.operator == UnaryOperator::Delete,

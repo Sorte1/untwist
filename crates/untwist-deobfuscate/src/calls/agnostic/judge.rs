@@ -1,6 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_span::Span;
 use std::borrow::Cow;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::keys::Keys;
 use super::roles::*;
@@ -62,7 +63,7 @@ impl<'s, 'a> Sites<'s, 'a> {
         if self.bind_unbounded {
             return true;
         }
-        let Some(member) = expr_member(&call.callee) else {
+        let Some(member) = targeted_member(&call.callee) else {
             return false;
         };
         let names = |member: &MemberExpression<'a>, name: &str| {
@@ -72,14 +73,14 @@ impl<'s, 'a> Sites<'s, 'a> {
         };
         names(member, "bind")
             || ((names(member, "call") || names(member, "apply"))
-                && expr_member(member.object()).is_some_and(|inner| names(inner, "bind")))
+                && targeted_member(member.object()).is_some_and(|inner| names(inner, "bind")))
     }
 
     pub(super) fn may_apply(&self, call: &CallExpression<'a>) -> bool {
         if self.apply_unbounded {
             return true;
         }
-        expr_member(&call.callee).is_some_and(|member| {
+        targeted_member(&call.callee).is_some_and(|member| {
             self.member_keys(member)
                 .iter()
                 .any(|key| matches!(key, AKey::Named(text) if text == "apply"))
@@ -173,7 +174,7 @@ impl<'s, 'a> Sites<'s, 'a> {
         if self.table_dispatch(&call.callee) {
             return;
         }
-        let receiver = expr_member(&call.callee).map(MemberExpression::object);
+        let receiver = targeted_member(&call.callee).map(MemberExpression::object);
         let args = arg_elems(&call.arguments);
         let binds = self.may_bind(call);
         let applies = self.may_apply(call);
@@ -344,7 +345,7 @@ impl<'s, 'a> Sites<'s, 'a> {
         forward: &str,
     ) {
         let args = arg_elems(&call.arguments);
-        let inner_keys = expr_member(member.object()).map(|inner| self.member_keys(inner));
+        let inner_keys = targeted_member(member.object()).map(|inner| self.member_keys(inner));
         let receiver = args.first().copied();
         let rest: Vec<Elem<'_, 'a>> = if forward == "call" {
             args.get(1..).unwrap_or(&[]).to_vec()
@@ -362,7 +363,7 @@ impl<'s, 'a> Sites<'s, 'a> {
         }
         if forward == "apply" {
             if let Some(Elem::Value(first)) = args.first().copied() {
-                if let Some(inner) = expr_member(first) {
+                if let Some(inner) = targeted_member(first) {
                     let spread = self.spread_of(call.arguments.get(2));
                     for key in self.member_keys(inner) {
                         if let AKey::Named(name) = key {
@@ -416,7 +417,7 @@ impl<'s, 'a> Sites<'s, 'a> {
             self.generic(call);
             return;
         }
-        let Some(member) = expr_member(&call.callee) else {
+        let Some(member) = targeted_member(&call.callee) else {
             return;
         };
         let args = arg_elems(&call.arguments);

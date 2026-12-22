@@ -5,6 +5,7 @@ use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::written::{text_template, WrittenKey};
 use crate::value_flow::{flow_rule_disabled, STORAGE_PROXY};
@@ -173,7 +174,7 @@ impl<'a> VisitJs<'a> for StorageScan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.reject(member.object());
             }
         }

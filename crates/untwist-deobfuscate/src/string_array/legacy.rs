@@ -11,7 +11,7 @@ use untwist_core::ast_util::matcher::{
     call_parts, iife, is_literal_argument, is_plain_declaration, statement_iife,
 };
 use untwist_core::ast_util::naming_slot::without_unnamed;
-use untwist_core::ast_util::prop::identifier_name;
+use untwist_core::ast_util::prop::{identifier_name, through_chain};
 use untwist_core::ast_util::respan::SYNTHETIC_BASE;
 use untwist_core::ast_util::search::statements_at;
 use untwist_core::parse::{has_error, parse_with, SourceType};
@@ -361,8 +361,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for ReadScan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Expression::ComputedMemberExpression(member) = it.argument.without_parentheses()
-            {
+            if let Expression::ComputedMemberExpression(member) = through_chain(&it.argument) {
                 self.reads.deleted |= self.reads.names(self.scoping, &member.object).is_some();
             }
         }

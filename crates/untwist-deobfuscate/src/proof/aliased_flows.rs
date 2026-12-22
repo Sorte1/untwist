@@ -6,6 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::aliased::{is_definer, member_name, BuiltinAliases, DEFINER, GETTER_DEFINER, LOST};
 use super::aliased_solve::{solve_bits, solve_strings, SOLVE_CHUNK};
@@ -412,7 +413,7 @@ impl<'s, 'p> VisitJs<'p> for FlowScan<'s, 'p> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'p>) {
         if it.operator == oxc_syntax::operator::UnaryOperator::Delete {
-            self.written_object(it.argument.without_parentheses().as_member_expression());
+            self.written_object(targeted_member(&it.argument));
         }
         walk_js::walk_unary_expression(self, it);
     }

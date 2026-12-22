@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 
 use super::{Builtins, Reliance, Scanned};
+use crate::ast_util::prop::targeted_member;
 use crate::semantic::{every_global_foreign, is_foreign_global, program_is_strict};
 
 mod aliases;
@@ -21,6 +22,7 @@ mod modules;
 mod numeric;
 mod parts;
 mod reach;
+mod slots;
 mod statics;
 mod targets;
 mod windows;
@@ -66,6 +68,10 @@ const PRIMITIVE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 const PROMISE: &str = "Promise";
 
 const REFLECT: &str = "Reflect";
+
+const SYMBOL: &str = "Symbol";
+
+const HAS_INSTANCE: &str = "hasInstance";
 
 fn literal_key<'k>(expression: &'k Expression<'_>) -> Option<&'k str> {
     match expression.without_parentheses() {
@@ -200,6 +206,7 @@ struct Scan<'s> {
     program: &'s Program<'s>,
     consts: OnceCell<keys::ConstKeys>,
     symbols: OnceCell<keys::SymbolKeys>,
+    symbol_kept: OnceCell<bool>,
     functions: OnceCell<functions::FunctionBindings>,
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
@@ -393,6 +400,7 @@ impl<'s> Scan<'s> {
             program,
             consts: OnceCell::new(),
             symbols: OnceCell::new(),
+            symbol_kept: OnceCell::new(),
             functions: OnceCell::new(),
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
@@ -461,13 +469,27 @@ impl Scan<'_> {
         let Expression::Identifier(id) = key.without_parentheses() else {
             return false;
         };
-        let symbols = self
-            .symbols
-            .get_or_init(|| keys::symbol_keys(self.program, self.scoping));
+        let symbols = self.symbols.get_or_init(|| {
+            keys::symbol_keys(self.program, self.scoping, self.module, &|key| {
+                self.known_key(key)
+            })
+        });
         id.reference_id
             .get()
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
             .is_some_and(|symbol| symbols.contains(&symbol))
+    }
+
+    fn instance_check_key(&self, key: &Expression<'_>) -> bool {
+        let named = matches!(
+            member_of(key),
+            Some((object, Key::Name(HAS_INSTANCE)))
+                if self.allow_root(object) == Some(Root::Builtin(SYMBOL))
+        );
+        named
+            && *self
+                .symbol_kept
+                .get_or_init(|| keys::symbol_is_kept(self.program, self.scoping))
     }
 
     pub(super) fn numeric_key(&self, key: &Expression<'_>) -> bool {
@@ -504,7 +526,8 @@ impl Scan<'_> {
             Key::Unknown(expression)
                 if self.plain_key(expression)
                     || self.numeric_key(expression)
-                    || self.symbol_key(expression) =>
+                    || self.symbol_key(expression)
+                    || self.instance_check_key(expression) =>
             {
                 Key::Other
             }
@@ -753,14 +776,15 @@ impl Scan<'_> {
             return key.is_none_or(|key| self.names_a_root(key) || GLOBAL_OBJECTS.contains(&key));
         }
         if key.is_some_and(|key| self.names_a_root(key))
-            || (self.is_reached(object) && self.relies_on_key(key))
+            || ((self.is_reached(object) || self.is_relied_global_builtin(object))
+                && self.relies_on_key(key))
         {
             return true;
         }
         let mut current = object.without_parentheses();
         while let Some((inner, _)) = member_of(current) {
             current = inner.without_parentheses();
-            if self.is_reached_value(current) {
+            if self.is_reached_value(current) || self.is_relied_global_builtin(current) {
                 return true;
             }
         }
@@ -779,11 +803,11 @@ impl Scan<'_> {
     }
 
     fn member_write(&mut self, target: &Expression<'_>) -> bool {
-        match target.without_parentheses() {
-            Expression::StaticMemberExpression(member) => {
+        match targeted_member(target) {
+            Some(MemberExpression::StaticMemberExpression(member)) => {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
-            Expression::ComputedMemberExpression(member) => {
+            Some(MemberExpression::ComputedMemberExpression(member)) => {
                 self.judge_write(&member.object, literal_key(&member.expression))
             }
             _ => false,
@@ -791,11 +815,11 @@ impl Scan<'_> {
     }
 
     fn deletes_window_key(&self, target: &Expression<'_>) -> bool {
-        match target.without_parentheses() {
-            Expression::StaticMemberExpression(member) => {
+        match targeted_member(target) {
+            Some(MemberExpression::StaticMemberExpression(member)) => {
                 self.writes_window_name(&member.object, member.property.name.as_str())
             }
-            Expression::ComputedMemberExpression(member) => {
+            Some(MemberExpression::ComputedMemberExpression(member)) => {
                 self.writes_window_key(&member.object, Some(&member.expression))
             }
             _ => false,
@@ -858,9 +882,27 @@ impl Scan<'_> {
                     }
                     member.object.without_parentheses()
                 }
+                Expression::ChainExpression(_) => match targeted_member(current) {
+                    Some(member) if self.names_promise(member) => return true,
+                    Some(member) => member.object().without_parentheses(),
+                    None => return false,
+                },
                 _ => return false,
             };
         }
+    }
+
+    fn names_promise(&self, member: &MemberExpression<'_>) -> bool {
+        let named = match member {
+            MemberExpression::StaticMemberExpression(member) => {
+                member.property.name.as_str() == PROMISE
+            }
+            MemberExpression::ComputedMemberExpression(member) => {
+                literal_key(&member.expression) == Some(PROMISE)
+            }
+            MemberExpression::PrivateFieldExpression(_) => false,
+        };
+        named && self.is_global_object(member.object())
     }
 
     fn promise_target(&self, target: &SimpleAssignmentTarget<'_>) -> bool {
@@ -1082,6 +1124,9 @@ impl Scan<'_> {
             if self.requires_process(call) && self.reads_host_name(key) {
                 self.host_member = Some(std::ptr::from_ref(call).addr());
             }
+        }
+        if self.visits_a_primitive_slot(stripped, key) {
+            return;
         }
         match stripped {
             Expression::LogicalExpression(_)

@@ -18,7 +18,7 @@ use untwist_core::semantic::builtins::{
 };
 use untwist_core::semantic::{has_module_syntax, scope_hazard};
 
-use crate::callable::Callee;
+use crate::callable::{Callee, Lane};
 use crate::error_text::ErrorText;
 use plan::Plan;
 use prelude::Prelude;
@@ -151,7 +151,11 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     let early = late::classify(program, scoping, &preludes, &owners, &mut uses);
     let mut values = plan::foldable(&preludes, &uses, true);
     values.extend(folded);
-    let callee = Callee::new(program, scoping, &values, unsafe_lane);
+    let lane = Lane {
+        built_ins_intact: unsafe_lane || crate::afterpack::built_ins_unpatched(program),
+        unsafe_lane,
+    };
+    let callee = Callee::with_built_ins(program, scoping, &values, lane);
     let printed = ErrorText::of(program, &callee);
     let quoted = unsafe_lane.then(|| ErrorText::of_machinery(program, &callee, true));
     let tests = quoted

@@ -17,6 +17,7 @@ use super::helpers;
 use super::plan::Plan;
 use super::rewrite::{apply_edits, edits, unwrap};
 use crate::bindings::resolved_symbol;
+use crate::callable::trusted_globals;
 
 const GLOBAL: &str = "globalThis";
 const GLOBAL_KEYS: [&str; 8] = [
@@ -30,19 +31,36 @@ const GLOBAL_KEYS: [&str; 8] = [
     "__proto__",
 ];
 
+fn root_names() -> &'static [&'static str] {
+    static ROOTS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let modelled = untwist_eval::builtins::all_root_names();
+        let trusted = trusted_globals().filter(|name| !modelled.contains(name));
+        untwist_core::budget::outlasting(|| modelled.iter().copied().chain(trusted).collect())
+    })
+}
+
 fn global_keys() -> &'static [&'static str] {
     static KEYS: OnceLock<Vec<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let roots = untwist_eval::builtins::all_root_names().iter().copied();
-        untwist_core::budget::outlasting(|| roots.chain(GLOBAL_KEYS).collect())
+        let keys = root_names().iter().copied().chain(GLOBAL_KEYS);
+        untwist_core::budget::outlasting(|| keys.collect())
     })
+}
+
+pub(crate) fn built_ins_unpatched(program: &Program<'_>) -> bool {
+    let allocator = Allocator::default();
+    let mut view = program.clone_in(&allocator);
+    helpers::simplify(&mut view, &allocator);
+    let view_scoping = build_scoping(&view).scoping;
+    unpatched_in_every_input(&view, &view_scoping, every_builtin())
 }
 
 pub(super) fn every_builtin() -> &'static Reliance {
     static MEMBERS: OnceLock<[Members; 1]> = OnceLock::new();
     static RELIANCE: OnceLock<Reliance> = OnceLock::new();
     RELIANCE.get_or_init(|| Reliance {
-        roots: untwist_eval::builtins::all_root_names(),
+        roots: root_names(),
         members: MEMBERS.get_or_init(|| [(GLOBAL, false, global_keys())]),
     })
 }

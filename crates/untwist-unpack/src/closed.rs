@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::semantic::{closed_eval_names, is_closed_eval_at};
 
 use crate::host_request::leaves_alike;
@@ -567,10 +568,7 @@ impl<'a> VisitJs<'a> for HostRequire<'_> {
             }
         }
         let deleted = it.operator == UnaryOperator::Delete
-            && it
-                .argument
-                .without_parentheses()
-                .as_member_expression()
+            && targeted_member(&it.argument)
                 .is_some_and(|member| self.is_host_require(member.object()));
         if deleted {
             self.note("a deleted member".to_string());

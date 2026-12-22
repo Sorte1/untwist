@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::{Refusal, STANDARD_GLOBALS};
 use crate::mutants::{nested_rotator_builtins_trusted, reused_array_aliases_trusted};
@@ -168,7 +169,7 @@ impl<'a> VisitJs<'a> for DecoderScan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 let object = member.object();
                 if self.is_alias(object) || self.array_call(object).is_some() {
                     self.refuse(notes::DECODER_NOT_READ_ONLY, it.span);

@@ -4,6 +4,7 @@ use oxc_span::GetSpan;
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::bind::Bindings;
 use super::bootstrap::{key_name, Resolve};
@@ -91,7 +92,7 @@ impl<'a> Placement<'a> {
         shaped: &impl Fn(&CallExpression<'a>) -> bool,
     ) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.target(member, shaped);
             }
         }

@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::bootstrap::{key_name, Resolve};
 use super::sites::span_key;
@@ -70,12 +71,12 @@ impl<'a> VisitJs<'a> for Uses<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        self.spoil(it.callee.without_parentheses().as_member_expression());
+        self.spoil(targeted_member(&it.callee));
         walk_js::walk_call_expression(self, it);
     }
 
     fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        self.spoil(it.callee.without_parentheses().as_member_expression());
+        self.spoil(targeted_member(&it.callee));
         walk_js::walk_new_expression(self, it);
     }
 
@@ -103,7 +104,7 @@ impl<'a> VisitJs<'a> for Uses<'_> {
                 self.cleared(&it.argument);
             }
             UnaryOperator::Delete => {
-                self.spoil(it.argument.without_parentheses().as_member_expression());
+                self.spoil(targeted_member(&it.argument));
             }
             _ => {}
         }

@@ -6,6 +6,7 @@ use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 const RESERVED: [&str; 11] = [
@@ -221,7 +222,7 @@ impl<'a> VisitJs<'a> for Strict<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         let deletes_name = it.operator == UnaryOperator::Delete
-            && match it.argument.without_parentheses() {
+            && match through_chain(&it.argument) {
                 Expression::Identifier(_) => true,
                 Expression::ComputedMemberExpression(member) => {
                     arguments_reference(&member.object, self.scoping).is_some()

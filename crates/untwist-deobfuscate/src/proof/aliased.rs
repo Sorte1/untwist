@@ -6,6 +6,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::rc::Rc;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::aliased_flows::{is_function_method, is_machinery};
 use super::aliased_solve::Read;
@@ -895,7 +896,7 @@ impl<'a> VisitJs<'a> for SiteScan<'_, '_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            self.written(it.argument.without_parentheses().as_member_expression());
+            self.written(targeted_member(&it.argument));
         }
         walk_js::walk_unary_expression(self, it);
     }

@@ -241,7 +241,8 @@ fn the_default_lane_keeps_every_quoted_opaque_text() {
     let chain =
         counted("const o={g(){return 5;}};t(()=>[...((p,q)=>((p=(ug(),o.g())),(q=(ug(),p))))()]);");
     let code = default_lane(&chain);
-    assert!(code.contains("return q = p"), "{code}");
+    assert!(code.contains("(p = o.g(), q = p)"), "{code}");
+    default_equal("default-quoted-chain.js", &chain);
 }
 
 #[test]

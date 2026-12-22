@@ -5,6 +5,7 @@ use oxc_syntax::operator::UnaryOperator;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::borrow::Cow;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::through_chain;
 
 fn property_key_str<'e>(key: &PropertyKey<'e>) -> Option<Cow<'e, str>> {
     match key {
@@ -84,7 +85,7 @@ impl<'a> VisitJs<'a> for ProxyObjectScan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            match it.argument.without_parentheses() {
+            match through_chain(&it.argument) {
                 Expression::StaticMemberExpression(member) => self.mark_written(&member.object),
                 Expression::ComputedMemberExpression(member) => self.mark_written(&member.object),
                 _ => {}

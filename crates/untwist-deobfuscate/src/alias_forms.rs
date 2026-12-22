@@ -6,6 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::literal::is_safe_literal;
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 #[derive(Hash)]
@@ -153,7 +154,7 @@ impl<'a> VisitJs<'a> for MemberReads<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Expression::StaticMemberExpression(member) = it.argument.without_parentheses() {
+            if let Expression::StaticMemberExpression(member) = through_chain(&it.argument) {
                 if let Some(symbol) = self.object_symbol(member) {
                     self.spoiled.insert(symbol);
                 }
@@ -246,5 +247,5 @@ pub fn deleted_span(it: &Expression<'_>) -> Option<Span> {
     let Expression::UnaryExpression(unary) = it else {
         return None;
     };
-    (unary.operator == UnaryOperator::Delete).then(|| unary.argument.without_parentheses().span())
+    (unary.operator == UnaryOperator::Delete).then(|| through_chain(&unary.argument).span())
 }

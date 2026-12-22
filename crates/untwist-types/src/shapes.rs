@@ -1,5 +1,6 @@
 use oxc_ast::ast::*;
 use oxc_ast::AstKind;
+use oxc_semantic::AstNodes;
 use oxc_span::GetSpan;
 use oxc_syntax::node::NodeId;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
@@ -277,9 +278,17 @@ fn inert(shape: Shape) -> &'static Inert {
         .unwrap_or(&INERT[0])
 }
 
+pub fn parent_past_chain(nodes: &AstNodes<'_>, node: NodeId) -> NodeId {
+    let parent = nodes.parent_id(node);
+    match nodes.kind(parent) {
+        AstKind::ChainExpression(_) => nodes.parent_id(parent),
+        _ => parent,
+    }
+}
+
 fn is_write_target(cx: &Ctx<'_, '_>, member: NodeId) -> bool {
     let span = cx.nodes.kind(member).span();
-    match cx.nodes.parent_kind(member) {
+    match cx.nodes.kind(parent_past_chain(cx.nodes, member)) {
         AstKind::AssignmentExpression(assign) => assign.left.span() == span,
         AstKind::UpdateExpression(_)
         | AstKind::ForInStatement(_)

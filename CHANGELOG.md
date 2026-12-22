@@ -46,6 +46,9 @@ All notable changes to this project are documented in this file. The format is b
   object literal of plain strings and numbers that names a key twice is read with its last value, an
   object alias that is only ever called no longer keeps its object, and another round runs when
   removing a protection leaves control-flow objects behind.
+- A write that reaches a built-in through an optional chain counts as a write: `delete
+  String.prototype?.concat`, `(String?.prototype).concat = f` and
+  `(Object?.defineProperty)(String.prototype, "concat", ...)` no longer let `"a".concat("b")` fold.
 - The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
   A run that stopped in the middle of the right output is repeated with a CPU-time budget, and a
   file that needs more than that is reported as `obfuscated-too-slow`, not as broken.
@@ -88,6 +91,13 @@ All notable changes to this project are documented in this file. The format is b
   `for...of` source still splits (premise 15), and a constant whose string or array method is called
   still folds (premise 16). In Krunker this keeps a few `??` rewrites whose value is called through
   a member (`(x.s ?? (x.s = [])).push(v)` stays the transpiled conditional).
+- The default lane decodes and folds more AfterPack output. The built-ins scan reads a global
+  built-in under a constant key, a fresh symbol key and an instance-check key as what they name,
+  and the opaque folds use the same proof as the string decoders, so a callee that provably
+  reaches an unpatched built-in loses its opaque test. A constant key on the global object also
+  counts as a write of that built-in (`const n = "Math"; globalThis[n].imul = f`), and an arrow
+  body keeps its expression form where an engine message quotes the arrow's result. AfterPack
+  option matrix: default lane 37 -> 85 of 190; `fixtures/afterpack` default lane 15 -> 21 of 32.
 
 ## [0.9.0] - 2026-12-12
 

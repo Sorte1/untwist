@@ -6,6 +6,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::semantic::build_scoping;
 
 use super::layout::{Def, Layout, FACTORY_PARAMS};
@@ -39,7 +40,7 @@ fn declarator_symbols(statements: &[Statement<'_>]) -> FxHashSet<SymbolId> {
 
 fn chain_root<'k, 'a>(mut expression: &'k Expression<'a>) -> Option<&'k IdentifierReference<'a>> {
     loop {
-        expression = match expression.without_parentheses() {
+        expression = match through_chain(expression) {
             Expression::Identifier(id) => return Some(id),
             Expression::StaticMemberExpression(member) => &member.object,
             Expression::ComputedMemberExpression(member) => &member.object,

@@ -318,7 +318,7 @@ impl Scan<'_> {
         BUILTIN_ROOTS.contains(&name) || self.reliance.roots.contains(&name)
     }
 
-    fn root_named<'n>(&self, name: &'n str) -> Option<Root<'n>> {
+    pub(super) fn root_named<'n>(&self, name: &'n str) -> Option<Root<'n>> {
         if CODE_RUNNERS.contains(&name) || TIMERS.contains(&name) {
             return Some(Root::Runner(name));
         }
@@ -347,10 +347,14 @@ impl Scan<'_> {
                 (self.this_value() == This::Global).then_some(Root::Global)
             }
             other => {
-                let (object, Key::Name(name)) = member_of(other)? else {
-                    return None;
+                let (object, key) = member_of(other)?;
+                let owner = self.allow_root(object)?;
+                let name = match key {
+                    Key::Name(name) => name,
+                    Key::Unknown(key) => self.constant_root_name(key)?,
+                    Key::Other => return None,
                 };
-                match self.allow_root(object)? {
+                match owner {
                     Root::Global => self.root_named(name),
                     Root::Builtin(owner) if name == "prototype" => Some(Root::Prototype(owner)),
                     Root::Runner(owner) if name == "prototype" && owner == PROTOTYPE_OWNER => {
@@ -360,6 +364,15 @@ impl Scan<'_> {
                 }
             }
         }
+    }
+
+    fn constant_root_name(&self, key: &Expression<'_>) -> Option<&'static str> {
+        let known = self.known_key(key)?;
+        BUILTIN_ROOTS
+            .iter()
+            .chain(std::iter::once(&"prototype"))
+            .find(|name| **name == known)
+            .copied()
     }
 
     pub(super) fn read_allowed(&self, root: Root<'_>, key: Key<'_>) -> bool {

@@ -7,6 +7,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::print::expression_text;
 use untwist_core::semantic::is_foreign_global;
 use untwist_eval::fold::Const;
@@ -14,7 +15,7 @@ use untwist_eval::fold::Const;
 use super::envelope::Envelope;
 use super::sandbox::Sandbox;
 use crate::bindings::resolved_symbol;
-use crate::callable::Callee;
+use crate::callable::{Callee, Lane as CalleeLane};
 use crate::callable_globals::quiet_call;
 use crate::class_this::{self, ClassThis};
 use crate::error_text::ErrorText;
@@ -129,7 +130,7 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
             }
         }
         if it.operator == UnaryOperator::Delete {
-            self.global_unbound |= match it.argument.without_parentheses() {
+            self.global_unbound |= match through_chain(&it.argument) {
                 Expression::Identifier(id) => {
                     let symbol = resolved_symbol(id, self.scoping);
                     symbol == Some(self.global) || (symbol.is_none() && id.name == GLOBAL)
@@ -310,7 +311,11 @@ pub(super) fn unprinted(
         .map(|(span, value, _)| (*span, value.clone()))
         .collect();
     let values = crate::afterpack_opaque::known_values(program, scoping, unsafe_lane);
-    let callee = Callee::decoding(program, scoping, &values, &strings, unsafe_lane);
+    let lane = CalleeLane {
+        built_ins_intact: true,
+        unsafe_lane,
+    };
+    let callee = Callee::decoding(program, scoping, &values, &strings, lane);
     let printed = ErrorText::of(program, &callee);
     let mut counted: FxHashMap<SymbolId, usize> = FxHashMap::default();
     let decoded = found

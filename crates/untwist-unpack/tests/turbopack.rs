@@ -243,6 +243,7 @@ fn the_context_used_other_than_through_its_methods_refuses() {
         "e=1",
         "e.e=1",
         "delete e.e",
+        "delete e?.e",
         "e.e()",
         "e.e``",
         "e?.r(2)",

@@ -5,6 +5,7 @@ use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 
 pub(super) const GLOBAL_NAMES: [&str; 7] = [
     "window",
@@ -77,8 +78,7 @@ impl Globals {
                 GLOBAL_NAMES.contains(&id.name.as_str()) && Self::unresolved(scoping, id)
             }
             Expression::ThisExpression(_) => this_global,
-            other => other
-                .as_member_expression()
+            other => targeted_member(other)
                 .and_then(static_key)
                 .is_some_and(|key| GLOBAL_KEYS.contains(&key.as_ref())),
         }
@@ -88,8 +88,7 @@ impl Globals {
         match object.without_parentheses() {
             Expression::Identifier(id) => Self::unresolved(scoping, id),
             Expression::ThisExpression(_) => this_global,
-            other => other
-                .as_member_expression()
+            other => targeted_member(other)
                 .and_then(static_key)
                 .is_some_and(|key| GLOBAL_KEYS.contains(&key.as_ref())),
         }

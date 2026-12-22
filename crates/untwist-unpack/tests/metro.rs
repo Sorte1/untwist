@@ -151,6 +151,10 @@ fn a_prelude_binding_that_is_written_or_mutated_by_the_loader_is_refused() {
         "console.log(seen);"
     ));
     assert!(refused(
+        "var seen = {};\nfunction drop(k) { delete seen?.[k]; }\n",
+        "console.log(seen);"
+    ));
+    assert!(refused(
         "var seen = {};\nfunction alias() { return seen; }\n",
         "console.log(seen);"
     ));
