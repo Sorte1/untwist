@@ -2,6 +2,7 @@ pub mod analysis;
 mod flags;
 mod limits;
 pub mod report;
+mod shard_source;
 mod stdio;
 
 use limits::limits_of;
@@ -179,6 +180,19 @@ pub fn library_tables() -> String {
 
 #[wasm_bindgen]
 pub fn load_library_collection(index: &str, filters: &[u8]) -> String {
+    attach_library_collection(index, filters, None)
+}
+
+#[wasm_bindgen]
+pub fn load_library_collection_on_demand(index: &str, filters: &[u8]) -> String {
+    attach_library_collection(index, filters, Some(Box::new(shard_source::Page)))
+}
+
+fn attach_library_collection(
+    index: &str,
+    filters: &[u8],
+    source: Option<Box<dyn untwist::libraries::ShardSource>>,
+) -> String {
     let mut collection = match untwist::libraries::Collection::parse(index) {
         Ok(collection) => collection,
         Err(error) => return error.to_string(),
@@ -191,7 +205,7 @@ pub fn load_library_collection(index: &str, filters: &[u8]) -> String {
             .map(|error| error.to_string())
             .unwrap_or_default(),
     };
-    untwist::libraries::attach(collection, None);
+    untwist::libraries::attach(collection, source);
     message
 }
 
