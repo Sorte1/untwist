@@ -53,6 +53,27 @@ fn merged() -> Vec<(String, String)> {
     ])
 }
 
+const SETTER: &str = "Object.defineProperty(Object.prototype,Symbol.iterator,{set:function(v){console.log(\"set\")},configurable:true})";
+const AFTER: &str = "var o={};o[Symbol.iterator]=function(){return 1};console.log(Object.getOwnPropertySymbols(o).length);";
+
+fn reached_through_the_global_object() -> Vec<(String, String)> {
+    [
+        "globalThis.$jscomp$extra();",
+        "globalThis[\"$jscomp$extra\"]();",
+        "globalThis[\"$jscomp$\"+\"extra\"]();",
+        "globalThis.globalThis.$jscomp$extra();",
+        "(0,globalThis).$jscomp$extra();",
+        "(function(){this.$jscomp$extra()})();",
+        "[1].forEach(globalThis.$jscomp$extra);",
+    ]
+    .iter()
+    .map(|call| {
+        let program = format!("var $jscomp$extra=function(){{{SETTER}}};\n{call}\n{AFTER}");
+        (call.to_string(), with_runtime(&program))
+    })
+    .collect()
+}
+
 fn kept() -> Vec<(String, String)> {
     labelled(&[
         (
@@ -96,7 +117,10 @@ fn a_symbol_iterator_member_moves_into_its_literal_in_the_default_lane() {
 
 #[test]
 fn a_member_another_setter_could_take_stays_an_assignment() {
-    for (label, text) in kept() {
+    for (label, text) in kept()
+        .into_iter()
+        .chain(reached_through_the_global_object())
+    {
         let code = transformed(&text);
         assert!(code.contains(ASSIGNED), "{label}: {code}");
     }
@@ -109,6 +133,7 @@ fn every_program_runs_like_node() {
     };
     let mut programs = merged();
     programs.extend(kept());
+    programs.extend(reached_through_the_global_object());
     programs.extend(FIXTURES.map(|name| (name.to_string(), fixture(name))));
     let modes: [Mode<'_>; 1] = [("default", &transformed)];
     let wrong = node_rows::mismatches(&node, &programs, &modes);

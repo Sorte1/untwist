@@ -8,7 +8,7 @@ use untwist_core::semantic::{is_shared_global, scope_hazard};
 use super::runtime::{Definition, Key, Runtime};
 use super::sweep::{declarator_symbol, own_helper};
 use super::walk::Walk;
-use super::{class_roles, gen_roles, orphans};
+use super::{class_roles, gen_roles, global_reads, orphans};
 
 struct Defined {
     symbols: FxHashSet<SymbolId>,
@@ -85,20 +85,36 @@ fn symbols_in(statement: &Statement<'_>, scoping: &Scoping) -> FxHashSet<SymbolI
     walk.found
 }
 
-fn declares_any(statement: &Statement<'_>, symbols: &FxHashSet<SymbolId>) -> bool {
+fn declared(program: &Program<'_>, spans: &FxHashSet<Span>) -> FxHashSet<SymbolId> {
+    program
+        .body
+        .iter()
+        .filter(|statement| spans.contains(&statement.span()))
+        .flat_map(names_of)
+        .collect()
+}
+
+fn names_of(statement: &Statement<'_>) -> Vec<SymbolId> {
     match statement {
         Statement::FunctionDeclaration(function) => function
             .id
             .as_ref()
             .and_then(|id| id.symbol_id.get())
-            .is_some_and(|symbol| symbols.contains(&symbol)),
-        Statement::VariableDeclaration(declaration) => {
-            declaration.declarations.iter().any(|declarator| {
-                declarator_symbol(declarator).is_some_and(|symbol| symbols.contains(&symbol))
-            })
-        }
-        _ => false,
+            .into_iter()
+            .collect(),
+        Statement::VariableDeclaration(declaration) => declaration
+            .declarations
+            .iter()
+            .filter_map(declarator_symbol)
+            .collect(),
+        _ => Vec::new(),
     }
+}
+
+fn declares_any(statement: &Statement<'_>, symbols: &FxHashSet<SymbolId>) -> bool {
+    names_of(statement)
+        .iter()
+        .any(|symbol| symbols.contains(symbol))
 }
 
 fn dead_spans(
@@ -150,15 +166,24 @@ pub fn spans(
     if scope_hazard(scoping).is_some() {
         return FxHashSet::default();
     }
-    let helpers = program
+    let renamed = Defined::of(&renamed_definitions(program, runtime, scoping)).spans(program);
+    let recognised: FxHashSet<Span> = runtime
+        .trusted_spans()
+        .into_iter()
+        .chain(removed.iter().copied())
+        .chain(renamed)
+        .filter(|span| !span.is_unspanned())
+        .collect();
+    let unread: FxHashSet<Span> = program
         .body
         .iter()
         .filter(|statement| unread_helper(statement, scoping))
-        .map(GetSpan::span);
-    let renamed = Defined::of(&renamed_definitions(program, runtime, scoping)).spans(program);
-    helpers
-        .chain(renamed)
+        .map(GetSpan::span)
         .chain(dead_spans(program, runtime, removed, scoping))
-        .filter(|span| !span.is_unspanned())
-        .collect()
+        .filter(|span| !span.is_unspanned() && !recognised.contains(span))
+        .collect();
+    if global_reads::may_reach(program, &declared(program, &unread), &recognised, scoping) {
+        return recognised;
+    }
+    recognised.into_iter().chain(unread).collect()
 }

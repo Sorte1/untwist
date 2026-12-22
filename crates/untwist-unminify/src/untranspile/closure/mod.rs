@@ -44,6 +44,7 @@ mod gen_spine;
 mod gen_trace;
 mod generators;
 mod global;
+mod global_reads;
 mod inline_make;
 mod iterate;
 mod leading;
