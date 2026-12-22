@@ -9,6 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 
 use super::{Builtins, Reliance, Scanned};
+use crate::ast_util::prop::targeted_member;
 use crate::semantic::{every_global_foreign, is_foreign_global, program_is_strict};
 
 mod aliases;
@@ -76,13 +77,6 @@ fn literal_key<'k>(expression: &'k Expression<'_>) -> Option<&'k str> {
     match expression.without_parentheses() {
         Expression::StringLiteral(literal) => literal.value.as_str(),
         _ => None,
-    }
-}
-
-fn targeted_member<'k, 'a>(target: &'k Expression<'a>) -> Option<&'k MemberExpression<'a>> {
-    match target.without_parentheses() {
-        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
-        member => member.as_member_expression(),
     }
 }
 

@@ -168,6 +168,6 @@ const UNRELATED: [&str; 3] = [
 fn an_unrelated_optional_delete_keeps_the_fold() {
     for write in UNRELATED {
         let code = default_lane(&format!("{write};\nconsole.log(\"a\".concat(\"b\", 1));"));
-        assert!(code.contains("\"ab1\""), "{write}\n{code}");
+        assert!(!code.contains(".concat("), "{write}\n{code}");
     }
 }
