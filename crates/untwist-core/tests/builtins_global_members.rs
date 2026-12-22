@@ -197,3 +197,57 @@ fn a_binding_that_only_ever_holds_a_fresh_symbol_is_a_plain_key() {
         Builtins::Aliased,
     );
 }
+
+#[test]
+fn a_builtin_changed_through_a_key_of_the_global_object_is_never_intact() {
+    let sources = [
+        "const k = 'Object'; globalThis[k].keys = f;",
+        "const k = 'Object'; delete globalThis[k].keys;",
+        "const k = 'Object'; globalThis[k].keys += f;",
+        "const k = 'Object'; globalThis[k].keys ??= f;",
+        "const k = 'Object'; --globalThis[k].keys;",
+        "const k = 'Object'; [globalThis[k].keys] = [f];",
+        "const k = 'Object'; ({ a: globalThis[k].keys } = { a: f });",
+        "const k = 'Object'; ({ ...globalThis[k].keys } = f);",
+        "const k = 'Object'; for (globalThis[k].keys of [f]);",
+        "const k = 'Object'; for (globalThis[k].keys in f);",
+        "const k = 'Object'; Object.defineProperty(globalThis[k], 'keys', { value: f });",
+        "const k = 'Object'; Object.defineProperties(globalThis[k], { keys: { value: f } });",
+        "const k = 'Object'; Object.assign(globalThis[k], { keys: f });",
+        "const k = 'Object'; Object.setPrototypeOf(globalThis[k], f);",
+        "const k = 'Object'; Reflect.defineProperty(globalThis[k], 'keys', { value: f });",
+        "const k = 'Object'; Reflect.deleteProperty(globalThis[k], 'keys');",
+        "const k = 'Object'; globalThis[k] = f;",
+        "const k = 'Object'; delete globalThis[k];",
+        "const k = 'Object'; [globalThis[k]] = [f];",
+        "const k = 'Object'; Object.defineProperty(globalThis, k, { value: f });",
+        "const k = 'Object'; Object.assign(globalThis, { [k]: f });",
+        "const k = 'Object'; Reflect.set(globalThis, k, f);",
+        "const k = 'Object'; globalThis[k].prototype.x = f;",
+        "const k = 'Object'; const p = 'prototype'; globalThis[k][p].x = f;",
+        "const p = 'prototype'; Object[p].toString = f;",
+        "const p = 'prototype'; const o = Object[p]; o.toString = f;",
+        "const k = 'Object'; globalThis[k].keys++;",
+        "const k = 'Object'; const o = globalThis[k]; o.keys = f;",
+        "const k = 'Object'; f(globalThis[k]);",
+        "const k = 'Object'; Reflect.set(globalThis[k], 'keys', f);",
+        "const k = 'Map'; const m = globalThis[k]; m.groupBy = f;",
+        "const k = 'process'; const p = globalThis[k]; f(p);",
+        "const k = 'eval'; globalThis[k]('Object = 1');",
+        "const k = 'window'; const w = globalThis[k]; w.Object = f;",
+        "const k = 'defineProperty'; const w = frames[0].parent; Object[k](w, 'Object', {});",
+        "const k = 'Object'; const g = typeof globalThis !== 'undefined' ? globalThis : {}; \
+         g[k].keys = f;",
+        "delete globalThis['Object'].keys;",
+        "delete globalThis['Object'].prototype.toString;",
+        "globalThis['Object'].keys = f;",
+        "globalThis['Object'].keys++;",
+        "[globalThis['Object'].keys] = [f];",
+        "const o = globalThis['Object']; o.keys = f;",
+        "globalThis[`Object`].keys = f;",
+        "delete globalThis[`Object`].keys;",
+    ];
+    for source in sources {
+        assert_ne!(verdict(source), Builtins::Intact, "{source}");
+    }
+}

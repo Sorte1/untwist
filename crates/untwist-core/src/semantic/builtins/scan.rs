@@ -769,14 +769,15 @@ impl Scan<'_> {
             return key.is_none_or(|key| self.names_a_root(key) || GLOBAL_OBJECTS.contains(&key));
         }
         if key.is_some_and(|key| self.names_a_root(key))
-            || (self.is_reached(object) && self.relies_on_key(key))
+            || ((self.is_reached(object) || self.is_relied_global_builtin(object))
+                && self.relies_on_key(key))
         {
             return true;
         }
         let mut current = object.without_parentheses();
         while let Some((inner, _)) = member_of(current) {
             current = inner.without_parentheses();
-            if self.is_reached_value(current) {
+            if self.is_reached_value(current) || self.is_relied_global_builtin(current) {
                 return true;
             }
         }
