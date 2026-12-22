@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use untwist_core::ast_util::literal::{is_false_literal, is_true_literal};
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quotes_constant;
 
 #[derive(Default)]
 pub struct UnminifyBooleans;
@@ -53,6 +54,9 @@ impl<'a> Pass<'a> for UnminifyBooleans {
         let Some(value) = minified_boolean(expr) else {
             return;
         };
+        if quotes_constant(cx.tcx, expr) {
+            return;
+        }
         let span = expr.span();
         *expr = Expression::new_boolean_literal(span, value, cx);
         cx.changed();

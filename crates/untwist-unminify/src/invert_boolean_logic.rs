@@ -1,6 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_span::SPAN;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 
 #[derive(Default)]
 pub struct InvertBooleanLogic;
@@ -98,7 +99,7 @@ impl<'a> Pass<'a> for InvertBooleanLogic {
                 }
                 _ => false,
             };
-            if !invertible {
+            if !invertible || quoted(cx.tcx) {
                 return;
             }
             let placeholder = Expression::new_null_literal(SPAN, &*cx);

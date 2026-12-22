@@ -7,10 +7,14 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::prelude::{piece_of, Piece};
+use super::settle::value;
 use crate::bindings::resolved_symbol;
 use crate::error_text::ErrorText;
 use crate::hooked::Hooks;
 use untwist_core::semantic::AnnexBWrites;
+use untwist_eval::fold::{fold_binary, Const};
+
+const UNDEFINED: &str = "undefined";
 
 const SELF_REACHING: [&str; 2] = ["arguments", "eval"];
 
@@ -171,18 +175,7 @@ impl Uses {
     }
 }
 
-fn is_number(expr: &Expression<'_>) -> bool {
-    match expr.without_parentheses() {
-        Expression::NumericLiteral(_) => true,
-        Expression::UnaryExpression(unary) => {
-            unary.operator == UnaryOperator::UnaryNegation
-                && matches!(unary.argument, Expression::NumericLiteral(_))
-        }
-        _ => false,
-    }
-}
-
-fn tested_read(expr: &Expression<'_>) -> Option<Span> {
+fn test_parts<'k>(expr: &'k Expression<'_>) -> Option<(&'k IdentifierReference<'k>, Const)> {
     let Expression::BinaryExpression(binary) = expr.without_parentheses() else {
         return None;
     };
@@ -193,41 +186,70 @@ fn tested_read(expr: &Expression<'_>) -> Option<Span> {
         binary.left.without_parentheses(),
         binary.right.without_parentheses(),
     ) {
-        (Expression::Identifier(id), other) | (other, Expression::Identifier(id))
-            if is_number(other) =>
-        {
-            Some(id.span)
+        (Expression::Identifier(id), other) | (other, Expression::Identifier(id)) => {
+            Some((id, value(other)?))
         }
         _ => None,
     }
 }
 
-fn chain_of_tests(expr: &Expression<'_>) -> bool {
-    if tested_read(expr).is_some() {
-        return true;
-    }
-    match expr.without_parentheses() {
-        Expression::LogicalExpression(logical) => {
-            logical.operator == LogicalOperator::Or
-                && chain_of_tests(&logical.left)
-                && chain_of_tests(&logical.right)
+struct Tests<'s> {
+    scoping: &'s Scoping,
+    values: &'s FxHashMap<SymbolId, Const>,
+}
+
+impl Tests<'_> {
+    fn settled_to_zero(&self, expr: &Expression<'_>) -> Option<Span> {
+        let (id, other) = test_parts(expr)?;
+        let known = self.values.get(&resolved_symbol(id, self.scoping)?)?;
+        match fold_binary(BinaryOperator::BitwiseXOR, known, &other)? {
+            Const::Num(number) if number == 0.0 => Some(id.span),
+            _ => None,
         }
+    }
+
+    fn chain(&self, expr: &Expression<'_>, spans: &mut Vec<Span>) -> bool {
+        if let Some(span) = self.settled_to_zero(expr) {
+            spans.push(span);
+            return true;
+        }
+        match expr.without_parentheses() {
+            Expression::LogicalExpression(logical) => {
+                logical.operator == LogicalOperator::Or
+                    && self.chain(&logical.left, spans)
+                    && self.chain(&logical.right, spans)
+            }
+            _ => false,
+        }
+    }
+}
+
+fn is_nullish_literal(expr: &Expression<'_>) -> bool {
+    match expr.without_parentheses() {
+        Expression::NullLiteral(_) => true,
+        Expression::Identifier(id) => id.name == UNDEFINED,
+        Expression::UnaryExpression(unary) => unary.operator == UnaryOperator::Void,
         _ => false,
     }
 }
 
-pub(super) fn opaque_tests(program: &Program<'_>) -> FxHashSet<Span> {
+pub(super) fn opaque_tests(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    values: &FxHashMap<SymbolId, Const>,
+) -> FxHashSet<Span> {
+    let tests = Tests { scoping, values };
     let mut spans = FxHashSet::default();
     let mut expression = |it: &Expression<'_>| {
         let Expression::LogicalExpression(logical) = it else {
             return;
         };
-        if logical.operator != LogicalOperator::Or {
+        if logical.operator != LogicalOperator::Or || is_nullish_literal(&logical.right) {
             return;
         }
-        spans.extend(tested_read(&logical.left));
-        if chain_of_tests(&logical.left) {
-            spans.extend(tested_read(&logical.right));
+        let mut found = Vec::new();
+        if tests.chain(&logical.left, &mut found) {
+            spans.extend(found);
         }
     };
     Hooks {

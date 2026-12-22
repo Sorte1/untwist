@@ -3,7 +3,7 @@ use oxc_span::GetSpan;
 use oxc_str::Ident;
 use oxc_syntax::reference::ReferenceFlags;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
-use untwist_core::printed_slot::prints;
+use untwist_core::printed_slot::{deleted, prints};
 
 #[derive(Default)]
 pub struct VoidToUndefined;
@@ -47,7 +47,10 @@ impl<'a> Pass<'a> for VoidToUndefined {
         if !is_void_zero(expr) {
             return;
         }
-        if !cx.is_global_name("undefined") || prints(cx.tcx, expr, cx.opts.unsafe_transforms) {
+        if !cx.is_global_name("undefined")
+            || deleted(cx.tcx)
+            || prints(cx.tcx, expr, cx.opts.unsafe_transforms)
+        {
             return;
         }
         let span = expr.span();

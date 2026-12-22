@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use untwist_core::ast_util::global::pure_value_reads_globals;
 use untwist_core::ast_util::literal::is_pure_value;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 
 #[derive(Default)]
 pub struct Yoda;
@@ -54,6 +55,7 @@ impl<'a> Pass<'a> for Yoda {
         if !is_pure_value(&binary.left)
             || is_pure_value(&binary.right)
             || !pure_value_reads_globals(&binary.left, cx.scoping())
+            || quoted(cx.tcx)
         {
             return;
         }

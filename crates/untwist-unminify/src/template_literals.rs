@@ -6,6 +6,7 @@ use oxc_str::Str;
 use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, Safety,
 };
+use untwist_core::printed_slot::quotes_text;
 
 #[derive(Default)]
 pub struct TemplateLiterals;
@@ -37,9 +38,24 @@ impl<'a> Pass<'a> for TemplateLiterals {
     }
 
     fn exit_expression(&mut self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
+        if !is_concatenation(node) || quotes_text(cx.tcx, cx.opts.unsafe_transforms) {
+            return;
+        }
         if merge_concatenation(node, cx) || convert_concat_call(node, cx) {
             cx.changed();
         }
+    }
+}
+
+fn is_concatenation(node: &Expression<'_>) -> bool {
+    match node {
+        Expression::BinaryExpression(binary) => {
+            binary.operator == BinaryOperator::Addition
+                && (matches!(binary.left, Expression::TemplateLiteral(_))
+                    || matches!(binary.right, Expression::TemplateLiteral(_)))
+        }
+        Expression::CallExpression(call) => concat_receiver(&call.callee).is_some(),
+        _ => false,
     }
 }
 

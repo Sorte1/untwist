@@ -8,6 +8,7 @@ use untwist_core::depth::{
 use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, InputRoom, Interest, Locality, Pass,
 };
+use untwist_core::printed_slot::quoted;
 use untwist_core::semantic::builtins::{Reliance, Unpatched};
 use untwist_eval::stack::room;
 
@@ -116,7 +117,11 @@ impl<'a> Pass<'a> for JsonParse {
             };
             text
         };
-        if !cx.is_global_name("JSON") || !is_json(text) || !self.unpatched.holds(cx) {
+        if !cx.is_global_name("JSON")
+            || quoted(cx.tcx)
+            || !is_json(text)
+            || !self.unpatched.holds(cx)
+        {
             return;
         }
         replace_with_literal(expr, text, cx);
