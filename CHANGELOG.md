@@ -60,6 +60,15 @@ All notable changes to this project are documented in this file. The format is b
 - An AfterPack module key read inside a function that is called on the spot but can run again
   (through its own name or `arguments`) is no longer folded to its early value, and a settled
   opaque test or key under `typeof` or `delete` no longer becomes a bare name.
+- AfterPack counter steps are dropped only when nothing can see the count. While a step call returns
+  the count, or the step function or its counter is used in any other way, every step stays; before,
+  the other steps were dropped and the kept calls returned a smaller number. A counter at the top of
+  a module stays when the module imports from anything but a `node:` built-in, because an import
+  cycle can call an export before the counter exists.
+- An AfterPack string key or wrapper parameter that is bound again without an assignment (a second
+  `var`, a `for...in` or `for...of` head, a destructuring `var`, a function in a block) is no longer
+  read as its first value. For the wrapper parameter that stands for the global object this also
+  went wrong in the default lane, and in 0.9.0.
 - Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
   `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
   and a literal `var` before the runtime no longer keeps the default lane's polyfill
