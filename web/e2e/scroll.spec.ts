@@ -106,7 +106,7 @@ test('dragging the output scrollbar thumb follows the pointer to the end', async
 });
 
 test('text typed while the editor scrolls keeps its order', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'only Chromium sends the scroll event before the typed text');
+  test.skip(browserName !== 'chromium', 'seen with real key presses only in Chromium');
   await openApp(page);
   await paste(page, Array.from({ length: 200 }, (_, index) => `const value${index} = ${index};`).join('\n'));
   await page.keyboard.press('ControlOrMeta+Home');
