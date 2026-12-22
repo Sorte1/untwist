@@ -1,3 +1,4 @@
+pub mod as_reparsed;
 pub mod code_text;
 pub mod edit;
 pub mod frame;

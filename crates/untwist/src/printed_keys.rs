@@ -1,3 +1,4 @@
+use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use untwist_core::visible::Respelling;
 use untwist_rename::library::audit;
@@ -12,8 +13,11 @@ pub struct PrintedKeys {
 }
 
 impl PrintedKeys {
-    pub(crate) fn of_printed(program: &mut Program<'_>) -> Option<Self> {
+    pub(crate) fn of_printed<'a>(alloc: &'a Allocator, program: &mut Program<'a>) -> Option<Self> {
         untwist_core::reflow::unplace_names(program);
+        if !untwist_core::ast_util::as_reparsed::read_as_reparsed(alloc, program) {
+            return None;
+        }
         untwist_core::source_map::nest_spans(program);
         let scoping = untwist_core::semantic::scoping_seen_by_every_observer(program);
         Some(Self {
@@ -48,7 +52,7 @@ impl PrintedKeys {
 }
 
 pub fn keys_for(text: &str) -> ProgramKeys {
-    let alloc = oxc_allocator::Allocator::default();
+    let alloc = Allocator::default();
     let parsed = untwist_core::parse::parse_program(&alloc, text);
     match untwist_core::parse::has_error(&parsed.diagnostics) {
         true => ProgramKeys::default(),
