@@ -184,6 +184,7 @@ fn a_split_hint_asked_for_later_equals_the_hint_in_the_report() {
     let mut hinted = 0;
     for source in &sources {
         for flags in split_flags() {
+            let _warm = run_report(source, flags, false);
             let now = run_report(source, flags, false);
             let mut later = run_report_staged(source, flags, false, "split-later");
             assert_eq!(later.stdout(), now.stdout(), "{flags}");
