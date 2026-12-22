@@ -222,15 +222,25 @@ fn printed_keys_agree_on_the_afterpack_options_that_print_nested_comma_expressio
     }
 }
 
+const PARENTHESIZED_JSX: [&str; 5] = [
+    "console.log(function (f) { return <b a={(f(1), f(2))} />; });",
+    "console.log(function (f) { return <b>{(f(1), f(2))}</b>; });",
+    "console.log(function (f) { return (<b a={f} />)[0]; });",
+    "console.log(function (f) { return (<b>t</b>)?.a.b; });",
+    "console.log(function (f) { return f + (<b a={f} />) < f(1); });",
+];
+
 #[test]
-fn jsx_that_prints_as_unreadable_text_has_no_printed_keys() {
-    for source in [
-        "console.log(function (f) { return <b a={(f(1), f(2))} />; });",
-        "console.log(function (f) { return <b>{(f(1), f(2))}</b>; });",
-        "console.log(function (f) { return (<b a={f} />)[0]; });",
-        "console.log(function (f) { return (<b>t</b>)?.a.b; });",
-    ] {
-        let output = as_parsed(source);
-        assert!(output.library_keys.is_none(), "{}", output.code());
+fn printed_keys_read_parenthesized_jsx_as_the_printed_text_does() {
+    for source in PARENTHESIZED_JSX {
+        for output in [
+            as_parsed(source),
+            run(source, false, true),
+            run(source, true, true),
+        ] {
+            let stdout = format!("{}\n", output.code());
+            let keys = output.library_keys.as_ref().expect("printed keys");
+            assert_eq!(keys.for_text(&stdout), Some(&keys_for(&stdout)), "{stdout}");
+        }
     }
 }
