@@ -180,23 +180,36 @@ pub fn library_tables() -> String {
 
 #[wasm_bindgen]
 pub fn load_library_collection(index: &str, filters: &[u8]) -> String {
-    attach_library_collection(index, filters, None)
+    match parsed_collection(index, filters) {
+        Ok((collection, message)) => {
+            untwist::libraries::attach(collection, None);
+            message
+        }
+        Err(message) => message,
+    }
 }
 
 #[wasm_bindgen]
 pub fn load_library_collection_on_demand(index: &str, filters: &[u8]) -> String {
-    attach_library_collection(index, filters, Some(Box::new(shard_source::Page)))
+    match parsed_collection(index, filters) {
+        Ok((_, message)) if !message.is_empty() => message,
+        Ok(_) if filters.is_empty() => UNFILTERED.to_string(),
+        Ok((collection, message)) => {
+            untwist::libraries::attach(collection, Some(Box::new(shard_source::Page)));
+            message
+        }
+        Err(message) => message,
+    }
 }
 
-fn attach_library_collection(
+const UNFILTERED: &str = "the library collection has no filters, so its shards cannot be chosen";
+
+fn parsed_collection(
     index: &str,
     filters: &[u8],
-    source: Option<Box<dyn untwist::libraries::ShardSource>>,
-) -> String {
-    let mut collection = match untwist::libraries::Collection::parse(index) {
-        Ok(collection) => collection,
-        Err(error) => return error.to_string(),
-    };
+) -> Result<(untwist::libraries::Collection, String), String> {
+    let mut collection =
+        untwist::libraries::Collection::parse(index).map_err(|error| error.to_string())?;
     let message = match filters.is_empty() {
         true => String::new(),
         false => collection
@@ -205,8 +218,7 @@ fn attach_library_collection(
             .map(|error| error.to_string())
             .unwrap_or_default(),
     };
-    untwist::libraries::attach(collection, source);
-    message
+    Ok((collection, message))
 }
 
 #[wasm_bindgen]

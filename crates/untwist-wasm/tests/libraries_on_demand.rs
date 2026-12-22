@@ -19,6 +19,12 @@ fn a_page_that_delivers_no_shard_leaves_the_run_as_it_is_without_a_collection() 
     let json: serde_json::Value = serde_json::from_str(&index).expect("json");
     let filters = json["filters"]["file"].as_str().expect("a filter file");
     assert!(untwist_wasm::load_library_collection_on_demand("{", &[]).contains("does not parse"));
+    assert!(untwist_wasm::load_library_collection_on_demand(&index, &[]).contains("no filters"));
+    assert_ne!(
+        untwist_wasm::load_library_collection_on_demand(&index, b"not a filter"),
+        ""
+    );
+    assert!(untwist::libraries::collection_status().is_none());
     assert_eq!(
         untwist_wasm::load_library_collection_on_demand(&index, &read(filters)),
         ""
