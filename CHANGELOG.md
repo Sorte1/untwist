@@ -62,6 +62,8 @@ All notable changes to this project are documented in this file. The format is b
   and a literal `var` before the runtime no longer keeps the default lane's polyfill
   registrations. The default lane's built-in scan skips the parts of the runtime that cannot run
   or are recognised, so more array destructuring and loops are restored.
+- Playground: text typed while an editor scrolls, for example at the end of a long line, keeps its
+  order in Chromium browsers.
 - Closure Compiler output: after polyfill registrations were removed, the search for runtime
   definitions still used the old statement count and could reach past the first user statement.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
