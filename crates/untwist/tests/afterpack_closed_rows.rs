@@ -273,3 +273,67 @@ fn a_hoisted_function_that_may_run_before_the_assignment_keeps_its_chain() {
     assert!(!code.contains("...local"), "{code}");
     default_only("hoisted.js", &source);
 }
+
+const GENERATOR: &str = "local = function* (n) { yield n; };";
+
+const RETURNS_ITS_ARGUMENT: &str = "class R { constructor(o) { return o; } }";
+
+#[test]
+fn a_generator_whose_prototype_gets_another_next_keeps_its_chain() {
+    for (index, write) in [
+        "local.prototype.next = 5;",
+        "const z = local.prototype; z.next = {};",
+        "const z = local.prototype; z[\"next\"] = 5;",
+        "const z = local.prototype; z[`next`] = 5;",
+        "({ a: local.prototype.next } = { a: 5 });",
+        "[local.prototype.next] = [5];",
+        "for (local.prototype.next of [5]);",
+        "local.prototype.next ||= 5; local.prototype.next &&= 5;",
+        "Object.getPrototypeOf(local.prototype).next = 5;",
+        "class F extends R { next = 5; } new F(local.prototype);",
+        "class F extends R { 'next' = 5; } new F(local.prototype);",
+        "class F extends R { [`next`] = 5; } new F(local.prototype);",
+        "class F extends R { [\"ne\" + \"xt\"] = 5; } new F(local.prototype);",
+        "class F extends R { [Symbol.iterator] = 5; } new F(local.prototype);",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let before = format!("{RETURNS_ITS_ARGUMENT} {GENERATOR} {write}");
+        keeps(&format!("next-{index}.js"), &before, "local(3)", "");
+    }
+}
+
+#[test]
+fn an_iterable_whose_iterator_is_redefined_keeps_its_chain() {
+    for (index, write) in [
+        "class F extends R { [Symbol.iterator] = 5; } new F(local);",
+        "const s = Symbol.iterator; class F extends R { [s] = 5; } new F(local);",
+        "Object[`defineProperty`](local, Symbol.iterator, { value: 5 });",
+        "Object[`defineProperties`](local, { [Symbol.iterator]: { value: 5 } });",
+        "Object[`setPrototypeOf`](local, null);",
+        "Object[`assign`](local, { [Symbol.iterator]: 5 });",
+        "Object[\"define\" + \"Property\"](local, Symbol.iterator, { value: 5 });",
+        "const d = `define${\"Property\"}`; Object[d](local, Symbol.iterator, { value: 5 });",
+        "Reflect[`set`](local, Symbol.iterator, 5);",
+        "Reflect[`defineProperty`](local, Symbol.iterator, { value: 5 });",
+        "local[`__proto__`] = null;",
+    ]
+    .iter()
+    .enumerate()
+    {
+        for made in ["new Set([1])", "[1]"] {
+            let before = format!("{RETURNS_ITS_ARGUMENT} local = {made}; {write}");
+            keeps(&format!("iterator-{index}.js"), &before, "local", "");
+        }
+    }
+}
+
+#[test]
+fn a_class_with_ordinary_fields_leaves_a_spread_chain_collapsible() {
+    collapses(
+        "ordinary-fields.js",
+        &format!("{GENERATOR} class P {{ size = 1; 'other' = 2; #own = 3; }} new P();"),
+        "local(3)",
+    );
+}

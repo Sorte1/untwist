@@ -12,7 +12,7 @@ use untwist_core::semantic::{is_shared_global, AnnexBWrites};
 use crate::bindings::resolved_symbol;
 
 const GLOBAL: &str = "globalThis";
-const PROTOTYPE_KEY: &str = "prototype";
+const ITERATION_KEYS: [&str; 2] = ["prototype", "next"];
 const COLLECTIONS: [&str; 2] = ["Set", "Map"];
 const DEFINERS: [&str; 8] = [
     "defineProperty",
@@ -27,6 +27,7 @@ const DEFINERS: [&str; 8] = [
 const ARGUMENTS: &str = "arguments";
 const REFLECT: &str = "Reflect";
 const REFLECT_SET: &str = "set";
+const DEFINING_ROOTS: [&str; 2] = ["Object", REFLECT];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Made {
@@ -117,8 +118,24 @@ impl Shapes<'_> {
         self.changed |= DEFINERS.contains(&name);
     }
 
-    fn is_reflect(&self, expr: &Expression<'_>) -> bool {
-        self.names.global(expr) == Some(REFLECT)
+    fn defines(&self, member: &MemberExpression<'_>) -> bool {
+        let Some(root) = self.names.global(member.object()) else {
+            return false;
+        };
+        DEFINING_ROOTS.contains(&root)
+            && self
+                .names
+                .key(member)
+                .is_none_or(|key| root == REFLECT && key == REFLECT_SET)
+    }
+
+    fn field(&mut self, key: &PropertyKey<'_>) {
+        let known = match key {
+            PropertyKey::StaticIdentifier(name) => Some(name.name.as_str()),
+            PropertyKey::PrivateIdentifier(_) => return,
+            _ => key.as_expression().and_then(|key| self.names.text(key)),
+        };
+        self.changed |= known.is_none_or(|key| ITERATION_KEYS.contains(&key));
     }
 }
 
@@ -128,7 +145,7 @@ impl<'a> Visit<'a> for Shapes<'_> {
             self.changed |= self
                 .names
                 .key(member)
-                .is_none_or(|key| key == PROTOTYPE_KEY);
+                .is_none_or(|key| ITERATION_KEYS.contains(&key));
         }
         walk::walk_simple_assignment_target(self, it);
     }
@@ -152,10 +169,25 @@ impl<'a> Visit<'a> for Shapes<'_> {
     }
 
     fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
-        if self.is_reflect(it.object()) {
-            self.changed |= self.names.key(it).is_none_or(|key| key == REFLECT_SET);
-        }
+        self.changed |= self.defines(it);
         walk::walk_member_expression(self, it);
+    }
+
+    fn visit_property_definition(&mut self, it: &PropertyDefinition<'a>) {
+        self.field(&it.key);
+        walk::walk_property_definition(self, it);
+    }
+
+    fn visit_accessor_property(&mut self, it: &AccessorProperty<'a>) {
+        self.field(&it.key);
+        walk::walk_accessor_property(self, it);
+    }
+
+    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
+        if let Some(text) = plain_template(it) {
+            self.name(text);
+        }
+        walk::walk_template_literal(self, it);
     }
 
     fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
@@ -174,6 +206,13 @@ impl<'a> Visit<'a> for Shapes<'_> {
     }
 }
 
+fn plain_template<'k>(template: &'k TemplateLiteral<'_>) -> Option<&'k str> {
+    match template.quasis.as_slice() {
+        [only] if template.expressions.is_empty() => only.value.cooked.as_ref()?.as_str().into(),
+        _ => None,
+    }
+}
+
 struct Names<'s> {
     scoping: &'s Scoping,
     texts: FxHashMap<SymbolId, String>,
@@ -183,6 +222,7 @@ impl Names<'_> {
     fn text<'k>(&'k self, key: &'k Expression<'_>) -> Option<&'k str> {
         match key.without_parentheses() {
             Expression::StringLiteral(key) => key.value.as_str(),
+            Expression::TemplateLiteral(key) => plain_template(key),
             Expression::Identifier(id) => self
                 .texts
                 .get(&resolved_symbol(id, self.scoping)?)
