@@ -205,6 +205,7 @@ struct Scan<'s> {
     program: &'s Program<'s>,
     consts: OnceCell<keys::ConstKeys>,
     symbols: OnceCell<keys::SymbolKeys>,
+    symbol_kept: OnceCell<bool>,
     functions: OnceCell<functions::FunctionBindings>,
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
@@ -398,6 +399,7 @@ impl<'s> Scan<'s> {
             program,
             consts: OnceCell::new(),
             symbols: OnceCell::new(),
+            symbol_kept: OnceCell::new(),
             functions: OnceCell::new(),
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
@@ -478,11 +480,15 @@ impl Scan<'_> {
     }
 
     fn instance_check_key(&self, key: &Expression<'_>) -> bool {
-        matches!(
+        let named = matches!(
             member_of(key),
             Some((object, Key::Name(HAS_INSTANCE)))
                 if self.allow_root(object) == Some(Root::Builtin(SYMBOL))
-        )
+        );
+        named
+            && *self
+                .symbol_kept
+                .get_or_init(|| keys::symbol_is_kept(self.program, self.scoping))
     }
 
     pub(super) fn numeric_key(&self, key: &Expression<'_>) -> bool {
