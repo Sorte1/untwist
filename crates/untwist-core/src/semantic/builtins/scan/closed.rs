@@ -68,6 +68,7 @@ struct Closed<'c, 's> {
 
 pub(super) fn never_hands_out_the_global_object(scan: &Scan<'_>) -> bool {
     !scan.module
+        && !crate::semantic::other_inputs_given()
         && only_language_names(scan, Question::Receivers)
         && !declares_a_script_global(scan)
         && opens_nowhere(scan, Question::Receivers)

@@ -8,8 +8,8 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
-use untwist_core::semantic::build_scoping;
 use untwist_core::semantic::builtins::{unpatched_in_every_input, Members, Reliance};
+use untwist_core::semantic::{build_scoping, other_inputs_given};
 use untwist_eval::fold::Const;
 
 use super::envelope::chosen;
@@ -82,7 +82,7 @@ pub(crate) fn iterable_spreads(
     program: &Program<'_>,
     scoping: &Scoping,
 ) -> Option<FxHashSet<Span>> {
-    if !spreads_a_copy_chain(program) {
+    if other_inputs_given() || !spreads_a_copy_chain(program) {
         return None;
     }
     let allocator = Allocator::default();

@@ -141,11 +141,10 @@ All notable changes to this project are documented in this file. The format is b
   leave folded calls to the old built-in in the output. `fold-literal-chains` also keeps its calls
   when the input hands a built-in to another script (`const p = String.prototype;`). v0.9.0 has both
   bugs. Runs with one input are unchanged.
-- A script that never hands out the global object keeps its built-ins in the built-ins scan even when
-  its methods write through `this`, and `remove-afterpack-steps` collapses a copy chain in a spread
-  whose value is proven iterable. AfterPack option matrix: default lane 85 -> 103 of 190;
-  `fixtures/afterpack` default lane 21 -> 22 of 32; js-confuser default lane
-  562 -> 587 of 759.
+- In a run with one input, a script that never hands out the global object keeps its built-ins in the
+  built-ins scan even when its methods write through `this`, and `remove-afterpack-steps` collapses a
+  copy chain in a spread whose value is proven iterable. Default lane: AfterPack option matrix 85 ->
+  103 of 190, `fixtures/afterpack` 21 -> 22 of 32, js-confuser 562 -> 587 of 759.
 
 ### Known gaps
 
@@ -170,11 +169,6 @@ All notable changes to this project are documented in this file. The format is b
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
   already the case in 0.9.
-- A script that never hands out the global object keeps its built-ins in the built-ins scan even when
-  its methods write through `this`, and `remove-afterpack-steps` collapses a copy chain in a spread
-  whose value is proven iterable. AfterPack option matrix: default lane 85 -> 103 of 190;
-  `fixtures/afterpack` default lane 21 -> 22 of 32; js-confuser default lane
-  562 -> 587 of 759.
 
 ## [0.9.0] - 2026-12-12
 
