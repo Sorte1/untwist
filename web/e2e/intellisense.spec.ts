@@ -164,3 +164,32 @@ test('problems show in the input as you type, and F8 jumps to the next one', asy
   expect(selected.length).toBeGreaterThan(0);
   expect('let = ;').toContain(selected);
 });
+
+test('hints at the end of a large paste come once the parse gets there', async ({ page }) => {
+  const filler = Array.from({ length: 6000 }, (_, i) => `function handler${i}(event, box) {\n  const value${i} = box.items[${i}] + event.detail;\n  return [value${i}, { key: 'text', other: value${i} * 2 }];\n}\n`).join('');
+  const large = `${filler}${SOURCE}`;
+  expect(large.length).toBeGreaterThan(850_000);
+
+  const jumpToEnd = async (): Promise<void> => {
+    await openApp(page);
+    await page.reload();
+    await expect(page.locator('#run')).toBeEnabled();
+    await paste(page, large);
+    await expect(page.locator('#input-lang')).toHaveText('Language features · ready', { timeout: 60_000 });
+    await page.keyboard.press('ControlOrMeta+Home');
+    await page.waitForTimeout(500);
+    await page.keyboard.press('ControlOrMeta+End');
+  };
+
+  await jumpToEnd();
+  await page.keyboard.type('box.');
+  await expect(page.locator(`${OPTIONS} .cm-completionLabel`).filter({ hasText: 'depth' })).toBeVisible({ timeout: 20_000 });
+
+  await jumpToEnd();
+  await page.keyboard.type('Math.max(');
+  await expect(page.locator(SIGNATURE)).toContainText('Math.max(...values): number', { timeout: 20_000 });
+
+  await jumpToEnd();
+  await hover(page, '\\x68', 2);
+  await expect(page.locator(`${HOVER} .cm-lang-literal`)).toHaveText('"hi"', { timeout: 20_000 });
+});

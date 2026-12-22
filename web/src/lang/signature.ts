@@ -4,6 +4,7 @@ import { globals, memberBuiltin } from './builtins';
 import type { LangClient } from './client';
 import { describeAt, ownerOf } from './complete';
 import { callAt, type Call } from './context';
+import { whenParsed } from './when-parsed';
 
 export interface Signature {
   readonly label: string;
@@ -114,14 +115,23 @@ class Hints {
 
   constructor(readonly client: LangClient) {}
 
-  trigger(view: EditorView): boolean {
+  async trigger(view: EditorView): Promise<void> {
+    const { head } = view.state.selection.main;
+    const waiting = this.#ticket;
+    if (!(await whenParsed(view, head, () => waiting === this.#ticket && view.state.selection.main.head === head))) {
+      return;
+    }
+    this.#show(view);
+  }
+
+  #show(view: EditorView): void {
     const call = callAt(view.state, view.state.selection.main.head);
     if (call === null) {
-      return false;
+      return;
     }
     const shown = view.state.field(shownField);
     if (shown !== null && sameCall(shown.call, call)) {
-      return true;
+      return;
     }
     this.#ticket += 1;
     const ticket = this.#ticket;
@@ -131,7 +141,6 @@ class Hints {
         view.dispatch({ effects: setShown.of({ call: now, signature }) });
       }
     });
-    return true;
   }
 
   dismiss(view: EditorView): boolean {
@@ -159,11 +168,11 @@ export function signatureHelp(client: LangClient): Extension {
     ViewPlugin.define((view) => ({
       update(update: ViewUpdate) {
         if (update.docChanged && typedTrigger(update)) {
-          queueMicrotask(() => hints.trigger(view));
+          queueMicrotask(() => void hints.trigger(view));
         }
       },
     })),
-    keymap.of([{ key: 'Mod-Shift-Space', run: (view) => (hints.trigger(view), true) }]),
+    keymap.of([{ key: 'Mod-Shift-Space', run: (view) => (void hints.trigger(view), true) }]),
     Prec.highest(keymap.of([{ key: 'Escape', run: (view) => hints.dismiss(view) }])),
   ];
 }

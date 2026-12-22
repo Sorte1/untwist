@@ -52,6 +52,8 @@ All notable changes to this project are documented in this file. The format is b
 - The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
   A run that stopped in the middle of the right output is repeated with a CPU-time budget, and a
   file that needs more than that is reported as `obfuscated-too-slow`, not as broken.
+- Playground: completions after a dot, parameter hints and hover cards near the end of a large file
+  now wait for the editor to finish parsing up to the cursor instead of staying empty.
 - An AfterPack module key read inside a function that is called on the spot but can run again
   (through its own name or `arguments`) is no longer folded to its early value, and a settled
   opaque test or key under `typeof` or `delete` no longer becomes a bare name.
