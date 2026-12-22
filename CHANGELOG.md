@@ -42,6 +42,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- Playground: a dot typed right after pasting now lists the properties of your own objects, not only
+  those of built-ins.
 - More layered obfuscator.io output decodes fully under `--unsafe` (found with sweep seeds 52 and 53): an
   object literal of plain strings and numbers that names a key twice is read with its last value, an
   object alias that is only ever called no longer keeps its object, and another round runs when

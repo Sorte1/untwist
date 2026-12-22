@@ -114,8 +114,8 @@ export function memberOptions(subject: Subject, described: Described | null, typ
   ];
 }
 
-export async function describeAt(client: LangClient, pos: number, name: string): Promise<Described | null> {
-  return parsed<Described>(await client.query('describe', pos, name));
+export async function describeAt(client: LangClient, pos: number, name: string, dotless = false): Promise<Described | null> {
+  return parsed<Described>(await client.query('describe', pos, name, dotless));
 }
 
 export function completionSource(client: LangClient) {
@@ -126,7 +126,7 @@ export function completionSource(client: LangClient) {
     }
     if (typed.kind === 'member') {
       const { subject } = typed;
-      const described = subject.name === null ? null : await describeAt(client, subject.from, subject.name);
+      const described = subject.name === null ? null : await describeAt(client, subject.from, subject.name, true);
       const options = memberOptions(subject, described, context.state.sliceDoc(typed.from, context.pos));
       return context.aborted || options.length === 0 ? null : { from: typed.from, options, validFor: IDENTIFIER };
     }
