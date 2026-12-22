@@ -117,7 +117,14 @@ unminify pass, on the program as the deobfuscate stage left it.
   is written only by its own body, and every helper it reads is itself known and of the expected
   kind. A definition is trusted only when everything it reads is trusted and, for a value that
   runs when it is defined, defined before it. Anything modified, shadowed or unknown stays as
-  written.
+  written. A second declaration of `$jscomp` (`var $jscomp = {...}`) keeps everything. In the
+  default lane, a classic script that mentions the runtime's name as a member of what may be the
+  global object (`globalThis.$jscomp = v`, `this.l = v` for an `ADVANCED` helper `l`) keeps the
+  registrations after the first statement that may run other code, `$jscomp.global` and the helper
+  calls. `ADVANCED` output can use one short name for a helper and for a field, so a constructor
+  with `this.l = v` has the same effect: four of the `ADVANCED` fixtures keep destructuring in its
+  lowered form for that reason. `--unsafe` does not look for this (guarantees.md: no code observes
+  a script's top-level bindings through the global object).
 - **Order.** The runtime is trusted for a rewrite only when it is defined before the first
   statement that may run other code: anything but the runtime itself, function declarations,
   `var`s of functions or of another binding, methods assigned to a declared function's
@@ -136,7 +143,9 @@ unminify pass, on the program as the deobfuscate stage left it.
   `Reflect.construct`, ...). Such a call installs nothing on node. A registration before the first
   statement that may run other code needs nothing more: no code of the program has run yet. A
   later one needs the built-in scan (outside the runtime and the removed calls) to find the
-  built-ins unwritten. The feature-tested ones also need no kept registration for a name node
+  built-ins unwritten. When that scan fails, the later ones stay, the scan runs again with them
+  in it, and that result decides the other rewrites. A script that declares the name of a built-in
+  the runtime uses (`var Map`, `function Map() {}`) has no registration in the first group. The feature-tested ones also need no kept registration for a name node
   has. Anything else stays, with one note.
 - **Iterator helpers (`--unsafe` only).** `var it = $jscomp.makeIterator(x), step = it.next();
   try { for (; !step.done; step = it.next()) { … } } finally { $jscomp.iteratorClose(it, step); }`
@@ -400,7 +409,10 @@ unminify pass, on the program as the deobfuscate stage left it.
   `prototype` assignments and the runtime functions that build them, and every method assigned
   to either `prototype` must be recognised; otherwise every generator keeps its state machine.
   A program that reads another context field or calls a method with no restored meaning
-  (`forIn`) keeps its own. Once no generator needs it, the renamed
+  (`forIn`) keeps its own. **Known gap:** a program that replaces a context method through
+  its own context (`c.constructor.prototype.yield = f`, `Object.getPrototypeOf(c).yield = f`)
+  still has its other generators converted, and they no longer call `f`. Closure never writes
+  that code itself. Once no generator needs it, the renamed
   runtime, its `prototype` assignments and Closure's `setPrototypeOf` probe are removed like
   the rest of the runtime.
 - **Async generators and `for await` (`--unsafe` only).** A function whose body is only `return

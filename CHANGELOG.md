@@ -71,6 +71,14 @@ All notable changes to this project are documented in this file. The format is b
   message quotes (`(1 == u)()`, `[...v.a]`, `new (u == null ? void 0 : u.a)()`), and a
   constant under `delete` is no longer turned into a name (`delete void 0`). A program that
   replaces the global `RegExp` keeps the receiver text of `split(new RegExp(...))`.
+- Closure Compiler output, default lane: a script that declares a built-in's name (`function Map() {}`,
+  `var Map = function () {}`) keeps the polyfill registrations it needs. 0.9.0 removed them.
+- Closure Compiler output: a second declaration of `$jscomp` is no longer taken for the compiler's
+  runtime. 0.9.0 removed polyfill calls after `var $jscomp = {...}` under `--unsafe`, and in both
+  lanes when a first `var $jscomp` before the runtime had a `polyfill` that cannot be overwritten.
+- Closure Compiler output, default lane: polyfill calls stay after a script may have replaced the
+  runtime through the global object (`globalThis.$jscomp = ...`, or `this.l = ...` for an
+  `ADVANCED` helper `l`). 0.9.0 removed them in `ADVANCED` output.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling
@@ -118,6 +126,10 @@ All notable changes to this project are documented in this file. The format is b
   core-js helper was itself rewritten, for example `const wellKnownSymbol = requireWellKnownSymbol();`
   after its uses became `Symbol.iterator`, and in some bundles it keeps that helper module too. The
   code behaves the same.
+- `--unsafe`: a hand-written program that replaces methods of Closure Compiler's generator context
+  through its own context argument (`context.constructor.prototype.yield = ...`) keeps its state
+  machine, but the other generators become `function*` and no longer see the replaced method. The
+  default lane is not affected. 0.9.0 does the same.
 
 ## [0.9.0] - 2026-12-12
 
