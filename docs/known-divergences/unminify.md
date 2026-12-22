@@ -147,12 +147,15 @@
   The other unminify rewrites, constant folds elsewhere, `inline-object-props`,
   `merge-object-assignments` and `inline-immediate-calls` keep every position an engine message
   quotes, except the open gaps in the next entry.
-- **Open gaps: four rewrites still change the text an engine message quotes, in every lane.** No
+- **Open gaps: five rewrites still change the text an engine message quotes, in every lane.** No
   premise covers them; the error type and the point where it is thrown are unchanged.
   - `logical-assignments` writes `(t || (t = [])).push(x)` as `(t ||= []).push(x)`, so
     `[...t || (t = 5)]` says `t is not iterable` where the input said `(t || t) is not iterable`.
     Library matching reads the `||=` form: keeping the long form hides tslib's `__awaiter` and a
     core-js module in real bundles.
+  - `unminify-booleans` writes `!0`, `!1` and `![]` as `true` and `false`, so `(!0)()` says
+    `true is not a function` where the input said `(!0) is not a function`. JSFuck builds nearly
+    every key and receiver from `![]`, and keeping them there keeps that spelling in its output.
   - `inline-wrappers` replaces a wrapper call where it is called or read from, so `id(1)()` says
     `1 is not a function` where the input said `id(...) is not a function`. Keeping those calls
     leaves the string decoder and its wrappers in the output.
