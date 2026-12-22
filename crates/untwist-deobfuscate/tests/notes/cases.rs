@@ -462,7 +462,7 @@ pub const CASES: &[Case] = &[
         mode: Match::Contains,
     },
     Case {
-        source: Source::Headed("console.log(({ aaa: 1, aaa: 2 }).aaa, __DECODE_0__(0));"),
+        source: Source::Headed("console.log(({ aaa: f(), aaa: 2 }).aaa, __DECODE_0__(0));"),
         expects: notes::OBJECT_AMBIGUOUS_KEY,
         mode: Match::Contains,
     },

@@ -5,10 +5,8 @@ use oxc_ast::ast::Program;
 use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::{FxHashMap, FxHashSet};
-use untwist_core::ast_util::readonly::{
-    constant_bindings, readonly_uses, scan_symbol_uses, ObjectUses, UsesScan,
-};
+use rustc_hash::FxHashSet;
+use untwist_core::ast_util::readonly::{constant_bindings, scan_symbol_uses, SymbolUses, UsesScan};
 use untwist_core::pass::{edits, Cx};
 
 use super::{try_scan_init_order, try_scan_init_order_with, InitOrder};
@@ -198,15 +196,15 @@ pub(crate) fn lend_order(shares: bool, program: &Program<'_>, cx: &mut Cx<'_, '_
     order
 }
 
-pub(crate) fn lend_order_and_readonly_uses(
+pub(crate) fn lend_order_and_uses(
     shares: bool,
     program: &Program<'_>,
     cx: &mut Cx<'_, '_>,
     symbols: &FxHashSet<SymbolId>,
-) -> (LentOrder, FxHashMap<SymbolId, ObjectUses>) {
+) -> (LentOrder, SymbolUses) {
     let constant = constant_bindings(cx.scoping(), symbols);
     if constant.is_empty() {
-        return (lend_order(shares, program, cx), FxHashMap::default());
+        return (lend_order(shares, program, cx), SymbolUses::default());
     }
     let mark = sharing_mark(shares, program, cx);
     let (order, uses) = match mark.and_then(|mark| take_matching(mark, program, cx.scoping())) {
@@ -227,7 +225,7 @@ pub(crate) fn lend_order_and_readonly_uses(
         }
     };
     note_overflow(&order, cx);
-    (order, readonly_uses(uses))
+    (order, uses)
 }
 
 #[cfg(test)]

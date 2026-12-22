@@ -924,7 +924,7 @@ fn fold_external_key_objects<'a>(
     }
     let ctors: [PassCtor<'a>; 2] = [
         crate::merge_object_assignments::boxed_with_literal_heads,
-        object_props::boxed,
+        object_props::boxed_past_called_aliases,
     ];
     let mut group = group_of(&ctors, opts.clone());
     let (sem, report) = run_to_fixpoint(alloc, program, sem, &mut group);

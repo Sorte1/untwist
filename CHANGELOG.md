@@ -30,6 +30,10 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- More layered obfuscator.io output decodes fully under `--unsafe` (found with sweep seeds 52 and 53): an
+  object literal of plain strings and numbers that names a key twice is read with its last value, an
+  object alias that is only ever called no longer keeps its object, and another round runs when
+  removing a protection leaves control-flow objects behind.
 - The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
   A run that stopped in the middle of the right output is repeated with a CPU-time budget, and a
   file that needs more than that is reported as `obfuscated-too-slow`, not as broken.

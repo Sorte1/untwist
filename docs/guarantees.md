@@ -459,7 +459,8 @@ here is not in a catalogue.
 ### Deobfuscate: objects and control flow
 
 - `OBJECT_MISSING_PROP`: an object was not inlined because a property read is not defined on it.
-- `OBJECT_AMBIGUOUS_KEY`: the object literal defines a key more than once.
+- `OBJECT_AMBIGUOUS_KEY`: the object literal has a `__proto__` key, or defines a key more than once and not every
+  value is a plain string or number (then the last value is the one a read sees).
 - `OBJECT_READ_BEFORE_DECLARATION`: a read of the object may run before its declaration.
 - `CONTROL_FLOW_MISSING_PROP`: a control-flow object read names a missing property.
 - `CONTROL_FLOW_DUPLICATE_KEY`: the control-flow object defines a key twice.

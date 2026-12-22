@@ -97,13 +97,40 @@ fn the_calls_transform_argument_object_is_inlined() {
 }
 
 #[test]
-fn a_duplicate_key_in_a_declared_object_is_refused() {
+fn the_last_of_two_equal_keys_is_the_value_a_declared_object_gives() {
     assert_transform!(
-        "const o = { k: 1, k: 2 };\nconsole.log(o.k);",
+        "const o = { k: 1, z: 3, k: 2 };\nconsole.log(o.k, o.z);",
+        [untwist_deobfuscate::object_props::boxed],
+        @"console.log(2, 3);"
+    );
+}
+
+#[test]
+fn a_key_spelled_two_ways_gives_its_last_value() {
+    assert_transform!(
+        "const o = { 1: 'a', '1': 'b' };\nconsole.log(o[1]);",
+        [untwist_deobfuscate::object_props::boxed],
+        @r#"console.log("b");"#
+    );
+}
+
+#[test]
+fn the_last_of_two_equal_keys_is_the_value_an_object_literal_read_gives() {
+    assert_transform!(
+        "console.log(({ k: 1, k: 2 }).k);",
+        [untwist_deobfuscate::object_props::boxed],
+        @"console.log(2);"
+    );
+}
+
+#[test]
+fn a_duplicate_key_whose_other_value_runs_code_is_refused() {
+    assert_transform!(
+        "const o = { k: fn(), k: 2 };\nconsole.log(o.k);",
         [untwist_deobfuscate::object_props::boxed],
         @"
     const o = {
-      k: 1,
+      k: fn(),
       k: 2
     };
     console.log(o.k);
@@ -112,30 +139,18 @@ fn a_duplicate_key_in_a_declared_object_is_refused() {
 }
 
 #[test]
-fn a_duplicate_key_spelled_two_ways_is_refused() {
+fn a_duplicate_key_with_an_accessor_is_refused() {
     assert_transform!(
-        "const o = { 1: 'a', '1': 'b' };\nconsole.log(o[1]);",
-        [untwist_deobfuscate::object_props::boxed],
-        @r#"
-    const o = {
-      1: "a",
-      "1": "b"
-    };
-    console.log(o[1]);
-    "#
-    );
-}
-
-#[test]
-fn a_duplicate_key_in_an_object_literal_read_is_refused() {
-    assert_transform!(
-        "console.log(({ k: 1, k: 2 }).k);",
+        "const o = { k: 1, get k() { return 2; } };\nconsole.log(o.k);",
         [untwist_deobfuscate::object_props::boxed],
         @"
-    console.log({
+    const o = {
       k: 1,
-      k: 2
-    }.k);
+      get k() {
+        return 2;
+      }
+    };
+    console.log(o.k);
     "
     );
 }
@@ -196,5 +211,40 @@ fn an_object_read_after_its_declaration_is_still_inlined() {
         "var m = { x: 1 };\nconsole.log(m.x);",
         [untwist_deobfuscate::object_props::boxed],
         @"console.log(1);"
+    );
+}
+
+#[test]
+fn an_object_whose_alias_is_only_called_keeps_its_values() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  if (dead()) {\n    const g = o;\n    g(2);\n    new g();\n  }\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      if (dead()) {
+        const g = o;
+        g(2);
+        new g();
+      }
+      return 1;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_object_whose_alias_is_also_read_is_kept() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  const g = o;\n  g(g);\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      const g = o;
+      g(g);
+      return o.k;
+    }
+    "
     );
 }

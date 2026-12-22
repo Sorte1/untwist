@@ -58,6 +58,9 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "one-key-forwarder-classes",
     "one-key-forwarder-functions",
     "console-callback-dead-copy",
+    "forwarder-objects-after-controller",
+    "repeated-key-objects",
+    "repeated-key-called-alias",
 ];
 
 const PW011_M3: &[&str] = &[
@@ -136,10 +139,11 @@ fn unsafe_lane(source: &str) -> String {
 #[test]
 fn dead_code_and_control_flow_cases_decode_fully_under_unsafe() {
     for label in DECODED_UNDER_UNSAFE {
+        let source = read(&format!("{label}.source.js"));
         let output = unsafe_lane(&read(&format!("{label}.js")));
         let left: Vec<&&str> = FINGERPRINTS
             .iter()
-            .filter(|print| output.contains(**print))
+            .filter(|print| output.contains(**print) && !source.contains(**print))
             .collect();
         assert!(left.is_empty(), "{label} keeps {left:?}:\n{output}");
     }
