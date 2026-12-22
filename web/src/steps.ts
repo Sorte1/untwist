@@ -1,4 +1,4 @@
-import type { RunResult } from './engine/types';
+import type { LibraryTablesUsed, RunResult } from './engine/types';
 import type { AppState } from './state';
 import { reportField } from './report-json';
 
@@ -20,6 +20,7 @@ export interface StepsState {
   readonly at: number;
   readonly against: Against;
   readonly error: string | null;
+  readonly libraryTables?: LibraryTablesUsed | undefined;
 }
 
 export const NO_STEPS: StepsState = { status: 'idle', base: null, steps: [], at: 0, against: 'prev', error: null };
@@ -90,7 +91,7 @@ export function stepsFinished(state: AppState, base: RunResult, input: string, r
     return state;
   }
   const steps = stepsOf(input, recorded);
-  return { ...state, steps: { ...state.steps, status: 'done', steps, at: firstChange(steps) } };
+  return { ...state, steps: { ...state.steps, status: 'done', steps, at: firstChange(steps), libraryTables: recorded.libraryTables } };
 }
 
 export function stepsFailed(state: AppState, base: RunResult, error: string): AppState {

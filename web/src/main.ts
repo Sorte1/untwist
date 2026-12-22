@@ -28,6 +28,7 @@ import { mountInputPane } from './ui/input-pane';
 import { mountIntro } from './ui/intro';
 import { mountModeSwitch } from './ui/mode-switch';
 import { mountStringsBanner } from './ui/strings-banner';
+import { mountLibrariesBanner } from './ui/libraries-banner';
 import { mountSplitBanner } from './ui/split-banner';
 import { mountModuleTree } from './ui/module-tree';
 import { mountModuleSearch } from './ui/module-search';
@@ -238,6 +239,7 @@ function main(): void {
   mountModeSwitch(store);
   mountStringsBanner(store, start, inputView);
   mountSplitBanner(store, start);
+  mountLibrariesBanner(store, start);
   mountStringsTab(store, inputView);
   mountLibrariesWhenUsed(store, outputView, libraries, run);
   mountComponentsWhenRestored(store, run);
