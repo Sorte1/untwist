@@ -275,6 +275,18 @@ fn declares_a_root_in_a_script(scoping: &Scoping, reliance: &Reliance, local_top
             })
 }
 
+pub fn const_global_aliases(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<SymbolId> {
+    aliases::global_aliases(program, scoping)
+}
+
+pub fn declares_a_builtin(program: &Program<'_>, scoping: &Scoping, reliance: &Reliance) -> bool {
+    declares_a_root_in_a_script(
+        scoping,
+        reliance,
+        crate::semantic::top_level_is_local(program),
+    )
+}
+
 fn first_verdict(scoping: &Scoping, reliance: &Reliance, local_top: bool) -> Builtins {
     if names_a_foreign_root(scoping, reliance) {
         return Builtins::Written;
