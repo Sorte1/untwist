@@ -24,7 +24,13 @@ fn a_page_that_delivers_no_shard_leaves_the_run_as_it_is_without_a_collection() 
         ""
     );
     assert_eq!(run_report(&source, "--unsafe", false).stdout(), alone);
-    let status = untwist::libraries::collection_status().expect("a collection");
-    assert!(!status.failures.is_empty());
+    let failures: Vec<String> =
+        serde_json::from_str(&untwist_wasm::library_failures()).expect("json");
+    assert!(
+        failures
+            .iter()
+            .any(|failure| failure.contains("the page did not deliver it")),
+        "{failures:?}"
+    );
     assert!(!untwist_wasm::library_tables().contains("eventemitter3"));
 }

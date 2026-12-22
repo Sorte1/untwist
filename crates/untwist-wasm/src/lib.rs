@@ -210,6 +210,14 @@ fn attach_library_collection(
 }
 
 #[wasm_bindgen]
+pub fn library_failures() -> String {
+    let failures = untwist::libraries::collection_status()
+        .map(|status| status.failures)
+        .unwrap_or_default();
+    serde_json::to_string(&failures).unwrap_or_default()
+}
+
+#[wasm_bindgen]
 pub fn load_library_shard(bytes: &[u8]) -> String {
     untwist::libraries::load_shard(bytes).unwrap_or_default()
 }
