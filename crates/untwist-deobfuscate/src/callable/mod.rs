@@ -68,6 +68,13 @@ const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
     ("String", &["fromCharCode"]),
 ];
 
+pub(crate) fn trusted_globals() -> impl Iterator<Item = &'static str> {
+    CALLABLE_BUILT_INS
+        .into_iter()
+        .chain(NAMESPACES)
+        .chain(CALLABLE_MEMBERS.into_iter().map(|(owner, _)| owner))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Lane {
     pub(crate) built_ins_intact: bool,

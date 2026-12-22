@@ -126,3 +126,59 @@ fn a_labelled_function_that_runs_before_its_helpers_prints_like_node() {
     .collect();
     node_equal(&rows);
 }
+
+const TRUSTED: [(&str, &str); 10] = [
+    ("Array", "(k ^ 0 || Array)(2)"),
+    ("Boolean", "(k ^ 0 || Boolean)(2)"),
+    ("Error", "(k ^ 0 || Error)(\"m\").message"),
+    ("TypeError", "(k ^ 0 || TypeError)(\"m\").message"),
+    ("Symbol", "(k ^ 0 || Symbol)(\"m\").description"),
+    ("Date", "typeof (k ^ 0 || Date)()"),
+    ("RegExp", "(k ^ 0 || RegExp)(\"m\").source"),
+    ("Reflect", "(k ^ 0 || Reflect.has)({ a: 1 }, \"a\")"),
+    ("Object", "(k ^ 0 || Object.keys)({ a: 1 }).length"),
+    ("String", "(k ^ 0 || String.fromCharCode)(65)"),
+];
+
+const BARE_PATCHES: [&str; 8] = [
+    "@ = 5;",
+    "({ @ } = { @: 5 });",
+    "[@] = [5];",
+    "for (@ of [5]);",
+    "for (@ in { a: 1 });",
+    "@++;",
+    "@ &&= 5;",
+    "delete globalThis.@;",
+];
+
+#[test]
+fn every_global_the_callee_proof_trusts_is_judged_by_the_built_ins_check() {
+    let mut rows = Vec::new();
+    for (name, read) in TRUSTED {
+        for patch in BARE_PATCHES {
+            let source = local(&format!("{} {}", patch.replace('@', name), printed(read)));
+            let code = default_lane(&source);
+            assert!(code.contains("k ^ 0"), "{source}\n{code}");
+            rows.push((format!("{name}-bare.js"), source));
+        }
+    }
+    node_equal(&rows);
+}
+
+#[test]
+fn a_deleted_or_replaced_member_keeps_the_printed_read() {
+    let mut rows = Vec::new();
+    for (member, read) in [
+        ("Reflect.has", "(k ^ 0 || Reflect.has)({}, \"a\")"),
+        ("Object.freeze", "(k ^ 0 || Object.freeze)({})"),
+        ("String.fromCharCode", "(k ^ 0 || String.fromCharCode)(65)"),
+    ] {
+        for patch in ["delete @;", "@ = 5;", "[@] = [5];", "@++;"] {
+            let source = local(&format!("{} {}", patch.replace('@', member), printed(read)));
+            let code = default_lane(&source);
+            assert!(code.contains("k ^ 0"), "{source}\n{code}");
+            rows.push((format!("{member}.js"), source));
+        }
+    }
+    node_equal(&rows);
+}

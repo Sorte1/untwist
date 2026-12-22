@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::sync::OnceLock;
 
 use oxc_allocator::{Allocator, CloneIn};
@@ -17,6 +18,7 @@ use super::helpers;
 use super::plan::Plan;
 use super::rewrite::{apply_edits, edits, unwrap};
 use crate::bindings::resolved_symbol;
+use crate::callable::trusted_globals;
 
 const GLOBAL: &str = "globalThis";
 const GLOBAL_KEYS: [&str; 8] = [
@@ -30,11 +32,20 @@ const GLOBAL_KEYS: [&str; 8] = [
     "__proto__",
 ];
 
+fn root_names() -> &'static [&'static str] {
+    static ROOTS: OnceLock<Vec<&'static str>> = OnceLock::new();
+    ROOTS.get_or_init(|| {
+        let modelled = untwist_eval::builtins::all_root_names();
+        let names: BTreeSet<_> = modelled.iter().copied().chain(trusted_globals()).collect();
+        untwist_core::budget::outlasting(|| names.into_iter().collect())
+    })
+}
+
 fn global_keys() -> &'static [&'static str] {
     static KEYS: OnceLock<Vec<&'static str>> = OnceLock::new();
     KEYS.get_or_init(|| {
-        let roots = untwist_eval::builtins::all_root_names().iter().copied();
-        untwist_core::budget::outlasting(|| roots.chain(GLOBAL_KEYS).collect())
+        let keys = root_names().iter().copied().chain(GLOBAL_KEYS);
+        untwist_core::budget::outlasting(|| keys.collect())
     })
 }
 
@@ -50,7 +61,7 @@ pub(super) fn every_builtin() -> &'static Reliance {
     static MEMBERS: OnceLock<[Members; 1]> = OnceLock::new();
     static RELIANCE: OnceLock<Reliance> = OnceLock::new();
     RELIANCE.get_or_init(|| Reliance {
-        roots: untwist_eval::builtins::all_root_names(),
+        roots: root_names(),
         members: MEMBERS.get_or_init(|| [(GLOBAL, false, global_keys())]),
     })
 }
