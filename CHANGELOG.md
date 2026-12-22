@@ -49,6 +49,8 @@ All notable changes to this project are documented in this file. The format is b
 - A write that reaches a built-in through an optional chain counts as a write: `delete
   String.prototype?.concat`, `(String?.prototype).concat = f` and
   `(Object?.defineProperty)(String.prototype, "concat", ...)` no longer let `"a".concat("b")` fold.
+- An arrow constructed with `new` keeps its expression body: `new ((a) => (a, 5))(1)` no longer
+  prints one more `(intermediate value)` in its error message.
 - The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
   A run that stopped in the middle of the right output is repeated with a CPU-time budget, and a
   file that needs more than that is reported as `obfuscated-too-slow`, not as broken.
