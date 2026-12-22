@@ -1,7 +1,7 @@
 import { CompletionContext } from '@codemirror/autocomplete';
 import { javascriptLanguage } from '@codemirror/lang-javascript';
 import { LanguageSupport, syntaxTree } from '@codemirror/language';
-import { EditorState, type TransactionSpec } from '@codemirror/state';
+import { EditorState, type Transaction, type TransactionSpec } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LangClient } from './client';
@@ -31,8 +31,8 @@ function viewOf(state: EditorState) {
   const view = {
     state,
     viewport: { from: 0, to: state.doc.length },
-    dispatch(spec: TransactionSpec) {
-      view.state = view.state.update(spec).state;
+    dispatch(...specs: (Transaction | readonly Transaction[] | TransactionSpec)[]) {
+      view.state = view.state.update(...(specs as TransactionSpec[])).state;
     },
   };
   return view;
