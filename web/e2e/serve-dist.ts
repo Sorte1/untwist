@@ -5,7 +5,7 @@ import { extname, join, normalize, sep } from 'node:path';
 
 interface Rule {
   readonly pattern: string;
-  readonly headers: ReadonlyArray<readonly [string, string]>;
+  readonly headers: ReadonlyArray<readonly [string, string | null]>;
 }
 
 const TYPES: Readonly<Record<string, string>> = {
@@ -26,13 +26,18 @@ const TYPES: Readonly<Record<string, string>> = {
 };
 
 export function parseHeaders(text: string): Rule[] {
-  const rules: Array<{ pattern: string; headers: Array<[string, string]> }> = [];
+  const rules: Array<{ pattern: string; headers: Array<[string, string | null]> }> = [];
   for (const line of text.split('\n')) {
     if (line.trim() === '' || line.trim().startsWith('#')) {
       continue;
     }
     if (!/^\s/.test(line)) {
       rules.push({ pattern: line.trim(), headers: [] });
+      continue;
+    }
+    const removed = /^\s+!\s*(\S+)\s*$/.exec(line)?.[1];
+    if (removed !== undefined) {
+      rules.at(-1)?.headers.push([removed, null]);
       continue;
     }
     const split = line.indexOf(':');
@@ -43,6 +48,18 @@ export function parseHeaders(text: string): Rule[] {
 
 function matches(pattern: string, path: string): boolean {
   return pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
+}
+
+export function headersFor(rules: readonly Rule[], path: string, type: string): Record<string, string> {
+  const headers = new Map<string, string>([['Content-Type', type]]);
+  for (const [name, value] of rules.filter((item) => matches(item.pattern, path)).flatMap((rule) => rule.headers)) {
+    if (value === null) {
+      headers.delete(name);
+    } else {
+      headers.set(name, value);
+    }
+  }
+  return Object.fromEntries(headers);
 }
 
 export interface DistServer {
@@ -61,12 +78,7 @@ export async function serveDist(dist: string): Promise<DistServer> {
       response.writeHead(404).end();
       return;
     }
-    const headers: Record<string, string> = { 'Content-Type': TYPES[extname(file)] ?? 'application/octet-stream' };
-    for (const rule of rules.filter((item) => matches(item.pattern, path))) {
-      for (const [name, value] of rule.headers) {
-        headers[name] = value;
-      }
-    }
+    const headers = headersFor(rules, path, TYPES[extname(file)] ?? 'application/octet-stream');
     const body = readFileSync(file);
     const patched = path === '/sw.js' && state.patchWorker !== null ? Buffer.from(state.patchWorker(body.toString('utf8'))) : body;
     response.writeHead(200, headers).end(patched);
