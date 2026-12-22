@@ -98,6 +98,17 @@ All notable changes to this project are documented in this file. The format is b
   counts as a write of that built-in (`const n = "Math"; globalThis[n].imul = f`), and an arrow
   body keeps its expression form where an engine message quotes the arrow's result. AfterPack
   option matrix: default lane 37 -> 85 of 190; `fixtures/afterpack` default lane 15 -> 21 of 32.
+- `--modern` matches library code again after each of its own edit rounds. It reused the match from
+  before the edits when no library collection was read on demand, so the playground and the CLI
+  could print different code for the same input. Output with `--modern` can be up to 2% larger (see
+  Known gaps).
+
+### Known gaps
+
+- `--modern` no longer drops calls whose result became unused by its own rewrites when the called
+  core-js helper was itself rewritten, for example `const wellKnownSymbol = requireWellKnownSymbol();`
+  after its uses became `Symbol.iterator`, and in some bundles it keeps that helper module too. The
+  code behaves the same.
 
 ## [0.9.0] - 2026-12-12
 
