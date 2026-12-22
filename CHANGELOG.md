@@ -168,7 +168,8 @@ All notable changes to this project are documented in this file. The format is b
 - A script that never hands out the global object keeps its built-ins in the built-ins scan even when
   its methods write through `this`, and `remove-afterpack-steps` collapses a copy chain in a spread
   whose value is proven iterable. AfterPack option matrix: default lane 85 -> 103 of 190;
-  `fixtures/afterpack` default lane 21 -> 22 of 32.
+  `fixtures/afterpack` default lane 21 -> 22 of 32; js-confuser default lane
+  562 -> 587 of 759.
 
 ## [0.9.0] - 2026-12-12
 
