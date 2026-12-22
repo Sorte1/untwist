@@ -12,8 +12,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::{scope_hazard, AnnexBWrites};
 
-use crate::callable::Callee;
+use crate::callable::{Callee, Lane};
 use crate::error_text::ErrorText;
+use crate::iterable_spreads::spreads_a_copy_chain;
 use counter::Counter;
 use rewrite::Rewrite;
 
@@ -22,6 +23,8 @@ pub const PASS: &str = "remove-afterpack-steps";
 #[derive(Default)]
 pub struct RemoveAfterpackSteps {
     counters: Vec<Counter>,
+    chains_left: bool,
+    module: bool,
     runs_first: bool,
     exported: FxHashSet<SymbolId>,
 }
@@ -33,10 +36,19 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
 fn rewrite<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>, counters: &[Counter]) -> usize {
     let wanted: FxHashSet<_> = counters.iter().map(|counter| counter.step).collect();
     let values = FxHashMap::default();
-    let callee = Callee::new(program, cx.scoping(), &values, cx.opts.unsafe_transforms);
-    let printed = ErrorText::of(program, &callee);
+    let unsafe_lane = cx.opts.unsafe_transforms;
+    let proven = (!unsafe_lane)
+        .then(|| crate::afterpack::iterable_spreads(program, cx.scoping()))
+        .flatten();
+    let lane = Lane {
+        built_ins_intact: unsafe_lane || proven.is_some(),
+        unsafe_lane,
+    };
+    let callee = Callee::with_built_ins(program, cx.scoping(), &values, lane);
+    let iterables = proven.unwrap_or_default();
+    let printed = ErrorText::of_iterables(program, &callee, false, &iterables);
     let droppable = sites::droppable(program, cx.scoping(), &wanted, &printed);
-    let chains = ErrorText::of_machinery(program, &callee, cx.opts.unsafe_transforms);
+    let chains = ErrorText::of_iterables(program, &callee, unsafe_lane, &iterables);
     let mut rewrite = Rewrite::new(cx, true, printed, chains);
     for counter in counters {
         if droppable.partly.contains(&counter.step) {
@@ -50,6 +62,17 @@ fn rewrite<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>, counters: &[Counter])
     }
     rewrite.visit_program(program);
     rewrite.changes
+}
+
+fn unshared(counters: Vec<Counter>, program: &Program<'_>, cx: &Cx<'_, '_>) -> Vec<Counter> {
+    if counters.is_empty() {
+        return counters;
+    }
+    let writes = AnnexBWrites::of(program, cx.scoping());
+    counters
+        .into_iter()
+        .filter(|counter| !writes.may_write(counter.step) && !writes.may_write(counter.count))
+        .collect()
 }
 
 impl<'a> Pass<'a> for RemoveAfterpackSteps {
@@ -84,17 +107,16 @@ impl<'a> Pass<'a> for RemoveAfterpackSteps {
     }
 
     fn exit_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        let mut counters = std::mem::take(&mut self.counters);
-        if counters.is_empty() || scope_hazard(cx.scoping()).is_some() {
+        let counters = std::mem::take(&mut self.counters);
+        if (counters.is_empty() && !self.chains_left) || scope_hazard(cx.scoping()).is_some() {
             return;
         }
-        let writes = AnnexBWrites::of(program, cx.scoping());
-        counters
-            .retain(|counter| !writes.may_write(counter.step) && !writes.may_write(counter.count));
-        if counters.is_empty() {
+        let counters = unshared(counters, program, cx);
+        if counters.is_empty() && !self.chains_left {
             return;
         }
         let changes = rewrite(program, cx, &counters);
+        self.chains_left = !cx.opts.unsafe_transforms && spreads_a_copy_chain(program);
         if changes == 0 {
             return;
         }

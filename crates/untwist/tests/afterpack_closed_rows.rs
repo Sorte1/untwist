@@ -1,0 +1,275 @@
+use untwist::{Options, Pipeline};
+use untwist_testing::node_rows::{self, node_or_skip, Mode};
+
+const REGEXP: &str = "const F = ((rc) => ((p, f) => (k ^ 0 || rc)(p, f)))(globalThis.RegExp);";
+
+const CLASS: &str = "const A = (() => { \"use strict\"; function A(n) { this.n = n; } \
+     Object.defineProperty(A.prototype, \"me\", { value: function () { return this; } }); \
+     return A; })();";
+
+const SUPER: &str = "const B = (() => { \"use strict\"; function B() { this.n = 2; } \
+     Object.setPrototypeOf(B.prototype, A.prototype); \
+     Object.defineProperty(B.prototype, \"me\", { value: function () { \
+     return Reflect.get(Object.getPrototypeOf(B.prototype), \"me\", this).call(this).n; } }); \
+     return B; })();";
+
+const SAY: &str = "const say = (g) => { try { console.log(g()); } catch (e) { \
+     console.log(e.message); } };";
+
+const CHAIN: &str = "[...((p, q) => (p = (ug(), VALUE), q = (ug(), p)))()]";
+
+fn lane(source: &str, unsafe_transforms: bool) -> String {
+    Pipeline::new(Options {
+        unsafe_transforms,
+        ..Options::default()
+    })
+    .run(source)
+    .code()
+    .to_string()
+}
+
+fn default_lane(source: &str) -> String {
+    lane(source, false)
+}
+
+fn unsafe_lane(source: &str) -> String {
+    lane(source, true)
+}
+
+fn node_equal(label: &str, source: &str, runs: &[Mode<'_>]) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = [(label.to_string(), source.to_string())];
+    let wrong = node_rows::mismatches(&node, &rows, runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn both_lanes(label: &str, source: &str) {
+    node_equal(
+        label,
+        source,
+        &[("default", &default_lane), ("unsafe", &unsafe_lane)],
+    );
+}
+
+fn default_only(label: &str, source: &str) {
+    node_equal(label, source, &[("default", &default_lane)]);
+}
+
+fn opaque(body: &str) -> String {
+    format!("let out; (() => {{ var k = +globalThis.NaN & 7; {REGEXP} {CLASS} {body} }})();")
+}
+
+fn counted(before: &str, value: &str, after: &str) -> String {
+    let chain = CHAIN.replace("VALUE", value);
+    format!(
+        "var root; let lexical; (() => {{ var Fv = 0, ug = () => Fv = Fv + 1 | 0; \
+         let local; {SAY} {before} say(() => {chain}.join(\"-\")); {after} }})();"
+    )
+}
+
+fn collapses(label: &str, before: &str, value: &str) {
+    let source = counted(before, value, "");
+    let code = default_lane(&source);
+    assert!(code.contains(&format!("...{value}")), "{label}: {code}");
+    both_lanes(label, &source);
+}
+
+fn keeps(label: &str, before: &str, value: &str, after: &str) {
+    let source = counted(before, value, after);
+    let code = default_lane(&source);
+    assert!(!code.contains(&format!("...{value}")), "{label}: {code}");
+    default_only(label, &source);
+}
+
+#[test]
+fn a_program_with_strict_classes_that_only_prints_folds_in_the_default_lane() {
+    for (label, body) in [
+        (
+            "class.js",
+            "console.log(F(\"a\").source, new A(1).me().n);".to_string(),
+        ),
+        (
+            "super.js",
+            format!("{SUPER} console.log(F(\"a\").source, new B().me());"),
+        ),
+        (
+            "opaque-construct.js",
+            "const N = (c, a) => (k ^ 0 || globalThis.Reflect.construct)(c, a); \
+             console.log(F(\"a\").source, N(globalThis.Error, [\"m\"]).message);"
+                .to_string(),
+        ),
+    ] {
+        let source = opaque(&body);
+        let code = default_lane(&source);
+        assert!(!code.contains("k ^"), "{label}: {code}");
+        both_lanes(label, &source);
+    }
+}
+
+#[test]
+fn a_strict_method_called_on_the_global_object_keeps_the_printed_read() {
+    let source = opaque(
+        "globalThis.f = new A(1).me; const g = globalThis.f(); g[\"Reg\" + \"Exp\"] = 5; \
+         const H = (0, () => (k ^ 0 || globalThis.RegExp)(\"a\")); \
+         try { H(); } catch (e) { console.log(e.message); }",
+    );
+    let code = default_lane(&source);
+    assert!(code.contains("k ^"), "{code}");
+    default_only("global-receiver.js", &source);
+}
+
+#[test]
+fn a_spread_copy_chain_of_a_proven_iterable_collapses_in_the_default_lane() {
+    let generator = "function* (n) { yield n; yield n + 1; }";
+    collapses(
+        "local-generator.js",
+        &format!("local = {generator};"),
+        "local(3)",
+    );
+    collapses(
+        "lexical-generator.js",
+        &format!("lexical = {generator};"),
+        "lexical(3)",
+    );
+    collapses(
+        "root-generator.js",
+        &format!("root = {generator};"),
+        "root(3)",
+    );
+    collapses(
+        "copied-generator.js",
+        &format!("root = {generator}; globalThis.root = root;"),
+        "root(3)",
+    );
+    collapses("set.js", "lexical = new globalThis.Set([1, 2]);", "lexical");
+    collapses(
+        "keyed-set.js",
+        "const R = \"Set\"; lexical = new globalThis[R]([1, 2]);",
+        "lexical",
+    );
+    collapses("const-set.js", "const s = new Set([1, 2]);", "s");
+}
+
+#[test]
+fn a_spread_copy_chain_that_may_not_be_iterable_stays_in_the_default_lane() {
+    let generator = "function* (n) { yield n; }";
+    let made = format!("local = {generator};");
+    keeps(
+        "prototype.js",
+        &format!("{made} local.prototype = {{}};"),
+        "local(3)",
+        "",
+    );
+    keeps(
+        "keyed-prototype.js",
+        &format!("const P = \"prototype\"; {made} local[P] = {{}};"),
+        "local(3)",
+        "",
+    );
+    keeps(
+        "keyed-weak.js",
+        "const R = \"WeakSet\"; local = new globalThis[R]([{}]);",
+        "local",
+        "",
+    );
+    keeps(
+        "computed.js",
+        "local = new Set([1]); local[Symbol.iterator] = 5;",
+        "local",
+        "",
+    );
+    keeps(
+        "defined.js",
+        "local = new Set([1]); Object.defineProperty(local, Symbol.iterator, { value: 5 });",
+        "local",
+        "",
+    );
+    keeps(
+        "proto-iterator.js",
+        "local = new Set([1]); delete Set.prototype[Symbol.iterator];",
+        "local",
+        "",
+    );
+    keeps(
+        "twice.js",
+        &format!("{made} local = () => 5;"),
+        "local(3)",
+        "",
+    );
+    keeps("later.js", "", "local(3)", &made);
+    keeps(
+        "branch.js",
+        &format!("if (globalThis.go) {{ {made} }}"),
+        "local(3)",
+        "",
+    );
+    keeps(
+        "plain.js",
+        "local = function (n) { return n; };",
+        "local(3)",
+        "",
+    );
+    keeps(
+        "async.js",
+        "local = async function* (n) { yield n; };",
+        "local(3)",
+        "",
+    );
+    keeps(
+        "global-name.js",
+        &format!("root = {generator}; globalThis.root = () => 5;"),
+        "root(3)",
+        "",
+    );
+    keeps(
+        "this-name.js",
+        &format!("root = {generator}; (function () {{ this[\"ro\" + \"ot\"] = () => 5; }})();"),
+        "root(3)",
+        "",
+    );
+}
+
+#[test]
+fn a_binding_written_without_an_assignment_keeps_its_chain() {
+    for (label, open, close) in [
+        (
+            "annex-b.js",
+            "(function () { var h; h = new Set([1]); { function h() {} }",
+            "})();",
+        ),
+        (
+            "parameter.js",
+            "(function (h) { var h; h = new Set([1]); arguments[0] = 5;",
+            "})(2);",
+        ),
+        (
+            "arguments.js",
+            "(function () { var h = arguments; h = new Set([1]); arguments[0] = 5; h = 5;",
+            "})(2);",
+        ),
+    ] {
+        let chain = CHAIN.replace("VALUE", "h");
+        let source = format!(
+            "(() => {{ var Fv = 0, ug = () => Fv = Fv + 1 | 0; {SAY} {open} \
+             say(() => {chain}.join(\"-\")); {close} }})();"
+        );
+        let code = default_lane(&source);
+        assert!(!code.contains("...h"), "{label}: {code}");
+        default_only(label, &source);
+    }
+}
+
+#[test]
+fn a_hoisted_function_that_may_run_before_the_assignment_keeps_its_chain() {
+    let chain = CHAIN.replace("VALUE", "local");
+    let source = format!(
+        "(() => {{ var Fv = 0, ug = () => Fv = Fv + 1 | 0; let local; {SAY} \
+         say(early); local = new Set([1]); say(early); \
+         function early() {{ return {chain}.join(\"-\"); }} }})();"
+    );
+    let code = default_lane(&source);
+    assert!(!code.contains("...local"), "{code}");
+    default_only("hoisted.js", &source);
+}

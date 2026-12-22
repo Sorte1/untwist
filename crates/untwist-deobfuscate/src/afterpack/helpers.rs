@@ -3,8 +3,9 @@ use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_span::SPAN;
-use oxc_syntax::operator::{LogicalOperator, UnaryOperator};
-use rustc_hash::FxHashMap;
+use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
+use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_eval::coerce::to_int32;
 
 const GLOBAL: &str = "globalThis";
 const ROUNDS: usize = 4;
@@ -318,8 +319,22 @@ fn boxed<'k, 'a>(object: &'k mut Expression<'a>) -> Option<&'k mut ArrayExpressi
     }
 }
 
+fn number(expr: &Expression<'_>) -> Option<f64> {
+    match expr.without_parentheses() {
+        Expression::NumericLiteral(literal) => Some(literal.value),
+        Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
+            number(&unary.argument).map(|value| -value)
+        }
+        _ => None,
+    }
+}
+
 fn truth(expr: &Expression<'_>) -> Option<bool> {
     match expr.without_parentheses() {
+        Expression::BinaryExpression(binary) if binary.operator == BinaryOperator::BitwiseXOR => {
+            let (left, right) = (number(&binary.left)?, number(&binary.right)?);
+            Some(to_int32(left) != to_int32(right))
+        }
         Expression::BooleanLiteral(literal) => Some(literal.value),
         Expression::NumericLiteral(literal) => {
             Some(literal.value != 0.0 && !literal.value.is_nan())
@@ -422,6 +437,72 @@ fn rewrite<'s, 'a>(program: &mut Program<'a>, alloc: &'a Allocator, mode: Mode<'
     rewrite.changed
 }
 
+#[derive(Default)]
+struct Referenced(FxHashSet<String>);
+
+impl<'a> Visit<'a> for Referenced {
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.0.insert(it.name.to_string());
+    }
+}
+
+struct DropUnread<'s> {
+    read: &'s FxHashSet<String>,
+    changed: bool,
+}
+
+impl DropUnread<'_> {
+    fn never_runs(&self, declarator: &VariableDeclarator<'_>) -> bool {
+        let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+            return false;
+        };
+        let function = matches!(
+            declarator.init.as_ref().map(last_value),
+            Some(Expression::ArrowFunctionExpression(_) | Expression::FunctionExpression(_))
+        );
+        function && !self.read.contains(id.name.as_str())
+    }
+}
+
+fn last_value<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
+    let expr = expr.without_parentheses();
+    let Expression::SequenceExpression(sequence) = expr else {
+        return expr;
+    };
+    match sequence.expressions.as_slice() {
+        [Expression::NumericLiteral(_), value] => value.without_parentheses(),
+        _ => expr,
+    }
+}
+
+impl<'a> VisitMut<'a> for DropUnread<'_> {
+    fn visit_function_body(&mut self, it: &mut FunctionBody<'a>) {
+        walk_mut::walk_function_body(self, it);
+        let before = it.statements.len();
+        it.statements.retain(|statement| {
+            !matches!(statement, Statement::VariableDeclaration(declaration)
+                if declaration.kind == VariableDeclarationKind::Const
+                    && declaration.declarations.iter().all(|it| self.never_runs(it)))
+        });
+        self.changed |= it.statements.len() != before;
+    }
+}
+
+fn drop_unread_functions(program: &mut Program<'_>) {
+    for _ in 0..ROUNDS {
+        let mut read = Referenced::default();
+        read.visit_program(program);
+        let mut unread = DropUnread {
+            read: &read.0,
+            changed: false,
+        };
+        unread.visit_program(program);
+        if !unread.changed {
+            return;
+        }
+    }
+}
+
 pub(crate) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
     if binding_counts(program).contains_key(GLOBAL) {
         return;
@@ -448,4 +529,5 @@ pub(crate) fn simplify<'a>(program: &mut Program<'a>, alloc: &'a Allocator) {
         .collect();
     rewrite(program, alloc, Mode::Forward(&found));
     rewrite(program, alloc, Mode::Construct);
+    drop_unread_functions(program);
 }

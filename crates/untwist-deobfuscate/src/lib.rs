@@ -40,6 +40,7 @@ pub mod immediate_calls;
 mod inert_trees;
 mod inert_vars;
 pub mod init_order;
+mod iterable_spreads;
 pub mod js_confuser;
 pub mod known_bits;
 pub mod layers;

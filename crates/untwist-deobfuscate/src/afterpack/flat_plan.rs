@@ -13,12 +13,12 @@ use untwist_core::semantic::builtins::unpatched_in_every_input;
 use untwist_eval::fold::{const_to_expression, Const};
 
 use super::flat::{mentions, parts, spans_within, value_spans, Flat};
-use super::helpers;
 use super::plan::{call_text, literal_call, unprinted};
 use super::rewrite::apply_edits;
 use super::sandbox::Sandbox;
-use super::view::{constant_reads, every_builtin};
+use super::view::{constant_reads, every_builtin, simplify};
 use crate::afterpack_module::Late;
+use crate::afterpack_opaque::known_reads;
 use crate::bindings::resolved_symbol;
 use crate::hooked::Hooks;
 
@@ -180,7 +180,7 @@ pub(super) fn intact_once_decoded(
         return false;
     }
     remove_declarators(&mut view, &plan.removed);
-    helpers::simplify(&mut view, &allocator);
+    simplify(&mut view, &allocator, &known_reads(program, scoping));
     let view_scoping = build_scoping(&view).scoping;
     unpatched_in_every_input(&view, &view_scoping, every_builtin())
 }
