@@ -122,7 +122,7 @@ unminify pass, on the program as the deobfuscate stage left it.
   statement that may run other code: anything but the runtime itself, function declarations,
   `var`s of functions or of another binding, methods assigned to a declared function's
   `prototype`, Closure's own `setPrototypeOf` probe, polyfill registrations of the two kinds
-  below, and `var`s of template objects made by the trusted template helpers from arrays of
+  below, `var`s of a literal, and `var`s of template objects made by the trusted template helpers from arrays of
   string literals (Closure declares them before the rest of its runtime, so a helper such as
   `getRestArguments` defined after them is still usable).
 - **`$jscomp.global` becomes `globalThis`** (default lane). Closure computes it from
@@ -264,9 +264,19 @@ unminify pass, on the program as the deobfuscate stage left it.
   are written holds the same values as the bindings, and no property name `Object.prototype`
   has is restored. A `for (;;)` loop over `makeIterator` whose iterator replaces a parameter
   (`a = $jscomp.makeIterator(a)`) becomes a `for...of` loop like the declared form.
-- **Removing the runtime (`--unsafe` only).** Trusted definitions nothing reads any more, and
-  the `$jscomp` namespace once nothing uses it, are removed: they are script-level bindings, so
-  this is the unsafe lane's premise that nothing reads them through the global object.
+- **Removing the runtime.** Trusted definitions nothing reads any more, and the `$jscomp`
+  namespace once nothing uses it, are removed under `--unsafe`: they are script-level bindings, so
+  this is the unsafe lane's premise that nothing reads them through the global object. So are the
+  top-level functions and literal `var`s that only a removed polyfill registration read. The
+  default lane removes them only where the top level is a function or module scope (a `.cjs` or
+  `--source-type commonjs` input, or a module), when the program has no direct `eval` and no
+  `with`, and every definition that runs code comes before the first statement that may run other
+  code. In a classic script the names stay: another script can read them.
+- **Computed members (default lane).** Closure lowers `{[Symbol.iterator]() { … }}` to `var t =
+  {}; t[Symbol.iterator] = function () { … };`. When the built-in scan, outside the runtime, finds
+  `Object` and `Symbol` unwritten, `Symbol` is the global and the function does not name `t`, the
+  assignment moves into the literal it directly follows. Only `Symbol.iterator` and
+  `Symbol.asyncIterator` keys are taken.
 - **Classes (`--unsafe` only).** Closure compiles a class to a constructor function, method
   assignments to its `prototype` or to the function itself, accessors defined with
   `$jscomp.global.Object.defineProperties` (both `configurable` and `enumerable` true), and for a
@@ -346,9 +356,17 @@ unminify pass, on the program as the deobfuscate stage left it.
   `enterCatchBlock`, `enterFinallyBlock`, `leaveTryBlock` and `leaveFinallyBlock` a `try`
   statement. Every address must reach the same catch and finally addresses as the restored
   `try` gives it, and a jump may leave a `try` with a `finally` only through that `finally`;
-  otherwise the function keeps its state machine. So does a program that reads `this`,
-  `arguments` or `ctx` other than through these calls, that calls `jumpThroughFinallyBlocks` or
-  `forIn`, or enters a `finally` block with a depth (`enterFinallyBlock(c, f, depth)`,
+  otherwise the function keeps its state machine. `ctx.jumpThroughFinallyBlocks(n)` is such a
+  jump, a `break` or `continue` out of the `try`, and `n = 0` is a `return;`. The runtime decides
+  by comparing addresses, so the call is restored only when every `finally` the jump leaves has
+  an address not below `n` and the `finally` around the target, if any, has one below it. A
+  `break` that ends a `for...of` loop from inside such a `try` jumps to the address of the loop's
+  own `finally`, which the runtime then runs twice (Closure's output calls the iterator's
+  `return` twice), so it keeps the state machine. So does a program that reads `this`,
+  `arguments` or `ctx` other than through these calls, that calls `forIn` (it tests `key in
+  object` before every step, which throws for a string and asks a proxy where a native `for...in`
+  does not), whose program takes no parameter (`ADVANCED` drops it from an async function that only
+  throws), or enters a `finally` block with a depth (`enterFinallyBlock(c, f, depth)`,
   `leaveFinallyBlock(n, depth)`) other than the number of `finally` blocks around it, a getter or
   setter, and every
   function when any `$jscomp.generator` or `$jscomp.asyncExecutePromiseGenerator` definition is
@@ -375,7 +393,7 @@ unminify pass, on the program as the deobfuscate stage left it.
   `prototype` assignments and the runtime functions that build them, and every method assigned
   to either `prototype` must be recognised; otherwise every generator keeps its state machine.
   A program that reads another context field or calls a method with no restored meaning
-  (`jumpThroughFinallyBlocks`, `forIn`) keeps its own. Once no generator needs it, the renamed
+  (`forIn`) keeps its own. Once no generator needs it, the renamed
   runtime, its `prototype` assignments and Closure's `setPrototypeOf` probe are removed like
   the rest of the runtime.
 - **Async generators and `for await` (`--unsafe` only).** A function whose body is only `return

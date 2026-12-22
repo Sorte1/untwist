@@ -42,6 +42,7 @@ pub enum Exit {
         catch: u32,
     },
     LeaveFinally(u32, u32),
+    Through(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,6 +141,13 @@ impl Ctx<'_> {
     fn is_address_read(&self, expression: &Expression<'_>) -> bool {
         self.call(expression)
             .is_some_and(|(name, args)| name == "getNextAddressJsc" && args.is_empty())
+    }
+}
+
+fn through(target: u32) -> Exit {
+    match target {
+        0 => Exit::Return(None),
+        target => Exit::Through(target),
     }
 }
 
@@ -478,6 +486,7 @@ impl<'a> Builder<'_, '_, 'a, '_> {
             "enterCatchBlock" => return Some(vec![self.expression_leaf(expression)?]),
             "jumpTo" if args.len() == 1 => Sp::Settle(Exit::Goto(arg(0)??)),
             "jumpToEnd" if args.is_empty() => Sp::Settle(Exit::Goto(0)),
+            "jumpThroughFinallyBlocks" if args.len() == 1 => Sp::Settle(through(arg(0)??)),
             "leaveTryBlock" if (1..=2).contains(&args.len()) => Sp::Settle(Exit::LeaveTry {
                 next: arg(0)??,
                 catch: arg(1)?.unwrap_or(0),
@@ -531,6 +540,7 @@ impl<'a> Builder<'_, '_, 'a, '_> {
             },
             "jumpTo" if args.len() == 1 => Exit::Goto(arg(0)??),
             "jumpToEnd" if args.is_empty() => Exit::Goto(0),
+            "jumpThroughFinallyBlocks" if args.len() == 1 => through(arg(0)??),
             "return" if args.is_empty() => Exit::Return(None),
             "return" if args.len() == 1 => Exit::Return(Some(self.value(args, 0)?)),
             "leaveTryBlock" if (1..=2).contains(&args.len()) => Exit::LeaveTry {

@@ -1,0 +1,6 @@
+a,f1,f2,b,f3
+a,f1,f2
+0:0,in,in,out,1:0,in,1:1,in,in,out,end
+in00,in01,out0,in10,in11,in12,out1
+[{"value":"0:0","done":false},{"value":"in","done":false},{"value":"out","done":false},{"value":4,"done":true},{"done":true}]
+1,e:x,2

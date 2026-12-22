@@ -205,7 +205,9 @@ fn targets(event: Ev, out: &mut Vec<u32>) {
             out.push(finally);
         }
         Ev::Exit(Exit::Yield { resume, .. }) => out.push(resume),
-        Ev::Exit(Exit::Goto(next) | Exit::LeaveFinally(next, _)) => out.push(next),
+        Ev::Exit(Exit::Goto(next) | Exit::LeaveFinally(next, _) | Exit::Through(next)) => {
+            out.push(next);
+        }
         Ev::Exit(Exit::LeaveTry { next, catch }) => {
             out.push(next);
             out.push(catch);

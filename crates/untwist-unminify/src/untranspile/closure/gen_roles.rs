@@ -390,7 +390,7 @@ fn inline_async(finder: &Finder<'_, '_, '_>) -> Option<InlineAsync> {
 fn usable(method: Method) -> bool {
     !matches!(
         method,
-        Method::Next | Method::Throw | Method::JumpThrough | Method::ForIn | Method::GetNext
+        Method::Next | Method::Throw | Method::ForIn | Method::GetNext
     )
 }
 

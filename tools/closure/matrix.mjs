@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
 const OUT = join(REPO, "fixtures/closure");
-const SOURCES = join(REPO, "tools/untranspile/features");
+const SOURCES = [join(REPO, "tools/untranspile/features"), join(HERE, "features")];
 const RUNNER = join(REPO, "tools/unpack-run.mjs");
 const require = createRequire(join(HERE, "package.json"));
 const JAR = join(dirname(require.resolve("google-closure-compiler-java/package.json")), "compiler.jar");
@@ -50,19 +50,19 @@ function clean() {
 }
 
 function features() {
-  return readdirSync(SOURCES)
-    .filter((name) => name.endsWith(".js"))
-    .map((name) => name.slice(0, -3))
-    .sort();
+  return SOURCES.flatMap((dir) => readdirSync(dir).map((name) => join(dir, name)))
+    .filter((path) => path.endsWith(".js"))
+    .map((path) => ({ feature: basename(path, ".js"), path }))
+    .sort((a, b) => (a.feature < b.feature ? -1 : 1));
 }
 
 function main() {
   clean();
   const work = mkdtempSync(join(tmpdir(), "untwist-closure-"));
   const rows = [];
-  for (const feature of features()) {
+  for (const { feature, path } of features()) {
     const source = join(work, `${feature}.js`);
-    writeFileSync(source, readFileSync(join(SOURCES, `${feature}.js`), "utf8"));
+    writeFileSync(source, readFileSync(path, "utf8"));
     const expected = run(source);
     if (expected.status !== 0) continue;
     writeFileSync(join(OUT, "expected", `${feature}.stdout`), expected.stdout);
@@ -75,7 +75,7 @@ function main() {
       const behaviour = ran.status === 0 && ran.stdout === expected.stdout ? "node" : "residue-only:obfuscated-differs";
       const { level, out } = CELLS[cell];
       const options = `--compilation_level ${level} --language_in ECMASCRIPT_NEXT --language_out ${out}`;
-      rows.push([file, cell, relative(REPO, join(SOURCES, `${feature}.js`)), 0, `google-closure-compiler@${VERSION}`, behaviour, options, sha256(code)].join("\t"));
+      rows.push([file, cell, relative(REPO, path), 0, `google-closure-compiler@${VERSION}`, behaviour, options, sha256(code)].join("\t"));
     }
   }
   rmSync(work, { recursive: true, force: true });

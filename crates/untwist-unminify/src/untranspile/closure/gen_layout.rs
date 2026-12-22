@@ -46,16 +46,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn labels(&self) -> FxHashMap<Ix, u32> {
-        self.order
-            .iter()
-            .enumerate()
-            .map(|(label, ix)| (*ix, label as u32))
-            .collect()
+    pub fn region_started_by(&self, ix: Ix) -> Option<usize> {
+        self.regions.iter().position(|region| region.start == ix)
     }
 
-    pub fn started_by(&self, ix: Ix) -> Option<&Region> {
-        self.regions.iter().find(|region| region.start == ix)
+    fn started_by(&self, ix: Ix) -> Option<&Region> {
+        self.regions.get(self.region_started_by(ix)?)
     }
 
     pub fn finally_of(&self, ix: Ix) -> Option<&Region> {
@@ -70,9 +66,52 @@ impl Layout {
             .find(|region| region.catch.map(|(node, _)| node) == Some(ix))
     }
 
+    fn last_position(&self, index: usize) -> Option<usize> {
+        self.order.iter().rposition(|ix| {
+            self.places
+                .get(ix)
+                .is_some_and(|place| place.iter().any(|(region, _)| *region == index))
+        })
+    }
+
+    pub fn spots(&self) -> Option<Vec<Spot>> {
+        let mut landings: Vec<Vec<usize>> = vec![Vec::new(); self.order.len()];
+        for (index, region) in self.regions.iter().enumerate() {
+            let last = self.last_position(index)?;
+            if self.order.get(last + 1) != Some(&region.end) {
+                landings.get_mut(last)?.push(index);
+            }
+        }
+        let mut spots = Vec::new();
+        for (ix, mut ended) in self.order.iter().zip(landings) {
+            spots.push(Spot::Node(*ix));
+            ended.sort_by_key(|index| std::cmp::Reverse(self.regions[*index].outer.len()));
+            spots.extend(ended.into_iter().map(Spot::Landing));
+        }
+        Some(spots)
+    }
+
+    pub fn completes(&self, from: Ix, edge: Edge) -> Option<usize> {
+        let (index, part) = self.places.get(&from)?.last().copied()?;
+        let region = self.regions.get(index)?;
+        let finally = region.finally.map(|(ix, _)| ix);
+        let done = match edge {
+            Edge::Plain(target) => finally == Some(target),
+            Edge::LeaveTry(target, _) => finally == Some(target) || region.end == target,
+            Edge::LeaveFinally(_) | Edge::Through(..) => false,
+        };
+        (part != Part::Finally && done).then_some(index)
+    }
+
     fn handler_entry(&self, ix: Ix) -> bool {
         self.finally_of(ix).is_some() || self.catch_of(ix).is_some()
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Spot {
+    Node(Ix),
+    Landing(usize),
 }
 
 fn try_op(lead: Lead) -> Option<(Option<u32>, Option<u32>)> {
@@ -83,6 +122,29 @@ fn try_op(lead: Lead) -> Option<(Option<u32>, Option<u32>)> {
         Lead::Op(Op::FinallyOnly(finally)) if finally != 0 => Some((None, Some(finally))),
         _ => None,
     }
+}
+
+#[derive(Clone, Copy)]
+struct Leaving {
+    ix: Ix,
+    through: Option<u32>,
+}
+
+impl Leaving {
+    fn plain(ix: Ix) -> Self {
+        Self { ix, through: None }
+    }
+}
+
+fn enclosing_finally(regions: &[Region], place: &[(usize, Part)]) -> Option<u32> {
+    for (index, part) in place.iter().rev() {
+        let region = regions.get(*index)?;
+        match region.finally {
+            Some((_, address)) if *part != Part::Finally => return Some(address),
+            _ => {}
+        }
+    }
+    Some(0)
 }
 
 struct Placer<'g> {
@@ -115,7 +177,9 @@ impl Placer<'_> {
         stops: &[Ix],
         place: &Place,
         items: &mut Vec<Item>,
-    ) -> Option<Vec<Ix>> {
+    ) -> Option<Vec<Leaving>> {
+        let finally = enclosing_finally(&self.regions, place)?;
+        let stays = |leaving: &Leaving| leaving.through.is_none_or(|target| finally < target);
         let mut queue = VecDeque::from([entry]);
         let mut exits = Vec::new();
         let mut first = true;
@@ -125,14 +189,17 @@ impl Placer<'_> {
             if !opening
                 && (ix == self.graph.end || stops.contains(&ix) || self.places.contains_key(&ix))
             {
-                exits.push(ix);
+                exits.push(Leaving::plain(ix));
                 continue;
             }
             if !(opening && own) && self.is_try(ix) {
                 let (index, end, leaving) = self.region(ix, place)?;
                 items.push(Item::Region(index));
                 queue.push_back(end);
-                queue.extend(leaving);
+                let (inner, outer): (Vec<Leaving>, Vec<Leaving>) =
+                    leaving.into_iter().partition(stays);
+                queue.extend(inner.into_iter().map(|leaving| leaving.ix));
+                exits.extend(outer);
                 continue;
             }
             self.put(ix, place)?;
@@ -140,7 +207,19 @@ impl Placer<'_> {
             for edge in self.graph.edges(ix)? {
                 match edge {
                     Edge::Plain(target) => queue.push_back(target),
-                    Edge::LeaveTry(target, _) | Edge::LeaveFinally(target) => exits.push(target),
+                    Edge::LeaveTry(target, _) | Edge::LeaveFinally(target) => {
+                        exits.push(Leaving::plain(target));
+                    }
+                    Edge::Through(target, address) => {
+                        let leaving = Leaving {
+                            ix: target,
+                            through: Some(address),
+                        };
+                        match stays(&leaving) {
+                            true => queue.push_back(target),
+                            false => exits.push(leaving),
+                        }
+                    }
                 }
             }
         }
@@ -175,7 +254,7 @@ impl Placer<'_> {
         }
     }
 
-    fn region(&mut self, start: Ix, outer: &Place) -> Option<(usize, Ix, Vec<Ix>)> {
+    fn region(&mut self, start: Ix, outer: &Place) -> Option<(usize, Ix, Vec<Leaving>)> {
         self.budget = self.budget.checked_sub(1)?;
         (outer.len() < MAX_NESTING && self.regions.iter().all(|region| region.start != start))
             .then_some(())?;
@@ -244,7 +323,7 @@ impl Placer<'_> {
         let region = self.regions.get_mut(index)?;
         region.end = end;
         region.parts = parts;
-        leaving.retain(|ix| *ix != end && !stops.contains(ix));
+        leaving.retain(|leaving| leaving.ix != end && !stops.contains(&leaving.ix));
         Some((index, end, leaving))
     }
 }
@@ -285,7 +364,8 @@ pub fn layout(graph: &Graph) -> Option<Layout> {
         if placer.places.contains_key(&ix) || ix == graph.end {
             continue;
         }
-        queue.extend(placer.part((ix, false), &[], &top, &mut items)?);
+        let leaving = placer.part((ix, false), &[], &top, &mut items)?;
+        queue.extend(leaving.into_iter().map(|leaving| leaving.ix));
     }
     let mut order = Vec::new();
     flatten(&items, &placer.regions, &mut order)?;
@@ -369,6 +449,22 @@ fn context(layout: &Layout, ix: Ix) -> Option<&Place> {
     }
 }
 
+fn passes(
+    layout: &Layout,
+    (exited, to): (&[(usize, Part)], &[(usize, Part)]),
+    address: u32,
+) -> Option<bool> {
+    let mut crossed = true;
+    for (index, part) in exited {
+        if let (Some((_, finally)), true) =
+            (layout.regions.get(*index)?.finally, *part != Part::Finally)
+        {
+            crossed &= finally >= address;
+        }
+    }
+    Some(crossed && enclosing_finally(&layout.regions, to)? < address)
+}
+
 pub fn jump(layout: &Layout, from: Ix, edge: Edge) -> Option<Ix> {
     let place = layout.places.get(&from)?;
     let innermost = place.last().copied();
@@ -392,6 +488,9 @@ pub fn jump(layout: &Layout, from: Ix, edge: Edge) -> Option<Ix> {
     let to = context(layout, target)?;
     (to.len() <= place.len() && place.get(..to.len())? == to.as_slice()).then_some(())?;
     let exited = place.get(to.len()..)?;
+    if let Edge::Through(_, address) = edge {
+        return passes(layout, (exited, to), address)?.then_some(target);
+    }
     for (depth, (index, part)) in exited.iter().rev().enumerate() {
         let region = layout.regions.get(*index)?;
         let guarded = region.finally.is_some() || *part == Part::Finally;

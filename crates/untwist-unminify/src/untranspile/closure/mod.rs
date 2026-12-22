@@ -2,11 +2,14 @@ use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
+use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass, PassCtor};
 use untwist_core::semantic::builtins::{scan_outside, Builtins, Reliance};
-use untwist_core::semantic::{has_module_syntax, is_shared_global};
+use untwist_core::semantic::{
+    has_module_syntax, is_shared_global, scope_hazard, top_level_is_local,
+};
 
 mod advanced;
 mod agen_roles;
@@ -54,14 +57,17 @@ mod namespace;
 mod object_pattern;
 mod object_rest;
 mod object_spread;
+mod orphans;
 mod param_pattern;
 mod polyfill;
 pub mod prints;
 mod prototypes;
+mod quiet;
 mod rest;
 mod rest_loop;
 mod runtime;
 mod sweep;
+mod symbol_members;
 mod template;
 mod template_tag;
 pub(crate) mod walk;
@@ -77,6 +83,11 @@ const RELIED_ON: Reliance = Reliance {
         "Object", "Array", "String", "Symbol", "Reflect", "Map", "Set", "WeakMap", "WeakSet",
         "Promise", "Math", "Number", "Iterator", "Function", "Proxy",
     ],
+    members: &[],
+};
+
+const MEMBER_RELIED_ON: Reliance = Reliance {
+    roots: &["Object", "Symbol"],
     members: &[],
 };
 
@@ -167,7 +178,9 @@ fn inert(
     if let Some(call) = calls.iter().find(|call| call.at == at) {
         return call.inert();
     }
-    if template::template_temps(statement, at, runtime, scoping) {
+    if template::template_temps(statement, at, runtime, scoping)
+        || renames_itself(statement, at, runtime, scoping)
+    {
         return true;
     }
     let known = runtime.is_definition_at(at)
@@ -180,9 +193,49 @@ fn inert(
         || matches!(statement, Statement::VariableDeclaration(declaration)
         if declaration.kind == VariableDeclarationKind::Var
             && declaration.declarations.iter().all(|declarator| {
-                declarator.init.as_ref().is_none_or(namespace::is_function)
+                declarator
+                    .init
+                    .as_ref()
+                    .is_none_or(|init| namespace::is_function(init) || orphans::is_literal(init))
                     || is_namespace_init(declarator, runtime)
             }))
+}
+
+fn renames_itself(
+    statement: &Statement<'_>,
+    at: usize,
+    runtime: &Runtime,
+    scoping: &Scoping,
+) -> bool {
+    let (Some(root), Statement::ExpressionStatement(statement)) = (runtime.namespace, statement)
+    else {
+        return false;
+    };
+    let Expression::AssignmentExpression(assign) = statement.expression.without_parentheses()
+    else {
+        return false;
+    };
+    let AssignmentTarget::ComputedMemberExpression(member) = &assign.left else {
+        return false;
+    };
+    let Expression::StringLiteral(key) = member.expression.without_parentheses() else {
+        return false;
+    };
+    let Some(object) = chain::path_of(&member.object, root, scoping) else {
+        return false;
+    };
+    let Some(name) = key.value.as_str() else {
+        return false;
+    };
+    let path = format!("{object}.{name}");
+    assign.operator == AssignmentOperator::Assign
+        && !member.optional
+        && chain::path_of(&assign.right, root, scoping).as_ref() == Some(&path)
+        && runtime.definitions.iter().any(|definition| {
+            definition.at < at
+                && definition.recognised
+                && definition.key == runtime::Key::Path(path.clone())
+        })
 }
 
 fn is_namespace_init(declarator: &VariableDeclarator<'_>, runtime: &Runtime) -> bool {
@@ -292,19 +345,43 @@ fn removable(runtime: &Runtime, calls: &[Call]) -> Removal {
 fn builtins_verdict(
     program: &Program<'_>,
     scoping: &Scoping,
-    runtime: &Runtime,
-    removal: &Removal,
+    skipped: &FxHashSet<Span>,
     reliance: &Reliance,
 ) -> Builtins {
-    let mut skipped: FxHashSet<Span> = runtime.trusted_spans().into_iter().collect();
-    skipped.extend(removal.spans.iter().copied());
     scan_outside(
         program,
         scoping,
         has_module_syntax(program),
         reliance,
-        &skipped,
+        skipped,
     )
+}
+
+fn runtime_spans(
+    program: &Program<'_>,
+    runtime: &Runtime,
+    removal: &Removal,
+    cx: &Cx<'_, '_>,
+) -> FxHashSet<Span> {
+    let mut skipped: FxHashSet<Span> = runtime.trusted_spans().into_iter().collect();
+    skipped.extend(removal.spans.iter().copied());
+    if !cx.opts.unsafe_transforms {
+        skipped.extend(quiet::spans(program, runtime, &removal.spans, cx.scoping()));
+    }
+    skipped
+}
+
+fn sweeps_locals(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> bool {
+    top_level_is_local(program)
+        && scope_hazard(scoping).is_none()
+        && runtime
+            .definitions
+            .iter()
+            .filter(|definition| runtime.trusted(definition))
+            .filter(|definition| {
+                definition.eager || matches!(definition.key, runtime::Key::Path(_))
+            })
+            .all(|definition| definition.at < runtime.opaque_at)
 }
 
 fn remove_calls<'a>(program: &mut Program<'a>, spans: &FxHashSet<Span>, cx: &Cx<'a, '_>) -> usize {
@@ -342,9 +419,9 @@ impl ClosureRuntime {
             .collect();
         let mut changes = global::rewrite(program, &runtime, cx);
         let removal = removable(&runtime, &calls);
-        let verdict = builtins_verdict(program, cx.scoping(), &runtime, &removal, &RELIED_ON);
-        let loops_scanned =
-            builtins_verdict(program, cx.scoping(), &runtime, &removal, &LOOP_RELIED_ON);
+        let skipped = runtime_spans(program, &runtime, &removal, cx);
+        let verdict = builtins_verdict(program, cx.scoping(), &skipped, &RELIED_ON);
+        let loops_scanned = builtins_verdict(program, cx.scoping(), &skipped, &LOOP_RELIED_ON);
         let unsafe_transforms = cx.opts.unsafe_transforms;
         let scanned_ok = verdict.allows_safe(unsafe_transforms);
         let spans: FxHashSet<Span> = calls
@@ -356,6 +433,11 @@ impl ClosureRuntime {
         if spans.len() < removal.spans.len() {
             cx.note(UNTRANSPILE_CLOSURE_KEPT, None);
         }
+        let sweeps_locals = !unsafe_transforms && sweeps_locals(program, &runtime, cx.scoping());
+        let mut orphaned = match unsafe_transforms || sweeps_locals {
+            true => orphans::definitions(program, &runtime, &spans, cx.scoping()),
+            false => Vec::new(),
+        };
         changes += remove_calls(program, &spans, cx);
         if !unsafe_transforms && scanned_ok {
             let lane = generators::Lane {
@@ -363,6 +445,13 @@ impl ClosureRuntime {
                 literal_only: true,
             };
             changes += generators::convert(program, &runtime, &lane, &mut Vec::new(), cx);
+        }
+        if !unsafe_transforms
+            && scope_hazard(cx.scoping()).is_none()
+            && builtins_verdict(program, cx.scoping(), &skipped, &MEMBER_RELIED_ON)
+                .allows_safe(false)
+        {
+            changes += symbol_members::merge(program, cx);
         }
         if !unsafe_transforms && loops_scanned.allows_safe(false) {
             changes += loop_objects::convert(program, cx);
@@ -382,6 +471,7 @@ impl ClosureRuntime {
                 runtime.definitions.extend(registered);
             }
             changes += loop_objects::convert(program, cx);
+            runtime.definitions.append(&mut orphaned);
             self.pending = iterate::prepare(program, &runtime, cx);
             let none = FxHashSet::default();
             let removed = self
@@ -389,6 +479,10 @@ impl ClosureRuntime {
                 .as_ref()
                 .map_or(&none, |pending| &pending.removed);
             changes += sweep::sweep(program, &runtime, removed, cx);
+        }
+        if sweeps_locals {
+            runtime.definitions.append(&mut orphaned);
+            changes += sweep::sweep(program, &runtime, &FxHashSet::default(), cx);
         }
         changes
     }

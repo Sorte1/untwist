@@ -15,7 +15,7 @@ use super::super::machine::{Loc, Part as SlotPart, Slot, Target, Term, TryRegion
 use super::super::machine_check::Reads;
 use super::super::machine_read::{Machinery, Parsed, Read};
 use super::gen_graph::{Edge, Graph, Ix, Lead, Tail};
-use super::gen_layout::{jump, Layout};
+use super::gen_layout::{jump, Layout, Spot};
 use super::gen_spine::{number, Exit, Op, Spine};
 
 const CTX: &str = "$jscomp$ctx";
@@ -187,7 +187,7 @@ impl<'a> Machinery<'a> for Closure<'_> {
 struct Builder<'b, 'a, 'c> {
     graph: &'b Graph,
     layout: &'b Layout,
-    labels: FxHashMap<Ix, u32>,
+    labels: FxHashMap<Spot, u32>,
     spine: &'b mut Spine<'a>,
     cx: &'b Cx<'a, 'c>,
 }
@@ -219,12 +219,33 @@ impl<'a> Builder<'_, 'a, '_> {
     }
 
     fn label(&self, ix: Ix) -> Option<u32> {
-        self.labels.get(&ix).copied()
+        self.labels.get(&Spot::Node(ix)).copied()
+    }
+
+    fn end_label(&self, index: usize) -> Option<u32> {
+        match self.labels.get(&Spot::Landing(index)) {
+            Some(label) => Some(*label),
+            None => self.label(self.layout.regions.get(index)?.end),
+        }
+    }
+
+    fn arrival(&self, from: Ix, edge: Edge) -> Option<u32> {
+        let target = jump(self.layout, from, edge)?;
+        match self.layout.completes(from, edge) {
+            Some(index) => self.end_label(index),
+            None => self.label(target),
+        }
     }
 
     fn goto(&self, from: Ix, edge: Edge) -> Option<Statement<'a>> {
-        let target = jump(self.layout, from, edge)?;
-        Some(self.returned("jumpTo", vec![self.number(self.label(target)?)]))
+        let label = self.arrival(from, edge)?;
+        Some(self.returned("jumpTo", vec![self.number(label)]))
+    }
+
+    fn landing(&self, index: usize) -> Option<AVec<'a, Statement<'a>>> {
+        let end = self.label(self.layout.regions.get(index)?.end)?;
+        let jump = self.returned("jumpTo", vec![self.number(end)]);
+        Some(AVec::from_iter_in([jump], self.cx))
     }
 
     fn leaf(&mut self, id: usize) -> Option<Statement<'a>> {
@@ -246,7 +267,8 @@ impl<'a> Builder<'_, 'a, '_> {
                 ));
             }
             Lead::Op(_) => {
-                let region = self.layout.started_by(ix)?;
+                let index = self.layout.region_started_by(ix)?;
+                let region = self.layout.regions.get(index)?;
                 let part = |found: Option<(Ix, u32)>| match found {
                     Some((node, _)) => self.label(node),
                     None => Some(0),
@@ -255,7 +277,7 @@ impl<'a> Builder<'_, 'a, '_> {
                     self.number(self.label(region.start)?),
                     self.number(part(region.catch)?),
                     self.number(part(region.finally)?),
-                    self.number(self.label(region.end)?),
+                    self.number(self.end_label(index)?),
                 ];
                 let marker = self.call("trys", args);
                 out.push(Statement::new_expression_statement(SPAN, marker, self.cx));
@@ -272,10 +294,10 @@ impl<'a> Builder<'_, 'a, '_> {
                 resume,
                 delegate,
             } => {
-                let target = jump(self.layout, ix, Edge::Plain(self.graph.node_of(resume)?))?;
+                let resume = self.arrival(ix, Edge::Plain(self.graph.node_of(resume)?))?;
                 let value = Argument::from(self.expr(value)?);
                 let name = if delegate { "yieldAll" } else { "yield" };
-                self.returned(name, vec![value, self.number(self.label(target)?)])
+                self.returned(name, vec![value, self.number(resume)])
             }
             Exit::Goto(next) => self.goto(ix, Edge::Plain(self.graph.node_of(next)?))?,
             Exit::LeaveTry { next, catch } => {
@@ -289,6 +311,7 @@ impl<'a> Builder<'_, 'a, '_> {
                 )?;
                 self.returned("leaveFinallyBlock", Vec::new())
             }
+            Exit::Through(next) => self.goto(ix, Edge::Through(self.graph.node_of(next)?, next))?,
             Exit::Return(None) => self.returned("return", Vec::new()),
             Exit::Return(Some(value)) => {
                 let value = Argument::from(self.expr(value)?);
@@ -336,20 +359,31 @@ impl<'a> Builder<'_, 'a, '_> {
     }
 }
 
+fn labels(spots: &[Spot]) -> FxHashMap<Spot, u32> {
+    spots.iter().copied().zip(0..).collect()
+}
+
 pub fn cases<'a>(
     graph: &Graph,
     layout: &Layout,
     spine: &mut Spine<'a>,
     cx: &Cx<'a, '_>,
 ) -> Option<Vec<AVec<'a, Statement<'a>>>> {
+    let spots = layout.spots()?;
     let mut builder = Builder {
         graph,
         layout,
-        labels: layout.labels(),
+        labels: labels(&spots),
         spine,
         cx,
     };
-    layout.order.iter().map(|ix| builder.case(*ix)).collect()
+    spots
+        .iter()
+        .map(|spot| match spot {
+            Spot::Node(ix) => builder.case(*ix),
+            Spot::Landing(index) => builder.landing(*index),
+        })
+        .collect()
 }
 
 struct Leftover<'s> {
