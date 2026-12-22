@@ -5,6 +5,8 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolFlags;
 
+use crate::semantic::AnnexBWrites;
+
 use super::allow::{Root, BUILTIN_ROOTS};
 use super::modules::LOADERS;
 use super::reach::{
@@ -90,11 +92,16 @@ fn holds(scan: &Scan<'_>, question: Question) -> bool {
 
 fn declares_a_script_global(scan: &Scan<'_>) -> bool {
     let root = scan.scoping.root_scope_id();
-    scan.scoping.get_bindings(root).iter().any(|(_, symbol)| {
+    let declared = scan.scoping.get_bindings(root).iter().any(|(_, symbol)| {
         scan.scoping
             .symbol_flags(*symbol)
             .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
-    })
+    });
+    declared
+        || AnnexBWrites::of(scan.program, scan.scoping)
+            .functions()
+            .iter()
+            .any(|function| function.var_scope == root)
 }
 
 fn only_language_names(scan: &Scan<'_>, question: Question) -> bool {

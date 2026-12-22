@@ -207,3 +207,12 @@ fn a_primitive_read_off_a_branch_that_may_be_the_global_object_keeps_a_program_c
         Builtins::Aliased,
     );
 }
+
+#[test]
+fn a_block_function_that_becomes_a_script_global_opens_a_program() {
+    all_with(
+        CLASS,
+        &["{ function parseInt() {} } console.log(new A(1).me().n);"],
+        Builtins::Aliased,
+    );
+}
