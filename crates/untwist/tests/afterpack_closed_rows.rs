@@ -355,3 +355,113 @@ fn a_write_inside_a_loop_head_keeps_its_chain() {
         keeps(&format!("head-{index}.js"), &before, "local", "");
     }
 }
+
+#[test]
+fn a_spread_reached_without_running_the_assignment_keeps_its_chain() {
+    let chain = CHAIN.replace("VALUE", "x");
+    let show = format!("say(() => {chain}.join(\"-\"));");
+    for (label, params, body) in [
+        (
+            "switch-later-case.js",
+            "",
+            format!("var x; switch (2) {{ case 1: x = [1, 2]; case 2: {show} }}"),
+        ),
+        (
+            "switch-order.js",
+            "",
+            format!(
+                "var x; for (const i of [2, 1]) switch (i) {{ \
+                 case 2: {show} break; case 1: x = [1, 2]; }}"
+            ),
+        ),
+        (
+            "loop.js",
+            "",
+            format!("var x; for (let i = 0; i < 2; i++) {{ {show} x = [1, 2]; }}"),
+        ),
+        (
+            "break.js",
+            "",
+            format!("var x; l: {{ if (Fv === 0) break l; x = [1, 2]; }} {show}"),
+        ),
+        (
+            "finally.js",
+            "",
+            format!(
+                "var x; try {{ try {{ null.a; x = [1, 2]; }} finally {{ {show} }} }} catch {{}}"
+            ),
+        ),
+        (
+            "closure.js",
+            "",
+            format!("var x; const g = () => {chain}.join(\"-\"); say(g); x = [1, 2]; say(g);"),
+        ),
+        (
+            "method.js",
+            "",
+            format!(
+                "var x; class Q {{ m() {{ return {chain}.join(\"-\"); }} }} \
+                 say(() => new Q().m()); x = [1, 2];"
+            ),
+        ),
+        (
+            "generator.js",
+            "",
+            format!("var x; function* g() {{ yield 1; x = [1, 2]; }} g().next(); {show}"),
+        ),
+        (
+            "arguments.js",
+            "x",
+            format!("var x; x = [1, 2]; arguments[0] = 5; {show}"),
+        ),
+        (
+            "arguments-alias.js",
+            "x",
+            format!("var x; const a = arguments; x = [1, 2]; a[0] = 5; {show}"),
+        ),
+        (
+            "arguments-arrow.js",
+            "x",
+            format!("var x; x = [1, 2]; (() => {{ arguments[0] = 5; }})(); {show}"),
+        ),
+        (
+            "eval.js",
+            "",
+            format!("var x; x = [1, 2]; eval(\"x = 5\"); {show}"),
+        ),
+    ] {
+        let source = format!(
+            "(function ({params}) {{ var Fv = 0, ug = () => Fv = Fv + 1 | 0; {SAY} {body} }})(1);"
+        );
+        let code = default_lane(&source);
+        assert!(!code.contains("...x"), "{label}: {code}");
+        default_only(label, &source);
+    }
+}
+
+#[test]
+fn a_built_in_changed_in_a_quiet_program_keeps_the_printed_read() {
+    for (index, row) in [
+        "Reflect.get(() => {}, \"constructor\")(\"globalThis.RegExp = 5\")();",
+        "const c = \"constructor\"; Reflect.get(() => {}, c)(\"globalThis.RegExp = 5\")();",
+        "Reflect.get(Object.getPrototypeOf(() => {}), \"constructor\")(\"globalThis.RegExp = 5\")();",
+        "(globalThis.RegExp = 5, Reflect).get(new A(1), \"n\");",
+        "Reflect.get((globalThis.RegExp = 5, Object).getPrototypeOf(new A(1)), \"n\");",
+        "console.log.constructor(\"globalThis.RegExp = 5\")();",
+        "globalThis.Function(\"globalThis.RegExp = 5\")();",
+        "delete globalThis?.RegExp;",
+        "const o = {}; o[(globalThis.RegExp = 5) ? 1 : 2];",
+        "const o = {}; o[(RegExp = 5, 1) || 2] = 3;",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let source = opaque(&format!(
+            "{row} const H = (0, () => (k ^ 0 || globalThis.RegExp)(\"a\")); \
+             try {{ H(); }} catch (e) {{ console.log(e.message); }}"
+        ));
+        let code = default_lane(&source);
+        assert!(code.contains("k ^"), "{index}: {code}");
+        default_only(&format!("quiet-{index}.js"), &source);
+    }
+}

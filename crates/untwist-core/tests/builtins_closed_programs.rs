@@ -45,6 +45,7 @@ const EVERY_ROOT: Reliance = Reliance {
 fn verdict(source: &str) -> Builtins {
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, source);
+    assert!(parsed.diagnostics.is_empty(), "{source}");
     let sem = build_scoping(&parsed.program);
     let module = has_module_syntax(&parsed.program);
     scan(&parsed.program, &sem.scoping, module, false, &EVERY_ROOT).verdict
@@ -215,4 +216,138 @@ fn a_block_function_that_becomes_a_script_global_opens_a_program() {
         &["{ function parseInt() {} } console.log(new A(1).me().n);"],
         Builtins::Aliased,
     );
+}
+
+#[test]
+fn a_reflected_read_of_a_name_that_reaches_a_constructor_or_a_prototype_is_never_intact() {
+    let rows = [
+        "Reflect.get(() => {}, 'constructor')('return this')();",
+        "const c = 'constructor'; Reflect.get(() => {}, c)('return this')();",
+        "const c = Reflect.get(() => {}, 'constructor'); c('return this')();",
+        "Reflect.get(Reflect.get(new A(1), 'me'), 'constructor')('return this')();",
+        "Reflect.get(Object.getPrototypeOf(() => {}), 'constructor')('return this')();",
+        "Reflect.get(new String(''), '__proto__').concat = f;",
+        "const p = '__proto__'; Reflect.get(new String(''), p).concat = 5;",
+        "Reflect.get(new A(1), '__proto__').me = 5;",
+        "Reflect.get(Reflect.get(new String(''), '__proto__'), 'concat').call = 5;",
+        "Reflect.get?.(() => {}, 'constructor')('return this')();",
+        "(Reflect?.get(new String(''), '__proto__')).concat = 5;",
+        "Reflect['get'](() => {}, 'constructor')('return this')();",
+        "Reflect.get(() => {}, `constructor`)('return this')();",
+        "Reflect.get(() => {}, 'con' + 'structor')('return this')();",
+        "Reflect.get([], '__defineGetter__');",
+        "Reflect.get([], '__lookupGetter__');",
+    ];
+    for row in rows {
+        let source = with(CLASS, row);
+        assert_ne!(verdict(&source), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn a_function_that_becomes_a_script_global_without_braces_opens_a_program() {
+    all_with(
+        CLASS,
+        &[
+            "if (1) function isNaN() {} console.log(new A(1).me().n);",
+            "if (0); else function isNaN() {} console.log(new A(1).me().n);",
+            "switch (1) { case 1: function isNaN() {} } console.log(new A(1).me().n);",
+            "switch (1) { default: function isNaN() {} } console.log(new A(1).me().n);",
+            "l: function isNaN() {} console.log(new A(1).me().n);",
+            "{ l: function isNaN() {} } console.log(new A(1).me().n);",
+            "l: { function isNaN() {} } console.log(new A(1).me().n);",
+            "try { function isNaN() {} } catch {} console.log(new A(1).me().n);",
+            "for (;;) { function isNaN() {} break; } console.log(new A(1).me().n);",
+            "{ if (1) function isNaN() {} } console.log(new A(1).me().n);",
+        ],
+        Builtins::Aliased,
+    );
+}
+
+#[test]
+fn a_member_of_the_global_object_or_the_console_that_runs_code_or_is_deleted_is_never_intact() {
+    let rows = [
+        "console.log.constructor('return this')();",
+        "console['log']['constructor']('return this')();",
+        "const c = 'constructor'; console.log[c]('return this')();",
+        "globalThis.console.log.constructor('return this')();",
+        "console.log.call.constructor('return this')();",
+        "console.log.__proto__.call = 5;",
+        "(console.log).constructor('return this')();",
+        "console?.log.constructor('return this')();",
+        "globalThis.Function('return this')();",
+        "new globalThis.Function('return this')();",
+        "globalThis?.Function('return this')();",
+        "const k = 'Function'; globalThis[k]('return this')();",
+        "Function('return this')();",
+        "globalThis.isNaN.constructor('return this')();",
+        "parseInt.constructor('return this')();",
+        "delete globalThis?.String;",
+        "delete globalThis?.['String'];",
+        "delete globalThis?.f;",
+        "delete console?.log;",
+        "delete globalThis?.console;",
+        "delete globalThis.console?.log;",
+        "delete (globalThis?.String);",
+        "globalThis.String = 5;",
+    ];
+    for row in rows {
+        let source = with(CLASS, row);
+        assert_ne!(verdict(&source), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn the_test_of_a_key_that_is_plain_either_way_is_still_read() {
+    let rows = [
+        "const o = {}; o[(String = 5) ? 1 : 2];",
+        "const o = {}; o[(String.fromCharCode = 5) ? 1 : 2] = 3;",
+        "const o = {}; o[(delete String.fromCharCode) ? 1 : 2];",
+        "const o = {}; o[(String = 5, 1) || 2];",
+        "const o = {}; o[host(Object) ? 1 : 2];",
+        "const o = {}; o[(String = 5) ? Symbol.hasInstance : 2](1);",
+        "const o = {}; ({ [(String = 5) ? 1 : 2]: 1 });",
+        "class K { [(String = 5) ? 1 : 2]() {} }",
+        "const o = {}; delete o[(String = 5) ? 1 : 2];",
+        "const o = {}; [o[(String = 5) ? 1 : 2]] = [1];",
+        "const o = {}; const { [(String = 5) ? 1 : 2]: z } = o;",
+        "const o = {}; o[(String = 5) ? 1 : 2]++;",
+        "const o = {}; Reflect.get(o, (String = 5) ? 'a' : 'b');",
+    ];
+    for row in rows {
+        let source = with(CLASS, row);
+        assert_ne!(verdict(&source), Builtins::Intact, "{source}");
+    }
+}
+
+#[test]
+fn a_side_effect_beside_a_reflected_or_primitive_read_is_still_read() {
+    let rows = [
+        "(String = 5, Reflect).get(new A(1), 'n');",
+        "(String.fromCharCode = 5, Reflect).get(new A(1), 'n');",
+        "globalThis[(String = 5, 'Reflect')].get(new A(1), 'n');",
+        "Reflect[(String = 5, 'get')](new A(1), 'n');",
+        "((String = 5) ? Reflect : Reflect).get(new A(1), 'n');",
+        "Reflect.get((String = 5, Object).getPrototypeOf(new A(1)), 'n');",
+        "Reflect.get(Object[(String = 5, 'getPrototypeOf')](new A(1)), 'n');",
+        "Reflect.get(Object.getPrototypeOf((String = 5, new A(1))), 'n');",
+        "Reflect.get((String = 5, new A(1)), 'n');",
+        "Reflect.get(new A(1), (String = 5, 'n'));",
+        "Reflect.get(new A(1), 'n', String = 5);",
+        "Reflect.get(new A(1), 'n', new A(1), String = 5);",
+        "let n = 1; (n ? globalThis : (String = 5)).NaN;",
+        "let n = 1; ((String = 5) ? globalThis : n).NaN;",
+        "let n = 1; (n ? (String = 5, globalThis) : n).NaN;",
+        "let n = 1; (n ? globalThis[(String = 5, 'globalThis')] : n).NaN;",
+        "let n = 1; (n ? globalThis : n)[(String = 5, 'NaN')];",
+        "globalThis[(String = 5, 'NaN')];",
+        "(String = 5, globalThis).NaN;",
+        "console[(String = 5, 'log')](1);",
+        "globalThis[(String = 5, 'console')].log(1);",
+        "(String = 5, console).log(1);",
+    ];
+    for row in rows {
+        let source = with(CLASS, row);
+        assert_ne!(verdict(&source), Builtins::Intact, "{source}");
+    }
 }
