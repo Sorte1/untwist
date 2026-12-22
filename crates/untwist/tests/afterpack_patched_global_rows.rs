@@ -1,0 +1,128 @@
+use untwist::{Options, Pipeline};
+use untwist_testing::node_rows::{self, node_or_skip};
+
+const OPQ: &str = "var k = +globalThis.NaN & 7;";
+
+const NAMES: [&str; 4] = ["isNaN", "isFinite", "parseInt", "parseFloat"];
+
+const PATCHES: [&str; 18] = [
+    "globalThis.@ = 5;",
+    "globalThis[\"@\"] = 5;",
+    "const n = \"@\"; globalThis[n] = 5;",
+    "const n = \"@\"; globalThis[n] &&= 5;",
+    "const n = \"@\"; globalThis[n]++;",
+    "const n = \"@\"; delete globalThis[n];",
+    "const n = \"@\"; [globalThis[n]] = [5];",
+    "const n = \"@\"; ({ a: globalThis[n] } = { a: 5 });",
+    "const n = \"@\"; for (globalThis[n] of [5]);",
+    "@ = 5;",
+    "@ += 5;",
+    "[@] = [5];",
+    "Object.defineProperty(globalThis, \"@\", { value: 5 });",
+    "Object.assign(globalThis, { @: 5 });",
+    "Reflect.set(globalThis, \"@\", 5);",
+    "const root = globalThis; root[\"@\"] = 5;",
+    "(function () { this[\"@\"] = 5; })();",
+    "(0, eval)(\"@ = 5\");",
+];
+
+const READS: [&str; 3] = [
+    "(k ^ 0 || @)(\"7\")",
+    "(k ^ 0 || globalThis.@)(\"7\")",
+    "((c) => (k ^ 0 || c)(\"7\"))(@)",
+];
+
+fn default_lane(source: &str) -> String {
+    Pipeline::new(Options::default())
+        .run(source)
+        .code()
+        .to_string()
+}
+
+fn printed(body: &str) -> String {
+    format!("try {{ console.log({body}); }} catch (e) {{ console.log(e.message); }}")
+}
+
+fn local(body: &str) -> String {
+    format!("(() => {{ {OPQ} {body} }})();")
+}
+
+fn node_equal(rows: &[(String, String)]) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let wrong = node_rows::mismatches(&node, rows, &[("default", &default_lane)]);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_unpatched_global_function_folds_in_the_default_lane() {
+    let mut rows = Vec::new();
+    for name in NAMES {
+        let [direct, ..] = READS;
+        let source = local(&printed(&direct.replace('@', name)));
+        let code = default_lane(&source);
+        assert!(!code.contains("k ^ 0"), "{source}\n{code}");
+        rows.push((format!("{name}.js"), source));
+    }
+    let every_read = READS.map(printed).join(" ");
+    rows.extend(NAMES.map(|name| {
+        let source = local(&every_read.replace('@', name));
+        (format!("{name}-every-read.js"), source)
+    }));
+    node_equal(&rows);
+}
+
+#[test]
+fn a_patched_global_function_keeps_the_printed_read_in_the_default_lane() {
+    let every_read = READS.map(printed).join(" ");
+    let mut rows = Vec::new();
+    for patch in PATCHES {
+        let blocks = NAMES.map(|name| local(&format!("{patch} {every_read}").replace('@', name)));
+        let source = blocks.join("\n");
+        let code = default_lane(&source);
+        assert_eq!(
+            code.matches("k ^ 0").count(),
+            READS.len() * NAMES.len(),
+            "{source}\n{code}"
+        );
+        rows.push((format!("patched-{}.js", rows.len()), source));
+    }
+    node_equal(&rows);
+}
+
+#[test]
+fn a_function_made_by_a_patched_or_running_maker_prints_like_node() {
+    let rows: Vec<_> = [
+        "const f = Function(\"return 7\"); @",
+        "const f = new Function(\"return 7\"); @",
+        "globalThis.Function = () => 5; const f = Function(\"return 7\"); @",
+        "const n = \"Function\"; globalThis[n] = () => 5; const f = globalThis[n](\"return 7\"); @",
+        "const f = Function(\"isNaN = 5\"); f(); const g = isNaN; try { (k ^ 0 || g)(1); } catch (e) { console.log(e.message); }",
+    ]
+    .iter()
+    .map(|body| {
+        let call = "try { console.log((k ^ 0 || f)()); } catch (e) { console.log(e.message); }";
+        ("maker.js".to_string(), local(&body.replace('@', call)))
+    })
+    .collect();
+    for (_, source) in &rows {
+        assert!(default_lane(source).contains("k ^ 0"), "{source}");
+    }
+    node_equal(&rows);
+}
+
+#[test]
+fn a_labelled_function_that_runs_before_its_helpers_prints_like_node() {
+    let rows: Vec<_> = [
+        "try { early(); } catch (e) { console.log(e.message); } a: function early() { console.log((k ^ 0 || h)(1)); } const h = (c) => c + 1; early();",
+        "let f; try { early(); } catch (e) { console.log(e.message); } a: b: function early() { console.log((k ^ 0 || f)(1)); } f = (c) => c + 1; early();",
+        "const h = (c) => (k ^ 0 || c)(1); early(); a: function early() { try { h(late); } catch (e) { console.log(e.message); } } const late = isNaN;",
+        "try { (k ^ 0 || g)(1); } catch (e) { console.log(e.message); } { a: function g() { console.log(\"g\"); } }",
+        "let g = 5; { a: function g() { console.log(\"g\"); } } try { (k ^ 0 || g)(1); } catch (e) { console.log(e.message); }",
+    ]
+    .iter()
+    .map(|body| ("labelled.js".to_string(), local(body)))
+    .collect();
+    node_equal(&rows);
+}
