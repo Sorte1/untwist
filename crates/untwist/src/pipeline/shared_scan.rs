@@ -70,8 +70,14 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
     let parsed = parse_program(&alloc, source);
     let scoping = build_scoping(&parsed.program).scoping;
     let module = parsed.program.source_type.is_module();
-    let builtins =
-        builtins::scan_with_unknown_keys_plain(&parsed.program, &scoping, module, &EVERY_ROOT);
+    let builtins = {
+        let beside_scripts = SharedGlobals {
+            other_scripts: true,
+            ..SharedGlobals::default()
+        };
+        let _shared = assume_shared_globals((!commonjs).then_some(beside_scripts));
+        builtins::scan_with_unknown_keys_plain(&parsed.program, &scoping, module, &EVERY_ROOT)
+    };
     Seen {
         script: !commonjs && !parsed.program.source_type.is_module(),
         bound: scoping
@@ -291,12 +297,14 @@ fn shared_for(
         .map(str::to_string)
         .collect();
     let names_read_elsewhere = others().any(|(_, other)| other.names_read);
+    let hands_out_built_ins = !all[own].builtins.allows_safe(unsafe_transforms);
     let every_lexical_elsewhere = others().any(|(_, other)| !other.readable);
     let lexical_elsewhere = others()
         .filter(|(_, other)| other.script)
         .flat_map(|(_, other)| other.lexical.iter().cloned())
         .collect();
     SharedGlobals {
+        hands_out_built_ins,
         every_lexical_elsewhere,
         lexical_elsewhere,
         names_read_elsewhere,

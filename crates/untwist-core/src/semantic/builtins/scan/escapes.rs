@@ -5,6 +5,8 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use crate::semantic::other_inputs_given;
+
 pub(super) type Escaping = FxHashSet<usize>;
 
 const FORWARDERS: [&str; 3] = ["call", "apply", "bind"];
@@ -67,6 +69,7 @@ impl Escapes<'_> {
         if self.module {
             return;
         }
+        let every_binding = other_inputs_given();
         let root = self.scoping.root_scope_id();
         let globals: Vec<SymbolId> = self
             .scoping
@@ -74,9 +77,11 @@ impl Escapes<'_> {
             .iter()
             .map(|(_, symbol)| *symbol)
             .filter(|symbol| {
-                self.scoping
-                    .symbol_flags(*symbol)
-                    .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
+                every_binding
+                    || self
+                        .scoping
+                        .symbol_flags(*symbol)
+                        .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
             })
             .collect();
         self.symbols.extend(globals);

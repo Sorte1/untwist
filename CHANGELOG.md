@@ -119,6 +119,12 @@ All notable changes to this project are documented in this file. The format is b
   before the edits when no library collection was read on demand, so the playground and the CLI
   could print different code for the same input. Output with `--modern` can be up to 2% larger (see
   Known gaps).
+- With several scripts in one run, the default lane counts a top-level `let`, `const` or `class` as
+  reachable from the other scripts, as `var` and `function` already were. Before, a script that
+  borrowed such a strict function to replace a built-in (`var f = put; this.f("JSON", ...)`) could
+  leave folded calls to the old built-in in the output. `fold-literal-chains` also keeps its calls
+  when the input hands a built-in to another script (`const p = String.prototype;`). v0.9.0 has both
+  bugs. Runs with one input are unchanged.
 
 ### Known gaps
 

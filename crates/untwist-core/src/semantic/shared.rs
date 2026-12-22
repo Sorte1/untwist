@@ -15,6 +15,7 @@ pub struct SharedGlobals {
     pub names_read_elsewhere: bool,
     pub every_lexical_elsewhere: bool,
     pub lexical_elsewhere: FxHashSet<String>,
+    pub hands_out_built_ins: bool,
 }
 
 impl SharedGlobals {
@@ -29,6 +30,7 @@ impl SharedGlobals {
             && !self.names_read_elsewhere
             && !self.every_lexical_elsewhere
             && self.lexical_elsewhere.is_empty()
+            && !self.hands_out_built_ins
     }
 
     pub fn foreign_only(self) -> Self {
@@ -122,6 +124,14 @@ pub fn every_global_foreign() -> bool {
         cell.borrow()
             .as_ref()
             .is_some_and(|shared| shared.every_foreign)
+    })
+}
+
+pub fn hands_built_ins_to_another_input() -> bool {
+    SHARED_GLOBALS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|shared| shared.hands_out_built_ins)
     })
 }
 

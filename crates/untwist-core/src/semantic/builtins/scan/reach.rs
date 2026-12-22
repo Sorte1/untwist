@@ -390,7 +390,7 @@ impl Scan<'_> {
                 .get()
                 .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
                 .is_some_and(|symbol| {
-                    self.only_a_function(symbol) && !self.is_script_global(symbol)
+                    self.only_a_function(symbol) && !self.is_reachable_by_scripts(symbol)
                 }),
             _ => false,
         }

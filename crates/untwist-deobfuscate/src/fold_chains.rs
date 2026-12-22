@@ -634,7 +634,7 @@ impl Default for FoldLiteralChains {
 }
 
 fn builtins_intact(cx: &Cx<'_, '_>) -> bool {
-    cx.opts.unsafe_transforms || !builtins::patched_by_another_input(&RELIED_ON)
+    cx.opts.unsafe_transforms || !builtins::patched_in_any_input(&RELIED_ON)
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
