@@ -1,3 +1,4 @@
+import { ShardDelivery } from '../engine/shard-delivery';
 import { COLLECTION_FILE, LIBRARIES_DIR, parseCollection, type CollectionIndex, type CollectionShard } from './collection-format';
 import { defaultFetcher, fetchContent, fetchFresh, openContentCache, type Content, type ContentSource, type Fetcher } from './content';
 
@@ -55,6 +56,10 @@ export class LibraryCollection {
   constructor(base: string = new URL(`${LIBRARIES_DIR}/`, document.baseURI).href, fetcher: Fetcher = defaultFetcher) {
     this.#base = base;
     this.#fetch = fetcher;
+  }
+
+  delivery(index: CollectionIndex): ShardDelivery {
+    return new ShardDelivery(this, index);
   }
 
   files(): Promise<CollectionFiles | null> {
