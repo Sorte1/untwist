@@ -165,7 +165,9 @@
   - The printer writes a sequence nested in a sequence flat, so `((a, b), c)()` is quoted as
     `(a , b , c)` where the input's message quoted `((a , b) , c)`.
   - V8 prints one `(intermediate value)` for each literal inside a called function or an object
-    literal, so a rewrite inside that body changes how many the message repeats.
+    literal, so a rewrite inside that body changes how many the message repeats. Splitting
+    `return a, b` or `var a = 1, b = 2` in a function that is called on the spot, and whose result
+    is then called, adds one.
 - **A constant whose string or array method is called is folded, in every lane.**
   `("a" + "b").split("|")` becomes `"ab".split("|")` and `[1 + 2].map(f)` becomes `[3].map(f)`,
   as obfuscator.io's split strings and number expressions need. Only a program that replaces that
