@@ -7,7 +7,7 @@ import { callAt, memberNameAt, stringAt, typedAt } from './context';
 function stateOf(text: string): EditorState {
   const state = EditorState.create({ doc: text, extensions: [new LanguageSupport(javascriptLanguage)] });
   ensureSyntaxTree(state, state.doc.length, 1000);
-  return state;
+  return state.update({}).state;
 }
 
 function at(text: string, marker = '|'): { state: EditorState; pos: number } {
