@@ -7,6 +7,7 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 use untwist_core::semantic::builtins::{intact, patched_by_another_input, Reliance};
 use untwist_core::semantic::{has_module_syntax, scope_hazard};
 
@@ -375,7 +376,8 @@ impl Exponentiation {
             return false;
         };
         let numeric = classify.numeric(base) || classify.numeric(exponent);
-        if self.hazard || call.optional || !callee || !numeric || !self.holds(cx) {
+        if self.hazard || call.optional || !callee || !numeric || !self.holds(cx) || quoted(cx.tcx)
+        {
             return false;
         }
         let Expression::CallExpression(call) = node else {
@@ -412,6 +414,7 @@ impl Exponentiation {
         };
         if binary.operator != BinaryOperator::Exponential
             || !same_target(&assign.left, &binary.left, cx.scoping())
+            || quoted(cx.tcx)
         {
             return false;
         }

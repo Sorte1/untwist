@@ -160,7 +160,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     let quoted = unsafe_lane.then(|| ErrorText::of_machinery(program, &callee, true));
     let tests = quoted
         .as_ref()
-        .map(|_| uses::opaque_tests(program))
+        .map(|_| uses::opaque_tests(program, scoping, &values))
         .unwrap_or_default();
     uses.mark_printed(&printed, quoted.as_ref(), &tests);
     let early = early.settle(&printed, &mut uses);

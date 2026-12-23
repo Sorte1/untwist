@@ -398,3 +398,19 @@ fn an_opaque_value_before_a_built_in_callee_folds_under_unsafe() {
     );
     default_equal("built-in-callee.js", &source);
 }
+
+#[test]
+fn an_opaque_test_that_settles_to_its_number_keeps_its_quoted_text_under_unsafe() {
+    let source = opaque("const x=3;t(()=>(m^7||x)());t(()=>[...(m^7||x)]);");
+    let code = unsafe_code_like_node(&source);
+    assert!(code.contains("m ^ 7"), "{code}");
+}
+
+#[test]
+fn an_opaque_test_in_a_for_await_or_before_a_nullish_literal_keeps_its_message_under_unsafe() {
+    unsafe_code_like_node(&opaque(
+        "t(()=>{const [a]=(m^5||null);});t(()=>{const [a]=(m^5||void 0);});t(()=>[...(m^5||null)]);\
+         (async()=>{try{for await(const x of (m^5||5));}catch(e){console.log(e.message);}\
+         try{for await(const x of (m^5||null));}catch(e){console.log(e.message);}})();",
+    ));
+}

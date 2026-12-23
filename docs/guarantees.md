@@ -68,20 +68,26 @@ The promise holds under these premises, which no rewrite checks:
     failing call's message may read `globalThis.note is not a function` where the input's reads
     `Q.note is not a function`. Only the quoted name differs: the same error type is thrown at the
     same point, after the same effects ([deobfuscate](known-divergences/deobfuscate.md)).
-15. **No code reads how an engine message spells a right-nested `||`, `&&` or `??`, a computed
-    member key that folds to a constant, or a `for...of` source that starts with a comma
-    sequence.** The printer writes `a || (b || c)` as `a || b || c`; both lanes merge
-    `o["splic" + "e"]` (obfuscator.io's split strings) into `o.splice`; and `sequence` moves the
+15. **No code reads how an engine message spells a right-nested `||`, `&&` or `??`, a constant
+    part of a computed member key, or a `for...of` source that starts with a comma sequence.**
+    The printer writes `a || (b || c)` as `a || b || c`; both lanes merge `o["splic" + "e"]`
+    (obfuscator.io's split strings) into `o.splice`, and the constant part of a key that stays
+    computed, `o[z + ("a" + "b")]`, into `o[z + "ab"]`; and `sequence` moves the
     leading parts of `for (x of (a(), b))` in front of the loop, the way minifiers merge them in.
     The value is the same, but a failing call, construction, destructuring or iteration of it
     quotes `(a || b || c)`, `o.splice` or `b` where the input's message quoted `(a || (b || c))`,
-    `o[("splic" + "e")]` or `(a() , b)` ([unminify](known-divergences/unminify.md)).
+    `o[("splic" + "e")]` or `(a() , b)`; `o[z + ("a" + "b")]` is quoted as `o[(z + "ab")]` where
+    the input's message quoted `o[(z + ("a" + "b"))]` ([unminify](known-divergences/unminify.md)).
 16. **A string or array constant calls the built-in `String.prototype`, `Array.prototype` or
     `RegExp.prototype` method.** Both lanes fold `("a" + "b").split("|")` to `"ab".split("|")` and
     `[1 + 2].map(f)` to `[3].map(f)` even where a failed call would quote the receiver. A program
     that replaced `split` with something that is not a function would throw the same `TypeError`
-    at the same point, but quoting `"ab".split` where the input quoted `("a" + "b").split`
-    ([unminify](known-divergences/unminify.md)).
+    at the same point, but quoting `"ab".split` where the input quoted `("a" + "b").split`. One
+    that replaced it with a function whose result is of another kind sees the same change when
+    that result is called, iterated or has a missing method called: `"ab".split(...).map is not a
+    function` where the input said `("a" + "b").split(...).map is not a function`. A pattern
+    built with `new RegExp("...")` counts as a literal pattern only while the program never
+    assigns the global `RegExp` ([unminify](known-divergences/unminify.md)).
 
 Inside those premises the default lane also keeps:
 
@@ -182,24 +188,30 @@ README lists them in full; in short:
   `this` counts when the program calls a member of the global object (other than a built-in such
   as `parseInt`) or uses the global object as a value other than a `typeof` operand, not when
   only a host callback could hand it the global object;
-- no code reads how an engine message spells AfterPack's opaque value test, opaque predicate pick
-  or copy chain where a call, `new`, spread, `for...of` or destructuring fails: the unsafe lane
-  folds the opaque test `k ^ C || x` that `fold-afterpack-opaque` settles to `x`, settles an opaque
-  predicate pick `((P) === 0 && [x] || [y])[0]` or `((P) !== 0 && [x] || [y])[0]`, where `P` is
-  integer arithmetic over the opaque key alone such as `k * (k + 3) % 2 | 0`, to the element its
-  test picks once the key's exact value is computed with the engine's own number arithmetic, and
-  collapses a copy-chain call `((a, b) => (a = v, b = a))()` that `remove-afterpack-steps` reads to
-  `v`, also where the value is a callee, a `new` target, a spread or `for...of` operand or a
-  destructuring source, or the key of a member callee. When that value is not callable, not a
-  constructor or not iterable, the output throws the same error type at the same point, after the
-  same effects; only the quoted text differs, `b[sk] is not a function` or `g is not a function or
-  its return value is not iterable` where the input's message quoted `((k ^ C) || b)[((k ^ C) ||
-  sk)] is not a function`, `b[(((!((((k * (k + 3)) % 2) | 0) === 0)) && [(k ^ 276)]) || [sk])[0]]
-  is not a function` or `(intermediate value)(intermediate value) is not a function or its return
-  value is not iterable`. A predicate pick that is itself the callee keeps its array, which is the
-  call's `this`, and may keep part of its text, and so does one that is the operand of `typeof` or
-  `delete`, where the bare element would behave differently; a tagged template's tag and a `yield*` operand keep
-  the opaque text, and the default lane keeps it everywhere a message quotes it;
+- no code reads how an engine message spells AfterPack's opaque value test, opaque predicate pick or
+  copy chain where a call, `new`, spread, `for...of` or destructuring fails: the unsafe lane folds
+  the opaque test `k ^ C || x` that `fold-afterpack-opaque` settles to `x` (the test is `0`),
+  settles an opaque predicate pick `((P) === 0 && [x] || [y])[0]` or `((P) !== 0 && [x] || [y])[0]`,
+  where `P` is integer arithmetic over the opaque key alone such as `k * (k + 3) % 2 | 0`, to the
+  element its test picks once the key's exact value is computed with the engine's own number
+  arithmetic, and collapses a copy-chain call `((a, b) => (a = v, b = a))()` that
+  `remove-afterpack-steps` reads to `v`, also where the value is a callee, a `new` target, a spread
+  or `for...of` operand or a destructuring source, or the key of a member callee. When that value is
+  not callable, not a constructor or not iterable, the output throws the same error type at the same
+  point, after the same effects. A call, `new`, spread or object pattern differs only in the quoted
+  text: `b[sk] is not a function` or `g is not a function or its return value is not iterable` where
+  the input's message quoted `((k ^ C) || b)[((k ^ C) || sk)] is not a function`, `b[(((!((((k * (k
+  + 3)) % 2) | 0) === 0)) && [(k ^ 276)]) || [sk])[0]] is not a function` or `(intermediate
+  value)(intermediate value) is not a function or its return value is not iterable`. For `for...of`
+  and an array pattern V8 describes the value of the input's test instead of quoting it, so the
+  message reads `n is not iterable` where the input's read `object null is not iterable (cannot read
+  property Symbol(Symbol.iterator))`. A predicate pick that is itself the callee keeps its array,
+  which is the call's `this`, and may keep part of its text, and so does one that is the operand of
+  `typeof` or `delete`, where the bare element would behave differently; a tagged template's tag, a
+  `yield*` operand, a `for await...of` source, a test that settles to its own number instead of `x`,
+  and a test whose `x` is a literal `null`, `undefined` or `void 0` keep the opaque text. A member
+  `x` in a callee keeps its receiver-free form, so `(k ^ C || o.p)()` is quoted as `(0 || o.p) is
+  not a function`. The default lane keeps the opaque text everywhere a message quotes it;
 - no code reads the `length` of a function whose parameters js-confuser's variable masking turned
   into one rest array, so such a function gets named parameters back even when it is passed
   around as a value;

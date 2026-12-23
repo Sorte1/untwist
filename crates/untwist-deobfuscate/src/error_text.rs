@@ -198,7 +198,10 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.visit_for_statement_left(&it.left);
-        self.visit_site(&it.right, true);
+        match it.r#await {
+            true => self.visit_printed(&it.right),
+            false => self.visit_site(&it.right, true),
+        }
         if let Expression::ConditionalExpression(conditional) = it.right.without_parentheses() {
             self.visit_site(&conditional.test, true);
         }

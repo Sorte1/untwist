@@ -51,7 +51,7 @@ fn operand_spans(argument: &Expression<'_>) -> Vec<Span> {
     spans
 }
 
-fn value(expr: &Expression<'_>) -> Option<Const> {
+pub(super) fn value(expr: &Expression<'_>) -> Option<Const> {
     match expr {
         Expression::NumericLiteral(_) | Expression::BooleanLiteral(_) => const_from_literal(expr),
         Expression::UnaryExpression(unary) if is_numeric_unary(unary.operator) => {

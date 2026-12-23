@@ -129,8 +129,8 @@
   mode lower optional chains with the loose test (`x == null ? void 0 : x.y` for a repeatable `x`
   too). It differs from `x?.y` for `document.all` only, which `?.` reads through; the same
   assumption as `x != null ? x : y` above.
-- **An engine message may spell a right-nested logical, a constant computed key or a `for...of`
-  source differently, in every lane.** V8 quotes the source of a value it complains about. The
+- **An engine message may spell a right-nested logical, a constant part of a computed key or a
+  `for...of` source differently, in every lane.** V8 quotes the source of a value it complains about. The
   printer (oxc's code generator) drops the parentheses of a right-nested `||`, `&&` or `??`, so
   `u || (u || null)` is printed as `u || u || null`, which parses as `(u || u) || null`, and
   `var { q } = u || (u || null)` throws `Cannot destructure property 'q' of '(u || u || null)'`
@@ -138,14 +138,36 @@
   `fold-literal-chains` and `sequence` fold a computed member key even where its text is quoted,
   since obfuscator.io's split strings put `"splic" + "e"` in nearly every method call:
   `o["splic" + "e"](1)` on an `o` without `splice` says `o.splice is not a function` where the
-  input said `o[("splic" + "e")] is not a function`. `sequence` still moves the leading parts of a
+  input said `o[("splic" + "e")] is not a function`; a key that stays computed has its constant
+  part folded too, so `o[z + ("a" + "b")]()` says `o[(z + "ab")]`. `sequence` still moves the leading parts of a
   `for...of` source in front of the loop, since minifiers merge statements into that head
   (`for (const r of (t.e = null, n))`): a source that is not iterable then says `n is not
   iterable` where the input said `(t.e = null , n) is not iterable`. The error type and the point
   where it is thrown are unchanged; premise 15 in [guarantees](../guarantees.md) covers all three.
-  The other rewrites that used to change such text (the sequence split of a destructured
-  initialiser, string and constant folds elsewhere, `void-to-undefined`, `nullish-coalescing`,
-  `inline-object-props`, `fold-literal-chains`) keep every position an engine message quotes.
+  The other unminify rewrites, constant folds elsewhere, `inline-object-props`,
+  `merge-object-assignments` and `inline-immediate-calls` keep every position an engine message
+  quotes, except the open gaps in the next entry.
+- **Open gaps: six rewrites still change the text an engine message quotes, in every lane.** No
+  premise covers them; the error type and the point where it is thrown are unchanged.
+  - `logical-assignments` writes `(t || (t = [])).push(x)` as `(t ||= []).push(x)`, so
+    `[...t || (t = 5)]` says `t is not iterable` where the input said `(t || t) is not iterable`.
+    Library matching reads the `||=` form: keeping the long form hides tslib's `__awaiter` and a
+    core-js module in real bundles.
+  - `unminify-booleans` writes `![]` as `false`, so `(![])()` says `false is not a function` where
+    the input said `(![]) is not a function` (V8 itself reports `!0` as `true`). JSFuck builds
+    nearly every key and receiver from `![]`, and keeping it there keeps that spelling in its output.
+  - `unwrap-comma-call` writes `(0, f)(x)` as `f(x)`, so a callee that is not a function is quoted
+    as `f` where the input's message quoted `(0 , f)`. Parcel writes every call between modules
+    that way, and keeping the prefix also stops such a call from being folded under `--unsafe`.
+  - `inline-wrappers` replaces a wrapper call where it is called or read from, so `id(1)()` says
+    `1 is not a function` where the input said `id(...) is not a function`. Keeping those calls
+    leaves the string decoder and its wrappers in the output.
+  - The printer writes a sequence nested in a sequence flat, so `((a, b), c)()` is quoted as
+    `(a , b , c)` where the input's message quoted `((a , b) , c)`.
+  - V8 prints one `(intermediate value)` for each literal inside a called function or an object
+    literal, so a rewrite inside that body changes how many the message repeats. Splitting
+    `return a, b` or `var a = 1, b = 2` in a function that is called on the spot, and whose result
+    is then called, adds one.
 - **A constant whose string or array method is called is folded, in every lane.**
   `("a" + "b").split("|")` becomes `"ab".split("|")` and `[1 + 2].map(f)` becomes `[3].map(f)`,
   as obfuscator.io's split strings and number expressions need. Only a program that replaces that
