@@ -297,14 +297,12 @@ fn shared_for(
         .map(str::to_string)
         .collect();
     let names_read_elsewhere = others().any(|(_, other)| other.names_read);
-    let hands_out_built_ins = !all[own].builtins.allows_safe(unsafe_transforms);
     let every_lexical_elsewhere = others().any(|(_, other)| !other.readable);
     let lexical_elsewhere = others()
         .filter(|(_, other)| other.script)
         .flat_map(|(_, other)| other.lexical.iter().cloned())
         .collect();
     SharedGlobals {
-        hands_out_built_ins,
         every_lexical_elsewhere,
         lexical_elsewhere,
         names_read_elsewhere,

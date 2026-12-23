@@ -64,10 +64,6 @@ pub fn patched_by_another_input(reliance: &Reliance) -> bool {
             .any(|root| crate::semantic::is_foreign_global(root))
 }
 
-pub fn patched_in_any_input(reliance: &Reliance) -> bool {
-    patched_by_another_input(reliance) || crate::semantic::hands_built_ins_to_another_input()
-}
-
 pub fn unpatched_in_every_input(
     program: &Program<'_>,
     scoping: &Scoping,

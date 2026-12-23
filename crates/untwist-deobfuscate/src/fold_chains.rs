@@ -10,6 +10,7 @@ use untwist_core::ast_util::prop::member_parts;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass};
 use untwist_core::printed_slot::quotes_constant;
 use untwist_core::semantic::builtins::{self, Reliance};
+use untwist_core::semantic::other_inputs_given;
 use untwist_eval::fold::{const_to_expression, fold_literal_chain, fold_literal_chain_expression};
 
 use crate::calls::agnostic::{aroot_of, fold_record, ARoot, FoldRecord};
@@ -633,8 +634,10 @@ impl Default for FoldLiteralChains {
     }
 }
 
-fn builtins_intact(cx: &Cx<'_, '_>) -> bool {
-    cx.opts.unsafe_transforms || !builtins::patched_in_any_input(&RELIED_ON)
+fn builtins_intact(program: &Program<'_>, cx: &Cx<'_, '_>) -> bool {
+    cx.opts.unsafe_transforms
+        || !other_inputs_given()
+        || builtins::unpatched_in_every_input(program, cx.scoping(), &RELIED_ON)
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -672,7 +675,7 @@ impl<'a> Pass<'a> for FoldLiteralChains {
                 return;
             }
         }
-        let was_intact = std::mem::replace(&mut self.intact, builtins_intact(cx));
+        let was_intact = std::mem::replace(&mut self.intact, builtins_intact(program, cx));
         if self.intact && !was_intact {
             cx.walk_whole_round();
         }
