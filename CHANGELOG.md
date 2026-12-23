@@ -81,7 +81,11 @@ All notable changes to this project are documented in this file. The format is b
   `ADVANCED` helper `l`). 0.9.0 removed them in `ADVANCED` output.
 - Closure Compiler output, both lanes, several scripts in one run: polyfills and helpers stay when
   another script declares, writes or may patch a built-in they stand for (`var Promise = undefined;`)
-  or binds a name of the runtime. 0.9.0 removed them, so the output could throw where the input ran.
+  or names the runtime anywhere (`$jscomp.global = {}`, `w["$jscomp"]`). 0.9.0 removed them, so the
+  output could throw where the input ran.
+- Closure Compiler output, default lane: `$jscomp.global` stays when the program may have replaced
+  the runtime or `globalThis` (`var g = globalThis; g.$jscomp = ...`, `this.globalThis = ...`). 0.9.0
+  printed `globalThis` there.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling

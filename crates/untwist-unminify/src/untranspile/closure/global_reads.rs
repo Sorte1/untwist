@@ -122,3 +122,33 @@ pub fn names(
 ) -> bool {
     reads(program, symbols, recognised, (scoping, false))
 }
+
+struct Mentions<'n> {
+    name: &'n str,
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for Mentions<'_> {
+    untwist_core::hooks!(visit_identifier_name, visit_string_literal);
+
+    fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
+        self.found |= it.name.as_str() == self.name;
+    }
+
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        self.found |= it
+            .value
+            .as_str()
+            .is_none_or(|value| value.contains(self.name));
+    }
+}
+
+pub fn mentions(program: &Program<'_>, name: &str, recognised: &FxHashSet<Span>) -> bool {
+    let mut mentions = Mentions { name, found: false };
+    for statement in &program.body {
+        if !recognised.contains(&statement.span()) {
+            mentions.visit_statement(statement);
+        }
+    }
+    mentions.found
+}

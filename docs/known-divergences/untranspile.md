@@ -134,11 +134,15 @@ unminify pass, on the program as the deobfuscate stage left it.
   `getRestArguments` defined after them is still usable).
 - **`$jscomp.global` becomes `globalThis`** (default lane). Closure computes it from
   `globalThis` when node has it, which node 22 always does. Not when the program declares
-  `globalThis`.
+  `globalThis`, assigns to it, or names it as a property or in a string, not when another input
+  does, and not when the built-in scan of the rewritten program is not clean: then the runtime may
+  have been replaced (`var g = globalThis; g.$jscomp = ...`). Beside another script the scan is
+  often not clean, so the name stays there more often.
 - **Polyfill registrations are removed** (default lane) when the polyfilled name is one node 22
   has (a fixed list in `closure/polyfill.rs`), the call is the trusted `$jscomp.polyfill` (or
   its `ADVANCED` copy) with literal arguments, and the polyfill either returns node's own value
-  before it runs anything else (`if (a) return a;`, `return a ? a : …`, `return a || …`), or is
+  before it runs anything else (`if (a) return a;`, `return a ? a : …`, `return a || …`; its parameters are plain names, and no inner function takes the
+  first one's name), or is
   a known version whose feature test node 22 passes (`Map`, `Set`, `WeakMap`, `Promise`,
   `Reflect.construct`, ...). Such a call installs nothing on node. A registration before the first
   statement that may run other code needs nothing more: no code of the program has run yet. A
@@ -147,13 +151,17 @@ unminify pass, on the program as the deobfuscate stage left it.
   in it, and that result decides the other rewrites. A script that declares the name of a built-in
   the runtime uses (`var Map`, `function Map() {}`) has no registration in the first group. With
   several scripts in one run, nothing of this is removed when another script declares, writes or
-  may patch a built-in the runtime uses, or binds a name of the runtime, in whichever order they
-  are given; the note `UNTRANSPILE_CLOSURE_SHARED` names the input. **Known gap:** another Closure
-  output counts as such a script, so two Closure files in one run keep their polyfills and helpers
-  in both lanes. Run them one at a time to get the cleanup. In the pairs tried, the default lane's
-  separate outputs still ran like the inputs when loaded together; treat separate `--unsafe`
-  outputs as code to read, not to load together. The feature-tested ones also need no kept registration for a name node
-  has. Anything else stays, with one note.
+  may patch a built-in the runtime uses, or names the runtime anywhere: as a variable, a
+  property or a string, in whichever order the files are given. In the default lane the same
+  holds when another script reads the global object with a key that is not written out
+  (`globalThis[k]`). `ADVANCED` names are short, so a minified script that has a variable or
+  property of the same name also counts. The note `UNTRANSPILE_CLOSURE_SHARED` names the input.
+  **Known gap:** another Closure output counts as such a script, so two Closure files in one run
+  keep their polyfills and helpers in both lanes. Run them one at a time to get the cleanup. In
+  the pairs tried, the default lane's separate outputs still ran like the inputs when loaded
+  together; treat separate `--unsafe` outputs as code to read, not to load together. The
+  feature-tested ones also need no kept registration for a name node has. Anything else stays,
+  with one note.
 - **Iterator helpers (`--unsafe` only).** `var it = $jscomp.makeIterator(x), step = it.next();
   try { for (; !step.done; step = it.next()) { … } } finally { $jscomp.iteratorClose(it, step); }`
   becomes `for (var v of x) { … }` when the body starts with `var v = step.value` (or a fresh
