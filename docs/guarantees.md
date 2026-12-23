@@ -74,6 +74,10 @@ The promise holds under these premises, which no rewrite checks:
     (obfuscator.io's split strings) into `o.splice`, and the constant part of a key that stays
     computed, `o[z + ("a" + "b")]`, into `o[z + "ab"]`; and `sequence` moves the
     leading parts of `for (x of (a(), b))` in front of the loop, the way minifiers merge them in.
+    A constant part of a key is also one that Untwist folds to a constant:
+    `o[(function () { return 5 })()]` becomes `o[5]`, `o[-1/0]` becomes `o[-Infinity]`, and
+    `--unsafe` writes `o[atob("YQ==")]` as `o.a`. A `for await` source follows the same rule as a
+    `for...of` source.
     The value is the same, but a failing call, construction, destructuring or iteration of it
     quotes `(a || b || c)`, `o.splice` or `b` where the input's message quoted `(a || (b || c))`,
     `o[("splic" + "e")]` or `(a() , b)`; `o[z + ("a" + "b")]` is quoted as `o[(z + "ab")]` where
