@@ -12,7 +12,7 @@ pub(super) const REACHING_KEYS: [&str; 4] = [
     "__lookupSetter__",
 ];
 
-const FORWARDING_KEYS: [&str; 3] = ["call", "apply", "bind"];
+pub(super) const FORWARDING_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
 const PROTOTYPE_READERS: [(&str, &str); 3] = [
     ("Object", "getPrototypeOf"),
@@ -22,7 +22,7 @@ const PROTOTYPE_READERS: [(&str, &str); 3] = [
 
 pub(super) const CODE_RUNNERS: [&str; 3] = ["eval", "Function", "execScript"];
 
-const PROTOTYPE_READER_NAMES: [&str; 2] = ["getPrototypeOf", "get"];
+pub(super) const PROTOTYPE_READER_NAMES: [&str; 2] = ["getPrototypeOf", "get"];
 
 pub(super) const CONTEXT_RUNNERS: [&str; 5] = [
     "runInThisContext",
@@ -45,7 +45,7 @@ pub(super) const TIMERS: [&str; 10] = [
     "postTask",
 ];
 
-const RECEIVER_METHODS: [&str; 1] = ["valueOf"];
+pub(super) const RECEIVER_METHODS: [&str; 1] = ["valueOf"];
 
 #[derive(Clone, Copy)]
 pub(super) enum Key<'k> {
@@ -185,7 +185,9 @@ impl Scan<'_> {
         if let Some((object, key)) = member_of(expression) {
             return self.reached_member(object, key);
         }
-        if call_of(expression).is_some_and(|call| self.loads_a_safe_builtin(call)) {
+        if call_of(expression).is_some_and(|call| {
+            self.loads_a_safe_builtin(call) || self.reflected_read(call).is_some()
+        }) {
             return false;
         }
         callee_of(expression).is_some_and(|callee| {
