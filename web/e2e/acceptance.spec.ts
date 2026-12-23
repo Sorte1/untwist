@@ -48,6 +48,11 @@ async function outputDigest(page: Page): Promise<string> {
   return sha256(await page.evaluate(() => navigator.clipboard.readText()));
 }
 
+async function languageSettled(page: Page): Promise<void> {
+  const states = page.locator('#input-lang, #input-chip');
+  await expect.poll(async () => (await states.allTextContents()).join(' '), { timeout: 30_000 }).toMatch(/ready|off|preview/);
+}
+
 async function watchLongTasks(page: Page): Promise<void> {
   await page.evaluate(() => {
     const tasks: Array<[number, number]> = [];
@@ -70,6 +75,7 @@ test('20 corpus cases give the CLI stdout in Chromium', async ({ page }) => {
     await paste(page, readRepo(item.file));
     await runAndWait(page);
     expect(await outputDigest(page), `${item.file} ${item.flags}`).toBe(sha256(cli(item.flags, item.file)));
+    await languageSettled(page);
   }
 });
 
