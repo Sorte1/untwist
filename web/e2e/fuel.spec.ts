@@ -58,3 +58,11 @@ test('a limit no setting lifts is named in plain words, with why, in the chip an
   await page.locator('#details-tab').click();
   await expect(page.locator('#details')).toContainText('not affected by the fuel setting');
 });
+
+test('a long sum inside an eval string runs without the stack giving out', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'the depth was measured on the stack of V8');
+  await openApp(page);
+  await paste(page, `var x = 1; eval("x${' + x'.repeat(6_500)}");`);
+  await runAndWait(page);
+  await expect(page.locator('#exit-code')).toHaveText('0');
+});

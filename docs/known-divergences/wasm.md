@@ -64,6 +64,7 @@ Where each stage traps first, on V8's stack, in bytes per unit (the slope betwee
 | the unpack re-parse of the final texts | trusts the re-parse premise (`2 × nesting + 8`) | scans each final text against the same budget | a deeper final text: `a final text nests too deeply to parse again for unpacking; the inputs are written without a bundle` |
 | a `JSON.parse('…')` literal | inlined when it nests at most the input's nesting + 8 | inlined only when it also nests at most 661 − the input's nesting, so the tree stays within the budget | no note; the output keeps the call, which is node's value |
 | a decoded or literal code text (sinks, `Function` bodies) | parsed when it nests at most 512 units, a quarter of its headroom | parsed only when it also nests at most a quarter of 661 − the input's nesting | the text is judged unparsable: its unit stays encoded |
+| a code text in a direct `eval` or a `Function` call that nests far deeper than the program around it (**known gap**) | parsed on the 1 GiB stack segment | the count of the input does not include the text, so it is attempted and can trap: arrays from about 1,600 levels, a sum from about 8,900 terms (node, default stack) | the refused re-run passes the input through, exit 3; 0.9.0 traps earlier |
 | evaluator call depth | 1,000 | 323 (2.3 × 1,323 B per interpreted call on V8's stack) | the decode stops; its call sites stay encoded |
 | evaluator nesting (expressions, calls, `JSON.parse`, `JSON.stringify`) | 100,000 | 1,008 (2.3 × 424 B per level, `JSON.stringify`'s) | the same |
 
