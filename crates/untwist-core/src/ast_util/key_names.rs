@@ -147,11 +147,7 @@ impl TextNames<'_> {
                     .scoping
                     .get_reference(id.reference_id.get()?)
                     .symbol_id()?;
-                let written = self
-                    .scoping
-                    .get_resolved_references(symbol)
-                    .any(|reference| reference.is_write());
-                if written {
+                if !crate::semantic::never_rebound(self.scoping, symbol) {
                     return None;
                 }
                 let text = self.inits.get(&symbol).cloned();

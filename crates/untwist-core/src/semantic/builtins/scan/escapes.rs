@@ -537,7 +537,7 @@ impl<'a> VisitJs<'a> for LiteralHolders<'_> {
             let symbol = id
                 .symbol_id
                 .get()
-                .filter(|symbol| !self.scoping.symbol_is_mutated(*symbol));
+                .filter(|symbol| crate::semantic::never_rebound(self.scoping, *symbol));
             self.found.extend(symbol);
         }
         walk_js::walk_variable_declarator(self, it);

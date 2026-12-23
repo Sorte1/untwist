@@ -54,7 +54,7 @@ impl<'a> VisitJs<'a> for Controllers<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let BindingPattern::BindingIdentifier(id) = &it.id {
             if let Some(symbol) = id.symbol_id.get() {
-                if !self.scoping.symbol_is_mutated(symbol) {
+                if untwist_core::semantic::never_rebound(self.scoping, symbol) {
                     if is_controller_init(it.init.as_ref()) {
                         self.found.insert(symbol);
                     }
@@ -170,7 +170,7 @@ impl Head<'_> {
         let Some(symbol) = id.symbol_id.get() else {
             return false;
         };
-        if self.scoping.symbol_is_mutated(symbol) {
+        if !untwist_core::semantic::never_rebound(self.scoping, symbol) {
             return false;
         }
         let init = declarator.init.as_ref();

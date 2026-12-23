@@ -1,20 +1,5 @@
-use std::path::Path;
-
 use untwist::{Options, Pipeline};
-use untwist_testing::node_rows::node_or_skip;
-
-const HARNESS: &str = r#"
-const vm = require("vm");
-const rows = JSON.parse(require("fs").readFileSync(__dirname + "/rows.json", "utf8"));
-console.log(JSON.stringify(rows.map((scripts) => {
-  const lines = [];
-  const context = vm.createContext({ console: { log: (...values) => lines.push(values.join(" ")) } });
-  for (const script of scripts) {
-    try { vm.runInContext(script, context); } catch (e) { lines.push(e.name + ": " + e.message); }
-  }
-  return lines.join("\n");
-})));
-"#;
+use untwist_testing::node_rows::{node_or_skip, script_mismatches};
 
 const COUNTERS: [&str; 5] = [
     "(ug(),console.log(\"a\"));console.log(ug());",
@@ -100,35 +85,11 @@ fn outputs(scripts: &[String], unsafe_transforms: bool) -> Vec<String> {
     .codes
 }
 
-fn printed(node: &Path, rows: &[Vec<String>]) -> Vec<String> {
-    let dir = tempfile::tempdir().unwrap();
-    let rows = serde_json::to_string(rows).unwrap();
-    std::fs::write(dir.path().join("rows.json"), rows).unwrap();
-    let main = dir.path().join("run.cjs");
-    std::fs::write(&main, HARNESS).unwrap();
-    let seen = untwist_testing::node::run(node, &main)
-        .unwrap()
-        .expect("the rows finish");
-    serde_json::from_str(&seen.stdout).unwrap()
-}
-
 fn assert_same(rows: &[Vec<String>], unsafe_transforms: bool) {
     let Some(node) = node_or_skip() else {
         return;
     };
-    let after: Vec<Vec<String>> = rows
-        .iter()
-        .map(|scripts| outputs(scripts, unsafe_transforms))
-        .collect();
-    let wrong: Vec<String> = printed(&node, rows)
-        .into_iter()
-        .zip(printed(&node, &after))
-        .zip(rows.iter().zip(&after))
-        .filter(|((want, got), _)| want != got)
-        .map(|((want, got), (scripts, after))| {
-            format!("{scripts:?}: want {want:?} got {got:?} from {after:?}")
-        })
-        .collect();
+    let wrong = script_mismatches(&node, rows, &|scripts| outputs(scripts, unsafe_transforms));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 

@@ -17,6 +17,7 @@ pub mod builtins;
 mod commonjs;
 #[cfg(any(feature = "test-hooks", feature = "check-refresh"))]
 pub mod compare;
+pub(crate) mod loop_heads;
 mod observers;
 pub mod pins;
 mod refresh;
@@ -105,9 +106,14 @@ pub fn rebuild_scoping(program: &Program<'_>, previous: Stats) -> Semantics {
 }
 
 fn settled(program: &Program<'_>, mut sem: Semantics) -> Semantics {
-    blocked_hoists::repair_blocked_hoists(program, &mut sem.scoping);
-    observers::settle_eval_scopes(program, &mut sem.scoping);
+    settle(program, &mut sem.scoping);
     sem
+}
+
+fn settle(program: &Program<'_>, scoping: &mut Scoping) {
+    blocked_hoists::repair_blocked_hoists(program, scoping);
+    observers::settle_eval_scopes(program, scoping);
+    loop_heads::redeclare(program, scoping);
 }
 
 fn finish(ret: oxc_semantic::SemanticBuilderReturn<'_>) -> Semantics {
@@ -140,7 +146,13 @@ pub fn is_constant_binding(scoping: &Scoping, symbol: SymbolId) -> bool {
     })
 }
 
-fn is_constant_binding_by(
+pub fn never_rebound(scoping: &Scoping, symbol: SymbolId) -> bool {
+    never_rebound_by(scoping, symbol, |symbol| {
+        is_hoisted_block_function(scoping, symbol)
+    })
+}
+
+fn never_rebound_by(
     scoping: &Scoping,
     symbol: SymbolId,
     hoisted_from_a_block: impl Fn(SymbolId) -> bool,
@@ -148,6 +160,14 @@ fn is_constant_binding_by(
     !scoping.symbol_is_mutated(symbol)
         && scoping.symbol_redeclarations(symbol).is_empty()
         && !hoisted_from_a_block(symbol)
+}
+
+fn is_constant_binding_by(
+    scoping: &Scoping,
+    symbol: SymbolId,
+    hoisted_from_a_block: impl Fn(SymbolId) -> bool,
+) -> bool {
+    never_rebound_by(scoping, symbol, hoisted_from_a_block)
         && !(scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
             && is_shared_global(scoping.symbol_name(symbol)))
 }
