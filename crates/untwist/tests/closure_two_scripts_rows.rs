@@ -2,6 +2,7 @@ use std::path::Path;
 
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::node_or_skip;
+use untwist_unminify::notes::UNTRANSPILE_CLOSURE_SHARED;
 
 type Row = (String, Vec<String>);
 
@@ -195,4 +196,107 @@ fn polyfills_still_go_beside_a_script_that_patches_nothing() {
         let codes = outputs(false, &["var mine = 1;".to_string(), data(program)]);
         assert!(!codes[1].contains("(\"Map\""), "{}", codes[1]);
     }
+}
+
+fn fixture(name: &str) -> String {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/closure")
+        .join(name);
+    std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("{}: {err}", path.display()))
+}
+
+const PAIRS: [(&str, [&str; 2], usize); 2] = [
+    (
+        "simple",
+        ["simple-es5--for-of-1.js", "simple-es5--spread-1.js"],
+        13,
+    ),
+    (
+        "advanced",
+        [
+            "advanced-es5--class-extends-1.js",
+            "advanced-es5--generators-1.js",
+        ],
+        4,
+    ),
+];
+
+fn names_a_built_in(line: &str) -> bool {
+    line.split_once("(\"")
+        .and_then(|(_, rest)| rest.split_once("\", "))
+        .is_some_and(|(name, factory)| {
+            name.starts_with(|first: char| first.is_ascii_uppercase())
+                && (factory.starts_with("function") || factory.ends_with(") => {"))
+        })
+}
+
+fn registrations(code: &str) -> usize {
+    code.lines()
+        .filter(|line| !line.starts_with(' ') && names_a_built_in(line))
+        .count()
+}
+
+#[test]
+fn two_closure_files_in_one_run_keep_their_polyfills() {
+    for (label, files, kept) in PAIRS {
+        let inputs = files.map(fixture).to_vec();
+        for unsafe_transforms in [false, true] {
+            let found: usize = outputs(unsafe_transforms, &inputs)
+                .iter()
+                .map(|code| registrations(code))
+                .sum();
+            assert_eq!(found, kept, "{label} unsafe={unsafe_transforms}");
+        }
+    }
+}
+
+#[test]
+fn two_closure_files_print_the_same_when_run_together_or_one_at_a_time() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    for (label, files, _) in PAIRS {
+        let inputs = files.map(fixture).to_vec();
+        let alone: Vec<String> = inputs
+            .iter()
+            .flat_map(|input| outputs(false, std::slice::from_ref(input)))
+            .collect();
+        let seen = printed(
+            &node,
+            &[inputs.clone(), outputs(false, &inputs), alone.clone()],
+        );
+        assert_eq!(seen[1], seen[0], "{label} together");
+        assert_eq!(seen[2], seen[0], "{label} one at a time");
+        let left: usize = alone.iter().map(|code| registrations(code)).sum();
+        assert_eq!(left, 0, "{label} one at a time");
+    }
+}
+
+fn shared_notes(inputs: &[String]) -> Vec<String> {
+    let sources: Vec<&str> = inputs.iter().map(String::as_str).collect();
+    let options = Options {
+        unpack: false,
+        ..Options::default()
+    };
+    Pipeline::new(options)
+        .run_many(&sources)
+        .notes
+        .into_iter()
+        .map(|note| note.message)
+        .filter(|message| message.starts_with(UNTRANSPILE_CLOSURE_SHARED))
+        .collect()
+}
+
+#[test]
+fn a_kept_runtime_names_the_input_that_is_the_reason() {
+    let closure = data("map-advanced.js");
+    let harmless = "var mine = 1;".to_string();
+    let patch = "var Promise = undefined;".to_string();
+    let notes = shared_notes(&[harmless.clone(), closure.clone(), patch]);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].ends_with("the first such input is input 3"),
+        "{notes:?}"
+    );
+    assert!(shared_notes(&[harmless, closure]).is_empty());
 }

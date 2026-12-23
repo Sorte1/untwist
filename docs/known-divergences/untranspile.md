@@ -148,7 +148,11 @@ unminify pass, on the program as the deobfuscate stage left it.
   the runtime uses (`var Map`, `function Map() {}`) has no registration in the first group. With
   several scripts in one run, nothing of this is removed when another script declares, writes or
   may patch a built-in the runtime uses, or binds a name of the runtime, in whichever order they
-  are given. Another Closure output counts as such a script. The feature-tested ones also need no kept registration for a name node
+  are given; the note `UNTRANSPILE_CLOSURE_SHARED` names the input. **Known gap:** another Closure
+  output counts as such a script, so two Closure files in one run keep their polyfills and helpers
+  in both lanes. Run them one at a time to get the cleanup. In the pairs tried, the default lane's
+  separate outputs still ran like the inputs when loaded together; treat separate `--unsafe`
+  outputs as code to read, not to load together. The feature-tested ones also need no kept registration for a name node
   has. Anything else stays, with one note.
 - **Iterator helpers (`--unsafe` only).** `var it = $jscomp.makeIterator(x), step = it.next();
   try { for (; !step.done; step = it.next()) { … } } finally { $jscomp.iteratorClose(it, step); }`

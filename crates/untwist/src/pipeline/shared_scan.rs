@@ -289,6 +289,8 @@ fn shared_for(
     let SharedGlobals {
         every_foreign,
         foreign,
+        every_foreign_input,
+        foreign_inputs,
         ..
     } = foreign_of(all, own);
     let other_scripts = others().any(|(_, other)| other.script);
@@ -310,6 +312,8 @@ fn shared_for(
         names,
         every_foreign,
         foreign,
+        every_foreign_input,
+        foreign_inputs,
         other_scripts,
         observed_elsewhere,
         named_elsewhere,
@@ -345,21 +349,24 @@ fn others_unknown(all: &[Seen], own: usize) -> bool {
 }
 
 fn foreign_of(all: &[Seen], own: usize) -> SharedGlobals {
-    let others = all
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != own)
-        .map(|(_, other)| other);
+    let others = all.iter().enumerate().filter(|(index, _)| *index != own);
     let mut shared = SharedGlobals::default();
-    for other in others {
-        shared.every_foreign |= !other.readable || other.global_written.every;
+    for (index, other) in others {
+        if !other.readable || other.global_written.every {
+            shared.every_foreign = true;
+            shared.every_foreign_input.get_or_insert(index + 1);
+        }
         let bound = other.bound.iter().filter(|_| other.script);
-        shared.foreign.extend(
-            bound
-                .chain(other.written.iter())
-                .chain(other.global_written.names.iter())
-                .cloned(),
-        );
+        for name in bound
+            .chain(other.written.iter())
+            .chain(other.global_written.names.iter())
+        {
+            shared.foreign.insert(name.clone());
+            shared
+                .foreign_inputs
+                .entry(name.clone())
+                .or_insert(index + 1);
+        }
     }
     shared
 }

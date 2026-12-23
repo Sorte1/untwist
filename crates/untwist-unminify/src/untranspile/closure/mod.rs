@@ -11,7 +11,8 @@ use untwist_core::semantic::builtins::{
     declares_a_builtin, patched_by_another_input, scan_outside, Builtins, Reliance,
 };
 use untwist_core::semantic::{
-    has_module_syntax, is_foreign_global, is_shared_global, scope_hazard, top_level_is_local,
+    first_input_writing, has_module_syntax, is_foreign_global, is_shared_global, scope_hazard,
+    top_level_is_local,
 };
 
 mod advanced;
@@ -76,7 +77,7 @@ mod template;
 mod template_tag;
 pub(crate) mod walk;
 
-use crate::notes::UNTRANSPILE_CLOSURE_KEPT;
+use crate::notes::{UNTRANSPILE_CLOSURE_KEPT, UNTRANSPILE_CLOSURE_SHARED};
 use polyfill::{Call, Factory};
 use runtime::Runtime;
 
@@ -157,22 +158,34 @@ fn may_hold_namespace(program: &Program<'_>) -> bool {
 }
 
 fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
-    let runtime = if may_hold_namespace(program) {
-        namespace::identify(program, scoping)
-    } else if may_hold_renamed(program, scoping) {
-        advanced::identify(program, scoping)
-    } else {
-        None
-    };
-    runtime.filter(|runtime| {
-        top_level_is_local(program) || !written_by_another_input(runtime, scoping)
-    })
+    if may_hold_namespace(program) {
+        return namespace::identify(program, scoping);
+    }
+    if may_hold_renamed(program, scoping) {
+        return advanced::identify(program, scoping);
+    }
+    None
 }
 
-fn written_by_another_input(runtime: &Runtime, scoping: &Scoping) -> bool {
-    runtime_symbols(runtime)
+fn named_by_another_script(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> bool {
+    !top_level_is_local(program)
+        && runtime_symbols(runtime)
+            .iter()
+            .any(|symbol| is_foreign_global(scoping.symbol_name(*symbol)))
+}
+
+fn shared_note(runtime: &Runtime, scoping: &Scoping) -> String {
+    let symbols = runtime_symbols(runtime);
+    let names = symbols
         .iter()
-        .any(|symbol| is_foreign_global(scoping.symbol_name(*symbol)))
+        .map(|symbol| scoping.symbol_name(*symbol))
+        .chain(RELIED_ON.roots.iter().copied());
+    match first_input_writing(names) {
+        Some(input) => {
+            format!("{UNTRANSPILE_CLOSURE_SHARED}; the first such input is input {input}")
+        }
+        None => UNTRANSPILE_CLOSURE_SHARED.to_string(),
+    }
 }
 
 fn runtime_symbols(runtime: &Runtime) -> FxHashSet<SymbolId> {
@@ -518,6 +531,14 @@ impl ClosureRuntime {
         let Some(mut runtime) = identify(program, cx.scoping()) else {
             return 0;
         };
+        let named = named_by_another_script(program, &runtime, cx.scoping());
+        let shared = named || patched_by_another_input(&RELIED_ON);
+        if shared {
+            cx.note(shared_note(&runtime, cx.scoping()), None);
+        }
+        if named {
+            return 0;
+        }
         let replaced =
             !cx.opts.unsafe_transforms && replaced_through_global(program, &runtime, cx.scoping());
         let calls = polyfill::calls(program, &runtime, cx.scoping());
@@ -544,7 +565,7 @@ impl ClosureRuntime {
         let loops_scanned = builtins_verdict(program, cx.scoping(), &skipped, &LOOP_RELIED_ON);
         let unsafe_transforms = cx.opts.unsafe_transforms;
         let scanned_ok = verdict.allows_safe(unsafe_transforms);
-        if spans.len() < planned.len() {
+        if !shared && spans.len() < planned.len() {
             cx.note(UNTRANSPILE_CLOSURE_KEPT, None);
         }
         let sweeps_locals = !unsafe_transforms && sweeps_locals(program, &runtime, cx.scoping());

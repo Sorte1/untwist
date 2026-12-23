@@ -139,9 +139,10 @@ All notable changes to this project are documented in this file. The format is b
   through its own context argument (`context.constructor.prototype.yield = ...`) keeps its state
   machine, but the other generators become `function*` and no longer see the replaced method. The
   default lane is not affected. 0.9.0 does the same.
-- Two Closure Compiler outputs given in one run keep their runtime and polyfills, because the
-  polyfill code of one counts as something that may write a built-in the other relies on. Run them
-  one at a time when the scripts are independent.
+- Two Closure Compiler files in one run keep their polyfills and helpers, in both lanes, because the
+  polyfill code of one counts as something that may write a built-in the other relies on. Run the
+  files one at a time to get the cleanup. Separate `--unsafe` outputs are for reading the code, not
+  for loading together. A new note, `UNTRANSPILE_CLOSURE_SHARED`, says which input is the reason.
 - In both lanes, `new (P || (P = Promise))(...)` becomes `new (P ||= Promise)(...)`, so when
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
