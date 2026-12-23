@@ -23,7 +23,7 @@ struct Guard<'k, 'a> {
     body: &'k [Statement<'a>],
 }
 
-pub(super) fn builtin_request(statement: &Statement<'_>) -> bool {
+pub(crate) fn builtin_request(statement: &Statement<'_>) -> bool {
     let source = match statement {
         Statement::ImportDeclaration(import) => Some(&import.source),
         Statement::ExportAllDeclaration(export) => Some(&export.source),

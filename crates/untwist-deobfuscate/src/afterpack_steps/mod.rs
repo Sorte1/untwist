@@ -22,7 +22,7 @@ pub const PASS: &str = "remove-afterpack-steps";
 #[derive(Default)]
 pub struct RemoveAfterpackSteps {
     counters: Vec<Counter>,
-    module: bool,
+    runs_first: bool,
     exported: FxHashSet<SymbolId>,
 }
 
@@ -35,12 +35,14 @@ fn rewrite<'a>(program: &mut Program<'a>, cx: &Cx<'a, '_>, counters: &[Counter])
     let values = FxHashMap::default();
     let callee = Callee::new(program, cx.scoping(), &values, cx.opts.unsafe_transforms);
     let printed = ErrorText::of(program, &callee);
-    let removable = sites::removable(program, cx.scoping(), &wanted, &printed);
+    let droppable = sites::droppable(program, cx.scoping(), &wanted, &printed);
     let chains = ErrorText::of_machinery(program, &callee, cx.opts.unsafe_transforms);
     let mut rewrite = Rewrite::new(cx, true, printed, chains);
     for counter in counters {
-        if !removable.contains(&counter.step) {
+        if droppable.partly.contains(&counter.step) {
             rewrite.partial.insert(counter.step);
+        }
+        if !droppable.wholly.contains(&counter.step) {
             continue;
         }
         rewrite.steps.insert(counter.step);
@@ -63,13 +65,17 @@ impl<'a> Pass<'a> for RemoveAfterpackSteps {
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         self.counters.clear();
-        self.module = program.source_type.is_module();
+        self.runs_first = program.source_type.is_module()
+            && program
+                .body
+                .iter()
+                .all(crate::afterpack_module::builtin_request);
         self.exported = crate::afterpack_module::exported_symbols(program, cx.scoping());
     }
 
     fn enter_statements(&mut self, node: &mut AVec<'a, Statement<'a>>, cx: &mut Cx<'a, '_>) {
         let root = counter::Root {
-            module: self.module,
+            runs_first: self.runs_first,
             exported: &self.exported,
         };
         if let Some(counter) = counter::find(node, cx.scoping(), cx.current_scope_id(), &root) {

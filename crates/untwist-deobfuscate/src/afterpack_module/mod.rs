@@ -4,6 +4,7 @@ mod late;
 mod rewrite;
 
 pub(crate) use chain::copied_value;
+pub(crate) use find::builtin_request;
 pub(crate) use late::Late;
 
 use oxc_ast::ast::*;

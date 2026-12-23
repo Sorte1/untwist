@@ -127,13 +127,13 @@ fn steps_with(flags: SymbolFlags) -> bool {
 }
 
 pub(super) struct Root<'r> {
-    pub(super) module: bool,
+    pub(super) runs_first: bool,
     pub(super) exported: &'r FxHashSet<SymbolId>,
 }
 
 fn scope_allowed(scoping: &Scoping, scope: ScopeId, root: &Root<'_>) -> bool {
     match scope == scoping.root_scope_id() {
-        true => root.module,
+        true => root.runs_first,
         false => scoping.scope_flags(scope).is_function(),
     }
 }
