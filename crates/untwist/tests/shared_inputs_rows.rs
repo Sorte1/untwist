@@ -189,6 +189,18 @@ const UNSAFE_PREMISE: &[&str] = &[
     "triN-D_key_abc",
     "triN-D_keyt_abc",
     "triN-D_keyv_abc",
+    "root-alias-again",
+    "root-alias-assign",
+    "root-alias-choice",
+    "root-alias-define",
+    "root-alias-key",
+    "root-alias-late-read",
+    "root-alias-own-method",
+    "root-alias-own-write",
+    "root-alias-own-write-first",
+    "root-alias-reflect",
+    "root-alias-sequence",
+    "root-alias-three",
 ];
 
 const GLOBAL_NAMES: [&str; 5] = ["window", "self", "frames", "top", "parent"];

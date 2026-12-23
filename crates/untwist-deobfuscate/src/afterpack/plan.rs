@@ -9,7 +9,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::prop::through_chain;
 use untwist_core::print::expression_text;
-use untwist_core::semantic::{is_foreign_global, AnnexBWrites};
+use untwist_core::semantic::{is_foreign_global, never_rebound, AnnexBWrites};
 use untwist_eval::fold::Const;
 
 use super::envelope::Envelope;
@@ -307,13 +307,6 @@ impl Uses<'_, '_> {
             .is_some_and(|key| quiet_call(key, self.scoping));
         self.reach.called |= !quiet && self.global_object(member.object());
     }
-}
-
-fn never_rebound(scoping: &Scoping, symbol: SymbolId) -> bool {
-    scoping.symbol_redeclarations(symbol).is_empty()
-        && scoping
-            .get_resolved_references(symbol)
-            .all(|reference| reference.is_read() && !reference.is_write())
 }
 
 fn global_name_free(scoping: &Scoping) -> bool {

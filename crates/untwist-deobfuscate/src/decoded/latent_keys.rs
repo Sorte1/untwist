@@ -56,7 +56,9 @@ impl<'a> VisitJs<'a> for Forwarders<'_> {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             let symbol = id.symbol_id.get();
             if let Some(symbol) = symbol.filter(|symbol| !self.known.contains(symbol)) {
-                if self.names_known(init) && !self.scoping.symbol_is_mutated(symbol) {
+                if self.names_known(init)
+                    && untwist_core::semantic::never_rebound(self.scoping, symbol)
+                {
                     self.found.push(symbol);
                 }
             }

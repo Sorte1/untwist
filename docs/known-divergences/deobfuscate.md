@@ -1112,7 +1112,9 @@
   replace a name by what it was declared with: a constant used as a decoder argument, a decoder
   alias, and a decoder wrapper. `var k = 1; { function k() {} } dec(k)` passes the function, not
   1, so the call keeps its variable; an alias or wrapper a block function may overwrite stays in
-  place with its call sites. The block function itself is the exception: when it is the only
+  place with its call sites. **Known gap:** with `--unsafe` a decoder alias is not refused for
+  this, so in `var d = decoder; { function d() {} } d(1)` the call decodes as if `d` were still the
+  decoder. The block function itself is the exception: when it is the only
   block function of its name in that `var` scope, is never written or redeclared, and every
   reference to it lies inside its own block, those reads see the block binding, which Annex B
   never assigns, so it is inlined like any other binding. Pinned by `crates/untwist/tests/annex_b_rows.rs`,

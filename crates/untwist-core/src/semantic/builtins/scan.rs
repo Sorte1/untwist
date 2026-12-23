@@ -578,7 +578,7 @@ impl Scan<'_> {
         self.functions
             .get_or_init(|| functions::function_bindings(self.program))
             .contains(&symbol)
-            && !self.scoping.symbol_is_mutated(symbol)
+            && crate::semantic::never_rebound(self.scoping, symbol)
     }
 
     fn record(&self, fact: &'static str) {
@@ -1316,11 +1316,14 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             return;
         };
         self.visit_binding_identifier(id);
-        if id
+        let alias = id
             .symbol_id
             .get()
-            .is_some_and(|symbol| self.is_alias_symbol(symbol))
-        {
+            .filter(|symbol| self.is_alias_symbol(*symbol));
+        if let Some(symbol) = alias {
+            if other_inputs_given() && self.is_reachable_by_scripts(symbol) {
+                self.not_allowed();
+            }
             self.visit_unless_root(init);
             return;
         }

@@ -85,7 +85,7 @@ fn block_end(bytes: &[u8], at: usize) -> (usize, bool) {
     (close.map_or(bytes.len(), |end| at + 2 + end + 2), breaks)
 }
 
-fn skip_trivia(bytes: &[u8], mut at: usize) -> usize {
+pub(crate) fn skip_trivia(bytes: &[u8], mut at: usize) -> usize {
     let mut line_start = false;
     loop {
         let rest = bytes.get(at..).unwrap_or_default();

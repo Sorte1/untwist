@@ -139,15 +139,17 @@
   since obfuscator.io's split strings put `"splic" + "e"` in nearly every method call:
   `o["splic" + "e"](1)` on an `o` without `splice` says `o.splice is not a function` where the
   input said `o[("splic" + "e")] is not a function`; a key that stays computed has its constant
-  part folded too, so `o[z + ("a" + "b")]()` says `o[(z + "ab")]`. `sequence` still moves the leading parts of a
-  `for...of` source in front of the loop, since minifiers merge statements into that head
+  part folded too, so `o[z + ("a" + "b")]()` says `o[(z + "ab")]`. The same goes for a part that
+  Untwist folds to a constant (`o[(function () { return 5 })()]`, `o[-1/0]`, and `o[atob("YQ==")]`
+  under `--unsafe`). `sequence` still moves the leading parts of a
+  `for...of` or `for await` source in front of the loop, since minifiers merge statements into that head
   (`for (const r of (t.e = null, n))`): a source that is not iterable then says `n is not
   iterable` where the input said `(t.e = null , n) is not iterable`. The error type and the point
   where it is thrown are unchanged; premise 15 in [guarantees](../guarantees.md) covers all three.
   The other unminify rewrites, constant folds elsewhere, `inline-object-props`,
   `merge-object-assignments` and `inline-immediate-calls` keep every position an engine message
   quotes, except the open gaps in the next entry.
-- **Open gaps: six rewrites still change the text an engine message quotes, in every lane.** No
+- **Open gaps: eight rewrites still change the text an engine message quotes, in every lane.** No
   premise covers them; the error type and the point where it is thrown are unchanged.
   - `logical-assignments` writes `(t || (t = [])).push(x)` as `(t ||= []).push(x)`, so
     `[...t || (t = 5)]` says `t is not iterable` where the input said `(t || t) is not iterable`.
@@ -168,6 +170,14 @@
     literal, so a rewrite inside that body changes how many the message repeats. Splitting
     `return a, b` or `var a = 1, b = 2` in a function that is called on the spot, and whose result
     is then called, adds one.
+  - `dead-code` folds a settled conditional in the else branch of a conditional that is called, so
+    `(u ? 1 : true ? w : 3)()` repeats `(intermediate value)` three times where the input's message
+    repeated it five times. AfterPack nests its opaque tests that way, and keeping them hides its
+    loop helpers in the default lane.
+  - `function-to-arrow`: V8 counts the literals in a function inside a quoted array differently when
+    the code around it is an arrow. In `f = function () { [function () { x; return 1 }].m() }` the
+    message says `[(intermediate value)].m is not a function`; once `f` is an arrow it says
+    `[(intermediate value)(intermediate value)].m is not a function`. 0.9.0 does the same.
 - **A constant whose string or array method is called is folded, in every lane.**
   `("a" + "b").split("|")` becomes `"ab".split("|")` and `[1 + 2].map(f)` becomes `[3].map(f)`,
   as obfuscator.io's split strings and number expressions need. Only a program that replaces that
