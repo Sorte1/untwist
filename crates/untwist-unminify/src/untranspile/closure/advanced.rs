@@ -130,6 +130,30 @@ fn definitions_of(
     }
 }
 
+fn undefined_value(
+    at: usize,
+    span: oxc_span::Span,
+    declarator: &VariableDeclarator<'_>,
+    scoping: &Scoping,
+) -> bool {
+    declarator.init.is_some() && declarator_definition(at, span, declarator, scoping).is_none()
+}
+
+fn partly_known(program: &Program<'_>, scoping: &Scoping) -> rustc_hash::FxHashSet<usize> {
+    program
+        .body
+        .iter()
+        .enumerate()
+        .filter(|(at, statement)| {
+            matches!(statement, Statement::VariableDeclaration(declaration)
+            if declaration.declarations.iter().any(|declarator| {
+                undefined_value(*at, declaration.span, declarator, scoping)
+            }))
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
 pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
     let mut found: Vec<(Definition, &'static [u128])> = Vec::new();
     for (at, statement) in program.body.iter().enumerate() {
@@ -145,6 +169,7 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         definitions,
         opaque_at: 0,
         known_end: 0,
+        partly_known: partly_known(program, scoping),
         user: rustc_hash::FxHashSet::default(),
     };
     let fits: Vec<bool> = runtime
