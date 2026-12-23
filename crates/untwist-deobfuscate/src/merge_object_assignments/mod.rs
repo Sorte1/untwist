@@ -12,6 +12,7 @@ use untwist_core::ast_util::prop::prop_name;
 use untwist_core::ast_util::readonly::{scan_symbol_uses, PropRead, SymbolUses};
 use untwist_core::ast_util::respan::synthetic_spans_exhausted;
 use untwist_core::pass::{Cx, Interest, Pass};
+use untwist_core::printed_slot::quoted_reads;
 use untwist_core::semantic::pins::keeps_script_top_level;
 use untwist_core::semantic::{is_constant_binding, read_reference_count, scope_hazard};
 
@@ -440,10 +441,13 @@ fn plan_inline(
     let order = lend_order(shares, program, cx);
     #[cfg(debug_assertions)]
     record_inline_facts(&facts, &order);
-    let plans: Vec<InlinePlan> = reachable
+    let mut plans: Vec<InlinePlan> = reachable
         .into_iter()
         .filter_map(|(statement, symbol)| inline_plan(&order, &facts, statement, symbol, cx))
         .collect();
+    let references = plans.iter().map(|plan| (plan.reference, false)).collect();
+    let quoted = quoted_reads(program, cx.scoping(), references);
+    plans.retain(|plan| !quoted.contains(&plan.reference));
     if plans.is_empty() {
         order.give_back(program, cx);
     }

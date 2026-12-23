@@ -171,7 +171,8 @@ impl<'a> Pass<'a> for BlockStatements {
         if !matches!(arrow.body, ArrowFunctionBody::SequenceExpression(_)) {
             return;
         }
-        if position_slot(cx.tcx, cx.opts.unsafe_transforms) == Slot::Printed {
+        let slot = position_slot(cx.tcx, cx.opts.unsafe_transforms);
+        if matches!(slot, Slot::Printed | Slot::Constructed) {
             return;
         }
         let span = arrow.body.span();

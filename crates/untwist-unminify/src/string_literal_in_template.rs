@@ -4,6 +4,7 @@ use oxc_span::Span;
 use oxc_str::{JSStr, Str};
 use oxc_traverse::Ancestor;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::{quotes_chain, quotes_text};
 use untwist_core::semantic::builtins::{Reliance, Unpatched};
 
 use crate::template_literals::{convert_concat_call, is_ordered_concat_call};
@@ -57,6 +58,13 @@ impl StringLiteralInTemplate {
 
 fn converts_concat_calls(cx: &Cx<'_, '_>) -> bool {
     cx.opts.extended && !cx.opts.unsafe_transforms
+}
+
+fn constant(template: &TemplateLiteral<'_>) -> bool {
+    template
+        .expressions
+        .iter()
+        .all(|expr| matches!(expr, Expression::StringLiteral(_)))
 }
 
 pub(crate) fn escape_template(text: &str) -> String {
@@ -213,7 +221,10 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
     }
 
     fn exit_expression(&mut self, node: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
-        if !converts_concat_calls(cx) || !is_ordered_concat_call(node) {
+        if !converts_concat_calls(cx)
+            || !is_ordered_concat_call(node)
+            || quotes_chain(cx.tcx, "concat")
+        {
             return;
         }
         self.saw_candidate = true;
@@ -236,6 +247,7 @@ impl<'a> Pass<'a> for StringLiteralInTemplate {
             .expressions
             .iter()
             .any(|expr| matches!(expr, Expression::StringLiteral(_)))
+            || quotes_text(cx.tcx, cx.opts.unsafe_transforms || constant(node))
         {
             return;
         }

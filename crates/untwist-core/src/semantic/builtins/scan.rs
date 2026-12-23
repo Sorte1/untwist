@@ -10,11 +10,14 @@ use std::cell::{Cell, OnceCell, RefCell};
 
 use super::{Builtins, Reliance, Scanned};
 use crate::ast_util::prop::targeted_member;
-use crate::semantic::{every_global_foreign, is_foreign_global, program_is_strict};
+use crate::semantic::{
+    every_global_foreign, is_foreign_global, other_inputs_given, program_is_strict,
+};
 
 mod aliases;
 mod allow;
 mod audit;
+mod closed;
 mod escapes;
 mod functions;
 mod keys;
@@ -211,6 +214,7 @@ struct Scan<'s> {
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
     aliases: OnceCell<aliases::GlobalAliases>,
+    closed: OnceCell<bool>,
     numeric: OnceCell<numeric::KeyBindings>,
     reached: RefCell<FxHashMap<usize, bool>>,
     scoping: &'s Scoping,
@@ -273,6 +277,18 @@ fn declares_a_root_in_a_script(scoping: &Scoping, reliance: &Reliance, local_top
                         .symbol_flags(*symbol)
                         .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
             })
+}
+
+pub fn const_global_aliases(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<SymbolId> {
+    aliases::global_aliases(program, scoping)
+}
+
+pub fn declares_a_builtin(program: &Program<'_>, scoping: &Scoping, reliance: &Reliance) -> bool {
+    declares_a_root_in_a_script(
+        scoping,
+        reliance,
+        crate::semantic::top_level_is_local(program),
+    )
 }
 
 fn first_verdict(scoping: &Scoping, reliance: &Reliance, local_top: bool) -> Builtins {
@@ -369,6 +385,16 @@ pub fn intact(program: &Program<'_>, scoping: &Scoping, module: bool, reliance: 
     run(program, scoping, (module, reliance), mode).verdict == Builtins::Intact
 }
 
+const NOTHING: Reliance = Reliance {
+    roots: &[],
+    members: &[],
+};
+
+pub fn global_object_keeps_its_names(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let module = crate::semantic::has_module_syntax(program) || program.source_type.is_module();
+    closed::never_writes_a_global_by_another_name(&Scan::new(program, scoping, module, &NOTHING))
+}
+
 fn run<'s>(
     program: &'s Program<'s>,
     scoping: &'s Scoping,
@@ -405,6 +431,7 @@ impl<'s> Scan<'s> {
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
             aliases: OnceCell::new(),
+            closed: OnceCell::new(),
             numeric: OnceCell::new(),
             reached: RefCell::new(FxHashMap::default()),
             scoping,
@@ -480,6 +507,17 @@ impl Scan<'_> {
             .is_some_and(|symbol| symbols.contains(&symbol))
     }
 
+    fn either_key_is_plain(&self, key: &Expression<'_>) -> bool {
+        let plain = |branch: &Expression<'_>| matches!(self.sharpen(key_of(branch)), Key::Other);
+        match key.without_parentheses() {
+            Expression::LogicalExpression(logical) => plain(&logical.left) && plain(&logical.right),
+            Expression::ConditionalExpression(choice) => {
+                plain(&choice.consequent) && plain(&choice.alternate)
+            }
+            _ => false,
+        }
+    }
+
     fn instance_check_key(&self, key: &Expression<'_>) -> bool {
         let named = matches!(
             member_of(key),
@@ -527,7 +565,8 @@ impl Scan<'_> {
                 if self.plain_key(expression)
                     || self.numeric_key(expression)
                     || self.symbol_key(expression)
-                    || self.instance_check_key(expression) =>
+                    || self.instance_check_key(expression)
+                    || self.either_key_is_plain(expression) =>
             {
                 Key::Other
             }
@@ -648,6 +687,12 @@ impl Scan<'_> {
                 .scoping
                 .symbol_flags(symbol)
                 .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
+    }
+
+    fn is_reachable_by_scripts(&self, symbol: SymbolId) -> bool {
+        let at_script_root =
+            !self.local_top && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
+        self.is_script_global(symbol) || (at_script_root && other_inputs_given())
     }
 
     pub(super) fn global_aliases(&self) -> &aliases::GlobalAliases {
@@ -1347,6 +1392,15 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.written();
             return;
         }
+        if let Some((object, rest)) = self.reflected_read(it) {
+            match self.prototype_subject(object) {
+                Some(subject) => self.visit_argument(subject),
+                None => self.visit_member_object(object, Key::Other),
+            }
+            rest.iter()
+                .for_each(|argument| self.visit_argument(argument));
+            return;
+        }
         if self.runs_code(&it.callee, &it.arguments) {
             self.aliased();
         }
@@ -1552,7 +1606,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         let strict = self.frame().strict || it.has_use_strict_directive();
         let frame = Frame {
             strict,
-            this: if strict && !self.escapes(it) {
+            this: if strict && (!self.escapes(it) || self.is_closed()) {
                 This::NotGlobal
             } else {
                 This::MaybeGlobal

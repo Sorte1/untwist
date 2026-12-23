@@ -51,7 +51,8 @@ pub(crate) use renamed::note_renames;
 pub use renamed::renamed_since_refresh;
 pub use shared::{
     assume_shared_globals, declared_lexically_by_another_input, every_global_foreign,
-    is_foreign_global, is_shared_global, named_by_another_input, names_read_by_another_input,
+    first_input_naming, first_input_writing, is_foreign_global, is_shared_global,
+    keyed_by_another_input, named_by_another_input, names_read_by_another_input,
     other_inputs_given, top_level_names_fixed, SharedGlobals, SharedGlobalsGuard,
 };
 pub use strictness::Strictness;

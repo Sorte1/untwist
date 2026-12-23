@@ -199,6 +199,39 @@ fn a_binding_that_only_ever_holds_a_fresh_symbol_is_a_plain_key() {
 }
 
 #[test]
+fn a_block_function_that_shares_the_name_of_a_symbol_key_spoils_it() {
+    let inside =
+        |body: &str| format!("(function () {{ var tag; tag = Symbol(); {body} f(o[tag]); }})();");
+    for body in [
+        "{ function tag() {} }",
+        "if (k) function tag() {}",
+        "if (k) {} else function tag() {}",
+        "switch (k) { case 1: function tag() {} }",
+        "try { function tag() {} } catch {}",
+        "try {} catch { function tag() {} }",
+        "for (;k;) { function tag() {} }",
+        "{ { function tag() {} } }",
+        "l: { function tag() {} }",
+    ] {
+        assert_eq!(verdict(&inside(body)), Builtins::Aliased, "{body}");
+    }
+    for body in [
+        "{ function other() {} }",
+        "(function () { { function tag() {} } })();",
+        "{ let tag; { function tag2() {} } }",
+    ] {
+        assert_eq!(verdict(&inside(body)), Builtins::Intact, "{body}");
+    }
+    for source in [
+        "if (k) function Symbol() {} f(o[Symbol.hasInstance]);",
+        "switch (k) { case 1: function Symbol() {} } f(o[Symbol.hasInstance]);",
+        "{ function Symbol() {} } { let tag = Symbol(); f(o[tag]); }",
+    ] {
+        assert_eq!(verdict(source), Builtins::Aliased, "{source}");
+    }
+}
+
+#[test]
 fn a_builtin_changed_through_a_key_of_the_global_object_is_never_intact() {
     let sources = [
         "const k = 'Object'; globalThis[k].keys = f;",

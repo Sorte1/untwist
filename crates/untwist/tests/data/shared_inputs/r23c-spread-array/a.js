@@ -1,0 +1,1 @@
+let out, o2; (() => { var Fv = 0, ug = () => Fv = Fv + 1 | 0; let local; local = [1, 2]; o2 = () => local; out = () => { try { console.log([...((p, q) => (p = (ug(), local), q = (ug(), p)))()].join("-")); } catch (e) { console.log(e.message); } }; })();
