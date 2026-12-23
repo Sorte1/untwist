@@ -24,7 +24,6 @@ pub const PASS: &str = "remove-afterpack-steps";
 pub struct RemoveAfterpackSteps {
     counters: Vec<Counter>,
     chains_left: bool,
-    module: bool,
     runs_first: bool,
     exported: FxHashSet<SymbolId>,
 }
