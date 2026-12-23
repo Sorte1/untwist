@@ -52,6 +52,12 @@ All notable changes to this project are documented in this file. The format is b
 - A write that reaches a built-in through an optional chain counts as a write: `delete
   String.prototype?.concat`, `(String?.prototype).concat = f` and
   `(Object?.defineProperty)(String.prototype, "concat", ...)` no longer let `"a".concat("b")` fold.
+- Default lane: a method replaced on a prototype that the program reaches with `getPrototypeOf` through
+  an `Object` or `Reflect` read off any value is no longer ignored:
+  `document.defaultView.Object.getPrototypeOf("").concat = f;` no longer lets `"a".concat("b")` fold.
+  The value can also be a parameter, a property or a function's result. In return, calls stay in a
+  program that writes under an unknown key (`o[k] = v`) and also hands on such an `Object` or the
+  result of a call on it (`return w.Object.keys(w);`). None of the test files lose anything by this.
 - An arrow constructed with `new` keeps its expression body: `new ((a) => (a, 5))(1)` no longer
   prints one more `(intermediate value)` in its error message.
 - The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
@@ -188,11 +194,6 @@ All notable changes to this project are documented in this file. The format is b
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
   already the case in 0.9.
-- Default lane: a folded built-in call can be wrong when the program reaches a built-in's prototype
-  with `getPrototypeOf` through `document.defaultView` or another value that may be the window, and
-  replaces a method there (`const w = document.defaultView; w.Object.getPrototypeOf("").concat = f;`
-  still folds `"a".concat("b")`). `window.Object`, `globalThis.Object` and plain `Object` are
-  handled. 0.9.0 does the same.
 - Default lane, several scripts in one run: the output can be wrong when one script keeps a value that
   may be the window (`const w = document.defaultView;`, `e.view`) and another replaces a built-in
   through it (`w.JSON = ...`). Put such scripts into one file, in page order, and the calls are

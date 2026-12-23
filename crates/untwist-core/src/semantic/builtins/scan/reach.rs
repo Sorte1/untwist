@@ -22,6 +22,8 @@ const PROTOTYPE_READERS: [(&str, &str); 3] = [
 
 pub(super) const CODE_RUNNERS: [&str; 3] = ["eval", "Function", "execScript"];
 
+pub(super) const PROTOTYPE_OWNERS: [&str; 2] = ["Object", "Reflect"];
+
 pub(super) const PROTOTYPE_READER_NAMES: [&str; 2] = ["getPrototypeOf", "get"];
 
 pub(super) const CONTEXT_RUNNERS: [&str; 5] = [
@@ -240,7 +242,7 @@ impl Scan<'_> {
     fn reached_name(&self, object: &Expression<'_>, name: &str) -> bool {
         match name {
             name if REACHING_KEYS.contains(&name) => true,
-            name if self.names_a_root(name) => true,
+            name if self.names_a_root(name) || PROTOTYPE_OWNERS.contains(&name) => true,
             name if CODE_RUNNERS.contains(&name) || CONTEXT_RUNNERS.contains(&name) => true,
             name if BUILTIN_ROOTS.contains(&name)
                 || TIMERS.contains(&name)
