@@ -164,9 +164,9 @@ All notable changes to this project are documented in this file. The format is b
 - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
   d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
   lane is not affected. 0.9.0 does the same.
-- WebAssembly: code inside an `eval` or `Function` string that nests very deeply (arrays from about
-  1,600 levels, a sum from about 8,900 terms) runs out of stack. The playground then shows the
-  program unchanged with a warning. 0.9.0 does the same, at a smaller depth.
+- WebAssembly: code inside an `eval` or `Function` string that nests very deeply (in
+  Chromium arrays from about 970 levels, a sum from about 4,100 terms) runs out of stack. The
+  playground then shows the program unchanged with a warning. 0.9.0 does the same, at a smaller depth.
 - `--modern` no longer drops calls whose result became unused by its own rewrites when the called
   core-js helper was itself rewritten, for example `const wellKnownSymbol = requireWellKnownSymbol();`
   after its uses became `Symbol.iterator`, and in some bundles it keeps that helper module too. The
