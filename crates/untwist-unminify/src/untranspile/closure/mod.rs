@@ -7,9 +7,12 @@ use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass, PassCtor};
-use untwist_core::semantic::builtins::{declares_a_builtin, scan_outside, Builtins, Reliance};
+use untwist_core::semantic::builtins::{
+    declares_a_builtin, patched_by_another_input, scan_outside, Builtins, Reliance,
+};
 use untwist_core::semantic::{
-    has_module_syntax, is_shared_global, scope_hazard, top_level_is_local,
+    first_input_naming, first_input_writing, has_module_syntax, is_shared_global, scope_hazard,
+    top_level_is_local,
 };
 
 mod advanced;
@@ -74,7 +77,7 @@ mod template;
 mod template_tag;
 pub(crate) mod walk;
 
-use crate::notes::UNTRANSPILE_CLOSURE_KEPT;
+use crate::notes::{UNTRANSPILE_CLOSURE_KEPT, UNTRANSPILE_CLOSURE_SHARED};
 use polyfill::{Call, Factory};
 use runtime::Runtime;
 
@@ -162,6 +165,36 @@ fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         return advanced::identify(program, scoping);
     }
     None
+}
+
+fn input_naming(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> Option<usize> {
+    if top_level_is_local(program) {
+        return None;
+    }
+    let symbols = runtime_symbols(runtime);
+    first_input_naming(symbols.iter().map(|symbol| scoping.symbol_name(*symbol)))
+}
+
+fn shared_note(input: Option<usize>) -> String {
+    match input {
+        Some(input) => {
+            format!("{UNTRANSPILE_CLOSURE_SHARED}; the first such input is input {input}")
+        }
+        None => UNTRANSPILE_CLOSURE_SHARED.to_string(),
+    }
+}
+
+fn runtime_symbols(runtime: &Runtime) -> FxHashSet<SymbolId> {
+    runtime
+        .definitions
+        .iter()
+        .filter(|definition| definition.recognised)
+        .filter_map(|definition| match definition.key {
+            runtime::Key::Symbol(symbol) => Some(symbol),
+            runtime::Key::Path(_) => None,
+        })
+        .chain(runtime.namespace)
+        .collect()
 }
 
 fn inert(
@@ -281,7 +314,7 @@ fn has_with(scoping: &Scoping) -> bool {
 }
 
 fn opaque_at(program: &Program<'_>, runtime: &Runtime, calls: &[Call], scoping: &Scoping) -> usize {
-    if declares_a_builtin(program, scoping, &RELIED_ON) {
+    if declares_a_builtin(program, scoping, &RELIED_ON) || patched_by_another_input(&RELIED_ON) {
         return 0;
     }
     let prototypes = prototypes::Prototypes::new(scoping);
@@ -337,16 +370,7 @@ fn class_roles(runtime: &mut Runtime, program: &Program<'_>, scoping: &Scoping) 
 }
 
 fn replaced_through_global(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> bool {
-    let names: FxHashSet<SymbolId> = runtime
-        .definitions
-        .iter()
-        .filter(|definition| definition.recognised)
-        .filter_map(|definition| match definition.key {
-            runtime::Key::Symbol(symbol) => Some(symbol),
-            runtime::Key::Path(_) => None,
-        })
-        .chain(runtime.namespace)
-        .collect();
+    let names = runtime_symbols(runtime);
     let recognised = runtime.trusted_spans().into_iter().collect();
     !top_level_is_local(program) && global_reads::names(program, &names, &recognised, scoping)
 }
@@ -386,6 +410,9 @@ fn builtins_verdict(
     skipped: &FxHashSet<Span>,
     reliance: &Reliance,
 ) -> Builtins {
+    if patched_by_another_input(reliance) {
+        return Builtins::Written;
+    }
     scan_outside(
         program,
         scoping,
@@ -455,6 +482,27 @@ impl Removal {
     }
 }
 
+fn global_holds<'a>(
+    program: &Program<'a>,
+    runtime: &Runtime,
+    calls: &[Call],
+    (planned, replaced): (&FxHashSet<Span>, bool),
+    cx: &Cx<'a, '_>,
+) -> bool {
+    if cx.opts.unsafe_transforms {
+        return true;
+    }
+    if replaced || !global::still_named(program, runtime, cx.scoping()) {
+        return false;
+    }
+    let Some(trial) = global::rewritten_copy(program, runtime, cx) else {
+        return false;
+    };
+    Removal::decide(&trial, runtime, calls, (planned, replaced), cx)
+        .verdict
+        .allows_safe(false)
+}
+
 fn sweeps_locals(program: &Program<'_>, runtime: &Runtime, scoping: &Scoping) -> bool {
     top_level_is_local(program)
         && scope_hazard(scoping).is_none()
@@ -500,6 +548,16 @@ impl ClosureRuntime {
         let Some(mut runtime) = identify(program, cx.scoping()) else {
             return 0;
         };
+        let named = input_naming(program, &runtime, cx.scoping());
+        if named.is_some() {
+            cx.note(shared_note(named), None);
+            return 0;
+        }
+        let shared = patched_by_another_input(&RELIED_ON);
+        if shared {
+            let patching = first_input_writing(RELIED_ON.roots.iter().copied());
+            cx.note(shared_note(patching), None);
+        }
         let replaced =
             !cx.opts.unsafe_transforms && replaced_through_global(program, &runtime, cx.scoping());
         let calls = polyfill::calls(program, &runtime, cx.scoping());
@@ -513,20 +571,20 @@ impl ClosureRuntime {
             .map(|(_, statement)| oxc_span::GetSpan::span(statement))
             .filter(|span| !span.is_unspanned())
             .collect();
-        let mut changes = match replaced {
-            true => 0,
-            false => global::rewrite(program, &runtime, cx),
-        };
         let planned = removable(&runtime, &calls);
+        let mut changes = match global_holds(program, &runtime, &calls, (&planned, replaced), cx) {
+            true => global::rewrite(program, &runtime, cx),
+            false => 0,
+        };
         let Removal {
             spans,
             skipped,
             verdict,
         } = Removal::decide(program, &runtime, &calls, (&planned, replaced), cx);
-        let loops_scanned = builtins_verdict(program, cx.scoping(), &skipped, &LOOP_RELIED_ON);
         let unsafe_transforms = cx.opts.unsafe_transforms;
         let scanned_ok = verdict.allows_safe(unsafe_transforms);
-        if spans.len() < planned.len() {
+        let loops_scanned = builtins_verdict(program, cx.scoping(), &skipped, &LOOP_RELIED_ON);
+        if !shared && spans.len() < planned.len() {
             cx.note(UNTRANSPILE_CLOSURE_KEPT, None);
         }
         let sweeps_locals = !unsafe_transforms && sweeps_locals(program, &runtime, cx.scoping());

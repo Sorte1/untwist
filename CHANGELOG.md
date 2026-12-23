@@ -79,6 +79,13 @@ All notable changes to this project are documented in this file. The format is b
 - Closure Compiler output, default lane: polyfill calls stay after a script may have replaced the
   runtime through the global object (`globalThis.$jscomp = ...`, or `this.l = ...` for an
   `ADVANCED` helper `l`). 0.9.0 removed them in `ADVANCED` output.
+- Closure Compiler output, both lanes, several scripts in one run: polyfills and helpers stay when
+  another script declares, writes or may patch a built-in they stand for (`var Promise = undefined;`)
+  or names the runtime anywhere (`$jscomp.global = {}`, `w["$jscomp"]`). 0.9.0 removed them, so the
+  output could throw where the input ran.
+- Closure Compiler output, default lane: `$jscomp.global` stays when the program may have replaced
+  the runtime or `globalThis` (`var g = globalThis; g.$jscomp = ...`, `this.globalThis = ...`). 0.9.0
+  printed `globalThis` there.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling
@@ -136,6 +143,15 @@ All notable changes to this project are documented in this file. The format is b
   through its own context argument (`context.constructor.prototype.yield = ...`) keeps its state
   machine, but the other generators become `function*` and no longer see the replaced method. The
   default lane is not affected. 0.9.0 does the same.
+- Two Closure Compiler files in one run keep their polyfills and helpers, in both lanes, because the
+  polyfill code of one counts as something that may write a built-in the other relies on. Run the
+  files one at a time to get the cleanup. Separate `--unsafe` outputs are for reading the code, not
+  for loading together. A new note, `UNTRANSPILE_CLOSURE_SHARED`, says which input is the reason.
+- A Closure Compiler `ADVANCED` file next to an ordinary minified script often keeps its polyfills and
+  helpers too, in both lanes, because the two share short names. Run it alone to get the cleanup.
+- Default lane: `$jscomp.global` can stay in Closure Compiler output with inherited classes, where 0.9.0
+  printed `globalThis`. A `super` call or `new this(...)` is enough, because the built-in scan
+  cannot follow them.
 - In both lanes, `new (P || (P = Promise))(...)` becomes `new (P ||= Promise)(...)`, so when
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was

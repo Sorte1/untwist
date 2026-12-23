@@ -41,6 +41,11 @@ pub const UNTRANSPILE_CLOSURE_KEPT: &str = "Closure Compiler polyfill registrati
      the program may write a built-in they test, or one of them may install a polyfill over a \
      built-in node has";
 
+pub const UNTRANSPILE_CLOSURE_SHARED: &str = "Closure Compiler runtime and polyfills kept: \
+     another input given in the same run may write a built-in they rely on, or uses one of the \
+     runtime's names; if the files do not depend on each other, run them one at a time to have \
+     the runtime removed";
+
 pub const UNTRANSPILE_CLOSURE_CLASS_KEPT: &str = "Closure Compiler classes kept as \
      functions: a class is called without new, has its prototype written or listed, is used before \
      its definition, or its constructor or methods may behave differently as strict code";
@@ -67,6 +72,7 @@ catalogue!(
     UNTRANSPILE_ASYNC_KEPT,
     UNTRANSPILE_HELPER_UNTRUSTED,
     UNTRANSPILE_CLOSURE_KEPT,
+    UNTRANSPILE_CLOSURE_SHARED,
     UNTRANSPILE_CLOSURE_CLASS_KEPT,
     UNTRANSPILE_CLOSURE_GENERATOR_KEPT,
     UNTRANSPILE_CLOSURE_LOOP_KEPT

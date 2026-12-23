@@ -97,21 +97,43 @@ fn returns_param_first(argument: &Expression<'_>, param: SymbolId, scoping: &Sco
     }
 }
 
+fn first_of_plain_params(function: &Function<'_>) -> Option<SymbolId> {
+    if function.params.rest.is_some() {
+        return None;
+    }
+    let symbols = function
+        .params
+        .items
+        .iter()
+        .map(|item| match (&item.pattern, &item.initializer) {
+            (BindingPattern::BindingIdentifier(id), None) => id.symbol_id.get(),
+            _ => None,
+        })
+        .collect::<Option<Vec<SymbolId>>>()?;
+    let (first, others) = symbols.split_first()?;
+    (!others.contains(first)).then_some(*first)
+}
+
+fn redeclares(statements: &[Statement<'_>], param: SymbolId, scoping: &Scoping) -> bool {
+    statements.iter().any(|statement| {
+        matches!(statement, Statement::FunctionDeclaration(inner)
+            if inner.id.as_ref().is_some_and(|id| id.name.as_str() == scoping.symbol_name(param)))
+    })
+}
+
 fn guard_first(function: &Function<'_>, scoping: &Scoping) -> bool {
     if function.generator || function.r#async {
         return false;
     }
-    let Some(BindingPattern::BindingIdentifier(param)) =
-        function.params.items.first().map(|item| &item.pattern)
-    else {
-        return false;
-    };
-    let Some(param) = param.symbol_id.get() else {
+    let Some(param) = first_of_plain_params(function) else {
         return false;
     };
     let Some(body) = function.body.as_ref() else {
         return false;
     };
+    if redeclares(&body.statements, param, scoping) {
+        return false;
+    }
     let first = body
         .statements
         .iter()

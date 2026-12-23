@@ -1,6 +1,6 @@
 use oxc_allocator::Allocator;
 use oxc_syntax::symbol::SymbolFlags;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use untwist_core::ast_util::key_names::{key_names, text_names};
 use untwist_core::ast_util::naming_slot::reads_names;
 use untwist_core::depth::{limits_for, scan};
@@ -11,6 +11,7 @@ use untwist_deobfuscate::calls::agnostic::{
 };
 use untwist_eval::stack;
 
+use super::global_keys::reads_unknown_globals;
 use super::global_writes::{global_writes, GlobalWrites, EVERY_ROOT};
 use untwist_core::semantic::builtins::{self, Builtins};
 
@@ -24,6 +25,7 @@ struct Seen {
     keys: HashSet<String>,
     readable: bool,
     names_read: bool,
+    reads_unknown_globals: bool,
     builtins: Builtins,
 }
 
@@ -58,6 +60,7 @@ fn unreadable() -> Seen {
         keys: HashSet::new(),
         readable: false,
         names_read: true,
+        reads_unknown_globals: true,
         builtins: Builtins::Unknown,
     }
 }
@@ -118,6 +121,7 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
             .collect(),
         readable: !has_error(&parsed.diagnostics),
         names_read: reads_names(&parsed.program, &scoping),
+        reads_unknown_globals: reads_unknown_globals(&parsed.program, &scoping),
         builtins,
     }
 }
@@ -289,6 +293,8 @@ fn shared_for(
     let SharedGlobals {
         every_foreign,
         foreign,
+        every_foreign_input,
+        foreign_inputs,
         ..
     } = foreign_of(all, own);
     let other_scripts = others().any(|(_, other)| other.script);
@@ -310,10 +316,29 @@ fn shared_for(
         names,
         every_foreign,
         foreign,
+        every_foreign_input,
+        foreign_inputs,
         other_scripts,
         observed_elsewhere,
         named_elsewhere,
+        named_inputs: named_inputs(all, own).into_iter().collect(),
+        keyed_elsewhere: others()
+            .flat_map(|(_, other)| other.keys.iter().cloned())
+            .collect(),
+        unknown_globals_input: others()
+            .find(|(_, other)| !unsafe_transforms && other.reads_unknown_globals)
+            .map(|(index, _)| index + 1),
     }
+}
+
+fn named_inputs(all: &[Seen], own: usize) -> HashMap<String, usize> {
+    let mut named = HashMap::new();
+    for (index, other) in all.iter().enumerate().filter(|(index, _)| *index != own) {
+        for name in other.named() {
+            named.entry(name.to_string()).or_insert(index + 1);
+        }
+    }
+    named
 }
 
 fn rebound_elsewhere(all: &[Seen], own: usize, unsafe_transforms: bool) -> Vec<String> {
@@ -345,21 +370,24 @@ fn others_unknown(all: &[Seen], own: usize) -> bool {
 }
 
 fn foreign_of(all: &[Seen], own: usize) -> SharedGlobals {
-    let others = all
-        .iter()
-        .enumerate()
-        .filter(|(index, _)| *index != own)
-        .map(|(_, other)| other);
+    let others = all.iter().enumerate().filter(|(index, _)| *index != own);
     let mut shared = SharedGlobals::default();
-    for other in others {
-        shared.every_foreign |= !other.readable || other.global_written.every;
+    for (index, other) in others {
+        if !other.readable || other.global_written.every {
+            shared.every_foreign = true;
+            shared.every_foreign_input.get_or_insert(index + 1);
+        }
         let bound = other.bound.iter().filter(|_| other.script);
-        shared.foreign.extend(
-            bound
-                .chain(other.written.iter())
-                .chain(other.global_written.names.iter())
-                .cloned(),
-        );
+        for name in bound
+            .chain(other.written.iter())
+            .chain(other.global_written.names.iter())
+        {
+            shared.foreign.insert(name.clone());
+            shared
+                .foreign_inputs
+                .entry(name.clone())
+                .or_insert(index + 1);
+        }
     }
     shared
 }
