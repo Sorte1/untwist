@@ -1,6 +1,8 @@
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
+const UNSET: &str = "var u, o = {};";
+
 const WRAPPERS: [&str; 14] = [
     r#"if (!u) @;"#,
     r#"if (u) ; else @;"#,
@@ -19,6 +21,35 @@ const WRAPPERS: [&str; 14] = [
 ];
 
 const READS: [&str; 4] = [r#"v.a()"#, r#"new v.a()"#, r#"[...v.a]"#, r#"v.a.m()"#];
+
+const SPREAD_ARRAYS: [&str; 9] = [
+    r#"[...[`a${"b"}`]].m();"#,
+    r#"[...["a" + "b" + u]].m();"#,
+    r#"[...[o.x, `a${"b"}`]].m();"#,
+    r#"new [...[`a${"b"}`]]();"#,
+    r#"[...[...["a" + "b"]]].m();"#,
+    r#"[...[void 0]].m();"#,
+    r#"[...[u != null ? u : o]].m();"#,
+    r#"[...["a".concat(u, "b")]].m();"#,
+    r#"[`a${"b"}`].m();"#,
+];
+
+const ELSE_CONDITIONALS: [&str; 7] = [
+    r#"(u ? 1 : u == null ? void 0 : u.q)();"#,
+    r#"new (u ? 1 : u != null ? u : o)();"#,
+    r#"var { q } = u ? 1 : u == null ? void 0 : u.q;"#,
+    r#"[...(u ? 1 : u !== null && u !== void 0 ? u : o)];"#,
+    r#"o[u ? 1 : u != null ? u : o]();"#,
+    r#"[u ? 1 : u != null ? u : o].m();"#,
+    r#"(u ? 1 : u ? 2 : u == null ? void 0 : u.q)();"#,
+];
+
+const ITERATED_KEYS: [&str; 4] = [
+    r#"for (var q of { ["a"]: 1 });"#,
+    r#"for (var q of (u, { ["a"]: 1 }));"#,
+    r#"for (var q of u || { ["a"]: 1 });"#,
+    r#"for (var q of { ["a"]: 1, b: 2 });"#,
+];
 
 fn lane(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(Options {
@@ -72,6 +103,22 @@ fn an_object_read_in_a_statement_a_pass_built_keeps_its_text() {
 }
 
 #[test]
+fn an_array_spread_into_a_quoted_array_keeps_its_text() {
+    lines_equal(UNSET, &SPREAD_ARRAYS);
+    lines_equal("var u, v = { a: 5, b: 0 }; v.b;", &["[...[v.a]].m();"]);
+}
+
+#[test]
+fn a_conditional_in_the_else_branch_of_a_quoted_one_stays() {
+    lines_equal(UNSET, &ELSE_CONDITIONALS);
+}
+
+#[test]
+fn a_computed_key_of_an_iterated_object_stays() {
+    lines_equal(UNSET, &ITERATED_KEYS);
+}
+
+#[test]
 fn the_same_rewrites_still_fire_where_no_message_quotes_them() {
     let source = "(() => { var u = g(), v = { a: 5, b: 0 }; if (!u) f(v.a, v.b); \
                   f(u ? 1 : u == null ? void 0 : u.q); f({ [\"a\"]: 1 }); f([...[\"a\" + \"b\"]]); })();";
@@ -79,5 +126,13 @@ fn the_same_rewrites_still_fire_where_no_message_quotes_them() {
         for gone in ["v.a", "void 0", "[\"a\"]", "\"b\""] {
             assert!(!code.contains(gone), "{gone}\n{code}");
         }
+    }
+}
+
+#[test]
+fn a_settled_test_in_an_else_branch_is_still_folded_in_a_callee() {
+    let source = "(() => { var u = g(), w = h(); (u ? 1 : true ? w : 3)(); })();";
+    for code in [default_lane(source), unsafe_lane(source)] {
+        assert!(!code.contains("true"), "{code}");
     }
 }

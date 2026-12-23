@@ -7,7 +7,7 @@ use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::above::Parent;
-use super::{in_computed_key, walk_up, Slot};
+use super::{in_computed_key, walk_up, Folded, Slot};
 
 struct Quoted<'a, 's> {
     scoping: &'s Scoping,
@@ -28,7 +28,7 @@ impl<'a> Quoted<'a, '_> {
 
     fn quotes(&self, it: &Expression<'a>, text: bool) -> bool {
         !in_computed_key(self.above(it))
-            && walk_up(self.above(it), self.scoping, text, true) != Slot::Plain
+            && walk_up(self.above(it), self.scoping, Folded::text(text), true) != Slot::Plain
     }
 }
 

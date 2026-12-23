@@ -21,6 +21,8 @@ pub(super) trait Above<'k, 'a: 'k> {
     fn stays_text(&self) -> bool;
     fn holds_elements(&self) -> bool;
     fn spreads(&self) -> bool;
+    fn alternate(&self) -> bool;
+    fn iterated(&self) -> bool;
     fn holds_properties(&self) -> bool;
     fn adds(&self) -> bool;
     fn computed_key(&self) -> bool;
@@ -100,6 +102,14 @@ impl<'k, 'a: 'k, 't: 'k> Above<'k, 'a> for Ancestor<'a, 't> {
 
     fn spreads(&self) -> bool {
         matches!(self, Ancestor::SpreadElementArgument(_))
+    }
+
+    fn alternate(&self) -> bool {
+        matches!(self, Ancestor::ConditionalExpressionAlternate(_))
+    }
+
+    fn iterated(&self) -> bool {
+        matches!(self, Ancestor::ForOfStatementRight(_))
     }
 
     fn holds_properties(&self) -> bool {
@@ -213,6 +223,14 @@ impl<'k> Above<'k, 'k> for Parent<'k> {
 
     fn spreads(&self) -> bool {
         matches!(self.kind, AstKind::SpreadElement(_))
+    }
+
+    fn alternate(&self) -> bool {
+        matches!(self.kind, AstKind::ConditionalExpression(parent) if self.is(&parent.alternate))
+    }
+
+    fn iterated(&self) -> bool {
+        matches!(self.kind, AstKind::ForOfStatement(parent) if self.is(&parent.right))
     }
 
     fn holds_properties(&self) -> bool {

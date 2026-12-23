@@ -147,7 +147,7 @@
   The other unminify rewrites, constant folds elsewhere, `inline-object-props`,
   `merge-object-assignments` and `inline-immediate-calls` keep every position an engine message
   quotes, except the open gaps in the next entry.
-- **Open gaps: six rewrites still change the text an engine message quotes, in every lane.** No
+- **Open gaps: seven rewrites still change the text an engine message quotes, in every lane.** No
   premise covers them; the error type and the point where it is thrown are unchanged.
   - `logical-assignments` writes `(t || (t = [])).push(x)` as `(t ||= []).push(x)`, so
     `[...t || (t = 5)]` says `t is not iterable` where the input said `(t || t) is not iterable`.
@@ -168,6 +168,10 @@
     literal, so a rewrite inside that body changes how many the message repeats. Splitting
     `return a, b` or `var a = 1, b = 2` in a function that is called on the spot, and whose result
     is then called, adds one.
+  - `dead-code` folds a settled conditional in the else branch of a conditional that is called, so
+    `(u ? 1 : true ? w : 3)()` repeats `(intermediate value)` three times where the input's message
+    repeated it five times. AfterPack nests its opaque tests that way, and keeping them hides its
+    loop helpers in the default lane.
 - **A constant whose string or array method is called is folded, in every lane.**
   `("a" + "b").split("|")` becomes `"ab".split("|")` and `[1 + 2].map(f)` becomes `[3].map(f)`,
   as obfuscator.io's split strings and number expressions need. Only a program that replaces that

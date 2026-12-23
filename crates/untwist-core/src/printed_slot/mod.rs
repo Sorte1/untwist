@@ -19,6 +19,31 @@ pub enum Slot {
     Plain,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Folded {
+    Text,
+    Conditional,
+    Other,
+}
+
+impl Folded {
+    fn text(text: bool) -> Self {
+        match text {
+            true => Self::Text,
+            false => Self::Other,
+        }
+    }
+
+    fn of(expr: &Expression<'_>, unsafe_lane: bool) -> Self {
+        match expr.without_parentheses() {
+            Expression::ConditionalExpression(_) if !(unsafe_lane && is_text(expr)) => {
+                Self::Conditional
+            }
+            _ => Self::text(unsafe_lane && is_text(expr)),
+        }
+    }
+}
+
 struct Walk {
     nested: bool,
     text: bool,
@@ -48,6 +73,16 @@ impl Walk {
         self.nullable = method.is_some_and(|method| method.nullable);
         self.text = self.text && above.stays_text();
         self.array = self.unsafe_lane && above.holds_elements();
+    }
+
+    fn spread(&mut self) {
+        self.nested = true;
+        self.text = false;
+        self.known_method = false;
+        self.array = false;
+        self.result = None;
+        self.delegated = None;
+        self.nullable = false;
     }
 
     fn resume(&mut self, pending: Slot, result: Option<Kind>) -> Step {
@@ -92,23 +127,23 @@ impl Walk {
 }
 
 pub fn slot(ctx: &TraverseCtx<'_, ()>, folded: &Expression<'_>, unsafe_lane: bool) -> Slot {
-    let text = unsafe_lane && is_text(folded);
-    walk_up(ctx.ancestors(), ctx.scoping(), text, unsafe_lane)
+    let folded = Folded::text(unsafe_lane && is_text(folded));
+    walk_up(ctx.ancestors(), ctx.scoping(), folded, unsafe_lane)
 }
 
 pub fn position_slot(ctx: &TraverseCtx<'_, ()>, unsafe_lane: bool) -> Slot {
-    walk_up(ctx.ancestors(), ctx.scoping(), false, unsafe_lane)
+    walk_up(ctx.ancestors(), ctx.scoping(), Folded::Other, unsafe_lane)
 }
 
 fn walk_up<'k, 'a: 'k, A: Above<'k, 'a>>(
     ancestors: impl Iterator<Item = A>,
     scoping: &Scoping,
-    text: bool,
+    folded: Folded,
     unsafe_lane: bool,
 ) -> Slot {
     let mut walk = Walk {
         nested: false,
-        text,
+        text: folded == Folded::Text,
         known_method: false,
         array: false,
         result: None,
@@ -118,11 +153,16 @@ fn walk_up<'k, 'a: 'k, A: Above<'k, 'a>>(
         pending: None,
     };
     let mut above_it = ancestors.filter(|above| !above.transparent()).peekable();
+    while folded == Folded::Conditional && above_it.next_if(Above::alternate).is_some() {
+        walk.nested = true;
+    }
     while let Some(above) = above_it.next() {
         if above.spreads() && above_it.peek().is_some_and(Above::holds_properties) {
             return walk.settle(Slot::Plain);
         }
-        if above.prints_operand() {
+        if walk.array && above.spreads() && above_it.peek().is_some_and(Above::holds_elements) {
+            walk.spread();
+        } else if above.prints_operand() {
             walk.operand(&above);
         } else if let Step::Done(found) = walk.end(&above, scoping) {
             return found;
@@ -215,15 +255,33 @@ pub fn destructures_target(target: &AssignmentTarget<'_>) -> bool {
 }
 
 pub fn prints<'a>(ctx: &TraverseCtx<'a, ()>, expr: &Expression<'a>, unsafe_lane: bool) -> bool {
-    slot(ctx, expr, unsafe_lane) != Slot::Plain
+    let folded = Folded::of(expr, unsafe_lane);
+    walk_up(ctx.ancestors(), ctx.scoping(), folded, unsafe_lane) != Slot::Plain
 }
 
 pub fn quoted(ctx: &TraverseCtx<'_, ()>) -> bool {
     position_slot(ctx, false) != Slot::Plain
 }
 
+pub fn quotes_conditional(ctx: &TraverseCtx<'_, ()>) -> bool {
+    walk_up(ctx.ancestors(), ctx.scoping(), Folded::Conditional, false) != Slot::Plain
+}
+
+pub fn keys_an_iterated_object(ctx: &TraverseCtx<'_, ()>) -> bool {
+    let mut above = ctx.ancestors().filter(|above| !above.transparent());
+    above.next().is_some_and(|above| above.holds_properties())
+        && above
+            .find(|above| !above.prints_operand())
+            .is_some_and(|above| above.iterated())
+}
+
 pub fn quotes_text(ctx: &TraverseCtx<'_, ()>, unsafe_lane: bool) -> bool {
-    walk_up(ctx.ancestors(), ctx.scoping(), unsafe_lane, unsafe_lane) != Slot::Plain
+    walk_up(
+        ctx.ancestors(),
+        ctx.scoping(),
+        Folded::text(unsafe_lane),
+        unsafe_lane,
+    ) != Slot::Plain
 }
 
 pub fn quotes_chain(ctx: &TraverseCtx<'_, ()>, method: &str) -> bool {
@@ -242,7 +300,7 @@ pub fn quotes_chain(ctx: &TraverseCtx<'_, ()>, method: &str) -> bool {
             return true;
         }
     }
-    walk_up(above, ctx.scoping(), false, false) != Slot::Plain
+    walk_up(above, ctx.scoping(), Folded::Other, false) != Slot::Plain
 }
 
 pub fn deleted(ctx: &TraverseCtx<'_, ()>) -> bool {

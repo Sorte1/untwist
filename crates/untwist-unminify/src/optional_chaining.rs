@@ -7,7 +7,7 @@ use oxc_ast::ast::*;
 use oxc_span::{ContentEq, Span, SPAN};
 use oxc_traverse::Ancestor;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
-use untwist_core::printed_slot::quoted;
+use untwist_core::printed_slot::quotes_conditional;
 
 #[derive(Default)]
 pub struct OptionalChaining {
@@ -54,7 +54,7 @@ impl<'a> Pass<'a> for OptionalChaining {
         let Expression::ConditionalExpression(_) = &*node else {
             return;
         };
-        if is_reference_position(cx) || quoted(cx.tcx) {
+        if is_reference_position(cx) || quotes_conditional(cx.tcx) {
             return;
         }
         if rewrite_simple(node, cx) || rewrite_temp(node, &mut self.temps, cx) {
