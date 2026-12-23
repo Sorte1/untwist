@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { resolve } from 'node:path';
-import { expect, repoPath, test } from './fixtures';
+import { expect, reloadPage, repoPath, test, workersLoaded } from './fixtures';
 import { serveDist, type DistServer } from './serve-dist';
 
 const DIST = resolve(repoPath('web'), 'dist');
@@ -66,7 +66,7 @@ test('offline, a reload comes from the cache, stays isolated and runs an example
   await openControlled(page);
   await context.setOffline(true);
   try {
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
     expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
     await page.locator('#examples').click();
@@ -81,7 +81,7 @@ test('offline, a reload comes from the cache, stays isolated and runs an example
 test('a failing cache does not stop the page: the service worker asks the network instead', async ({ page }) => {
   server.patchWorker = (code) => `Cache.prototype.match = () => Promise.reject(new Error('cache read failed'));${code}`;
   await openControlled(page);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await page.locator('#examples').click();
   await page.locator('#examples-menu [role=option]', { hasText: 'webpack 5 bundle' }).click();
@@ -97,9 +97,10 @@ test('a new version waits for the prompt, Later hides it, and Reload switches to
   await expect(page.locator('#update-prompt')).toHaveText(/A new version of Untwist is ready/);
   await page.locator('#update-dismiss').click();
   await expect(page.locator('#update-prompt')).toHaveCount(0);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#update-prompt')).toBeVisible({ timeout: 60_000 });
   expect((await cacheState(page)).names).toContain(first);
+  await workersLoaded(page);
   const reloaded = page.waitForEvent('load');
   await page.locator('#update-reload').click();
   await reloaded;

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, openApp, readRepo, repoPath, sha256, test, skipWithoutGame, LIBRARY_ARGS } from './fixtures';
+import { expect, openApp, readRepo, reloadPage, repoPath, sha256, test, skipWithoutGame, LIBRARY_ARGS } from './fixtures';
 
 const GAME = 'fixtures/real-world/game.js';
 const DIST = resolve(repoPath('web'), 'dist');
@@ -134,7 +134,7 @@ test('hide input round-trips through the link', async ({ page }) => {
   await expect(page.locator('#show-input')).toBeVisible();
   await expect(page.locator('#focus-toggle')).toHaveAttribute('aria-pressed', 'true');
   expect(new URL(page.url()).hash).toBe('#input=hidden');
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator('#input-pane')).toBeHidden();
   const wide = await page.locator('#output-pane').boundingBox();

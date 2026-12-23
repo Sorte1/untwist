@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Page, Request } from '@playwright/test';
-import { expect, openApp, openDiagnostics, readRepo, repoPath, runAndWait, saved, test, LIBRARY_ARGS } from './fixtures';
+import { expect, openApp, openDiagnostics, readRepo, reloadPage, repoPath, runAndWait, saved, test, LIBRARY_ARGS } from './fixtures';
 
 const CORE_JS = 'fixtures/libraries/core-js/rollup-cjs.terser.js';
 const CORE_JS_OBFUSCATED = 'fixtures/libraries/core-js/babel-entry.webpack5.prod.obf.js';
@@ -93,7 +93,7 @@ test('a second run and a reload take the shard from memory and the cache', async
   await runAndWait(page);
   await runAndWait(page);
   expect(requests).toHaveLength(1);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await load(page, CORE_JS);
   await runAndWait(page);

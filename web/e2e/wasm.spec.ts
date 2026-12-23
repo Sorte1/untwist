@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { readFileSync } from 'node:fs';
-import { expect, openApp, openSettings, paste, readRepo, repoPath, runAndWait, saved, test } from './fixtures';
+import { expect, openApp, openSettings, paste, readRepo, reloadPage, repoPath, runAndWait, saved, test } from './fixtures';
 
 const FIXTURES = 'crates/untwist/tests/wasm';
 const REMOTE = 'https://wasm.example.test/pkg/app_bg.3f2a91c0.wasm';
@@ -104,7 +104,7 @@ test('always fetch wasm does not fetch a refused url either', async ({ page }) =
   const seen = await countRequests(page, 'https://10.0.0.1/**');
   await openApp(page);
   await page.evaluate(() => window.localStorage.setItem('untwist.alwaysFetchWasm', '1'));
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await paste(page, remoteGlue('https://10.0.0.1/pkg/app_bg.wasm'));
   await runAndWait(page);
@@ -197,7 +197,7 @@ test('the wasm check is off by default, notes that on is slow and is kept in the
   await group.locator('[data-check="on"]').click();
   await expect(group.locator('[data-check="on"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page).toHaveURL(/wasm=on/);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await openSettings(page);
   await expect(page.locator('#wasm-check-group [data-check="on"]')).toHaveAttribute('aria-pressed', 'true');

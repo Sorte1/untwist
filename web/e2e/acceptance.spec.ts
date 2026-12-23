@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, readRepo, repoPath, runAndWait, sha256, test, skipWithoutGame, LIBRARY_ARGS } from './fixtures';
+import { expect, openApp, paste, readRepo, reloadPage, repoPath, runAndWait, sha256, test, skipWithoutGame, LIBRARY_ARGS } from './fixtures';
 
 interface Case {
   readonly file: string;
@@ -48,11 +48,6 @@ async function outputDigest(page: Page): Promise<string> {
   return sha256(await page.evaluate(() => navigator.clipboard.readText()));
 }
 
-async function languageSettled(page: Page): Promise<void> {
-  const states = page.locator('#input-lang, #input-chip');
-  await expect.poll(async () => (await states.allTextContents()).join(' '), { timeout: 30_000 }).toMatch(/ready|off|preview/);
-}
-
 async function watchLongTasks(page: Page): Promise<void> {
   await page.evaluate(() => {
     const tasks: Array<[number, number]> = [];
@@ -70,12 +65,11 @@ test('20 corpus cases give the CLI stdout in Chromium', async ({ page }) => {
   test.setTimeout(300_000);
   for (const item of CASES) {
     await openApp(page, item.hash);
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
     await paste(page, readRepo(item.file));
     await runAndWait(page);
     expect(await outputDigest(page), `${item.file} ${item.flags}`).toBe(sha256(cli(item.flags, item.file)));
-    await languageSettled(page);
   }
 });
 
