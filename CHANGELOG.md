@@ -70,8 +70,7 @@ All notable changes to this project are documented in this file. The format is b
   read as its first value. For the wrapper parameter that stands for the global object this also
   went wrong in the default lane, and in 0.9.0.
 - A variable that changes without an assignment no longer counts as constant. Under `--unsafe` a
-  string decoder call was decoded with the initial value of a `for (var k = 1 in ...)` head, and a
-  decoder alias that a function in a block replaces was still read as the decoder (both also in
+  string decoder call was decoded with the initial value of a `for (var k = 1 in ...)` head (also in
   0.9.0). The built-in proofs and decoder passes share one check for this, which also covers a
   second `var`, loop heads and destructuring.
 - The text an engine message quotes stays in more places: an object property read in a statement
@@ -162,6 +161,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Known gaps
 
+- `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
+  d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
+  lane is not affected. 0.9.0 does the same.
+- WebAssembly: code inside an `eval` or `Function` string that nests very deeply (arrays from about
+  1,600 levels, a sum from about 8,900 terms) runs out of stack. The playground then shows the
+  program unchanged with a warning. 0.9.0 does the same, at a smaller depth.
 - `--modern` no longer drops calls whose result became unused by its own rewrites when the called
   core-js helper was itself rewritten, for example `const wellKnownSymbol = requireWellKnownSymbol();`
   after its uses became `Symbol.iterator`, and in some bundles it keeps that helper module too. The

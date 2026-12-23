@@ -11,7 +11,7 @@ fn lane(source: &str, unsafe_transforms: bool) -> String {
     .to_string()
 }
 
-const REBOUND: [(&str, &str); 45] = [
+const REBOUND: [(&str, &str); 64] = [
     (
         "forin-const.js",
         r#"(()=>{for(var k="note" in{real:1});console.log(k,{note:"FAKE",real:"ok"}[k]);})();"#,
@@ -192,20 +192,132 @@ const REBOUND: [(&str, &str); 45] = [
         "oio-key-head-empty.js",
         r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){for(var k=1 in{});console.log(_0x2(k));})();"#,
     ),
+    (
+        "block-key.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var k=1;{function k(){}}console.log(_0x2(k));})();"#,
+    ),
+    (
+        "block-key-tostring.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var k=1;{function k(){}k.valueOf=()=>2}console.log(_0x2(k));})();"#,
+    ),
+    (
+        "block-key-if.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var k=1;if(k)function k(){}console.log(_0x2(k));})();"#,
+    ),
+    (
+        "block-key-switch.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var k=1;switch(1){case 1:function k(){}}console.log(_0x2(k));})();"#,
+    ),
+    (
+        "block-key-string.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var k="0x1";{function k(){}}console.log(_0x2(k));})();"#,
+    ),
+    (
+        "block-param.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(k){{function k(){}}console.log(_0x2(k));})(1);"#,
+    ),
+    (
+        "block-wrapper.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var w=function(i){return _0x2(i)};{function w(i){return "own"+i}}console.log(w(1),_0x2(2));})();"#,
+    ),
+    (
+        "block-storage.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var o={k:1};{function o(){}o.k=2}console.log(_0x2(o.k));})();"#,
+    ),
+    (
+        "block-global.js",
+        r#"(()=>{var g=JSON;{function g(){}g.parse=()=>"own"}console.log(g.parse("[1]"),JSON.parse("[1]"));})();"#,
+    ),
+    (
+        "block-const-if.js",
+        r#"(()=>{var d=false;{function d(){}}if(d)console.log("yes");else console.log("no");})();"#,
+    ),
+    (
+        "block-num.js",
+        r#"(()=>{var n=5;{function n(){}}console.log(typeof n,n===5);})();"#,
+    ),
+    (
+        "block-fn.js",
+        r#"(()=>{var f=()=>"a";{function f(){return "b"}}console.log(f());})();"#,
+    ),
+    (
+        "eval-head.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){eval("for(var k=1 in{2:0});console.log(_0x2(k))")})();"#,
+    ),
+    (
+        "eval-head-comment.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){eval("for/*;*/(var k/* ) */=1 in{2:0});console.log(_0x2(k))")})();"#,
+    ),
+    (
+        "eval-head-escaped.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){eval("for\u00a0(var \\u006b=1\u2028in{2:0});console.log(_0x2(k))")})();"#,
+    ),
+    (
+        "eval-head-quoted.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(()=>{eval("for(var k=';' in{2:0});console.log(_0x2(k))")})();"#,
+    ),
+    (
+        "function-head.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}Function("d","for(var k=function(){;} in{2:0});console.log(d(k))")(_0x2);"#,
+    ),
+    (
+        "eval-head-value.js",
+        r#"eval("(function(){for(var k=5 in{});console.log(k===5)})();(function(){for(var k=5 in{a:1});console.log(k===5)})()");"#,
+    ),
+    (
+        "template-text-head.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var t=`for (var i=0;${"for("}`;for(var k=1 in{2:0});console.log(t,_0x2(k))})();"#,
+    ),
 ];
 
-#[test]
-fn a_binding_changed_without_an_assignment_is_not_read_as_its_first_value() {
+const ALIAS_REPLACED_BY_A_BLOCK_FUNCTION: [(&str, &str); 2] = [
+    (
+        "block-alias.js",
+        r#"function _0x1(){var a=["log","hello","world","x"];_0x1=function(){return a};return _0x1()}function _0x2(i,k){i=i-0;var a=_0x1();return a[i]}(function(){var d=_0x2;{function d(i){return "own"+i}}console.log(d(1),_0x2(2));})();"#,
+    ),
+    (
+        "ref-block-function-over-an-alias.js",
+        r#"var a = ["hello", "world", "foo", "bar"]; function dec(i, k) { i = i - 5; return a[i]; } var d = dec; { function d() { return "other"; } } console.log(d(6));"#,
+    ),
+];
+
+fn wrong_rows(programs: &[(&str, &str)]) -> Vec<String> {
     let Some(node) = node_or_skip() else {
-        return;
+        return Vec::new();
     };
-    let rows: Vec<_> = REBOUND
+    let rows: Vec<_> = programs
         .iter()
         .map(|(label, source)| (label.to_string(), source.to_string()))
         .collect();
     let default_lane = |source: &str| lane(source, false);
     let unsafe_lane = |source: &str| lane(source, true);
     let runs: [Mode<'_>; 2] = [("default", &default_lane), ("unsafe", &unsafe_lane)];
-    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    node_rows::mismatches(&node, &rows, &runs)
+}
+
+#[test]
+fn a_binding_changed_without_an_assignment_is_not_read_as_its_first_value() {
+    let wrong = wrong_rows(&REBOUND);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_decoder_alias_a_block_function_replaces_is_a_known_gap_of_the_unsafe_lane() {
+    if node_or_skip().is_none() {
+        return;
+    }
+    let wrong = wrong_rows(&ALIAS_REPLACED_BY_A_BLOCK_FUNCTION);
+    let labels: Vec<_> = wrong
+        .iter()
+        .filter_map(|row| row.split(':').next())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "block-alias.js (unsafe)",
+            "ref-block-function-over-an-alias.js (unsafe)"
+        ],
+        "{}",
+        wrong.join("\n")
+    );
 }

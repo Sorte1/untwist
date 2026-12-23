@@ -106,10 +106,14 @@ pub fn rebuild_scoping(program: &Program<'_>, previous: Stats) -> Semantics {
 }
 
 fn settled(program: &Program<'_>, mut sem: Semantics) -> Semantics {
-    blocked_hoists::repair_blocked_hoists(program, &mut sem.scoping);
-    observers::settle_eval_scopes(program, &mut sem.scoping);
-    loop_heads::redeclare_heads(program, &mut sem.scoping);
+    settle(program, &mut sem.scoping);
     sem
+}
+
+fn settle(program: &Program<'_>, scoping: &mut Scoping) {
+    blocked_hoists::repair_blocked_hoists(program, scoping);
+    observers::settle_eval_scopes(program, scoping);
+    loop_heads::redeclare(program, scoping);
 }
 
 fn finish(ret: oxc_semantic::SemanticBuilderReturn<'_>) -> Semantics {
