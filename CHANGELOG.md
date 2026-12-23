@@ -164,6 +164,10 @@ WebAssembly:
   it, by another script or by a function of the same script that gets the value as an argument.
   Calls in the other scripts may then be folded with the old built-in. Put such scripts into one
   file, in page order. 0.9.0 does the same.
+- Default lane, also with one script: the output can be wrong when destructuring puts a value that may
+  be the window into an undeclared variable or an object member (`({ defaultView: last } = document);`,
+  `({ defaultView: box.w } = document);`) and a function that gets it as an argument replaces a
+  built-in through it. 0.9.0 does the same.
 - Error message text: in `[function () { x; return 1 }].m()`, turning the surrounding function into an
   arrow makes the message repeat `(intermediate value)`. In both lanes, `new (P || (P =
   Promise))(...)` becomes `new (P ||= Promise)(...)`, so the message says `P is not a constructor`
