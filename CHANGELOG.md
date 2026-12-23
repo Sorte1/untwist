@@ -62,9 +62,9 @@ and 1.0% more.
 
 ### Changed
 
-- Building the wasm package now needs the `rust-src` component, because the standard library is built
-  with unwinding panics (see Fixed). The module uses wasm exception handling: Node 18, Chrome 95,
-  Firefox 100 or Safari 15.2 and newer. It is about 2.4% larger than in 0.9.0.
+- The npm package's wasm module is built with unwinding panics (see Fixed). It uses wasm exception
+  handling, so it needs Node 18, Chrome 95, Firefox 100 or Safari 15.2 or newer, and that makes it
+  about 4% larger. Building it now needs the `rust-src` component.
 - With several scripts in one run, some cleanup is given up to stay correct: see Fixed and Known gaps.
 
 ### Fixed
@@ -118,8 +118,8 @@ lanes:
 
 WebAssembly:
 
-- A panic inside a pass is now caught and reported as `PANICKED` with the rest of the run kept, as in
-  the CLI. Before, it ended the whole run.
+- npm package: a panic inside a pass is now caught and reported as `PANICKED` with the rest of the run
+  kept, as in the CLI. Before, it ended the whole run.
 
 ### Known gaps
 
