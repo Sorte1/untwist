@@ -25,7 +25,7 @@ Built-in scan (default lane) is an allowlist. A built-in root (`Object`, `Array`
 **Known gaps** in the built-in scan (default lane, also in 0.9.0), both with a value that may be the window:
 
 - `getPrototypeOf` is known as a way to a built-in's prototype only on `Object` or `Reflect` themselves or read off the global object by one of its names. Read off a value that may be the window (`const w = document.defaultView; w.Object.getPrototypeOf("").concat = f;`, the same with `w.Reflect`, `w.Object.assign` or `w.Object.defineProperty` on that prototype), it is not, so a fold such as `"a".concat("b")` can use the method the program replaced. `w.String.prototype.concat = f` is refused.
-- Several scripts in one run: each script is scanned on its own, so a possible window that one script keeps (`document.defaultView`, `contentWindow`, `e.view`, `e.target`, `this` in a handler) and a write another script makes through it (`w.JSON = v`, `Object.assign(w, { JSON: v })`) are not joined, and folds of the replaced built-in can be wrong. The same scripts in one file are refused. A global object read by its own name (`const H = globalThis`) is covered between scripts.
+- Several scripts in one run: each script is scanned on its own, so a possible window that one script keeps (`document.defaultView`, `contentWindow`, `open()`, `opener`, `e.view`, `e.target`) and a write another script makes through it (`w.JSON = v`, `Object.assign(w, { JSON: v })`) are not joined, and folds of the replaced built-in can be wrong. The same scripts in one file are refused. A global object read by its own name (`const H = globalThis`) is covered between scripts.
 
 ## Loader layers
 
