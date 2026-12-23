@@ -138,8 +138,10 @@ fn a_window_kept_in_a_function_or_block_does_not_escape() {
 #[test]
 fn a_write_of_a_built_in_name_through_an_unknown_object_is_reported() {
     for source in [
-        "w.JSON = v;",
         "w[k] = v;",
+        "w.window = v;",
+        "w.setTimeout = v;",
+        "function put(o) { o.JSON = v; }",
         "Object.assign(w, v);",
         "function put(o) { o[k] = v; }",
         "box.store[k] = v;",
@@ -157,6 +159,23 @@ fn a_write_of_a_built_in_name_through_an_unknown_object_is_reported() {
     for source in ["w.title = v;", "w[0] = v;"] {
         assert!(!flow(source).written, "{source}");
     }
+}
+
+#[test]
+fn a_write_of_one_built_in_through_a_free_name_is_reported_by_name() {
+    for source in [
+        "w.JSON = v;",
+        "w[\"JS\" + \"ON\"] = v;",
+        "delete w.JSON;",
+        "box.w.JSON = v;",
+        "Object.defineProperty(w, \"JSON\", d);",
+    ] {
+        let flow = flow(source);
+        assert_eq!(flow.written_names, ["JSON"], "{source}");
+        assert!(!flow.written, "{source}");
+    }
+    let both = flow("w.JSON = v; w[k] = v;");
+    assert!(both.written && both.written_names == ["JSON"]);
 }
 
 #[test]

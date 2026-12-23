@@ -272,42 +272,61 @@ impl Scan<'_> {
         object: &Expression<'_>,
         key: Option<&Expression<'_>>,
     ) -> bool {
-        let slot = key.is_none_or(|key| match self.sharpen(key_of(key)) {
-            Key::Other => false,
-            Key::Name(name) => self.is_window_slot(name),
-            Key::Unknown(key) => self
-                .known_key(key)
-                .is_none_or(|name| self.is_window_slot(&name)),
-        });
-        self.judged_write(object, slot)
+        let known;
+        let name = match key.map(|key| self.sharpen(key_of(key))) {
+            Some(Key::Other) => return false,
+            Some(Key::Name(name)) => Some(name),
+            Some(Key::Unknown(key)) => {
+                known = self.known_key(key);
+                known.as_deref()
+            }
+            None => None,
+        };
+        self.judged_write(object, name)
     }
 
     pub(super) fn writes_window_name(&self, object: &Expression<'_>, name: &str) -> bool {
-        self.judged_write(object, self.is_window_slot(name))
+        self.judged_write(object, Some(name))
     }
 
-    fn judged_write(&self, object: &Expression<'_>, slot: bool) -> bool {
-        let window = self.may_be_window(object);
-        if slot && !window {
-            self.note_write(object);
+    fn judged_write(&self, object: &Expression<'_>, name: Option<&str>) -> bool {
+        if name.is_some_and(|name| !self.is_window_slot(name)) {
+            return false;
         }
-        slot && window
+        let window = self.may_be_window(object);
+        if !window {
+            self.note_write(object, name);
+        }
+        window
     }
 
-    fn note_write(&self, object: &Expression<'_>) {
-        let store = match object.without_parentheses() {
-            Expression::Identifier(id) if self.flow => id
+    fn note_write(&self, object: &Expression<'_>, name: Option<&str>) {
+        let symbol = match object.without_parentheses() {
+            Expression::Identifier(id) => id
                 .reference_id
                 .get()
                 .and_then(|reference| self.scoping.get_reference(reference).symbol_id()),
             _ => None,
         };
-        match store {
-            Some(symbol) => {
-                self.store_writes.borrow_mut().insert(symbol);
-            }
-            None => self.window_writes.set(true),
+        if let Some(symbol) = symbol.filter(|_| self.flow) {
+            self.store_writes.borrow_mut().insert(symbol);
+            return;
         }
+        self.window_writes.set(true);
+        match name.filter(|name| symbol.is_none() && self.is_plain_builtin(name)) {
+            Some(name) if self.flow => {
+                self.names_written.borrow_mut().insert(name.to_string());
+            }
+            Some(_) => {}
+            None => self.any_name_written.set(true),
+        }
+    }
+
+    fn is_plain_builtin(&self, name: &str) -> bool {
+        self.is_builtin_root_name(name)
+            && !GLOBAL_OBJECTS.contains(&name)
+            && !CODE_RUNNERS.contains(&name)
+            && !TIMERS.contains(&name)
     }
 
     pub(super) fn escapes_now(&self, expression: &Expression<'_>) -> bool {
@@ -328,12 +347,15 @@ impl Scan<'_> {
 
     pub(super) fn settle_window_flows(&mut self) {
         let open = !self.writes_only && self.verdict == Builtins::Intact;
-        let written = self.window_writes.get() || window_written_elsewhere();
-        self.window_escaped |= window_escapes_elsewhere();
+        let elsewhere = window_written_elsewhere();
+        let written = self.window_writes.get() || elsewhere;
         if open && written && !self.window_escaped && self.deferred_escape() {
             self.window_escaped = true;
         }
-        if self.window_escaped && written && !self.is_closed() {
+        let met_elsewhere =
+            window_escapes_elsewhere() && (self.any_name_written.get() || elsewhere);
+        let joined = (self.window_escaped && written) || met_elsewhere;
+        if joined && !self.is_closed() {
             self.not_allowed();
         }
     }

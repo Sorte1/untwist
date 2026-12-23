@@ -480,6 +480,37 @@ fn others_unknown(all: &[Seen], own: usize) -> bool {
         .any(|(index, other)| index != own && !other.readable)
 }
 
+fn note_foreign(shared: &mut SharedGlobals, name: &str, input: usize) {
+    shared.foreign.insert(name.to_string());
+    shared
+        .foreign_inputs
+        .entry(name.to_string())
+        .or_insert(input);
+}
+
+fn names_written_through_a_window(all: &[Seen], own: usize) -> Vec<(&str, usize)> {
+    let escapes = |index: usize| all[index].joined.escapes;
+    let mut others = (0..all.len()).filter(|index| *index != own);
+    let elsewhere = match unseen_halves(all, own).escapes {
+        true => others
+            .clone()
+            .find(|index| escapes(*index))
+            .or(others.next()),
+        false => None,
+    };
+    all.iter()
+        .enumerate()
+        .filter_map(|(index, seen)| match index == own {
+            true => Some((seen, elsewhere? + 1)),
+            false => (escapes(own) || elsewhere.is_some()).then_some((seen, index + 1)),
+        })
+        .flat_map(|(seen, input)| {
+            let names = seen.window.written_names.iter();
+            names.map(move |name| (name.as_str(), input))
+        })
+        .collect()
+}
+
 fn foreign_of(all: &[Seen], own: usize, unsafe_transforms: bool) -> SharedGlobals {
     let others = all.iter().enumerate().filter(|(index, _)| *index != own);
     let mut shared = SharedGlobals::default();
@@ -493,11 +524,12 @@ fn foreign_of(all: &[Seen], own: usize, unsafe_transforms: bool) -> SharedGlobal
             .chain(other.written.iter())
             .chain(other.global_written.names.iter())
         {
-            shared.foreign.insert(name.clone());
-            shared
-                .foreign_inputs
-                .entry(name.clone())
-                .or_insert(index + 1);
+            note_foreign(&mut shared, name, index + 1);
+        }
+    }
+    if !unsafe_transforms {
+        for (name, input) in names_written_through_a_window(all, own) {
+            note_foreign(&mut shared, name, input);
         }
     }
     if let Some(index) = window_met_outside(all, own).filter(|_| !unsafe_transforms) {

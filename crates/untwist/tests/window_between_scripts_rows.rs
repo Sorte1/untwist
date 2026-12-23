@@ -205,7 +205,7 @@ fn page(rows: &[Vec<String>]) -> String {
     let rows = serde_json::to_string(rows).unwrap();
     let host = serde_json::to_string(HOST).unwrap();
     format!(
-        "const vm = require(\"vm\");\nfor (const scripts of {rows}) {{\n  const lines = [];\n  const context = vm.createContext({{ console: {{ log: (...a) => lines.push(a.join(\" \")) }} }});\n  vm.runInContext({host}, context);\n  for (const script of scripts) {{\n    try {{ vm.runInContext(script, context); }} catch (e) {{ lines.push(\"THROW \" + (e && e.name)); }}\n  }}\n  console.log(JSON.stringify(lines));\n}}\n"
+        "const vm = require(\"vm\");\nfor (const scripts of {rows}) {{\n  const lines = [];\n  const context = vm.createContext({{ atob, console: {{ log: (...a) => lines.push(a.join(\" \")) }} }});\n  vm.runInContext({host}, context);\n  for (const script of scripts) {{\n    try {{ vm.runInContext(script, context); }} catch (e) {{ lines.push(\"THROW \" + (e && e.name)); }}\n  }}\n  console.log(JSON.stringify(lines));\n}}\n"
     )
 }
 
@@ -215,6 +215,15 @@ fn printed(node: &std::path::Path, rows: &[Vec<String>]) -> Vec<String> {
     std::fs::write(&main, page(rows)).unwrap();
     let out = run(node, &main).unwrap().expect("the page ends");
     observed(&out).lines().map(str::to_string).collect()
+}
+
+fn assert_none_throws(rows: &[Vec<String>]) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let lines = printed(&node, rows);
+    let thrown = lines.iter().filter(|line| line.contains("THROW")).count();
+    assert_eq!(thrown, 0, "{lines:?}");
 }
 
 fn assert_same(rows: &[Vec<String>]) {
@@ -270,6 +279,89 @@ const FOLDED: &str = "console.log(1)";
 fn folds(scripts: &[&str]) -> bool {
     let scripts: Vec<String> = scripts.iter().map(|text| text.to_string()).collect();
     outputs(&scripts).iter().any(|code| code.contains(FOLDED))
+}
+
+const NAMED_WRITES: [&str; 7] = [
+    "last.JSON = FAKE;",
+    "last[\"JS\" + \"ON\"] = FAKE;",
+    "Object.defineProperty(last, \"JSON\", { value: FAKE, configurable: true });",
+    "Reflect.set(last, \"JSON\", FAKE);",
+    "delete last.JSON; last.JSON = FAKE;",
+    "(() => last)().JSON = FAKE;",
+    "(last || last).JSON = FAKE;",
+];
+
+const NAMES: [(&str, &str, &str); 7] = [
+    ("JSON", FAKE, "JSON.parse('{\"a\":1}').a"),
+    ("Math", "{ pow: () => 77 }", "Math.pow(2, 3)"),
+    (
+        "String",
+        "{ fromCharCode: () => \"Z\" }",
+        "String.fromCharCode(65)",
+    ),
+    ("Object", "{ keys: () => [7] }", "Object.keys({ a: 1 })[0]"),
+    ("Number", "() => 55", "Number(\"7\")"),
+    ("atob", "() => \"FAKE\"", "atob(\"YQ==\")"),
+    ("parseInt", "() => 55", "parseInt(\"7\")"),
+];
+
+fn named_rows() -> Vec<Vec<String>> {
+    let shows: Vec<&str> = NAMES.iter().map(|(_, _, show)| *show).collect();
+    let show = format!("console.log(\"a\".concat(\"b\"), {});", shows.join(", "));
+    let writes = NAMES
+        .iter()
+        .map(|(name, value, _)| format!("last.{name} = {value};"))
+        .chain(NAMED_WRITES.iter().map(|write| write.replace("FAKE", FAKE)));
+    writes
+        .flat_map(|write| {
+            let hold = "const last = document.defaultView;";
+            let more = "((o, k, v) => { o[k] = v; })(last, \"Math\", { pow: () => 77 });";
+            [
+                vec![hold.to_string(), format!("{write} {show}")],
+                vec![hold.to_string(), write.clone(), show.clone()],
+                vec![
+                    hold.to_string(),
+                    format!("const out = () => {show}"),
+                    format!("{write} out();"),
+                ],
+                vec![hold.to_string(), format!("{write} {more} {show}")],
+                vec![
+                    hold.to_string(),
+                    format!("{write} {show}"),
+                    format!("{more} {show}"),
+                ],
+                vec![format!("{hold} {show}"), format!("{write} {show}")],
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn every_built_in_written_by_name_through_a_kept_window_is_seen() {
+    assert_none_throws(&named_rows());
+    assert_same(&named_rows());
+}
+
+#[test]
+fn a_write_by_name_through_a_kept_window_blocks_only_that_name() {
+    for write in NAMED_WRITES {
+        let writer = format!(
+            "{} console.log(\"a\".concat(\"b\")); {OUT}",
+            write.replace("FAKE", FAKE)
+        );
+        let codes = outputs(&["const last = document.defaultView;".to_string(), writer]);
+        assert!(!codes[1].contains("concat"), "{}", codes[1]);
+        assert!(codes[1].contains("JSON.parse("), "{}", codes[1]);
+    }
+}
+
+#[test]
+fn a_write_under_an_unknown_key_beside_a_named_one_still_blocks_every_name() {
+    let writer = format!(
+        "last.JSON = {FAKE}; ((o, k, v) => {{ o[k] = v; }})(last, name, 1); console.log(\"a\".concat(\"b\"));"
+    );
+    let codes = outputs(&["const last = document.defaultView;".to_string(), writer]);
+    assert!(codes[1].contains("concat"), "{}", codes[1]);
 }
 
 const KEPT: &str = "var last; listen((e) => { last = e.target; });";
