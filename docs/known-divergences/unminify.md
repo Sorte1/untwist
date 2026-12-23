@@ -139,8 +139,10 @@
   since obfuscator.io's split strings put `"splic" + "e"` in nearly every method call:
   `o["splic" + "e"](1)` on an `o` without `splice` says `o.splice is not a function` where the
   input said `o[("splic" + "e")] is not a function`; a key that stays computed has its constant
-  part folded too, so `o[z + ("a" + "b")]()` says `o[(z + "ab")]`. `sequence` still moves the leading parts of a
-  `for...of` source in front of the loop, since minifiers merge statements into that head
+  part folded too, so `o[z + ("a" + "b")]()` says `o[(z + "ab")]`. The same goes for a part that
+  Untwist folds to a constant (`o[(function () { return 5 })()]`, `o[-1/0]`, and `o[atob("YQ==")]`
+  under `--unsafe`). `sequence` still moves the leading parts of a
+  `for...of` or `for await` source in front of the loop, since minifiers merge statements into that head
   (`for (const r of (t.e = null, n))`): a source that is not iterable then says `n is not
   iterable` where the input said `(t.e = null , n) is not iterable`. The error type and the point
   where it is thrown are unchanged; premise 15 in [guarantees](../guarantees.md) covers all three.
