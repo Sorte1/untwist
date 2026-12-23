@@ -37,8 +37,8 @@ use audit::Outcome;
 pub use audit::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
 
 use reach::{
-    call_of, key_of, member_of, member_parts, Key, CODE_RUNNERS, CONTEXT_RUNNERS, REACHING_KEYS,
-    TIMERS,
+    call_of, key_of, member_of, member_parts, Key, CODE_RUNNERS, CONTEXT_RUNNERS, PROTOTYPE_OWNERS,
+    REACHING_KEYS, TIMERS,
 };
 
 const GLOBAL_OBJECTS: [&str; 7] = [
@@ -633,7 +633,7 @@ impl Scan<'_> {
             || CODE_RUNNERS.contains(&name)
             || CONTEXT_RUNNERS.contains(&name)
             || TIMERS.contains(&name)
-            || name == REFLECT
+            || PROTOTYPE_OWNERS.contains(&name)
             || modules::LOADERS.contains(&name)
             || self.names_a_root(name)
     }

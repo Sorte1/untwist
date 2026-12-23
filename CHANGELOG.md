@@ -86,6 +86,11 @@ Wrong output:
 - A write that reaches a built-in through an optional chain counts as a write: `delete
   String.prototype?.concat` and `(Object?.defineProperty)(String.prototype, "concat", ...)` no longer
   let `"a".concat("b")` fold in the default lane. `--unsafe` assumes unpatched built-ins, as before.
+- Default lane: a method replaced on a prototype that the program reaches with `getPrototypeOf` through
+  an `Object` or `Reflect` read off any value counts as a write:
+  `document.defaultView.Object.getPrototypeOf("").concat = f;` no longer lets `"a".concat("b")` fold.
+  In return, calls stay in a program that writes under an unknown key (`o[k] = v`) and also hands on
+  such an `Object` or the result of a call on it (`return w.Object.keys(w);`).
 - A variable that changes without an assignment no longer counts as constant: a second `var`, a
   `for...in` or `for...of` head, destructuring, or a function in a block. Under `--unsafe` a string
   decoder call was decoded with the initial value of a `for (var k = 1 in ...)` head, and AfterPack's
@@ -154,12 +159,6 @@ WebAssembly:
   - `--unsafe`: a hand-written program that replaces methods of Closure's generator context through its
     own context argument (`context.constructor.prototype.yield = ...`) keeps its state machine, but the
     other generators become `function*` and no longer see the replaced method. 0.9.0 does the same.
-- Default lane: a folded built-in call can be wrong when the program reaches a built-in's prototype
-  with `getPrototypeOf` through an `Object` or `Reflect` read off some other value, and replaces a
-  method there. Examples: `document.defaultView.Object.getPrototypeOf("").concat = f;`, or
-  `function p(w) { w.Object.getPrototypeOf("").concat = f; } p(document.defaultView);`. The value
-  can also be a property, an array element or a function's result. `"a".concat("b")` is still
-  folded. Plain `Object`, `window.Object` and `globalThis.Object` are handled. 0.9.0 does the same.
 - Default lane, several scripts in one run: the output can be wrong when one script keeps a value that
   may be the window (`const w = document.defaultView;`, `e.view`) and a built-in is replaced through
   it, by another script or by a function of the same script that gets the value as an argument.
