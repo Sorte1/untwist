@@ -224,3 +224,6 @@ fixture that then joins the differential.
   assignment to `eval` or a duplicate parameter in strict code, a redeclared `let`, an undefined label, ...), a
   `.mjs` input that does not parse as a module, and a `.js` input that redeclares a wrapper name as above and does
   not parse as a module either. Untwist does not deobfuscate such a text, since node never runs any of it.
+- **Known gap: the compact print style writes `c < /r/` as `c</r/`.** That is valid JavaScript, but TypeScript
+  rejects it in a file with JSX syntax. Only a program that prints through `untwist_core::print` with
+  `PrintStyle::Compact` sees it: the CLI, the playground and the `untwist` library print the pretty style.

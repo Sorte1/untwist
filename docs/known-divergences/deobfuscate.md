@@ -1757,3 +1757,8 @@
   `fixtures/untranspile/ts/generators.es5.js`) and the stack-trace premise of the README
   (a program that prints `e.stack` sees the output's file name and line numbers, in both
   lanes). On those inputs the default lane kept the protections and printed what the input prints.
+- **Known gap: some obfuscator.io output with three layers does not decode fully.** Seeds 52 and 53 of
+  `tools/obfuscated/sweep.mjs` give four such cases on 0.10.0. Under `--unsafe`, `pw008-n3--greeting` (seed 52) keeps a
+  string array and self-defending code, and `rnd005-n3--greeting` (seed 52) and `pw020-n3--greeting` (seed 53) keep
+  the console protection too. In the default lane, `pw021-n3--objects` (seed 52) keeps machinery that `--unsafe`
+  removes. All four outputs run like the input.
