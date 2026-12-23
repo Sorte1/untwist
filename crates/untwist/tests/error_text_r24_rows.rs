@@ -1,5 +1,5 @@
 use untwist::{Options, Pipeline};
-use untwist_testing::node_rows::{self, node_or_skip, Mode};
+use untwist_testing::node_rows::{self, node_or_skip, script_mismatches, Mode};
 
 const UNSET: &str = "var u, o = {};";
 
@@ -134,5 +134,47 @@ fn a_settled_test_in_an_else_branch_is_still_folded_in_a_callee() {
     let source = "(() => { var u = g(), w = h(); (u ? 1 : true ? w : 3)(); })();";
     for code in [default_lane(source), unsafe_lane(source)] {
         assert!(!code.contains("true"), "{code}");
+    }
+}
+
+fn beside(first: &str, second: &str) -> [Vec<String>; 2] {
+    let (first, second) = (first.to_string(), second.to_string());
+    [vec![first.clone(), second.clone()], vec![second, first]]
+}
+
+fn many(scripts: &[String], unsafe_transforms: bool) -> Vec<String> {
+    let sources: Vec<&str> = scripts.iter().map(String::as_str).collect();
+    Pipeline::new(Options {
+        unsafe_transforms,
+        unpack: false,
+        ..Options::default()
+    })
+    .run_many(&sources)
+    .codes
+}
+
+#[test]
+fn quoted_text_stays_beside_another_script() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let reads = WRAPPERS
+        .iter()
+        .map(|wrapper| wrapper.replace('@', "v.a()"))
+        .map(|line| caught("var u, v = { a: 5, b: 0 }; v.b;", &line));
+    let others =
+        [SPREAD_ARRAYS[0], ELSE_CONDITIONALS[0], ITERATED_KEYS[0]].map(|line| caught(UNSET, line));
+    let shared = (
+        "var u, v = { a: 5, b: 0 }; function go() { try { if (!u) v.a(); } catch (e) { console.log(e.message); } }".to_string(),
+        "go(); v = { a: 6 }; go();",
+    );
+    let mut rows: Vec<Vec<String>> = reads
+        .chain(others)
+        .flat_map(|program| beside(&program, "var u = 0, v = { a: 7 }; console.log(v.a);"))
+        .collect();
+    rows.extend(beside(&shared.0, shared.1));
+    for unsafe_transforms in [false, true] {
+        let wrong = script_mismatches(&node, &rows, &|scripts| many(scripts, unsafe_transforms));
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
