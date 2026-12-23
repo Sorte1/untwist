@@ -1,0 +1,1 @@
+let o2 = function (key, v) { "use strict"; this[key] = v; }; const out = () => { try { console.log(JSON.parse('{"a":1}').a, "a".concat("b"), String.fromCharCode(65), Math.max(1, 2)); } catch (e) { console.log(e.message); } };

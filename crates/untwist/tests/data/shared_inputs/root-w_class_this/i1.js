@@ -1,0 +1,1 @@
+class C2 { static o2(key, v) { this[key] = v; } } const o2 = C2.o2; const out = () => { try { console.log(JSON.parse('{"a":1}').a, "a".concat("b"), String.fromCharCode(65), Math.max(1, 2)); } catch (e) { console.log(e.message); } };

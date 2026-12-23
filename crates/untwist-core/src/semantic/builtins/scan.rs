@@ -10,7 +10,9 @@ use std::cell::{Cell, OnceCell, RefCell};
 
 use super::{Builtins, Reliance, Scanned};
 use crate::ast_util::prop::targeted_member;
-use crate::semantic::{every_global_foreign, is_foreign_global, program_is_strict};
+use crate::semantic::{
+    every_global_foreign, is_foreign_global, other_inputs_given, program_is_strict,
+};
 
 mod aliases;
 mod allow;
@@ -660,6 +662,12 @@ impl Scan<'_> {
                 .scoping
                 .symbol_flags(symbol)
                 .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
+    }
+
+    fn is_reachable_by_scripts(&self, symbol: SymbolId) -> bool {
+        let at_script_root =
+            !self.local_top && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
+        self.is_script_global(symbol) || (at_script_root && other_inputs_given())
     }
 
     pub(super) fn global_aliases(&self) -> &aliases::GlobalAliases {

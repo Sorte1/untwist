@@ -70,8 +70,14 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
     let parsed = parse_program(&alloc, source);
     let scoping = build_scoping(&parsed.program).scoping;
     let module = parsed.program.source_type.is_module();
-    let builtins =
-        builtins::scan_with_unknown_keys_plain(&parsed.program, &scoping, module, &EVERY_ROOT);
+    let builtins = {
+        let beside_scripts = SharedGlobals {
+            other_scripts: true,
+            ..SharedGlobals::default()
+        };
+        let _shared = assume_shared_globals((!commonjs).then_some(beside_scripts));
+        builtins::scan_with_unknown_keys_plain(&parsed.program, &scoping, module, &EVERY_ROOT)
+    };
     Seen {
         script: !commonjs && !parsed.program.source_type.is_module(),
         bound: scoping
