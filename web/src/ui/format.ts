@@ -1,10 +1,13 @@
 import type { Text } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { Engine } from '../engine/engine';
+import { withinLimit } from '../engine/time-limit';
 import type { RunResult } from '../engine/types';
 import { clearNotice, showNotice } from './notice';
 
 export const FORMAT_FLAGS = '--no-unpack --no-deobfuscate --no-jsx --rename none';
+
+const ENGINE_WAIT_MS = 5000;
 
 export type Formatted = { readonly text: string } | { readonly refused: string };
 
@@ -57,6 +60,13 @@ function apply(view: EditorView, before: Text, outcome: Formatted): void {
 export function formatter(module: Promise<WebAssembly.Module>): Formatter {
   let engine: Engine | null = null;
   let busy = false;
+  const format = async (text: string): Promise<Formatted> => {
+    if ((await withinLimit(module, ENGINE_WAIT_MS, null)) === null) {
+      return { refused: 'the engine has not loaded' };
+    }
+    engine ??= new Engine(module, false);
+    return formatOutcome(await engine.run(text, FORMAT_FLAGS));
+  };
   return (view) => {
     if (view.state.readOnly) {
       showNotice(view, 'Not formatted: this preview is read-only', 'error');
@@ -66,13 +76,11 @@ export function formatter(module: Promise<WebAssembly.Module>): Formatter {
       return true;
     }
     busy = true;
-    engine ??= new Engine(module, false);
     const before = view.state.doc;
     showNotice(view, 'Formatting…');
-    engine
-      .run(before.toString(), FORMAT_FLAGS)
+    format(before.toString())
       .then(
-        (result) => apply(view, before, formatOutcome(result)),
+        (outcome) => apply(view, before, outcome),
         (error: unknown) => showNotice(view, `Not formatted: ${message(error)}`, 'error'),
       )
       .finally(() => {

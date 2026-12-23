@@ -78,6 +78,16 @@ test('offline, a reload comes from the cache, stays isolated and runs an example
   }
 });
 
+test('a failing cache does not stop the page: the service worker asks the network instead', async ({ page }) => {
+  server.patchWorker = (code) => `Cache.prototype.match = () => Promise.reject(new Error('cache read failed'));${code}`;
+  await openControlled(page);
+  await page.reload();
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+  await page.locator('#examples').click();
+  await page.locator('#examples-menu [role=option]', { hasText: 'webpack 5 bundle' }).click();
+  await expect(page.locator('#status-label')).toHaveText(/Done|Stopped by limit/, { timeout: 60_000 });
+});
+
 test('a new version waits for the prompt, Later hides it, and Reload switches to it', async ({ page }) => {
   await openControlled(page);
   const first = (await cacheState(page)).names[0];

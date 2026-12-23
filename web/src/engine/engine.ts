@@ -6,7 +6,9 @@ import type { CollectionFiles, FetchedShard } from '../libraries/collection';
 import type { LibraryClient } from '../libraries/lazy';
 import type { CollectionShard } from '../libraries/collection-format';
 import type { ShardDelivery } from './shard-delivery';
+import { ModuleLoader } from './module-loader';
 import { LIBRARY_WAIT_MS, withinLimit } from './time-limit';
+import { warmWorker, type Warm } from './warm-worker';
 import { MARK, tablesOn, type StageMark } from '../progress';
 
 export const SPLIT_LATER = 'split-later';
@@ -21,11 +23,6 @@ export class Cancelled extends Error {
 type RunFinished = Extract<WorkerReply, { kind: 'done' }>['result'];
 
 type Finished = Extract<WorkerReply, { kind: 'done' | 'trap' }> & { readonly wallMs: number };
-
-interface Warm {
-  readonly worker: Worker;
-  readonly ready: Promise<void>;
-}
 
 export type OnProgress = (mark: StageMark) => void;
 
@@ -72,7 +69,8 @@ function withTimings(result: RunFinished, delivery: ShardDelivery | null): RunFi
 }
 
 interface Current {
-  readonly worker: Worker;
+  readonly warm: Warm;
+  readonly worker: Worker | null;
   readonly reject: (error: Error) => void;
 }
 
@@ -81,26 +79,16 @@ async function compile(url: string): Promise<WebAssembly.Module> {
     return await WebAssembly.compileStreaming(fetch(url));
   } catch {
     const response = await fetch(url);
+    if (!response.ok) {
+      throw new Error(`the server answered ${response.status}`);
+    }
     return WebAssembly.compile(await response.arrayBuffer());
   }
 }
 
-function awaitReady(worker: Worker, module: Promise<WebAssembly.Module>): Promise<void> {
-  return new Promise((resolve, reject) => {
-    worker.onmessage = (event: MessageEvent<WorkerReply>) => {
-      if (event.data.kind === 'ready') {
-        resolve();
-      } else if (event.data.kind === 'failed') {
-        reject(new Error(event.data.message));
-      }
-    };
-    worker.onerror = (event) => reject(new Error(event.message));
-    module.then((compiled) => worker.postMessage({ kind: 'init', module: compiled }), reject);
-  });
-}
-
 export class Engine {
-  readonly #module: Promise<WebAssembly.Module>;
+  readonly #load: () => Promise<WebAssembly.Module>;
+  readonly module: Promise<WebAssembly.Module>;
   readonly #keepWarm: boolean;
   readonly #libraries: LibraryClient | null;
   #warm: Warm | null = null;
@@ -109,17 +97,21 @@ export class Engine {
   #generation = 0;
 
   constructor(source: string | Promise<WebAssembly.Module> = wasmUrl, keepWarm = true, libraries: LibraryClient | null = null) {
-    this.#module = typeof source === 'string' ? compile(source) : source;
+    if (typeof source === 'string') {
+      const loader = new ModuleLoader(() => compile(source));
+      this.module = loader.loaded;
+      this.#load = () => loader.load();
+      void loader.load();
+    } else {
+      this.module = source;
+      this.#load = () => source;
+    }
     this.#keepWarm = keepWarm;
     this.#libraries = libraries;
   }
 
-  get module(): Promise<WebAssembly.Module> {
-    return this.#module;
-  }
-
   ready(): Promise<void> {
-    return this.#prewarm().ready;
+    return this.#prewarm().ready.then(() => undefined);
   }
 
   get running(): boolean {
@@ -205,7 +197,7 @@ export class Engine {
       return;
     }
     this.#current = null;
-    current.worker.terminate();
+    current.warm.stop();
     current.reject(new Cancelled());
     this.#rewarm();
   }
@@ -217,13 +209,17 @@ export class Engine {
   }
 
   #prewarm(): Warm {
-    if (this.#warm === null) {
-      const worker = new RunWorker();
-      const ready = awaitReady(worker, this.#module);
-      ready.catch(() => undefined);
-      this.#warm = { worker, ready };
+    if (this.#warm !== null) {
+      return this.#warm;
     }
-    return this.#warm;
+    const warm = warmWorker(() => new RunWorker(), this.#load());
+    warm.ready.catch(() => {
+      if (this.#warm === warm) {
+        this.#warm = null;
+      }
+    });
+    this.#warm = warm;
+    return warm;
   }
 
   async #runOnce(source: string, attempt: Attempt, refused: boolean): Promise<Finished> {
@@ -231,15 +227,16 @@ export class Engine {
     let hinting = false;
     const delivery = libraries?.delivery() ?? null;
     marker(onProgress)(MARK.start);
-    const { worker, ready } = this.#prewarm();
+    const warm = this.#prewarm();
     this.#warm = null;
     try {
       const finished = await new Promise<Finished>((resolve, reject) => {
-        this.#current = { worker, reject };
-        const start = () => {
-          if (this.#current?.worker !== worker) {
+        this.#current = { warm, worker: null, reject };
+        const start = (worker: Worker) => {
+          if (this.#current?.warm !== warm) {
             return;
           }
+          this.#current = { warm, worker, reject };
           const posted = performance.now();
           worker.onmessage = (event: MessageEvent<WorkerReply>) => {
             const reply = event.data;
@@ -262,18 +259,18 @@ export class Engine {
           worker.onerror = (event) => reject(new Error(event.message));
           worker.postMessage({ kind: 'run', source, flags, refused, extras, wasm, libraries: libraries?.files ?? null });
         };
-        ready.then(start, reject);
+        warm.ready.then(start, reject);
       });
       if (finished.kind === 'done' && onSplit !== null) {
         hinting = true;
-        this.#askSplit(worker, onSplit);
+        this.#askSplit(await warm.ready, onSplit);
       }
       return finished;
     } finally {
       if (!hinting) {
-        worker.terminate();
+        warm.stop();
       }
-      if (this.#current?.worker === worker) {
+      if (this.#current?.warm === warm) {
         this.#current = null;
       }
       this.#rewarm();
