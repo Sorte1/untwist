@@ -75,6 +75,10 @@ impl Walk {
         self.array = self.unsafe_lane && above.holds_elements();
     }
 
+    fn spreads_array<'k, 'a: 'k>(&self, above: &impl Above<'k, 'a>) -> bool {
+        self.array && !self.nullable && above.spreads()
+    }
+
     fn spread(&mut self) {
         self.nested = true;
         self.text = false;
@@ -160,7 +164,7 @@ fn walk_up<'k, 'a: 'k, A: Above<'k, 'a>>(
         if above.spreads() && above_it.peek().is_some_and(Above::holds_properties) {
             return walk.settle(Slot::Plain);
         }
-        if walk.array && above.spreads() && above_it.peek().is_some_and(Above::holds_elements) {
+        if walk.spreads_array(&above) && above_it.peek().is_some_and(Above::holds_elements) {
             walk.spread();
         } else if above.prints_operand() {
             walk.operand(&above);

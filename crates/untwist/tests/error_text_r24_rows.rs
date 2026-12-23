@@ -51,6 +51,36 @@ const ITERATED_KEYS: [&str; 4] = [
     r#"for (var q of { ["a"]: 1, b: 2 });"#,
 ];
 
+const NULLABLE: [&str; 10] = [
+    r#"("a" + "b").match(/z/)"#,
+    r#"(u ? 1 : "b").match(/z/)"#,
+    r#"/z/.exec("a" + "b")"#,
+    r#"["a" + "b"].at(9)"#,
+    r#"["a" + "b"].find((q) => 0)"#,
+    r#"["a" + "b"].slice(1).pop()"#,
+    r#"["a" + "b"].slice(1).shift()"#,
+    r#"Object.getPrototypeOf(Object["proto" + "type"])"#,
+    r#"Symbol.keyFor(Symbol["iter" + "ator"])"#,
+    r#"("a" + "b").match(/a/).groups"#,
+];
+
+const NULLABLE_PLACES: [&str; 14] = [
+    "[...@];",
+    "[...[...@]];",
+    "[...[...@]].m();",
+    "f(...@);",
+    "f(...[...@]);",
+    "new f(...[...@]);",
+    "@();",
+    "@.m();",
+    "@.x.y;",
+    "[...@].m();",
+    "[1, ...@].join();",
+    "for (var q of [...@]);",
+    "var { q } = [...@][0];",
+    "o[[...@]]();",
+];
+
 fn lane(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(Options {
         unsafe_transforms,
@@ -106,6 +136,20 @@ fn an_object_read_in_a_statement_a_pass_built_keeps_its_text() {
 fn an_array_spread_into_a_quoted_array_keeps_its_text() {
     lines_equal(UNSET, &SPREAD_ARRAYS);
     lines_equal("var u, v = { a: 5, b: 0 }; v.b;", &["[...[v.a]].m();"]);
+}
+
+#[test]
+fn a_built_in_result_that_may_be_missing_keeps_its_text() {
+    let lines: Vec<String> = NULLABLE
+        .iter()
+        .flat_map(|value| {
+            NULLABLE_PLACES
+                .iter()
+                .map(|place| place.replace('@', value))
+        })
+        .collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    lines_equal("var u, o = {}; function f() {}", &lines);
 }
 
 #[test]
