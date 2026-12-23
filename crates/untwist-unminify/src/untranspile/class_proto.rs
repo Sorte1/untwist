@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::identify::Table;
 use super::shapes::Kind;
@@ -357,8 +358,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         match it.operator {
-            UnaryOperator::Delete => match it.argument.without_parentheses().as_member_expression()
-            {
+            UnaryOperator::Delete => match targeted_member(&it.argument) {
                 Some(member) => self.written(member),
                 None => self.visit_expression(&it.argument),
             },

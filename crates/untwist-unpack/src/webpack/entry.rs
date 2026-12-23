@@ -5,6 +5,7 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::semantic::build_scoping;
 
 use crate::frame::Frame;
@@ -599,7 +600,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Uses<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.refused |= self.free_require(member.object()).is_some();
             }
         }

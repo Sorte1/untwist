@@ -9,11 +9,15 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::{Cell, OnceCell, RefCell};
 
 use super::{Builtins, Reliance, Scanned};
-use crate::semantic::{every_global_foreign, is_foreign_global, program_is_strict};
+use crate::ast_util::prop::targeted_member;
+use crate::semantic::{
+    every_global_foreign, is_foreign_global, other_inputs_given, program_is_strict,
+};
 
 mod aliases;
 mod allow;
 mod audit;
+mod closed;
 mod escapes;
 mod functions;
 mod keys;
@@ -21,6 +25,7 @@ mod modules;
 mod numeric;
 mod parts;
 mod reach;
+mod slots;
 mod statics;
 mod targets;
 mod windows;
@@ -66,6 +71,10 @@ const PRIMITIVE_GLOBALS: [&str; 3] = ["undefined", "NaN", "Infinity"];
 const PROMISE: &str = "Promise";
 
 const REFLECT: &str = "Reflect";
+
+const SYMBOL: &str = "Symbol";
+
+const HAS_INSTANCE: &str = "hasInstance";
 
 fn literal_key<'k>(expression: &'k Expression<'_>) -> Option<&'k str> {
     match expression.without_parentheses() {
@@ -200,10 +209,12 @@ struct Scan<'s> {
     program: &'s Program<'s>,
     consts: OnceCell<keys::ConstKeys>,
     symbols: OnceCell<keys::SymbolKeys>,
+    symbol_kept: OnceCell<bool>,
     functions: OnceCell<functions::FunctionBindings>,
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
     aliases: OnceCell<aliases::GlobalAliases>,
+    closed: OnceCell<bool>,
     numeric: OnceCell<numeric::KeyBindings>,
     reached: RefCell<FxHashMap<usize, bool>>,
     scoping: &'s Scoping,
@@ -266,6 +277,18 @@ fn declares_a_root_in_a_script(scoping: &Scoping, reliance: &Reliance, local_top
                         .symbol_flags(*symbol)
                         .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
             })
+}
+
+pub fn const_global_aliases(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<SymbolId> {
+    aliases::global_aliases(program, scoping)
+}
+
+pub fn declares_a_builtin(program: &Program<'_>, scoping: &Scoping, reliance: &Reliance) -> bool {
+    declares_a_root_in_a_script(
+        scoping,
+        reliance,
+        crate::semantic::top_level_is_local(program),
+    )
 }
 
 fn first_verdict(scoping: &Scoping, reliance: &Reliance, local_top: bool) -> Builtins {
@@ -362,6 +385,16 @@ pub fn intact(program: &Program<'_>, scoping: &Scoping, module: bool, reliance: 
     run(program, scoping, (module, reliance), mode).verdict == Builtins::Intact
 }
 
+const NOTHING: Reliance = Reliance {
+    roots: &[],
+    members: &[],
+};
+
+pub fn global_object_keeps_its_names(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let module = crate::semantic::has_module_syntax(program) || program.source_type.is_module();
+    closed::never_writes_a_global_by_another_name(&Scan::new(program, scoping, module, &NOTHING))
+}
+
 fn run<'s>(
     program: &'s Program<'s>,
     scoping: &'s Scoping,
@@ -393,10 +426,12 @@ impl<'s> Scan<'s> {
             program,
             consts: OnceCell::new(),
             symbols: OnceCell::new(),
+            symbol_kept: OnceCell::new(),
             functions: OnceCell::new(),
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
             aliases: OnceCell::new(),
+            closed: OnceCell::new(),
             numeric: OnceCell::new(),
             reached: RefCell::new(FxHashMap::default()),
             scoping,
@@ -461,13 +496,38 @@ impl Scan<'_> {
         let Expression::Identifier(id) = key.without_parentheses() else {
             return false;
         };
-        let symbols = self
-            .symbols
-            .get_or_init(|| keys::symbol_keys(self.program, self.scoping));
+        let symbols = self.symbols.get_or_init(|| {
+            keys::symbol_keys(self.program, self.scoping, self.module, &|key| {
+                self.known_key(key)
+            })
+        });
         id.reference_id
             .get()
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
             .is_some_and(|symbol| symbols.contains(&symbol))
+    }
+
+    fn either_key_is_plain(&self, key: &Expression<'_>) -> bool {
+        let plain = |branch: &Expression<'_>| matches!(self.sharpen(key_of(branch)), Key::Other);
+        match key.without_parentheses() {
+            Expression::LogicalExpression(logical) => plain(&logical.left) && plain(&logical.right),
+            Expression::ConditionalExpression(choice) => {
+                plain(&choice.consequent) && plain(&choice.alternate)
+            }
+            _ => false,
+        }
+    }
+
+    fn instance_check_key(&self, key: &Expression<'_>) -> bool {
+        let named = matches!(
+            member_of(key),
+            Some((object, Key::Name(HAS_INSTANCE)))
+                if self.allow_root(object) == Some(Root::Builtin(SYMBOL))
+        );
+        named
+            && *self
+                .symbol_kept
+                .get_or_init(|| keys::symbol_is_kept(self.program, self.scoping))
     }
 
     pub(super) fn numeric_key(&self, key: &Expression<'_>) -> bool {
@@ -504,7 +564,9 @@ impl Scan<'_> {
             Key::Unknown(expression)
                 if self.plain_key(expression)
                     || self.numeric_key(expression)
-                    || self.symbol_key(expression) =>
+                    || self.symbol_key(expression)
+                    || self.instance_check_key(expression)
+                    || self.either_key_is_plain(expression) =>
             {
                 Key::Other
             }
@@ -625,6 +687,12 @@ impl Scan<'_> {
                 .scoping
                 .symbol_flags(symbol)
                 .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::Function)
+    }
+
+    fn is_reachable_by_scripts(&self, symbol: SymbolId) -> bool {
+        let at_script_root =
+            !self.local_top && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id();
+        self.is_script_global(symbol) || (at_script_root && other_inputs_given())
     }
 
     pub(super) fn global_aliases(&self) -> &aliases::GlobalAliases {
@@ -753,14 +821,15 @@ impl Scan<'_> {
             return key.is_none_or(|key| self.names_a_root(key) || GLOBAL_OBJECTS.contains(&key));
         }
         if key.is_some_and(|key| self.names_a_root(key))
-            || (self.is_reached(object) && self.relies_on_key(key))
+            || ((self.is_reached(object) || self.is_relied_global_builtin(object))
+                && self.relies_on_key(key))
         {
             return true;
         }
         let mut current = object.without_parentheses();
         while let Some((inner, _)) = member_of(current) {
             current = inner.without_parentheses();
-            if self.is_reached_value(current) {
+            if self.is_reached_value(current) || self.is_relied_global_builtin(current) {
                 return true;
             }
         }
@@ -779,11 +848,11 @@ impl Scan<'_> {
     }
 
     fn member_write(&mut self, target: &Expression<'_>) -> bool {
-        match target.without_parentheses() {
-            Expression::StaticMemberExpression(member) => {
+        match targeted_member(target) {
+            Some(MemberExpression::StaticMemberExpression(member)) => {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
-            Expression::ComputedMemberExpression(member) => {
+            Some(MemberExpression::ComputedMemberExpression(member)) => {
                 self.judge_write(&member.object, literal_key(&member.expression))
             }
             _ => false,
@@ -791,11 +860,11 @@ impl Scan<'_> {
     }
 
     fn deletes_window_key(&self, target: &Expression<'_>) -> bool {
-        match target.without_parentheses() {
-            Expression::StaticMemberExpression(member) => {
+        match targeted_member(target) {
+            Some(MemberExpression::StaticMemberExpression(member)) => {
                 self.writes_window_name(&member.object, member.property.name.as_str())
             }
-            Expression::ComputedMemberExpression(member) => {
+            Some(MemberExpression::ComputedMemberExpression(member)) => {
                 self.writes_window_key(&member.object, Some(&member.expression))
             }
             _ => false,
@@ -858,9 +927,27 @@ impl Scan<'_> {
                     }
                     member.object.without_parentheses()
                 }
+                Expression::ChainExpression(_) => match targeted_member(current) {
+                    Some(member) if self.names_promise(member) => return true,
+                    Some(member) => member.object().without_parentheses(),
+                    None => return false,
+                },
                 _ => return false,
             };
         }
+    }
+
+    fn names_promise(&self, member: &MemberExpression<'_>) -> bool {
+        let named = match member {
+            MemberExpression::StaticMemberExpression(member) => {
+                member.property.name.as_str() == PROMISE
+            }
+            MemberExpression::ComputedMemberExpression(member) => {
+                literal_key(&member.expression) == Some(PROMISE)
+            }
+            MemberExpression::PrivateFieldExpression(_) => false,
+        };
+        named && self.is_global_object(member.object())
     }
 
     fn promise_target(&self, target: &SimpleAssignmentTarget<'_>) -> bool {
@@ -1083,6 +1170,9 @@ impl Scan<'_> {
                 self.host_member = Some(std::ptr::from_ref(call).addr());
             }
         }
+        if self.visits_a_primitive_slot(stripped, key) {
+            return;
+        }
         match stripped {
             Expression::LogicalExpression(_)
             | Expression::ConditionalExpression(_)
@@ -1302,6 +1392,15 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.written();
             return;
         }
+        if let Some((object, rest)) = self.reflected_read(it) {
+            match self.prototype_subject(object) {
+                Some(subject) => self.visit_argument(subject),
+                None => self.visit_member_object(object, Key::Other),
+            }
+            rest.iter()
+                .for_each(|argument| self.visit_argument(argument));
+            return;
+        }
         if self.runs_code(&it.callee, &it.arguments) {
             self.aliased();
         }
@@ -1507,7 +1606,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         let strict = self.frame().strict || it.has_use_strict_directive();
         let frame = Frame {
             strict,
-            this: if strict && !self.escapes(it) {
+            this: if strict && (!self.escapes(it) || self.is_closed()) {
                 This::NotGlobal
             } else {
                 This::MaybeGlobal

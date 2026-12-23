@@ -15,6 +15,7 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::host_globals::is_host_global_property;
 use untwist_core::parse::{has_error, parse_with, SourceType};
 use untwist_core::semantic::{
@@ -728,11 +729,7 @@ fn deleted_name(argument: &Expression<'_>) -> Option<String> {
     if let Expression::Identifier(id) = argument {
         return Some(id.name.to_string());
     }
-    let member = match argument {
-        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
-        other => other.as_member_expression(),
-    };
-    let object = member?.object().without_parentheses();
+    let object = targeted_member(argument)?.object().without_parentheses();
     match object {
         Expression::ThisExpression(_) => Some(String::new()),
         Expression::Identifier(id) if REFLECTIVE.contains(&id.name.as_str()) => Some(String::new()),

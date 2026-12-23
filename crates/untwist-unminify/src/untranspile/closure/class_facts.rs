@@ -4,6 +4,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::class_shape::unresolved;
@@ -187,16 +188,9 @@ impl<'a> VisitJs<'a> for Gather<'_, '_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Expression::StaticMemberExpression(member) = it.argument.without_parentheses() {
-                if let Some(symbol) = self.candidate(&member.object) {
-                    self.facts.proto_written.insert(symbol);
-                }
-            }
-            if let Expression::ComputedMemberExpression(member) = it.argument.without_parentheses()
-            {
-                if let Some(symbol) = self.candidate(&member.object) {
-                    self.facts.proto_written.insert(symbol);
-                }
+            let object = targeted_member(&it.argument).map(MemberExpression::object);
+            if let Some(symbol) = object.and_then(|object| self.candidate(object)) {
+                self.facts.proto_written.insert(symbol);
             }
         }
         walk_js::walk_unary_expression(self, it);

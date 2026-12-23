@@ -9,6 +9,7 @@ use oxc_span::ContentEq;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 
 #[derive(Default)]
 pub struct NullishCoalescingAssignment {
@@ -57,7 +58,10 @@ impl<'a> Pass<'a> for NullishCoalescingAssignment {
         let Expression::LogicalExpression(logical) = &*node else {
             return;
         };
-        if logical.operator != LogicalOperator::Coalesce {
+        if logical.operator != LogicalOperator::Coalesce
+            || inner_assignment(logical).is_none()
+            || quoted(cx.tcx)
+        {
             return;
         }
         let root = self.script_root;

@@ -3,6 +3,7 @@ use oxc_span::SPAN;
 use oxc_str::Ident;
 use oxc_syntax::reference::ReferenceFlags;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::{deleted, quotes_constant};
 
 #[derive(Default)]
 pub struct Infinity;
@@ -57,7 +58,7 @@ impl<'a> Pass<'a> for Infinity {
                 return;
             }
         };
-        if !cx.is_global_name("Infinity") {
+        if !cx.is_global_name("Infinity") || deleted(cx.tcx) || quotes_constant(cx.tcx, expr) {
             return;
         }
         let ident_span = if negative { SPAN } else { span };

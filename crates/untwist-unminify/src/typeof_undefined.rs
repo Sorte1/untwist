@@ -1,6 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_span::GetSpan;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 
 #[derive(Default)]
 pub struct TypeofUndefined;
@@ -54,7 +55,7 @@ impl<'a> Pass<'a> for TypeofUndefined {
         let Some(operator) = flipped(binary.operator) else {
             return;
         };
-        if !is_typeof(&binary.left) || !is_u_literal(&binary.right) {
+        if !is_typeof(&binary.left) || !is_u_literal(&binary.right) || quoted(cx.tcx) {
             return;
         }
         let right_span = binary.right.span();

@@ -8,6 +8,7 @@ mod sandbox;
 mod view;
 
 pub(crate) use helpers::simplify as simplify_builtin_helpers;
+pub(crate) use view::{built_ins_unpatched, iterable_spreads};
 
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;

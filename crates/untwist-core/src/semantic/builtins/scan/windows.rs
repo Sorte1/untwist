@@ -313,7 +313,7 @@ impl Scan<'_> {
         if open && self.window_writes.get() && !self.window_escaped && self.deferred_escape() {
             self.window_escaped = true;
         }
-        if self.window_escaped && self.window_writes.get() {
+        if self.window_escaped && self.window_writes.get() && !self.is_closed() {
             self.not_allowed();
         }
     }

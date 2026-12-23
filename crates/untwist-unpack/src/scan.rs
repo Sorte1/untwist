@@ -2,6 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::scope::ScopeFlags;
+use untwist_core::ast_util::prop::targeted_member;
 
 #[derive(Clone, Copy, Default)]
 pub struct Frame {
@@ -134,11 +135,7 @@ pub fn is_free(scoping: Option<&Scoping>, id: &IdentifierReference<'_>) -> bool 
 }
 
 pub fn receiver_object<'k, 'a>(callee: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
-    let member = match callee.without_parentheses() {
-        Expression::ChainExpression(chain) => chain.expression.as_member_expression(),
-        other => other.as_member_expression(),
-    }?;
-    Some(member.object().without_parentheses())
+    Some(targeted_member(callee)?.object().without_parentheses())
 }
 
 pub fn is_direct_eval(callee: &Expression<'_>) -> bool {

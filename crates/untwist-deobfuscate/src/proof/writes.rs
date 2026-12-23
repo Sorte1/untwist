@@ -6,6 +6,7 @@ use oxc_syntax::reference::ReferenceId;
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::js_text::js_text;
 use untwist_core::ast_util::matcher::is_literal_argument;
+use untwist_core::ast_util::prop::{targeted_member, through_chain};
 
 use super::definer_calls::{applied_definer_patch, bound_definer_patch};
 use super::{Refusal, UsedNames, GLOBAL_OBJECTS, STANDARD_GLOBALS};
@@ -195,7 +196,7 @@ fn step_kind(key: PatchKey<'_>) -> Option<Prototype> {
 fn root_of<'k, 'a>(
     expr: &'k Expression<'a>,
 ) -> Option<(Option<&'k IdentifierReference<'a>>, Prototype)> {
-    let (object, kind) = match expr.without_parentheses() {
+    let (object, kind) = match through_chain(expr) {
         Expression::Identifier(id) => return Some((Some(id), Prototype::No)),
         Expression::StaticMemberExpression(m) => (
             &m.object,
@@ -316,7 +317,7 @@ pub(super) fn definer_args_site<'a>(
 
 pub fn record_definer_patch<'a>(call: &CallExpression<'a>) -> Option<PatchSite<'a>> {
     let callee = call.callee.without_parentheses();
-    let Some(member) = callee.as_member_expression() else {
+    let Some(member) = targeted_member(callee) else {
         return bound_definer_patch(callee, call);
     };
     let method = member

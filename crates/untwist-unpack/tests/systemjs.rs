@@ -307,6 +307,8 @@ fn imports_are_read_only() {
     refused(&importing("function (m) { ns = m; }", "ns.a();"));
     refused(&importing("function (m) { ns = m; }", "console.log(ns);"));
     refused(&importing("function (m) { ns = m; }", "ns.a = 1;"));
+    refused(&importing("function (m) { ns = m; }", "delete ns.a;"));
+    refused(&importing("function (m) { ns = m; }", "delete ns?.a;"));
     accepted(&importing(
         "function (m) { ns = m; }",
         "console.log(ns.a, ns[\"b\"]);",

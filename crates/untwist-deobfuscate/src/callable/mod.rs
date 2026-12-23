@@ -68,6 +68,28 @@ const CALLABLE_MEMBERS: [(&str, &[&str]); 3] = [
     ("String", &["fromCharCode"]),
 ];
 
+pub(crate) fn trusted_globals() -> impl Iterator<Item = &'static str> {
+    CALLABLE_BUILT_INS
+        .into_iter()
+        .chain(NAMESPACES)
+        .chain(CALLABLE_MEMBERS.into_iter().map(|(owner, _)| owner))
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Lane {
+    pub(crate) built_ins_intact: bool,
+    pub(crate) unsafe_lane: bool,
+}
+
+impl Lane {
+    pub(crate) fn of(unsafe_lane: bool) -> Self {
+        Self {
+            built_ins_intact: unsafe_lane,
+            unsafe_lane,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Bound {
     Callable,
@@ -142,9 +164,18 @@ impl<'s> Callee<'s> {
         program: &Program<'_>,
         scoping: &'s Scoping,
         values: &'s FxHashMap<SymbolId, Const>,
-        built_ins_intact: bool,
+        unsafe_lane: bool,
     ) -> Self {
-        Self::build(program, scoping, values, None, built_ins_intact)
+        Self::build(program, scoping, values, None, Lane::of(unsafe_lane))
+    }
+
+    pub(crate) fn with_built_ins(
+        program: &Program<'_>,
+        scoping: &'s Scoping,
+        values: &'s FxHashMap<SymbolId, Const>,
+        lane: Lane,
+    ) -> Self {
+        Self::build(program, scoping, values, None, lane)
     }
 
     pub(crate) fn decoding(
@@ -152,9 +183,9 @@ impl<'s> Callee<'s> {
         scoping: &'s Scoping,
         values: &'s FxHashMap<SymbolId, Const>,
         decoded: &'s FxHashMap<Span, Const>,
-        built_ins_intact: bool,
+        lane: Lane,
     ) -> Self {
-        let mut callee = Self::build(program, scoping, values, Some(decoded), built_ins_intact);
+        let mut callee = Self::build(program, scoping, values, Some(decoded), lane);
         callee.methods_intact = true;
         callee
     }
@@ -164,8 +195,9 @@ impl<'s> Callee<'s> {
         scoping: &'s Scoping,
         values: &'s FxHashMap<SymbolId, Const>,
         decoded: Option<&'s FxHashMap<Span, Const>>,
-        built_ins_intact: bool,
+        lane: Lane,
     ) -> Self {
+        let built_ins_intact = lane.built_ins_intact || lane.unsafe_lane;
         let mut callee = Callee {
             scoping,
             values,
@@ -174,7 +206,7 @@ impl<'s> Callee<'s> {
             decoded,
             functions: FxHashSet::default(),
             bound: FxHashMap::default(),
-            facts: callable_facts::facts(program, scoping, built_ins_intact, decoded),
+            facts: callable_facts::facts(program, scoping, lane.unsafe_lane, decoded),
             fixed: RefCell::default(),
             regexp_makers: FxHashSet::default(),
         };
@@ -574,6 +606,14 @@ fn literal_value(expr: &Expression<'_>) -> Option<Const> {
 }
 
 fn literally_picked<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
+    if let Expression::SequenceExpression(sequence) = expr.without_parentheses() {
+        return match sequence.expressions.split_last() {
+            Some((last, before)) if before.iter().all(|part| literal_value(part).is_some()) => {
+                literally_picked(last)
+            }
+            _ => expr,
+        };
+    }
     let Expression::LogicalExpression(logical) = expr.without_parentheses() else {
         return expr;
     };

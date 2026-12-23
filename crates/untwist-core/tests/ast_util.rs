@@ -4,6 +4,7 @@ use untwist_core::ast_util::literal::{
     is_false_literal, is_pure_value, is_safe_literal, is_true_literal, is_truthy_literal,
     is_undefined_like, numeric_value,
 };
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::ast_util::scope::{binding_symbol, references_symbol};
 use untwist_core::parse::parse_program;
 use untwist_core::semantic::build_scoping;
@@ -140,5 +141,34 @@ fn a_numeric_key_is_spelled_the_way_javascript_spells_it() {
     ];
     for (value, spelled) in cases {
         assert_eq!(number_key(value), spelled, "{value}");
+    }
+}
+
+fn deleted_key(src: &str) -> Option<String> {
+    let alloc = Allocator::default();
+    let parsed = parse_program(&alloc, src);
+    let Expression::UnaryExpression(unary) = first_expr(&parsed.program) else {
+        panic!("expected a delete");
+    };
+    let member = targeted_member(&unary.argument)?;
+    Some(member.static_property_name()?.as_str()?.to_string())
+}
+
+#[test]
+fn a_target_is_found_through_parentheses_and_optional_chains() {
+    for src in [
+        "delete a.key;",
+        "delete a?.key;",
+        "delete a?.['key'];",
+        "delete (a?.key);",
+        "delete ((a?.b).key);",
+        "delete a?.b.key;",
+        "delete a?.b?.key;",
+        "delete a?.().key;",
+    ] {
+        assert_eq!(deleted_key(src).as_deref(), Some("key"), "{src}");
+    }
+    for src in ["delete a;", "delete a?.();", "delete (a, b.key);"] {
+        assert_eq!(deleted_key(src), None, "{src}");
     }
 }

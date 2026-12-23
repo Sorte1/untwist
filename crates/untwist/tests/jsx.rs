@@ -91,3 +91,27 @@ fn the_hoisted_type_note_survives_the_drivers_retraction() {
         out.notes
     );
 }
+
+#[test]
+fn rebuilt_jsx_keeps_the_parentheses_its_place_needs() {
+    let run = |source: &str| {
+        Pipeline::new(unsafe_options())
+            .run(source)
+            .code()
+            .to_string()
+    };
+    for (source, expected) in [
+        (
+            "f(React.createElement(\"b\", null) < c);",
+            "f((<b />) < c);",
+        ),
+        (
+            "f(React.createElement(\"b\", { a: (a, d) }));",
+            "f(<b a={(a, d)} />);",
+        ),
+        ("f(React.createElement(\"b\", null).a);", "f((<b />).a);"),
+    ] {
+        assert_eq!(run(source), expected);
+        assert_eq!(run(expected), expected);
+    }
+}

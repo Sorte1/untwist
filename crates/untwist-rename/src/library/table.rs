@@ -112,6 +112,14 @@ pub struct Row {
     pub collection: bool,
 }
 
+impl Row {
+    fn refers_within(&self, strings: usize, lists: usize) -> bool {
+        let last_string = self.label.max(self.versions).max(self.module).max(self.own);
+        let last_list = self.inner.max(self.outer);
+        (last_string as usize) < strings && (last_list as usize) < lists
+    }
+}
+
 #[derive(Default)]
 struct Interner {
     strings: Vec<String>,
@@ -546,10 +554,14 @@ fn parse_parts_with<'t>(
     let list_lines: Vec<&str> = lines.by_ref().take(lists_count).collect();
     let lists = Lists::from_lines(&list_lines);
     let rows_count = count(lines.next(), "#rows")?;
-    Some(Parts {
+    let rows = read_rows(lines, rows_count, checked)?;
+    let in_range = rows
+        .iter()
+        .all(|row| row.refers_within(strings.len(), lists.len()));
+    in_range.then_some(Parts {
         strings,
         lists,
-        rows: read_rows(lines, rows_count, checked)?,
+        rows,
     })
 }
 
@@ -812,5 +824,58 @@ mod tests {
             let cut: Vec<&str> = text.lines().take(header + 1 + bad).collect();
             assert_chunk_free(&cut.join("\n"));
         }
+    }
+
+    fn with_last_row_field(text: &str, field: usize, value: &str) -> String {
+        let (head, row) = text.trim_end().rsplit_once('\n').expect("a row line");
+        let fields: Vec<&str> = row
+            .split('\t')
+            .enumerate()
+            .map(|(at, known)| if at == field { value } else { known })
+            .collect();
+        format!("{head}\n{}\n", fields.join("\t"))
+    }
+
+    #[test]
+    fn a_row_that_names_a_missing_string_or_list_is_refused() {
+        let text = Table::from_rows(&[complete_row()]).write("t");
+        assert!(LibraryTables::from_text(&text).is_some());
+        let table = Table::parse(&text).expect("the table parses");
+        let (strings, lists) = (table.strings.len(), table.lists.len());
+        for (field, count) in [
+            (2, strings),
+            (3, strings),
+            (4, strings),
+            (6, strings),
+            (7, lists),
+            (8, lists),
+        ] {
+            let last = with_last_row_field(&text, field, &(count - 1).to_string());
+            assert!(Table::parse(&last).is_some(), "field {field}");
+            for bad in [count.to_string(), "999999999".into(), "4294967295".into()] {
+                let broken = with_last_row_field(&text, field, &bad);
+                assert!(Table::parse(&broken).is_none(), "field {field}: {bad}");
+                assert!(LibraryTables::from_text(&broken).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn a_list_that_names_a_missing_string_reads_as_unnamed_after_a_merge() {
+        let row = RowData {
+            inner: vec![Some("x".to_string())],
+            ..complete_row()
+        };
+        let table = Table::from_rows(&[row]);
+        let id = table.strings.iter().position(|text| text == "x");
+        let known = format!("#lists\t2\n{}\n", id.expect("the listed string"));
+        let text = table.write("t");
+        assert!(text.contains(&known), "{text}");
+        let text = text.replacen(&known, "#lists\t2\n4294967295\n", 1);
+        let broken = Table::parse(&text).expect("the table parses");
+        let merged = Table::merge(vec![Table::from_rows(&[complete_row()]), broken]);
+        let names: Vec<Vec<Option<&str>>> =
+            merged.rows.iter().map(|row| merged.inner(row)).collect();
+        assert_eq!(names, [vec![], vec![None]]);
     }
 }

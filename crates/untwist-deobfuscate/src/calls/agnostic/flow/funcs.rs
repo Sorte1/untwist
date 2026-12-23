@@ -6,6 +6,7 @@ use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::globals::Globals;
 use crate::calls::agnostic::bound_once::BoundOnce;
@@ -362,7 +363,7 @@ impl<'a> VisitJs<'a> for Prescan<'_> {
             match it.argument.without_parentheses() {
                 Expression::Identifier(id) => self.globals.note_name_write(self.scoping, id),
                 other => {
-                    if let Some(member) = other.as_member_expression() {
+                    if let Some(member) = targeted_member(other) {
                         self.globals
                             .note_member_write(self.scoping, member, self.this_global());
                     }

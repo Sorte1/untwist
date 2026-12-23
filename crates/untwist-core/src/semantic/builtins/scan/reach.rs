@@ -3,7 +3,7 @@ use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
 use super::allow::{Root, BUILTIN_ROOTS, HOST_ROOTS};
 use super::keys::literal_text;
-use super::{Scan, This, GLOBAL_OBJECTS};
+use super::{Scan, This, DEFINERS, GLOBAL_OBJECTS};
 
 pub(super) const REACHING_KEYS: [&str; 4] = [
     "__proto__",
@@ -12,7 +12,7 @@ pub(super) const REACHING_KEYS: [&str; 4] = [
     "__lookupSetter__",
 ];
 
-const FORWARDING_KEYS: [&str; 3] = ["call", "apply", "bind"];
+pub(super) const FORWARDING_KEYS: [&str; 3] = ["call", "apply", "bind"];
 
 const PROTOTYPE_READERS: [(&str, &str); 3] = [
     ("Object", "getPrototypeOf"),
@@ -22,7 +22,7 @@ const PROTOTYPE_READERS: [(&str, &str); 3] = [
 
 pub(super) const CODE_RUNNERS: [&str; 3] = ["eval", "Function", "execScript"];
 
-const PROTOTYPE_READER_NAMES: [&str; 2] = ["getPrototypeOf", "get"];
+pub(super) const PROTOTYPE_READER_NAMES: [&str; 2] = ["getPrototypeOf", "get"];
 
 pub(super) const CONTEXT_RUNNERS: [&str; 5] = [
     "runInThisContext",
@@ -45,7 +45,7 @@ pub(super) const TIMERS: [&str; 10] = [
     "postTask",
 ];
 
-const RECEIVER_METHODS: [&str; 1] = ["valueOf"];
+pub(super) const RECEIVER_METHODS: [&str; 1] = ["valueOf"];
 
 #[derive(Clone, Copy)]
 pub(super) enum Key<'k> {
@@ -185,7 +185,9 @@ impl Scan<'_> {
         if let Some((object, key)) = member_of(expression) {
             return self.reached_member(object, key);
         }
-        if call_of(expression).is_some_and(|call| self.loads_a_safe_builtin(call)) {
+        if call_of(expression).is_some_and(|call| {
+            self.loads_a_safe_builtin(call) || self.reflected_read(call).is_some()
+        }) {
             return false;
         }
         callee_of(expression).is_some_and(|callee| {
@@ -216,21 +218,39 @@ impl Scan<'_> {
 
     fn reached_member(&self, object: &Expression<'_>, key: Key<'_>) -> bool {
         match self.sharpen(key) {
-            Key::Name(name) if REACHING_KEYS.contains(&name) => true,
-            Key::Name(name) if self.names_a_root(name) => true,
-            Key::Name(name) if CODE_RUNNERS.contains(&name) || CONTEXT_RUNNERS.contains(&name) => {
-                true
-            }
-            Key::Name(name)
-                if BUILTIN_ROOTS.contains(&name)
-                    || TIMERS.contains(&name)
-                    || HOST_ROOTS.contains(&name) =>
+            Key::Name(name) if self.names_a_global_builtin(object, name) => false,
+            Key::Name(name) => self.reached_name(object, name),
+            Key::Other => false,
+            Key::Unknown(key) => match self.known_key(key) {
+                Some(name) if self.names_a_global_builtin(object, &name) => false,
+                Some(name) => {
+                    self.names_a_root_part(object, &name) || self.reached_name(object, &name)
+                }
+                None => self.is_root(object) || !self.unknown_keys_plain,
+            },
+        }
+    }
+
+    fn names_a_root_part(&self, object: &Expression<'_>, name: &str) -> bool {
+        let root_part =
+            self.root_named(name).is_some() || DEFINERS.iter().any(|(_, method)| *method == name);
+        root_part && self.is_root(object)
+    }
+
+    fn reached_name(&self, object: &Expression<'_>, name: &str) -> bool {
+        match name {
+            name if REACHING_KEYS.contains(&name) => true,
+            name if self.names_a_root(name) => true,
+            name if CODE_RUNNERS.contains(&name) || CONTEXT_RUNNERS.contains(&name) => true,
+            name if BUILTIN_ROOTS.contains(&name)
+                || TIMERS.contains(&name)
+                || HOST_ROOTS.contains(&name) =>
             {
                 self.is_reached(object)
             }
-            Key::Name(name) if GLOBAL_OBJECTS.contains(&name) => self.is_root(object),
-            Key::Name("prototype") => self.is_reached(object) || self.is_named_root(object),
-            Key::Name(name) if FORWARDING_KEYS.contains(&name) => {
+            name if GLOBAL_OBJECTS.contains(&name) => self.is_root(object),
+            "prototype" => self.is_reached(object) || self.is_named_root(object),
+            name if FORWARDING_KEYS.contains(&name) => {
                 self.is_reached(object)
                     || self.reads_prototypes(object)
                     || self.is_code_runner_name(object)
@@ -240,13 +260,23 @@ impl Scan<'_> {
                         Some(Root::Builtin(_) | Root::Global | Root::Runner(_))
                     )
             }
-            Key::Name(name) if PROTOTYPE_READER_NAMES.contains(&name) => self.is_root(object),
-            Key::Name(_) | Key::Other => false,
-            Key::Unknown(key) => match self.known_key(key) {
-                Some(name) => self.is_root(object) || self.reached_member(object, Key::Name(&name)),
-                None => self.is_root(object) || !self.unknown_keys_plain,
-            },
+            name if PROTOTYPE_READER_NAMES.contains(&name) => self.is_root(object),
+            _ => false,
         }
+    }
+
+    pub(super) fn is_relied_global_builtin(&self, expression: &Expression<'_>) -> bool {
+        member_of(expression).is_some()
+            && matches!(
+                self.allow_root(expression),
+                Some(Root::Builtin(name)) if self.names_a_root(name)
+            )
+    }
+
+    fn names_a_global_builtin(&self, object: &Expression<'_>, name: &str) -> bool {
+        self.allow_root(object) == Some(Root::Global)
+            && BUILTIN_ROOTS.contains(&name)
+            && self.root_named(name) == Some(Root::Builtin(name))
     }
 
     pub(super) fn known_key(&self, key: &Expression<'_>) -> Option<String> {
@@ -362,7 +392,7 @@ impl Scan<'_> {
                 .get()
                 .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
                 .is_some_and(|symbol| {
-                    self.only_a_function(symbol) && !self.is_script_global(symbol)
+                    self.only_a_function(symbol) && !self.is_reachable_by_scripts(symbol)
                 }),
             _ => false,
         }

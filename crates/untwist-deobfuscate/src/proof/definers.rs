@@ -3,6 +3,7 @@ use std::borrow::Cow;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::writes::member_method_name;
 
@@ -46,7 +47,7 @@ pub(super) fn direct_definer(
     scoping: &Scoping,
     callee: &Expression<'_>,
 ) -> Option<(&'static str, Span)> {
-    let member = callee.without_parentheses().as_member_expression()?;
+    let member = targeted_member(callee)?;
     let method = canonical_definer(&member_method_name(member)?)?;
     is_definer_read(scoping, member.object(), method).then(|| (method, member.span()))
 }

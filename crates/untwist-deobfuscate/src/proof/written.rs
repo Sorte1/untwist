@@ -4,6 +4,7 @@ use oxc_syntax::operator::BinaryOperator;
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use untwist_core::ast_util::js_text::js_text;
+use untwist_core::ast_util::prop::targeted_member;
 
 use super::storage::Storage;
 
@@ -228,7 +229,7 @@ fn literal_keys(object: &ObjectExpression<'_>, out: &mut Vec<WrittenKey>) {
 }
 
 pub(super) fn definer_written_keys(call: &CallExpression<'_>, out: &mut Vec<WrittenKey>) {
-    let Some(member) = call.callee.without_parentheses().as_member_expression() else {
+    let Some(member) = targeted_member(&call.callee) else {
         return;
     };
     let Some(method) = super::writes::member_method_name(member) else {

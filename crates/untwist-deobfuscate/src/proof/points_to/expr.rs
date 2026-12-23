@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
-use untwist_core::ast_util::prop::number_key;
+use untwist_core::ast_util::prop::{number_key, targeted_member};
 use untwist_core::semantic::is_closed_eval_at;
 use untwist_core::visit_js::walk_js;
 
@@ -617,7 +617,7 @@ impl Gen<'_> {
     fn unary(&mut self, unary: &UnaryExpression<'_>) -> Option<Node> {
         match unary.operator {
             UnaryOperator::Delete => {
-                match unary.argument.without_parentheses().as_member_expression() {
+                match targeted_member(&unary.argument) {
                     Some(member) => {
                         let parts = self.member_parts(member);
                         self.record_member(member, &parts);

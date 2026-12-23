@@ -3,6 +3,7 @@ use oxc_ast::ast::*;
 use oxc_span::{GetSpan, SPAN};
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use untwist_core::pass::{Cx, Interest, Locality, Pass, StatementKind, StatementVariants};
+use untwist_core::printed_slot::{position_slot, Slot};
 
 #[derive(Default)]
 pub struct BlockStatements;
@@ -168,6 +169,10 @@ impl<'a> Pass<'a> for BlockStatements {
         cx: &mut Cx<'a, '_>,
     ) {
         if !matches!(arrow.body, ArrowFunctionBody::SequenceExpression(_)) {
+            return;
+        }
+        let slot = position_slot(cx.tcx, cx.opts.unsafe_transforms);
+        if matches!(slot, Slot::Printed | Slot::Constructed) {
             return;
         }
         let span = arrow.body.span();

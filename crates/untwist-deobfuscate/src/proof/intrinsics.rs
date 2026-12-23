@@ -4,6 +4,7 @@ use oxc_semantic::{Scoping, SymbolId};
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::targeted_member;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::numeric_keys::{numeric_deps, numeric_overwrite, overwritten_parameter, NumericKeys};
@@ -331,7 +332,7 @@ impl BaseScan<'_> {
     }
 
     fn check_callee(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) {
-        let Some(member) = callee.without_parentheses().as_member_expression() else {
+        let Some(member) = targeted_member(callee) else {
             return;
         };
         let Some(name) = member_key(member).and_then(|key| self.key_name(key)) else {
@@ -606,7 +607,7 @@ impl<'a> VisitJs<'a> for BaseScan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.check_base(member.object());
             }
         }

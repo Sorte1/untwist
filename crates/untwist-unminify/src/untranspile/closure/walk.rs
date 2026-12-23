@@ -6,6 +6,7 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::through_chain;
 
 use super::super::fingerprint::Printer;
 use super::chain::{member_path, path_of, resolves_to};
@@ -230,11 +231,25 @@ pub(crate) fn assignment(printer: &mut Printer<'_, '_, '_>, it: &AssignmentExpre
     true
 }
 
+fn deletes_in_path(argument: &Expression<'_>, walk: &Walk<'_, '_>) -> bool {
+    let mut current = through_chain(argument);
+    loop {
+        if path_of(current, walk.root(), walk.scoping).is_some() {
+            return true;
+        }
+        current = match current {
+            Expression::StaticMemberExpression(member) => through_chain(&member.object),
+            Expression::ComputedMemberExpression(member) => through_chain(&member.object),
+            _ => return false,
+        };
+    }
+}
+
 pub(crate) fn unary(printer: &mut Printer<'_, '_, '_>, it: &UnaryExpression<'_>) {
     if let Some(walk) = state(printer) {
         if walk.mode == Mode::Uses
             && it.operator == UnaryOperator::Delete
-            && path_of(&it.argument, walk.root(), walk.scoping).is_some()
+            && deletes_in_path(&it.argument, walk)
         {
             walk.dirty = true;
         }

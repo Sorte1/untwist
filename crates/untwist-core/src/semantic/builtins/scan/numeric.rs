@@ -23,7 +23,7 @@ pub(super) struct KeyBindings {
     led: NumericBindings,
 }
 
-const ARGUMENTS: &str = "arguments";
+pub(super) const ARGUMENTS: &str = "arguments";
 
 const EVAL: &str = "eval";
 

@@ -72,3 +72,18 @@ pub fn computed_index<'k, 'a>(expr: &'k Expression<'a>) -> Option<(&'k Expressio
     };
     Some((&member.object, literal.value))
 }
+
+pub fn through_chain<'k, 'a>(expr: &'k Expression<'a>) -> &'k Expression<'a> {
+    let inner = expr.without_parentheses();
+    match inner {
+        Expression::ChainExpression(chain) => chain
+            .expression
+            .as_member_expression()
+            .map_or(inner, MemberExpression::as_expression),
+        _ => inner,
+    }
+}
+
+pub fn targeted_member<'k, 'a>(target: &'k Expression<'a>) -> Option<&'k MemberExpression<'a>> {
+    through_chain(target).as_member_expression()
+}

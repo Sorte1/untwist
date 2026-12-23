@@ -634,7 +634,7 @@ impl Pipeline {
                 });
                 let alike = crate::printed_keys::respelled_alike(respelled, raws);
                 result.library_keys = (self.options.library_keys && errors == 0 && alike)
-                    .then(|| PrintedKeys::of_printed(&mut parsed.program))
+                    .then(|| PrintedKeys::of_printed(&alloc, &mut parsed.program))
                     .flatten();
                 Step::Done(Some(printed))
             }

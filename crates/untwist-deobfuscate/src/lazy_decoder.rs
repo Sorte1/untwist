@@ -8,7 +8,7 @@ use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::matcher::call_parts;
-use untwist_core::ast_util::prop::identifier_name;
+use untwist_core::ast_util::prop::{identifier_name, targeted_member};
 
 use crate::alias_forms::{alias_source, literal_headed_identifier, single_property_source};
 use crate::bindings::{reference_symbol, resolved_symbol};
@@ -314,10 +314,7 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for InnerScan<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == UnaryOperator::Delete {
-            self.stateful |= it
-                .argument
-                .without_parentheses()
-                .as_member_expression()
+            self.stateful |= targeted_member(&it.argument)
                 .is_some_and(|member| self.member_object_is_array(member));
         }
         untwist_core::visit_js::walk_js::walk_unary_expression(self, it);

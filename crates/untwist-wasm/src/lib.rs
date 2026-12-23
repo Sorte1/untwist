@@ -2,6 +2,7 @@ pub mod analysis;
 mod flags;
 mod limits;
 pub mod report;
+mod shard_source;
 mod stdio;
 
 use limits::limits_of;
@@ -179,10 +180,36 @@ pub fn library_tables() -> String {
 
 #[wasm_bindgen]
 pub fn load_library_collection(index: &str, filters: &[u8]) -> String {
-    let mut collection = match untwist::libraries::Collection::parse(index) {
-        Ok(collection) => collection,
-        Err(error) => return error.to_string(),
-    };
+    match parsed_collection(index, filters) {
+        Ok((collection, message)) => {
+            untwist::libraries::attach(collection, None);
+            message
+        }
+        Err(message) => message,
+    }
+}
+
+#[wasm_bindgen]
+pub fn load_library_collection_on_demand(index: &str, filters: &[u8]) -> String {
+    match parsed_collection(index, filters) {
+        Ok((_, message)) if !message.is_empty() => message,
+        Ok(_) if filters.is_empty() => UNFILTERED.to_string(),
+        Ok((collection, message)) => {
+            untwist::libraries::attach(collection, Some(Box::new(shard_source::Page)));
+            message
+        }
+        Err(message) => message,
+    }
+}
+
+const UNFILTERED: &str = "the library collection has no filters, so its shards cannot be chosen";
+
+fn parsed_collection(
+    index: &str,
+    filters: &[u8],
+) -> Result<(untwist::libraries::Collection, String), String> {
+    let mut collection =
+        untwist::libraries::Collection::parse(index).map_err(|error| error.to_string())?;
     let message = match filters.is_empty() {
         true => String::new(),
         false => collection
@@ -191,8 +218,15 @@ pub fn load_library_collection(index: &str, filters: &[u8]) -> String {
             .map(|error| error.to_string())
             .unwrap_or_default(),
     };
-    untwist::libraries::attach(collection, None);
-    message
+    Ok((collection, message))
+}
+
+#[wasm_bindgen]
+pub fn library_failures() -> String {
+    let failures = untwist::libraries::collection_status()
+        .map(|status| status.failures)
+        .unwrap_or_default();
+    serde_json::to_string(&failures).unwrap_or_default()
 }
 
 #[wasm_bindgen]

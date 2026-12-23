@@ -1,6 +1,7 @@
 use oxc_allocator::{Allocator, Vec as AVec};
 use oxc_ast::ast::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::model::{Bundle, BundleKind, Module, Runtime};
@@ -232,7 +233,7 @@ impl<'a> VisitJs<'a> for Members<'_> {
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         match it.operator {
             UnaryOperator::Typeof if self.is_object(&it.argument) => {}
-            UnaryOperator::Delete => match self.own_member(&it.argument) {
+            UnaryOperator::Delete => match self.own_member(through_chain(&it.argument)) {
                 Some(name) => self.write(name, None),
                 None => walk_js::walk_unary_expression(self, it),
             },

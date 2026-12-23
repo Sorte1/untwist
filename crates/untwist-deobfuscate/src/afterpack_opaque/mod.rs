@@ -10,6 +10,7 @@ mod uses;
 use oxc_ast::ast::*;
 use oxc_ast_visit::VisitMut;
 use oxc_semantic::Scoping;
+use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::{Cx, Interest, Pass};
@@ -18,7 +19,7 @@ use untwist_core::semantic::builtins::{
 };
 use untwist_core::semantic::{has_module_syntax, scope_hazard};
 
-use crate::callable::Callee;
+use crate::callable::{Callee, Lane};
 use crate::error_text::ErrorText;
 use plan::Plan;
 use prelude::Prelude;
@@ -141,6 +142,21 @@ pub(crate) fn known_values(
         .unwrap_or_default()
 }
 
+pub(crate) fn known_reads(program: &Program<'_>, scoping: &Scoping) -> FxHashMap<Span, Const> {
+    let Some(Known { uses, folded, .. }) = known(program, scoping, false) else {
+        return FxHashMap::default();
+    };
+    let mut found = FxHashMap::default();
+    for (symbol, value) in &folded {
+        for read in uses.reads.get(symbol).into_iter().flatten() {
+            if read.piece.is_none() {
+                found.insert(read.span, value.clone());
+            }
+        }
+    }
+    found
+}
+
 fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Option<Plan> {
     let Known {
         preludes,
@@ -151,12 +167,16 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, unsafe_lane: bool) -> Optio
     let early = late::classify(program, scoping, &preludes, &owners, &mut uses);
     let mut values = plan::foldable(&preludes, &uses, true);
     values.extend(folded);
-    let callee = Callee::new(program, scoping, &values, unsafe_lane);
+    let lane = Lane {
+        built_ins_intact: unsafe_lane || crate::afterpack::built_ins_unpatched(program, scoping),
+        unsafe_lane,
+    };
+    let callee = Callee::with_built_ins(program, scoping, &values, lane);
     let printed = ErrorText::of(program, &callee);
     let quoted = unsafe_lane.then(|| ErrorText::of_machinery(program, &callee, true));
     let tests = quoted
         .as_ref()
-        .map(|_| uses::opaque_tests(program))
+        .map(|_| uses::opaque_tests(program, scoping, &values))
         .unwrap_or_default();
     uses.mark_printed(&printed, quoted.as_ref(), &tests);
     let early = early.settle(&printed, &mut uses);

@@ -5,6 +5,7 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::ast_util::prop::through_chain;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::loop_shape::{candidate, iife_of, Shape};
@@ -114,7 +115,7 @@ impl Gather<'_> {
     }
 
     fn mark_bad(&mut self, expression: &Expression<'_>) {
-        if let Expression::StaticMemberExpression(member) = expression.without_parentheses() {
+        if let Expression::StaticMemberExpression(member) = through_chain(expression) {
             if let Some((symbol, _)) = self.symbol_of(&member.object) {
                 self.count(symbol).bad = true;
             }

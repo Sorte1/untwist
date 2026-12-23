@@ -27,65 +27,69 @@ fn tampered(name: &str, from: &str, to: &str) -> String {
 }
 
 const CLASSES: &str = "simple-es5--class-extends-1.js";
+const PLAIN_CLASSES: &str = "simple-es5--class-basic-1.js";
 const GLOBAL_READ: &str = "$jscomp.global.Object.defineProperties";
 const POLYFILL: &str = "$jscomp.polyfill(";
 
+fn plain_classes() -> String {
+    tampered(PLAIN_CLASSES, "new this(0,0)", "new Point(0,0)")
+}
+
 #[test]
-fn the_default_lane_reads_the_global_object_directly_and_drops_inert_polyfills() {
-    let code = transformed(false, &fixture(CLASSES));
+fn the_default_lane_reads_the_global_object_directly() {
+    let code = transformed(false, &plain_classes());
     assert!(!code.contains(GLOBAL_READ), "{code}");
     assert!(
         code.contains("globalThis.Object.defineProperties"),
         "{code}"
     );
+}
+
+#[test]
+fn a_construct_the_scan_cannot_follow_keeps_the_namespace_reads() {
+    let code = transformed(false, &fixture(PLAIN_CLASSES));
+    assert!(code.contains(GLOBAL_READ), "{code}");
+}
+
+#[test]
+fn the_default_lane_drops_inert_polyfills() {
+    let code = transformed(false, &fixture(CLASSES));
     assert!(!code.contains(POLYFILL), "{code}");
 }
 
 #[test]
 fn a_modified_global_lookup_keeps_the_namespace_reads() {
-    let text = tampered(CLASSES, "c.Math==Math", "c.Math===Math");
-    let code = transformed(false, &text);
-    assert!(
-        code.contains("$jscomp.global.Object.defineProperties"),
-        "{code}"
-    );
+    let text = plain_classes();
+    let changed = text.replacen(".Math==Math", ".Math===Math", 1);
+    assert_ne!(text, changed);
+    let code = transformed(false, &changed);
+    assert!(code.contains(GLOBAL_READ), "{code}");
 }
 
 #[test]
 fn a_program_that_binds_global_this_keeps_the_namespace_reads() {
     let text = format!(
         "{}\nfunction shadow(globalThis) {{ return globalThis; }}\n",
-        fixture(CLASSES)
+        plain_classes()
     );
     let code = transformed(false, &text);
-    assert!(
-        code.contains("$jscomp.global.Object.defineProperties"),
-        "{code}"
-    );
+    assert!(code.contains(GLOBAL_READ), "{code}");
 }
 
 #[test]
 fn a_write_into_the_global_through_the_namespace_keeps_its_reads() {
-    let text = format!("{}\n$jscomp.global.extra = 1;\n", fixture(CLASSES));
+    let text = format!("{}\n$jscomp.global.extra = 1;\n", plain_classes());
     let code = transformed(false, &text);
-    assert!(
-        code.contains("$jscomp.global.Object.defineProperties"),
-        "{code}"
-    );
+    assert!(code.contains(GLOBAL_READ), "{code}");
 }
 
 #[test]
 fn a_namespace_that_escapes_keeps_everything() {
-    let text = format!(
-        "{}\nvar alias = $jscomp; console.log(typeof alias.global);\n",
-        fixture(CLASSES)
-    );
-    let code = transformed(false, &text);
-    assert!(
-        code.contains("$jscomp.global.Object.defineProperties"),
-        "{code}"
-    );
-    assert!(code.contains(POLYFILL), "{code}");
+    let alias = "var alias = $jscomp; console.log(typeof alias.global);";
+    let reads = transformed(false, &format!("{}\n{alias}\n", plain_classes()));
+    assert!(reads.contains(GLOBAL_READ), "{reads}");
+    let polyfills = transformed(false, &format!("{}\n{alias}\n", fixture(CLASSES)));
+    assert!(polyfills.contains(POLYFILL), "{polyfills}");
 }
 
 #[test]

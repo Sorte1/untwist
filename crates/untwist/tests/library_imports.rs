@@ -44,6 +44,14 @@ const BUNDLE: &str = "!(function (e) {
 
 static REGISTRY: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+fn fresh_registry() -> std::sync::MutexGuard<'static, ()> {
+    let guard = REGISTRY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    libraries::use_builtin(true);
+    guard
+}
+
 fn run(imports: bool) -> Output {
     Pipeline::new(Options {
         library_imports: imports,
@@ -83,9 +91,7 @@ fn module_code(output: &Output, index: usize) -> String {
 
 #[test]
 fn a_whole_module_match_becomes_a_require_of_the_pinned_package() {
-    let _registry = REGISTRY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _registry = fresh_registry();
     let plain = run(false);
     assert!(plain.library_imports.is_none());
     let bundle = plain.bundle.as_ref().expect("the bundle unpacks");
@@ -216,9 +222,7 @@ fn load_named_rows(packages: &[&str]) {
 
 #[test]
 fn a_module_npm_installs_is_not_written_and_every_node_modules_file_must_be_replaced() {
-    let _registry = REGISTRY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _registry = fresh_registry();
     load_named_rows(&["pad"]);
     let partial = run_named(true);
     let report = partial.library_imports.clone().expect("an imports report");
@@ -241,9 +245,7 @@ fn a_module_npm_installs_is_not_written_and_every_node_modules_file_must_be_repl
 
 #[test]
 fn a_module_that_requires_another_package_is_kept() {
-    let _registry = REGISTRY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _registry = fresh_registry();
     let bundle = NAMED
         .replace(
             "\"./node_modules/pad/index.js\"(module) {",
@@ -291,9 +293,7 @@ fn a_module_that_requires_another_package_is_kept() {
 
 #[test]
 fn a_module_under_a_nested_node_modules_is_kept_in_place() {
-    let _registry = REGISTRY
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let _registry = fresh_registry();
     let bundle = NAMED
         .replace("./node_modules/", "./sub/node_modules/")
         .replace("./main.js", "./sub/main.js");

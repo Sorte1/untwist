@@ -6,6 +6,7 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::RefCell;
 use std::rc::Rc;
+use untwist_core::ast_util::prop::targeted_member;
 
 use untwist_core::semantic::build_scoping;
 use untwist_eval::object::PROTOTYPE_LINKS;
@@ -872,7 +873,7 @@ impl<'a> VisitJs<'a> for Escape<'_> {
 
     fn visit_unary_expression(&mut self, it: &UnaryExpression<'a>) {
         if it.operator == oxc_syntax::operator::UnaryOperator::Delete {
-            if let Some(member) = it.argument.without_parentheses().as_member_expression() {
+            if let Some(member) = targeted_member(&it.argument) {
                 self.written.extend(member_written_key(member));
             }
         }

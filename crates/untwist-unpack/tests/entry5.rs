@@ -251,6 +251,7 @@ fn an_entry_writing_a_runtime_member_is_refused() {
 #[test]
 fn an_entry_deleting_a_runtime_member_is_refused() {
     refused_body("delete __webpack_require__.d;");
+    refused_body("delete __webpack_require__?.d;");
 }
 
 #[test]
