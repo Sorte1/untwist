@@ -147,6 +147,11 @@ All notable changes to this project are documented in this file. The format is b
   polyfill code of one counts as something that may write a built-in the other relies on. Run the
   files one at a time to get the cleanup. Separate `--unsafe` outputs are for reading the code, not
   for loading together. A new note, `UNTRANSPILE_CLOSURE_SHARED`, says which input is the reason.
+- A Closure Compiler `ADVANCED` file next to an ordinary minified script often keeps its polyfills and
+  helpers too, in both lanes, because the two share short names. Run it alone to get the cleanup.
+- Default lane: `$jscomp.global` can stay in Closure Compiler output with inherited classes, where 0.9.0
+  printed `globalThis`. A `super` call or `new this(...)` is enough, because the built-in scan
+  cannot follow them.
 - In both lanes, `new (P || (P = Promise))(...)` becomes `new (P ||= Promise)(...)`, so when
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
