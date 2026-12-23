@@ -1762,3 +1762,8 @@
   string array and self-defending code, and `rnd005-n3--greeting` (seed 52) and `pw020-n3--greeting` (seed 53) keep
   the console protection too. In the default lane, `pw021-n3--objects` (seed 52) keeps machinery that `--unsafe`
   removes. All four outputs run like the input.
+- **Known gap: a rotator whose effect is not proven keeps the console protection, also under `--unsafe`.** In one
+  obfuscator.io sample the rotator reads or writes something other than its own bindings, the string array and its
+  decoders, so the calls of that string array stay and so does the console protection. The program still runs
+  correctly. Repeat it with `tools/obfuscated/sweep.mjs --filter '^rnd' --random 40 --seed 71`, case
+  `rnd004-n3--objects`.

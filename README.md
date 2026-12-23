@@ -844,6 +844,12 @@ The workspace layout:
 | `untwist-unpack` | Bundle detection and module extraction |
 | `untwist-rename` | Identifier renaming |
 | `untwist-jsx` | JSX reconstruction |
+| `untwist-types` | Proven TypeScript and JSDoc annotations for the output |
+| `untwist-svelte` | Restores compiled Svelte 5 client components to readable `.svelte` files |
+| `untwist-solid` | Restores compiled SolidJS components to readable JSX |
+| `untwist-restore` | Shared pieces of the framework restores: template parser, source rewriter, function fingerprints |
+| `untwist-libraries-core` | Small library fingerprint tables: regenerator-runtime, tslib, Babel and swc helpers |
+| `untwist-libraries-corejs` | core-js 3 fingerprint table (every minor from 3.0 to 3.51) |
 | `untwist-wasm` | The WebAssembly build (npm `untwist`) |
 | `untwist-regress` | A fork of [regress](https://github.com/ridiculousfish/regress) with a step-budgeted search |
 
