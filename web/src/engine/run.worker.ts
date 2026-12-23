@@ -182,6 +182,8 @@ async function run(source: string, flags: string, refused: boolean, extras: stri
   }
 }
 
+reply({ kind: 'started' });
+
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   if (request.kind === 'init') {

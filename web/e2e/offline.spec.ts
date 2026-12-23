@@ -108,3 +108,25 @@ test('a new version waits for the prompt, Later hides it, and Reload switches to
   await expect.poll(async () => (await cacheState(page)).names).toEqual([`untwist-${NEXT_VERSION}`]);
   await expect(page.locator('#update-prompt')).toHaveCount(0);
 });
+
+test('activation does not wait for the claim: the page loads its workers and an update reaches every open page', async ({ page, context }) => {
+  const claimNeverAnswers = (code: string): string => `Clients.prototype.claim = () => new Promise(() => undefined);${code}`;
+  server.patchWorker = claimNeverAnswers;
+  await page.goto(`${server.url}#unsafe=0`);
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state), { timeout: 60_000 }).toBe('activated');
+  await reloadPage(page);
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+  const other = await context.newPage();
+  await openControlled(other);
+  const switched = other.evaluate(() => new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(true), { once: true })));
+
+  server.patchWorker = (code) => claimNeverAnswers(code.replace(/"[0-9a-f]{16}"/, `"${NEXT_VERSION}"`));
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then((registration) => registration?.update()));
+  await expect(page.locator('#update-prompt')).toBeVisible({ timeout: 60_000 });
+  const reloaded = page.waitForEvent('load');
+  await page.locator('#update-reload').click();
+  await reloaded;
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+  expect(await switched).toBe(true);
+  await expect.poll(async () => (await cacheState(other)).names).toEqual([`untwist-${NEXT_VERSION}`]);
+});

@@ -83,6 +83,43 @@ for (const { name, pattern } of [
   });
 }
 
+test('a worker script that never answers is asked for again', async ({ page }) => {
+  let asked = 0;
+  await page.route(RUN_WORKER, (route) => {
+    asked += 1;
+    return asked === 1 ? undefined : route.continue();
+  });
+  await page.goto(`./${pinnedMode('')}`);
+  await paste(page, INPUT);
+  await expect(page.locator('#run')).toBeEnabled({ timeout: GIVE_UP_MS });
+  await runInput(page);
+});
+
+test('a slow connection does not restart the worker', async ({ page }) => {
+  test.slow();
+  await page.addInitScript(() => {
+    const NativeWorker = window.Worker;
+    Object.assign(window, { workersMade: 0 });
+    window.Worker = class extends NativeWorker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (String(url).includes('run.worker')) {
+          (window as unknown as { workersMade: number }).workersMade += 1;
+        }
+      }
+    };
+  });
+  for (const [pattern, ms] of [[RUN_WORKER, 13_000], [WASM, 26_000]] as const) {
+    await page.route(pattern, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      await route.continue();
+    });
+  }
+  await page.goto(`./${pinnedMode('')}`);
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 60_000 });
+  expect(await page.evaluate(() => (window as unknown as { workersMade: number }).workersMade)).toBe(1);
+});
+
 test('Format says that the engine has not loaded, and works after Try again', async ({ page }) => {
   const blocked = await block(page, WASM, Number.POSITIVE_INFINITY);
   await page.goto(`./${pinnedMode('')}`);

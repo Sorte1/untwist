@@ -85,6 +85,9 @@ All notable changes to this project are documented in this file. The format is b
   asked for up to four times with a growing pause; if that fails too, the page says so and offers
   "Try again", which works without a reload and keeps the code in the editor. The service worker
   goes to the network when its cache cannot be read.
+- Playground, Firefox: a reload during the first visit could stay at "Loading engine", because the
+  service worker waited for its claim on the open pages and Firefox sometimes never answered. An
+  engine worker that gives no sign of life is now replaced as well.
 - AfterPack loop helpers whose markers, sentinels or step arguments are wrapped as literals
   (`[v][0]`, `([v] || [n])[0]`, `((p) => ({}))(0)`, `true ? x : n`) become loops again: the
   wrappers unwrap wherever no error message can print them, no `this` or `typeof`/`delete` sees
