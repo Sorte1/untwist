@@ -1316,11 +1316,14 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             return;
         };
         self.visit_binding_identifier(id);
-        if id
+        let alias = id
             .symbol_id
             .get()
-            .is_some_and(|symbol| self.is_alias_symbol(symbol))
-        {
+            .filter(|symbol| self.is_alias_symbol(*symbol));
+        if let Some(symbol) = alias {
+            if other_inputs_given() && self.is_reachable_by_scripts(symbol) {
+                self.not_allowed();
+            }
             self.visit_unless_root(init);
             return;
         }
