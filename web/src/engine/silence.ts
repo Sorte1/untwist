@@ -10,9 +10,14 @@ async function quiet(heard: () => boolean): Promise<boolean> {
 }
 
 export async function staysSilent(heard: () => boolean, download: () => Promise<unknown>): Promise<boolean> {
-  if (!(await quiet(heard))) {
-    return false;
+  while (await quiet(heard)) {
+    const downloaded = await download().then(
+      () => true,
+      () => false,
+    );
+    if (downloaded) {
+      return quiet(heard);
+    }
   }
-  await download().catch(() => undefined);
-  return quiet(heard);
+  return false;
 }

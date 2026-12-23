@@ -178,6 +178,17 @@ describe('a worker that gives no sign of life', () => {
     expect(workers).toHaveLength(1);
   });
 
+  it('is kept while its script cannot be downloaded, and checked again', async () => {
+    const { workers, spawn } = quietSpawner();
+    const { task, calls } = failing(3, undefined);
+    const { ready } = warmWorker(spawn, Promise.resolve(MODULE), task);
+    await vi.advanceTimersByTimeAsync(4 * QUIET_MS);
+    expect(calls()).toBe(4);
+    expect(workers).toHaveLength(1);
+    workers[0]?.say('ready');
+    expect(await ready).toBe(workers[0]);
+  });
+
   it('is kept while the module loads, however long that takes, once it has started', async () => {
     const { workers, spawn } = quietSpawner();
     const download = vi.fn(downloaded);
