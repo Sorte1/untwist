@@ -100,8 +100,6 @@ All notable changes to this project are documented in this file. The format is b
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling
   (legacy encoding, Node 18+), and the npm package build uses it and checks the module has an
   exception tag. Building the wasm now needs the `rust-src` component.
-- Playground: a dot typed right after pasting now lists the properties of your own objects, not only
-  those of built-ins.
 - AfterPack strings decode in more envelope shapes: a global-object argument, wrapper callee or
   text behind a literal test or a one-element array pick, an envelope whose decoders are unused or
   missing, a counter declared after the opaque key's numeric prelude, and a sorting decoder whose
@@ -126,6 +124,8 @@ All notable changes to this project are documented in this file. The format is b
   `for...of` source still splits (premise 15), and a constant whose string or array method is called
   still folds (premise 16). In Krunker this keeps a few `??` rewrites whose value is called through
   a member (`(x.s ?? (x.s = [])).push(v)` stays the transpiled conditional).
+- Playground: a dot typed right after pasting now lists the properties of your own objects, not only
+  those of built-ins.
 - The default lane decodes and folds more AfterPack output. The built-ins scan reads a global
   built-in under a constant key, a fresh symbol key and an instance-check key as what they name,
   and the opaque folds use the same proof as the string decoders, so a callee that provably
