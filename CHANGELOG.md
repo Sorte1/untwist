@@ -141,6 +141,11 @@ All notable changes to this project are documented in this file. The format is b
   leave folded calls to the old built-in in the output. `fold-literal-chains` also keeps its calls
   when the input hands a built-in to another script (`const p = String.prototype;`). v0.9.0 has both
   bugs. Runs with one input are unchanged.
+- With several scripts in one run, the default lane counts a top-level `const` that names the global
+  object (`const H = globalThis;`, also behind a `typeof window` test) as handed to the other
+  scripts, as `let` and `var` already were. Before, `Object.assign(H, { JSON: ... })` in another
+  script left folded calls to the old built-in in the output. v0.9.0 has the bug. Runs with one
+  input are unchanged.
 - In a run with one input, a script that never hands out the global object keeps its built-ins in the
   built-ins scan even when its methods write through `this`, and `remove-afterpack-steps` collapses a
   copy chain in a spread whose value is proven iterable. Default lane: AfterPack option matrix 85 ->
@@ -169,6 +174,15 @@ All notable changes to this project are documented in this file. The format is b
   `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
   already the case in 0.9.
+- Default lane: a folded built-in call can be wrong when the program reaches a built-in's prototype
+  with `getPrototypeOf` through `document.defaultView` or another value that may be the window, and
+  replaces a method there (`const w = document.defaultView; w.Object.getPrototypeOf("").concat = f;`
+  still folds `"a".concat("b")`). `window.Object`, `globalThis.Object` and plain `Object` are
+  handled. 0.9.0 does the same.
+- Default lane, several scripts in one run: the output can be wrong when one script keeps a value that
+  may be the window (`const w = document.defaultView;`, `e.view`) and another replaces a built-in
+  through it (`w.JSON = ...`). Put such scripts into one file, in page order, and the calls are
+  kept. 0.9.0 does the same.
 
 ## [0.9.0] - 2026-12-12
 
