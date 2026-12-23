@@ -6,6 +6,8 @@ use untwist_testing::node_rows::{node_or_skip, observed};
 
 const DATA: &str = "tests/data/shared_inputs";
 
+const HOST: &str = "globalThis.document = { get defaultView() { return globalThis; } };\nglobalThis.fire = (handler) => handler({ view: globalThis });\n";
+
 const UNSAFE_PREMISE: &[&str] = &[
     "fin-f1",
     "fin-f1call",
@@ -189,18 +191,32 @@ const UNSAFE_PREMISE: &[&str] = &[
     "triN-D_key_abc",
     "triN-D_keyt_abc",
     "triN-D_keyv_abc",
-    "root-alias-again",
     "root-alias-assign",
-    "root-alias-choice",
-    "root-alias-define",
     "root-alias-key",
-    "root-alias-late-read",
+    "root-alias-define",
+    "root-alias-reflect",
     "root-alias-own-method",
     "root-alias-own-write",
     "root-alias-own-write-first",
-    "root-alias-reflect",
+    "root-alias-again",
+    "root-alias-choice",
     "root-alias-sequence",
     "root-alias-three",
+    "root-alias-late-read",
+    "window-both-and-a-write",
+    "window-both-and-an-escape",
+    "window-both-halves-elsewhere",
+    "window-both-halves-reader-first",
+    "window-both-three-escape",
+    "window-both-three-reader",
+    "window-both-three-write",
+    "window-const",
+    "window-static",
+    "window-let-event",
+    "window-pattern",
+    "window-return",
+    "window-three",
+    "window-writer-first",
 ];
 
 const GLOBAL_NAMES: [&str; 5] = ["window", "self", "frames", "top", "parent"];
@@ -249,6 +265,7 @@ fn runner(names: &[String]) -> String {
             "Object.defineProperty(globalThis, \"{name}\", {{ value: globalThis, writable: true, configurable: true, enumerable: false }});\n"
         ));
     }
+    text.push_str(HOST);
     text.push_str(
         "process.on(\"uncaughtException\", (e) => console.log(\"UNCAUGHT\", e && e.name));\nprocess.on(\"unhandledRejection\", (e) => console.log(\"UNHANDLED\", e && e.name));\n",
     );

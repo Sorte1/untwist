@@ -4,6 +4,8 @@ use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 
+use crate::semantic::{window_escapes_elsewhere, window_written_elsewhere};
+
 use super::keys::{literal_text, ConstKeys};
 use super::reach::{call_of, key_of, member_of, Key, CODE_RUNNERS, TIMERS};
 use super::{Builtins, Scan, This, GLOBAL_OBJECTS};
@@ -34,7 +36,7 @@ pub(super) fn defer(deferred: &mut Vec<u64>, symbol: SymbolId) {
     deferred[index / WORD] |= 1 << (index % WORD);
 }
 
-fn is_route(name: &str) -> bool {
+pub(super) fn is_route(name: &str) -> bool {
     WINDOW_ROUTES.contains(&name) || GLOBAL_OBJECTS.contains(&name)
 }
 
@@ -42,7 +44,7 @@ fn routes_through(key: Key<'_>) -> bool {
     matches!(key, Key::Name(name) if is_route(name))
 }
 
-fn property_route(key: &PropertyKey<'_>) -> bool {
+pub(super) fn property_route(key: &PropertyKey<'_>) -> bool {
     key.static_name()
         .is_some_and(|name| name.as_str().is_some_and(is_route))
 }
@@ -210,7 +212,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
 }
 
 impl Scan<'_> {
-    fn may_be_window(&self, expression: &Expression<'_>) -> bool {
+    pub(super) fn may_be_window(&self, expression: &Expression<'_>) -> bool {
         match expression.without_parentheses() {
             Expression::Identifier(id) => {
                 self.global_named(id, &GLOBAL_OBJECTS)
@@ -287,9 +289,25 @@ impl Scan<'_> {
     fn judged_write(&self, object: &Expression<'_>, slot: bool) -> bool {
         let window = self.may_be_window(object);
         if slot && !window {
-            self.window_writes.set(true);
+            self.note_write(object);
         }
         slot && window
+    }
+
+    fn note_write(&self, object: &Expression<'_>) {
+        let store = match object.without_parentheses() {
+            Expression::Identifier(id) if self.flow => id
+                .reference_id
+                .get()
+                .and_then(|reference| self.scoping.get_reference(reference).symbol_id()),
+            _ => None,
+        };
+        match store {
+            Some(symbol) => {
+                self.store_writes.borrow_mut().insert(symbol);
+            }
+            None => self.window_writes.set(true),
+        }
     }
 
     pub(super) fn escapes_now(&self, expression: &Expression<'_>) -> bool {
@@ -310,10 +328,12 @@ impl Scan<'_> {
 
     pub(super) fn settle_window_flows(&mut self) {
         let open = !self.writes_only && self.verdict == Builtins::Intact;
-        if open && self.window_writes.get() && !self.window_escaped && self.deferred_escape() {
+        let written = self.window_writes.get() || window_written_elsewhere();
+        self.window_escaped |= window_escapes_elsewhere();
+        if open && written && !self.window_escaped && self.deferred_escape() {
             self.window_escaped = true;
         }
-        if self.window_escaped && self.window_writes.get() && !self.is_closed() {
+        if self.window_escaped && written && !self.is_closed() {
             self.not_allowed();
         }
     }
