@@ -136,8 +136,8 @@ unminify pass, on the program as the deobfuscate stage left it.
   `globalThis` when node has it, which node 22 always does. Not when the program declares
   `globalThis`, assigns to it, or names it as a property or in a string, not when another input
   does, and not when the built-in scan of the rewritten program is not clean: then the runtime may
-  have been replaced (`var g = globalThis; g.$jscomp = ...`). Beside another script the scan is
-  often not clean, so the name stays there more often.
+  have been replaced (`var g = globalThis; g.$jscomp = ...`). Beside another script the name
+  always stays: the scan then counts every top-level binding as reachable from outside.
 - **Polyfill registrations are removed** (default lane) when the polyfilled name is one node 22
   has (a fixed list in `closure/polyfill.rs`), the call is the trusted `$jscomp.polyfill` (or
   its `ADVANCED` copy) with literal arguments, and the polyfill either returns node's own value
