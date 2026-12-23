@@ -15,9 +15,7 @@ pub struct PrintedKeys {
 impl PrintedKeys {
     pub(crate) fn of_printed<'a>(alloc: &'a Allocator, program: &mut Program<'a>) -> Option<Self> {
         untwist_core::reflow::unplace_names(program);
-        if !untwist_core::ast_util::as_reparsed::read_as_reparsed(alloc, program) {
-            return None;
-        }
+        untwist_core::ast_util::as_reparsed::read_as_reparsed(alloc, program);
         untwist_core::source_map::nest_spans(program);
         let scoping = untwist_core::semantic::scoping_seen_by_every_observer(program);
         Some(Self {

@@ -1,4 +1,4 @@
-use oxc_allocator::Allocator;
+use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::{Expression, Function, Program};
 use oxc_codegen::{
     Codegen, CodegenOptions, CodegenReturn, CommentOptions, Context, Gen, IndentChar,
@@ -10,9 +10,16 @@ use oxc_sourcemap::{OwnedSourceMap, SourceMap};
 
 use crate::reflow::reflow;
 
+mod jsx_parens;
 mod shadowed_numbers;
 
 pub use shadowed_numbers::Numbers;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Seen {
+    pub numbers: Numbers,
+    pub jsx: bool,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrintStyle {
@@ -37,10 +44,13 @@ fn options(style: PrintStyle) -> CodegenOptions {
     }
 }
 
-fn may_shadow_numbers(code: &str, program: &Program<'_>, known: Option<Numbers>) -> bool {
+fn may_shadow_numbers(code: &str, program: &Program<'_>, known: Option<Seen>) -> bool {
     let names = |name: &str| memchr::memmem::find(code.as_bytes(), name.as_bytes()).is_some();
     (names("Infinity") || names("NaN"))
-        && known.map_or_else(|| shadowed_numbers::needed(program), Numbers::needed)
+        && known.map_or_else(
+            || shadowed_numbers::needed(program),
+            |seen| seen.numbers.needed(),
+        )
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
@@ -53,18 +63,30 @@ fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
 fn built(
     program: &Program<'_>,
     options: CodegenOptions,
-    known: Option<Numbers>,
+    known: Option<Seen>,
 ) -> (String, Option<OwnedSourceMap>) {
     let printed = Codegen::new().with_options(options.clone()).build(program);
-    if !may_shadow_numbers(&printed.code, program, known) {
+    let shadowed = may_shadow_numbers(&printed.code, program, known);
+    let jsx = known.map_or_else(
+        || jsx_parens::in_program(&printed.code, program),
+        |seen| seen.jsx,
+    );
+    if !shadowed && !jsx {
         return owned(printed);
     }
     let allocator = Allocator::default();
-    let safe = shadowed_numbers::rewritten(program, &allocator);
+    let mut safe = program.clone_in(&allocator);
+    if shadowed {
+        shadowed_numbers::rewrite(&mut safe, &allocator);
+    }
+    let parenthesized = jsx && jsx_parens::add_to_program(&mut safe, &allocator, options.minify);
+    if !shadowed && !parenthesized {
+        return owned(printed);
+    }
     owned(Codegen::new().with_options(options).build(&safe))
 }
 
-fn codegen(program: &Program<'_>, style: PrintStyle, known: Option<Numbers>) -> String {
+fn codegen(program: &Program<'_>, style: PrintStyle, known: Option<Seen>) -> String {
     let (mut code, _) = built(program, options(style), known);
     code.truncate(code.trim_end().len());
     code.shrink_to_fit();
@@ -75,8 +97,8 @@ pub fn pretty_codegen(program: &Program<'_>) -> String {
     codegen(program, PrintStyle::Pretty, None)
 }
 
-pub fn pretty_codegen_with(program: &Program<'_>, numbers: Numbers) -> String {
-    codegen(program, PrintStyle::Pretty, Some(numbers))
+pub fn pretty_codegen_with(program: &Program<'_>, seen: Seen) -> String {
+    codegen(program, PrintStyle::Pretty, Some(seen))
 }
 
 pub fn mapped_codegen(program: &Program<'_>, source: &str) -> (String, Option<OwnedSourceMap>) {
@@ -100,10 +122,23 @@ fn unwrapped(text: String) -> String {
     }
 }
 
-fn printed_alone(function: &Function<'_>, options: CodegenOptions) -> String {
+fn function_source(function: &Function<'_>, options: CodegenOptions) -> String {
     let mut codegen = Codegen::new().with_options(options);
     function.print(&mut codegen, Context::empty());
     unwrapped(codegen.into_source_text())
+}
+
+fn printed_alone(function: &Function<'_>, options: CodegenOptions) -> String {
+    let printed = function_source(function, options.clone());
+    if !jsx_parens::in_function(&printed, function) {
+        return printed;
+    }
+    let allocator = Allocator::default();
+    let mut safe = function.clone_in(&allocator);
+    if jsx_parens::add_to_function(&mut safe, &allocator, options.minify) {
+        return function_source(&safe, options);
+    }
+    printed
 }
 
 pub fn function_text(function: &Function<'_>, minify: bool) -> String {

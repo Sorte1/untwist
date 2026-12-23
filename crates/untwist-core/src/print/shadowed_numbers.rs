@@ -1,4 +1,4 @@
-use oxc_allocator::{Allocator, CloneIn};
+use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
 use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
@@ -153,12 +153,10 @@ impl<'a> VisitMut<'a> for Rewrite<'a> {
     }
 }
 
-pub fn rewritten<'a>(program: &Program<'_>, allocator: &'a Allocator) -> Program<'a> {
-    let mut copy = program.clone_in(allocator);
+pub fn rewrite<'a>(program: &mut Program<'a>, allocator: &'a Allocator) {
     let mut rewrite = Rewrite {
         builder: AstBuilder::new(allocator),
         computed_key: false,
     };
-    rewrite.visit_program(&mut copy);
-    copy
+    rewrite.visit_program(program);
 }
