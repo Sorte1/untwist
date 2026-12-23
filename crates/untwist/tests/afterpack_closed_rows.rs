@@ -465,3 +465,14 @@ fn a_built_in_changed_in_a_quiet_program_keeps_the_printed_read() {
         default_only(&format!("quiet-{index}.js"), &source);
     }
 }
+
+#[test]
+fn a_step_count_read_after_a_collapsed_spread_stays_right() {
+    for (label, after) in [
+        ("read-after.js", "console.log(ug());"),
+        ("read-after-variable.js", "ug(); console.log(Fv);"),
+        ("read-after-twice.js", "console.log(ug(), ug());"),
+    ] {
+        both_lanes(label, &counted("local = [1, 2];", "local", after));
+    }
+}
