@@ -69,10 +69,15 @@ All notable changes to this project are documented in this file. The format is b
   `var`, a `for...in` or `for...of` head, a destructuring `var`, a function in a block) is no longer
   read as its first value. For the wrapper parameter that stands for the global object this also
   went wrong in the default lane, and in 0.9.0.
-- A variable that a `for (var k = 1 in ...)` head initialises no longer counts as constant: under
-  `--unsafe` a string decoder call that used it decoded with the initial value (also in 0.9.0). The
-  built-in proofs and decoder passes share one check for this, which also covers a second `var`, loop
-  heads, destructuring and functions in blocks.
+- A variable that changes without an assignment no longer counts as constant. Under `--unsafe` a
+  string decoder call was decoded with the initial value of a `for (var k = 1 in ...)` head, and a
+  decoder alias that a function in a block replaces was still read as the decoder (both also in
+  0.9.0). The built-in proofs and decoder passes share one check for this, which also covers a
+  second `var`, loop heads and destructuring.
+- The text an engine message quotes stays in more places: an object property read in a statement
+  that another pass built (a braceless `if` or loop body, `u || v.a()`, `u ? 0 : v.a()`, a default
+  parameter), an array literal spread into a quoted array, a conditional in the else branch of a
+  quoted conditional, and a computed key of an object literal that `for...of` loops over.
 - Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
   `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
   and a literal `var` before the runtime no longer keeps the default lane's polyfill
