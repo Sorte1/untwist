@@ -189,14 +189,16 @@ All notable changes to this project are documented in this file. The format is b
   `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
   already the case in 0.9.
 - Default lane: a folded built-in call can be wrong when the program reaches a built-in's prototype
-  with `getPrototypeOf` through `document.defaultView` or another value that may be the window, and
-  replaces a method there (`const w = document.defaultView; w.Object.getPrototypeOf("").concat = f;`
-  still folds `"a".concat("b")`). `window.Object`, `globalThis.Object` and plain `Object` are
-  handled. 0.9.0 does the same.
+  with `getPrototypeOf` through an `Object` or `Reflect` read off some other value, and replaces a
+  method there. Examples: `document.defaultView.Object.getPrototypeOf("").concat = f;`, or
+  `function p(w) { w.Object.getPrototypeOf("").concat = f; } p(document.defaultView);`. The value
+  can also be a property, an array element or a function's result. `"a".concat("b")` is still
+  folded. Plain `Object`, `window.Object` and `globalThis.Object` are handled. 0.9.0 does the same.
 - Default lane, several scripts in one run: the output can be wrong when one script keeps a value that
-  may be the window (`const w = document.defaultView;`, `e.view`) and another replaces a built-in
-  through it (`w.JSON = ...`). Put such scripts into one file, in page order, and the calls are
-  kept. 0.9.0 does the same.
+  may be the window (`const w = document.defaultView;`, `e.view`) and a built-in is replaced through
+  it, by another script or by a function of the same script that gets the value as an argument.
+  Calls in the other scripts may then be folded with the old built-in. Put such scripts into one
+  file, in page order. 0.9.0 does the same.
 
 ## [0.9.0] - 2026-12-12
 
