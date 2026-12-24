@@ -7,7 +7,7 @@ use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 
-use super::super::controller::handed_out_targets;
+use super::super::controller::{chosen_function, hands_out_a_target};
 use super::Printed;
 
 const READER_PARAMS: usize = 2;
@@ -29,20 +29,17 @@ struct HandedOut<'t> {
 }
 
 impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'_> {
-    crate::hooks!(visit_function);
+    crate::hooks!(visit_function, visit_conditional_expression);
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        if it.params.items.len() == READER_PARAMS {
-            let targets = handed_out_targets(it);
-            if !targets.is_empty() {
-                self.seen = true;
-                for target in targets {
-                    self.broken |= !self.printed.on_one_line(target.span);
-                }
-                return;
-            }
-        }
+        self.seen |= it.params.items.len() == READER_PARAMS && hands_out_a_target(it);
         crate::visit_js::walk_js::walk_function(self, it, flags);
+    }
+
+    fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
+        self.broken |=
+            chosen_function(it).is_some_and(|target| !self.printed.on_one_line(target.span));
+        crate::visit_js::walk_js::walk_conditional_expression(self, it);
     }
 }
 

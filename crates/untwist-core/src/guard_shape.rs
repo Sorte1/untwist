@@ -42,11 +42,7 @@ pub fn may_be_a_guard(function: &Function<'_>) -> bool {
         (0, statements) if cookie::opens_like_a_cookie(statements) => {
             !narrowed() && cookie::cookie_target(statements).is_some()
         }
-        (2, statements) => {
-            !narrowed()
-                && controller::opens_with_a_choice(statements)
-                && controller::handed_out_target(function).is_some()
-        }
+        (2, _) => !narrowed() && controller::handed_out_target(function).is_some(),
         (1, [Statement::ExpressionStatement(only)]) => {
             matches!(only.expression, Expression::SequenceExpression(_))
         }

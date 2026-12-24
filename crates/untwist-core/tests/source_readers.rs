@@ -391,3 +391,83 @@ console.log(f());
 ";
     assert_eq!(source_readers(code), SourceReaders::None);
 }
+
+const ONE_LINE_TARGET: &str =
+    "function () {if (fn) {var y = fn.apply(t, arguments);fn = null;return y;}}";
+const ACROSS_LINES_TARGET: &str = "function () {
+  if (fn) {
+    var y = fn.apply(t, arguments);
+    fn = null;
+    return y;
+  }
+}";
+
+fn choice(target: &str) -> String {
+    format!("var q = f ? {target} : function () {{}};\nf = false;\nreturn q;\n")
+}
+
+fn nested(levels: usize, inner: String) -> String {
+    (0..levels).fold(inner, |inner, level| match level % 3 {
+        0 => format!("if (t !== {level}) {{\n{inner}}}\n"),
+        1 => format!("if (t === {level}) {{\nt = 0;\n}} else {{\n{inner}}}\n"),
+        _ => format!("{{\n{inner}}}\n"),
+    })
+}
+
+fn controller(body: &str) -> String {
+    format!("var c = function () {{\nvar f = true;\nreturn function (t, fn) {{\n{body}}};\n}}();\n")
+}
+
+fn beside_a_decoy(body: &str) -> String {
+    let decoy = choice(ONE_LINE_TARGET);
+    controller(&format!("if (t === 9) {{\n{decoy}}} else {{\n{body}}}\n"))
+}
+
+#[test]
+fn a_choice_below_many_branches_is_found() {
+    for levels in [4, 5, 6, 40] {
+        let deep = |target: &str| controller(&nested(levels, choice(target)));
+        assert_eq!(
+            source_readers(&format!("{}{READER}", deep(ONE_LINE_TARGET))),
+            SourceReaders::Guarded,
+            "{levels}"
+        );
+        assert_eq!(
+            source_readers(&format!("{}{READER}", deep(ACROSS_LINES_TARGET))),
+            SourceReaders::Unguarded,
+            "{levels}"
+        );
+    }
+}
+
+#[test]
+fn a_matching_decoy_does_not_guard_a_deeper_choice_across_lines() {
+    let body = nested(6, choice(ACROSS_LINES_TARGET));
+    let code = format!("{}{READER}", beside_a_decoy(&body));
+    assert_eq!(source_readers(&code), SourceReaders::Unguarded);
+}
+
+#[test]
+fn a_matching_decoy_does_not_guard_a_choice_in_a_switch() {
+    let flattened = |target: &str| {
+        beside_a_decoy(&format!(
+            "switch (t) {{\ndefault:\nvar q = f ? {target} : function () {{}};\n}}\nf = false;\nreturn q;\n"
+        ))
+    };
+    let across = format!("{}{READER}", flattened(ACROSS_LINES_TARGET));
+    assert_eq!(source_readers(&across), SourceReaders::Unguarded);
+    let one_line = format!("{}{READER}", flattened(ONE_LINE_TARGET));
+    assert_eq!(source_readers(&one_line), SourceReaders::Guarded);
+}
+
+#[test]
+fn a_choice_copied_into_the_reader_itself_does_not_unguard_it() {
+    let copy = choice(ACROSS_LINES_TARGET);
+    let reader = READER.replacen(
+        "function () {\n",
+        &format!("function () {{\nif (k(1) === k(2)) {{\n{copy}}}\n"),
+        1,
+    );
+    let code = format!("{CONTROLLER_ONE_LINE}{reader}");
+    assert_eq!(source_readers(&code), SourceReaders::Guarded);
+}

@@ -10,7 +10,6 @@ use super::{
 use crate::ast_util::literal::{is_false_literal, is_true_literal};
 
 const CALL_ARGUMENTS: &str = "arguments";
-const BRANCH_DEPTH: u32 = 4;
 
 pub(super) fn controller_target<'k, 'a>(
     statements: &'k [Statement<'a>],
@@ -27,18 +26,21 @@ pub(super) fn controller_target<'k, 'a>(
     let Some(Expression::FunctionExpression(guarded)) = returned(handoff) else {
         return None;
     };
-    if !leading.iter().all(is_leading_declaration) {
+    if super::narrowed() || !leading.iter().all(is_leading_declaration) {
         return None;
     }
     guarded_target(guarded, Some(flag))
 }
 
 pub(super) fn handed_out_target<'k, 'a>(guarded: &'k Function<'a>) -> Option<&'k Function<'a>> {
+    if super::narrowed() {
+        return None;
+    }
     guarded_target(guarded, None)
 }
 
-pub(super) fn handed_out_targets<'k, 'a>(guarded: &'k Function<'a>) -> Vec<&'k Function<'a>> {
-    guarded_targets(guarded, None)
+pub(super) fn hands_out_a_target(guarded: &Function<'_>) -> bool {
+    guarded_target(guarded, None).is_some()
 }
 
 fn is_leading_declaration(statement: &Statement<'_>) -> bool {
@@ -56,29 +58,13 @@ fn guarded_target<'k, 'a>(
     guarded: &'k Function<'a>,
     flag: Option<&str>,
 ) -> Option<&'k Function<'a>> {
-    if super::narrowed() {
+    if guarded.params.items.len() != 2 || guarded.params.rest.is_some() {
         return None;
     }
-    guarded_targets(guarded, flag).into_iter().next()
-}
-
-fn guarded_targets<'k, 'a>(guarded: &'k Function<'a>, flag: Option<&str>) -> Vec<&'k Function<'a>> {
-    let mut lists = Vec::new();
-    if guarded.params.items.len() != 2 || guarded.params.rest.is_some() {
-        return Vec::new();
-    }
-    let (Some(caller), Some(callee), Some(statements)) = (
-        param_name(guarded, 0),
-        param_name(guarded, 1),
-        statements_of(guarded),
-    ) else {
-        return Vec::new();
-    };
-    template_lists(statements, BRANCH_DEPTH, &mut lists);
-    lists
+    let names = [param_name(guarded, 0)?, param_name(guarded, 1)?];
+    template_lists(statements_of(guarded)?)
         .into_iter()
-        .filter_map(|list| matched_target(list, flag, [caller, callee]))
-        .collect()
+        .find_map(|list| matched_target(list, flag, names))
 }
 
 fn matched_target<'k, 'a>(
@@ -115,37 +101,32 @@ fn closes_skipping_declarations(rest: &[Statement<'_>], flag: &str, result: &str
         [reset, last] if is_reset(reset, flag, is_false_flag) && is_named(last, result))
 }
 
-fn template_lists<'k, 'a>(
-    statements: &'k [Statement<'a>],
-    depth: u32,
-    lists: &mut Vec<&'k [Statement<'a>]>,
-) {
-    for (index, statement) in statements.iter().enumerate() {
+fn template_lists<'k, 'a>(statements: &'k [Statement<'a>]) -> Vec<&'k [Statement<'a>]> {
+    let mut lists = Vec::new();
+    let mut pending = vec![statements];
+    while let Some(rest) = pending.pop() {
+        let Some((statement, after)) = rest.split_first() else {
+            continue;
+        };
+        pending.push(after);
         match statement {
-            _ if is_choice(statement) => lists.extend(statements.get(index..)),
-            Statement::BlockStatement(block) if depth > 0 => {
-                template_lists(&block.body, depth - 1, lists);
-            }
-            Statement::IfStatement(branch) if depth > 0 => {
-                branch_lists(&branch.consequent, depth - 1, lists);
-                if let Some(alternate) = &branch.alternate {
-                    branch_lists(alternate, depth - 1, lists);
-                }
+            _ if is_choice(statement) => lists.push(rest),
+            Statement::BlockStatement(block) => pending.push(&block.body),
+            Statement::IfStatement(branch) => {
+                pending.extend(branch.alternate.as_ref().map(branch_list));
+                pending.push(branch_list(&branch.consequent));
             }
             _ => {}
         }
     }
+    lists
 }
 
-fn branch_lists<'k, 'a>(
-    branch: &'k Statement<'a>,
-    depth: u32,
-    lists: &mut Vec<&'k [Statement<'a>]>,
-) {
+fn branch_list<'k, 'a>(branch: &'k Statement<'a>) -> &'k [Statement<'a>] {
     match branch {
-        Statement::BlockStatement(block) => template_lists(&block.body, depth, lists),
-        Statement::IfStatement(_) => template_lists(std::slice::from_ref(branch), depth, lists),
-        _ => {}
+        Statement::BlockStatement(block) => &block.body,
+        Statement::IfStatement(_) => std::slice::from_ref(branch),
+        _ => &[],
     }
 }
 
@@ -170,13 +151,17 @@ fn choice_flag<'k>(statement: &'k Statement<'_>, params: [&str; 2]) -> Option<&'
     }
 }
 
-pub(super) fn opens_with_a_choice(statements: &[Statement<'_>]) -> bool {
-    let mut lists = Vec::new();
-    template_lists(statements, BRANCH_DEPTH, &mut lists);
-    lists.iter().any(|list| {
-        matches!(list.first().and_then(single_var), Some((_, Some(Expression::ConditionalExpression(choice))))
-            if matches!(choice.consequent, Expression::FunctionExpression(_)))
-    })
+pub(super) fn chosen_function<'k, 'a>(
+    choice: &'k ConditionalExpression<'a>,
+) -> Option<&'k Function<'a>> {
+    match &choice.consequent {
+        Expression::FunctionExpression(target)
+            if has_no_params(target) && is_empty_function(&choice.alternate) =>
+        {
+            Some(target)
+        }
+        _ => None,
+    }
 }
 
 fn is_empty_function(expr: &Expression<'_>) -> bool {
@@ -192,13 +177,8 @@ fn guarded_choice<'k, 'a>(
     let (result, Some(Expression::ConditionalExpression(choice))) = single_var(statement)? else {
         return None;
     };
-    let Expression::FunctionExpression(target) = &choice.consequent else {
-        return None;
-    };
-    let shaped = is_named(&choice.test, flag)
-        && is_empty_function(&choice.alternate)
-        && has_no_params(target);
-    shaped.then_some((result, target))
+    let target = chosen_function(choice)?;
+    is_named(&choice.test, flag).then_some((result, target))
 }
 
 struct Forwarding<'n> {
