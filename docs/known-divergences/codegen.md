@@ -155,7 +155,9 @@ fixture that then joins the differential.
   whose text spells the controller's name (a `const` cannot be rewritten that way). A write through the global
   object (`window.c = …`, an indirect `eval`) is not seen. When `c` is not a name, the callee itself is
   the controller. Every two-parameter controller target inside that value, in every branch the
-  template matches, must be printed without a line break in the output. If the binding does not
+  template matches and at any depth, must be printed without a line break in the output. So must
+  every other `f ? function () { … } : function () {}` in that value: one that is found and joined
+  does not vouch for one that is not (a choice in a flattened `switch`, for example). If the binding does not
   qualify, no target is found, or one is printed across lines, the input is passed through
   unchanged with the note "a self-defending check reads the source text of a function the output
   prints across lines (or one it cannot find), so the reformatted output would hang where the
