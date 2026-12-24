@@ -159,17 +159,30 @@ fixture that then joins the differential.
   every other `f ? function () { … } : function () {}` in that value, and every function in the
   handed-out function that calls its second parameter with `apply` and then sets it to `null`,
   whatever picks it (`if`/`else`, a returned `?:`, a flattened `switch`). A choice that is found and
-  joined does not vouch for one that is not. A choice whose `f` is bound and written nowhere in the
-  program does not count (dead-code injection leaves such copies; evaluating one throws before it
-  picks a function), unless the program holds a direct `eval`. Known gap: an `f` created through the
-  global object (`window["f"] = …`, an indirect `eval`) is not seen, so such a copy printed across
-  lines can make the output hang. Other functions in the controller, such as the copies of
-  other protections that dead-code injection leaves there, may print across lines. The printer joins
-  only the first choice it finds, so a controller that holds a second copy, even one that never runs,
-  is passed through. Known gap: a hand-written controller that has a joined choice and also hands out
-  a function with another body, printed across lines, is not recognised, and the output hangs. If the
-  binding does not
-  qualify, no target is found, or one is printed across lines, the input is passed through
+  joined does not vouch for one that is not. That includes the controller's own choice when
+  control-flow flattening has moved it into a `switch`: it is not joined, so such a file is passed
+  through when the choice prints across lines, even if joined choices of nested controllers stand
+  beside it. A choice whose `f` is bound and written nowhere in the script does not count (dead-code
+  injection leaves such copies; evaluating one throws before it picks a function), unless the script
+  holds a direct `eval` or a `with`. Other functions in the controller, such as the copies of other
+  protections that dead-code injection leaves there, may print across lines. The printer joins only
+  the first choice it finds, so a controller that holds a second copy, even one that never runs, is
+  passed through. Known gaps, where the output hangs and the input runs:
+  - A hand-written controller that has a joined choice and also hands out a function with another
+    body, printed across lines. Only `callee.apply(caller, arguments)` followed by `callee = null` is
+    recognised. Not recognised are `callee.call(caller, ...arguments)`, `callee.call(caller)`, a rest
+    parameter passed on, `callee.apply(caller, [].slice.call(arguments))`,
+    `Reflect.apply(callee, caller, arguments)`, `callee.bind(caller).apply(null, arguments)`,
+    `callee?.apply(caller, arguments)`, `callee.apply(this, arguments)`, a call through a copy
+    (`var k = callee; callee = null; return k.apply(caller, arguments)`), a reset written as
+    `undefined`, `void 0` or `false`, and a call inside an arrow in the function.
+  - An `f` that gets its value where this script does not show it, together with such a body or with
+    a choice in another two-parameter function inside the handed-out one: through the global object
+    (`window["f"] = …`, `Object.defineProperty`), from an indirect `eval` or `new Function`, or in
+    another script of the page (`let`, `const`, `class`, `var`, `function` or a plain assignment). An
+    identifier is judged within one script.
+
+  If the binding does not qualify, no target is found, or one is printed across lines, the input is passed through
   unchanged with the note "a self-defending check reads the source text of a function the output
   prints across lines (or one it cannot find), so the reformatted output would hang where the
   input runs; it is passed through unchanged". The tree walk that finds readers is unchanged; the

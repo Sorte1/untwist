@@ -711,3 +711,25 @@ fn a_copy_with_a_free_flag_still_counts_when_code_could_declare_it() {
         assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
     }
 }
+
+const NESTED_CHOICE_WITH_A_FLAG_FROM_ELSEWHERE: &str = "if (typeof t === \"object\") {\n  return function (u, g) {\n    var q = zz ? function () {\n      if (g) {\n        var y = g.apply(u, arguments);\n        g = null;\n        return y;\n      }\n    } : function () {};\n    return q;\n  }(t, fn);\n}";
+
+#[test]
+fn known_gap_a_flag_declared_in_another_script_is_not_seen() {
+    let second = beside_a_joined_choice(NESTED_CHOICE_WITH_A_FLAG_FROM_ELSEWHERE, "");
+    assert_eq!(source_readers(&second), SourceReaders::Guarded);
+    let together = format!("let zz = true;\n{second}");
+    assert_eq!(source_readers(&together), SourceReaders::Unguarded);
+}
+
+#[test]
+fn known_gap_a_target_that_forwards_in_another_way_is_not_recognised() {
+    let bodies = [
+        "function () {\n  if (fn) {\n    var r = fn.call(t, ...arguments);\n    fn = null;\n    return r;\n  }\n}",
+        "function () {\n  if (fn) {\n    var k = fn;\n    fn = null;\n    return k.apply(t, arguments);\n  }\n}",
+    ];
+    for body in bodies {
+        let code = behind_a_decoy("if (f) {\nreturn TARGET;\n}", body);
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
+}
