@@ -156,6 +156,9 @@ WebAssembly:
   - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
     d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
     lane is not affected. 0.9.0 does the same.
+  - obfuscator.io, both lanes: an input whose string decoder fails its own check of its source text, for
+    example because the file was reformatted over several lines, fills the memory until it fails, while
+    the output can pass that check and finish. 0.9.0 does the same.
   - obfuscator.io, `--unsafe`: a program whose debug protection is left in place can loop forever before
     it has printed all its lines, and so print less than the input. Functions inside that protection are
     rewritten as arrow functions, and its check of its own source text then fails.

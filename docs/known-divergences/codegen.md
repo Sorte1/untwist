@@ -135,6 +135,12 @@ fixture that then joins the differential.
   Proving the input text single-line would need a walk on every row and the arena kept alive across
   the reflow; obfuscator.io never emits the template multi-line or spaced. A span-based check that
   rides an existing walk could lift this premise.
+- **Known gap: an input that fails its own state check may finish in the output, in both lanes.** The premise above
+  covers a `newState` function that is only spaced or broken over lines differently. The same happens where a second
+  layer rewrote that function (`function(){return t['c' + 'W'];}`): the G2 regex fails, and the input fills the heap
+  until node stops it or it throws `RangeError: Invalid array length`. Untwist resolves the word and prints the
+  function as the regex expects, or removes the check with the decoder, so the program ends normally
+  (`rnd003-n3--functions` of `tools/obfuscated/sweep.mjs`). 0.9.0 does the same.
 - **A G1 check whose read target would still print across lines passes the input through.**
   The G1 templates above are a recogniser, so a near-miss used to leave the target across lines
   and the output hung (javascript-obfuscator 5.10.1 with dead-code injection, R51-SD). Every input
