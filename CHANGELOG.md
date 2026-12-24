@@ -137,9 +137,14 @@ WebAssembly:
     protections under `--unsafe`, for example when a decoder is passed around as a value or calls
     another decoder through an alias. Now and then only the default lane keeps them. The output runs
     like the input.
-  - obfuscator.io, `--unsafe`: the console protection can stay when the code that rotates the string
-    array also reads or writes something else, because its effect is then not proven. The program still
-    runs correctly.
+  - obfuscator.io, `--unsafe`: some files with two or more layers that disable the console stay partly
+    encoded and keep the console protection. One cause is code that rotates the string array and also
+    reads or writes something else, because its effect is then not proven.
+  - obfuscator.io, default lane: in some files with two or more layers that each disable the console,
+    the output prints lines that the input does not print, but not all the lines of the source. The
+    obfuscator checks whether one of its functions is still written on one line. The output writes that
+    function on several lines, so the check skips the code that holds one layer's console protection,
+    and the console goes silent later than in the input. 0.9.0 does the same.
   - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
     d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
     lane is not affected. 0.9.0 does the same.

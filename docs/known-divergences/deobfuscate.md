@@ -797,7 +797,10 @@
   `debug-protection: a block registered through a call controller or another debug protection
   may still run, so the default lane keeps it, and this debug protection was kept with it …`: the
   default lane keeps a protection that may still run. A controller that the shape check does not
-  recognise (for example one whose `apply` key is still encoded) counts as kept. A debug
+  recognise (for example one whose `apply` key is still encoded) counts as kept. This rule only covers
+protections that are removed. A kept console disable can still run later than in the input, or not
+at all, when a check on a function's line breaks skips the code around it: see the known gap on
+obfuscator.io's one-line check in [codegen.md](codegen.md). A debug
   protection or call controller declared at the top level of a classic script is kept when code
   that may hold the global object may reach or list its name (`debug-protection: a debug
   protection function is a top-level name of a classic script, and code that may hold the global
@@ -1762,8 +1765,10 @@
   string array and self-defending code, and `rnd005-n3--greeting` (seed 52) and `pw020-n3--greeting` (seed 53) keep
   the console protection too. In the default lane, `pw021-n3--objects` (seed 52) keeps machinery that `--unsafe`
   removes. All four outputs run like the input.
-- **Known gap: a rotator whose effect is not proven keeps the console protection, also under `--unsafe`.** In one
-  obfuscator.io sample the rotator reads or writes something other than its own bindings, the string array and its
-  decoders, so the calls of that string array stay and so does the console protection. The program still runs
-  correctly. Repeat it with `tools/obfuscated/sweep.mjs --filter '^rnd' --random 40 --seed 71`, case
-  `rnd004-n3--objects`.
+- **Known gap: some obfuscator.io files with several console-disabling layers stay partly encoded under `--unsafe`.**
+  They keep string-array machinery and the console protection. One cause is a rotator that reads or writes something
+  other than its own bindings, the string array and its decoders: its effect is not proven, so the calls of that
+  string array stay. Repeat it with `tools/obfuscated/sweep.mjs --filter '^rnd' --random 40 --seed 71`, case
+  `rnd004-n3--objects`. This is not a single case: with that case's options (without `renameProperties` and
+  `numbersToExpressions`) on one small program and 40 seeds each,
+  31 of 40 two-layer files and 35 of 40 three-layer files stayed partly encoded, the same number as with 0.9.0.

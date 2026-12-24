@@ -195,6 +195,13 @@ fixture that then joins the differential.
   When a stage panics, the tree printed instead is checked too. A source check of another shape
   (another obfuscator's, or a read through a member such as `F.toString()` outside G1) is not
   seen; see the next item.
+- **Known gap: obfuscator.io's one-line check around its string decoder changes result.** The decoder's self-defending
+  code runs only if `("" + function () { return 0; }).indexOf("\n") === -1`. The function is on one line in the input
+  and is printed on several lines, so the output skips `new X(decoder).check()`. With one layer that has no visible
+  effect. With two or more layers, an outer layer can put its console disable inside `X`; the output then skips it, and
+  prints lines until another layer's block runs. In a set of 80 files with two or three layers that each disable the
+  console, 10 default-lane outputs print more than the input, and all 10 print what the input prints once the check
+  passes. 0.9.0 does the same.
 - **Function source text is not kept (the printer premise).** Untwist's output is a new spelling
   of the program in every mode, `--no-deobfuscate --no-unminify` included, so
   `Function.prototype.toString`, `String(f)`, `"" + f` and template substitutions of a function
