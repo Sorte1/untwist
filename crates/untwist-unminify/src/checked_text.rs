@@ -130,6 +130,8 @@ fn prints_as_a_match(function: &Function<'_>) -> bool {
 }
 
 impl<'a> VisitJs<'a> for Matches {
+    untwist_core::hooks!(visit_expression, visit_object_property);
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         if let Expression::FunctionExpression(function) = it {
             self.count += usize::from(prints_as_a_match(function));

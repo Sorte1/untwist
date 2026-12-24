@@ -342,9 +342,10 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
             cx.walk_whole_round();
             return;
         }
-        if !self
-            .checked
-            .give_up(Matches::default().expression(&call.callee))
+        if self.checked.is_open()
+            && !self
+                .checked
+                .give_up(Matches::default().expression(&call.callee))
         {
             return;
         }
