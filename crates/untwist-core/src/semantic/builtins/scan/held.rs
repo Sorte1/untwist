@@ -1,4 +1,5 @@
 use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -7,7 +8,6 @@ use super::definers::{each_value, exact_definer, symbol_of, ExactDefiners};
 use super::keys::{key_text, ConstKeys};
 use super::named::{has_literal_descriptors, is_plain_literal, ASSIGN, DEFINE_PROPERTIES};
 use super::reach::{key_of, Key};
-use crate::visit_js::{walk_js, VisitJs};
 
 #[derive(Default)]
 pub(super) struct HeldNames {
@@ -212,12 +212,6 @@ impl Holders<'_> {
 }
 
 impl<'a> VisitJs<'a> for Holders<'_> {
-    crate::hooks!(
-        visit_variable_declarator,
-        visit_assignment_expression,
-        visit_call_expression
-    );
-
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             self.hold(id.symbol_id.get(), init);

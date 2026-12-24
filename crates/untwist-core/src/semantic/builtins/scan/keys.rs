@@ -78,7 +78,7 @@ pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) 
         keys: FxHashMap::default(),
         definers: FoundDefiners::default(),
     };
-    crate::visit_js::VisitJs::visit_program(&mut found, program);
+    found.visit_program(program);
     let (definers, exact) = found.definers.close();
     Constants {
         keys: found.keys,
@@ -93,9 +93,7 @@ struct Consts<'s> {
     definers: FoundDefiners,
 }
 
-impl<'a> crate::visit_js::VisitJs<'a> for Consts<'_> {
-    crate::hooks!(visit_variable_declarator, visit_assignment_expression);
-
+impl<'a> VisitJs<'a> for Consts<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             if let Some(symbol) = id.symbol_id.get() {
@@ -115,7 +113,7 @@ impl<'a> crate::visit_js::VisitJs<'a> for Consts<'_> {
                 self.definers.hold(symbol, init, self.scoping);
             }
         }
-        crate::visit_js::walk_js::walk_variable_declarator(self, it);
+        walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -124,7 +122,7 @@ impl<'a> crate::visit_js::VisitJs<'a> for Consts<'_> {
                 self.definers.hold(symbol, &it.right, self.scoping);
             }
         }
-        crate::visit_js::walk_js::walk_assignment_expression(self, it);
+        walk_js::walk_assignment_expression(self, it);
     }
 }
 
