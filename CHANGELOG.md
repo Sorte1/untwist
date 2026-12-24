@@ -153,6 +153,11 @@ WebAssembly:
     unchanged, but both can miss it when injected dead code nests it more than four levels deep.
     This happened in 4 of the 1,112 generated files of one sweep, all with three layers, and 0.9.0 hangs
     on the same four. `--unsafe` decodes all four; use it if the input meets its premises.
+  - obfuscator.io, every lane: a self-defending check minified with uglify-js can make the output loop,
+    because the function the check reads is printed on several lines. No note warns about it. It was
+    found in three generated files (javascript-obfuscator 0.28.5, 1.12.1 and 2.9.6). 0.9.0 does the
+    same. No Untwist option avoids it; to run such an output, print it on one line with a minifier such
+    as terser first.
   - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
     d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
     lane is not affected. 0.9.0 does the same.

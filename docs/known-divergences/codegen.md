@@ -212,6 +212,14 @@ fixture that then joins the differential.
   three inputs print their lines and exit; the last prints its line and keeps running. In `rnd019-n3--console-test`,
   putting that one function on one line makes the output print what the input prints. 0.9.0 hangs on the same four.
   Workaround: `--unsafe`, for input that meets its premises; it decodes all four.
+- **Known gap: a self-defending check minified with uglify-js can make the output loop.** When the minifier folds the
+  check's run-once wrapper into a single `return x = flag ? … : …, flag = !1, x`, the function the check reads is
+  printed on several lines, and its regular expression backtracks. This happens in every lane,
+  `--no-deobfuscate --no-unminify` included, and no note warns about it: the report can still say that other functions
+  were printed on one line (`GUARD_ON_ONE_LINE`). It was found in three generated files (javascript-obfuscator 0.28.5,
+  1.12.1 and 2.9.6, `target: "browser-no-eval"`, with control-flow flattening and dead-code injection). 0.9.0 does the
+  same. No Untwist option avoids it. Workaround: print the output on one line with a minifier such as terser before
+  running it; renaming and compression are not needed. All three files then print what the input prints.
 - **Known gap: obfuscator.io's one-line check around its string decoder changes result.** The decoder's self-defending
   code runs only if `("" + function () { return 0; }).indexOf("\n") === -1`. The function is on one line in the input
   and is printed on several lines, so the output skips `new X(decoder).check()`. With one layer that has no visible
