@@ -147,6 +147,12 @@ WebAssembly:
     obfuscator checks whether one of its functions is still written on one line. The output writes that
     function on several lines, so the check skips the code that holds one layer's console protection,
     and the console goes silent later than in the input. 0.9.0 does the same.
+  - obfuscator.io, default lane: the output can hang before it prints anything, where the input prints
+    its lines. The self-defending protection runs a slow regular expression on the text of one of its
+    own functions. That function is normally printed on one line, or the input is passed through
+    unchanged, but both can miss it when strings are still encoded and dead code was injected around it.
+    This happened in 4 of the 1,112 generated files of one sweep, all with three layers, and 0.9.0 hangs
+    on the same four. `--unsafe` decodes all four; use it if the input meets its premises.
   - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
     d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
     lane is not affected. 0.9.0 does the same.
