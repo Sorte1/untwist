@@ -118,9 +118,9 @@ fn a_pattern_that_puts_the_window_outside_the_script_is_reported() {
         "({ defaultView: box.w } = document);",
         "({ defaultView: other = 1 } = document);",
     ] {
-        assert!(flow(source).leaves_by_a_pattern, "{source}");
+        assert!(flow(source).escapes, "{source}");
     }
-    assert!(!flow("let w; ({ defaultView: w } = document);").leaves_by_a_pattern);
+    assert!(!flow("let w; ({ defaultView: w } = document);").escapes);
 }
 
 #[test]

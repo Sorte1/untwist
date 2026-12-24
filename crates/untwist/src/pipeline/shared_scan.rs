@@ -182,7 +182,7 @@ fn joined_halves(all: &[Seen], own: usize) -> Halves {
     let read = |name: &String| is_read_by_name(all, own, name);
     let replaced = |name: &String| is_replaced(all, own, name);
     Halves {
-        escapes: flow.escapes || flow.leaves_by_a_pattern || flow.kept.iter().any(read),
+        escapes: flow.escapes || flow.kept.iter().any(read),
         written: flow.written || flow.stores.iter().any(replaced),
     }
 }

@@ -4,13 +4,12 @@ use oxc_syntax::symbol::SymbolId;
 
 use super::fresh::fresh_symbols;
 use super::reach::{key_of, Key};
-use super::windows::{is_route, property_route};
+use super::windows::{bound_target, is_route, property_route};
 use super::{Scan, GLOBAL_OBJECTS};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WindowFlow {
     pub escapes: bool,
-    pub leaves_by_a_pattern: bool,
     pub written: bool,
     pub written_names: Vec<String>,
     pub kept: Vec<String>,
@@ -40,12 +39,10 @@ impl Scan<'_> {
         let mut uses = WindowUses {
             scan: self,
             unknown_keys: false,
-            handed_on: false,
         };
         uses.visit_program(self.program);
         WindowFlow {
             escapes: self.window_escaped || self.deferred_escape(),
-            leaves_by_a_pattern: uses.handed_on,
             written: self.any_name_written.get() || symbols.iter().any(swapped),
             written_names: self.names_written.borrow().iter().cloned().collect(),
             kept: self.names_of(self.shared_symbols().filter(|id| self.window_local(*id))),
@@ -98,17 +95,11 @@ impl Scan<'_> {
         }
     }
 
-    fn is_unresolved(&self, id: &IdentifierReference<'_>) -> bool {
-        id.reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-            .is_none()
-    }
-
-    fn is_untracked(&self, target: &AssignmentTarget<'_>) -> bool {
-        match target {
-            AssignmentTarget::AssignmentTargetIdentifier(id) => self.is_unresolved(id),
-            other => other.as_assignment_target_pattern().is_none(),
+    pub(super) fn is_untracked(&self, target: &AssignmentTargetMaybeDefault<'_>) -> bool {
+        match bound_target(target) {
+            Some(AssignmentTarget::AssignmentTargetIdentifier(id)) => self.symbol_of(id).is_none(),
+            Some(other) => other.as_assignment_target_pattern().is_none(),
+            None => false,
         }
     }
 
@@ -133,7 +124,6 @@ fn names_a_window(name: &str) -> bool {
 struct WindowUses<'s, 'p> {
     scan: &'s Scan<'p>,
     unknown_keys: bool,
-    handed_on: bool,
 }
 
 impl<'a> VisitJs<'a> for WindowUses<'_, '_> {
@@ -166,23 +156,9 @@ impl<'a> VisitJs<'a> for WindowUses<'_, '_> {
         &mut self,
         it: &AssignmentTargetPropertyProperty<'a>,
     ) {
-        let target = match &it.binding {
-            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with) => Some(&with.binding),
-            other => other.as_assignment_target(),
-        };
-        if let Some(target) = target.filter(|_| property_route(&it.name)) {
+        if let Some(target) = bound_target(&it.binding).filter(|_| property_route(&it.name)) {
             self.unknown_keys |= self.scan.opens_target(target);
-            self.handed_on |= self.scan.is_untracked(target);
         }
         walk_js::walk_assignment_target_property_property(self, it);
-    }
-
-    fn visit_assignment_target_property_identifier(
-        &mut self,
-        it: &AssignmentTargetPropertyIdentifier<'a>,
-    ) {
-        self.handed_on |=
-            is_route(it.binding.name.as_str()) && self.scan.is_unresolved(&it.binding);
-        walk_js::walk_assignment_target_property_identifier(self, it);
     }
 }

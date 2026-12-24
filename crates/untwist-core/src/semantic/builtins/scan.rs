@@ -689,6 +689,10 @@ impl Scan<'_> {
         }
     }
 
+    fn pattern_hands_on(&mut self, window: bool) {
+        self.window_escaped |= window && !self.writes_only;
+    }
+
     pub(super) fn this_value(&self) -> This {
         self.frame().this
     }
@@ -1283,6 +1287,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     ) {
         let reaches = self.pattern_key_reaches(it.computed, &it.name);
         self.pattern_read(reaches);
+        let window = windows::property_route(&it.name);
+        self.pattern_hands_on(window && self.is_untracked(&it.binding));
         walk_js::walk_assignment_target_property_property(self, it);
     }
 
@@ -1292,6 +1298,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     ) {
         let reaches = self.pattern_name_reaches(it.binding.name.as_str());
         self.pattern_read(reaches);
+        let window = windows::is_route(it.binding.name.as_str());
+        self.pattern_hands_on(window && self.symbol_of(&it.binding).is_none());
         walk_js::walk_assignment_target_property_identifier(self, it);
     }
 
