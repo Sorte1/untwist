@@ -501,7 +501,24 @@ unminify pass, on the program as the deobfuscate stage left it.
   own keys: an arrow is not constructible and has no `prototype`, `arguments` or `caller` own
   property. Default and safe modes leave such callbacks alone; a function expression bound to a
   constant that is only ever called directly (`f(…)`) becomes an arrow in every mode outside the conservative comparison mode,
-  since nothing can tell.
+  on the promise that nothing depends on the text of a rewritten function (`guarantees.md`, "What
+  neither lane promises"): the text of any function around it changes with it. Code that tests that
+  text can tell. A `new RegExp("function *\\( *\\)").test(host.toString())` that matched only the
+  converted function turns false in the default lane too. One such test is kept working:
+  obfuscator.io's debug protection hands out its inner function and tests its text against
+  `function *\( *\)`. So no function inside a one-parameter function is converted, callbacks under
+  `--unsafe` included, when that function declares a one-parameter function and returns it, directly
+  or as the value of a conditional, from a `try` with a `catch`, whatever branches or statements
+  dead-code injection puts around them.
+- **Known gap: a hand-written variant of that debug protection can still get the arrow.** Not
+  recognised, in either lane: an outer function with no, two, rest or default parameters; an inner
+  function held in a variable or with two parameters; a `try` without a `catch`, or no `try`; a
+  `try` inside an `if`, a block, a label or, under `--unsafe`, a `switch`; and an inner function
+  returned through a variable, through `&&`, after the `try`, or from the `catch` or `finally`. The
+  test then fails, and with obfuscator.io's own trap the output loops. Removing a dead branch that
+  holds the only `function ()` in the tested text has the same effect. No generated file is known to
+  have any of these shapes (1,521 debug-protection inputs from versions 0.18.8 to 5.11, checked by
+  running).
 
 ## Destructuring
 
