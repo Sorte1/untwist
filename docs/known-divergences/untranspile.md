@@ -516,9 +516,10 @@ unminify pass, on the program as the deobfuscate stage left it.
   `try` inside an `if`, a block, a label or, under `--unsafe`, a `switch`; and an inner function
   returned through a variable, through `&&`, after the `try`, or from the `catch` or `finally`. The
   test then fails, and with obfuscator.io's own trap the output loops. Removing a dead branch that
-  holds the only `function ()` in the tested text has the same effect. No generated file is known to
-  have any of these shapes (1,521 debug-protection inputs from versions 0.18.8 to 5.11, checked by
-  running).
+  holds the only `function ()` in the tested text has the same effect, and generated files do have
+  that one: obfuscator.io 0.18.8 to 0.28.5 with dead-code injection, minified afterwards, in both
+  lanes. No generated file is known to have any of the other shapes (1,521 debug-protection inputs
+  from versions 0.18.8 to 5.11, checked by running).
 
 ## Destructuring
 
