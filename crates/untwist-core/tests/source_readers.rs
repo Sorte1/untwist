@@ -1167,7 +1167,17 @@ fn a_copy_whose_flag_a_host_defines_counts() {
         beside_a_joined_choice(&copy, "")
     };
     for flag in [
-        "escape", "Math", "name", "status", "event", "top", "Temporal",
+        "escape",
+        "Math",
+        "name",
+        "status",
+        "event",
+        "top",
+        "Temporal",
+        "CloseEvent",
+        "EventSource",
+        "Storage",
+        "URLPattern",
     ] {
         for off in ["z = false".to_string(), format!("{flag} = false")] {
             let code = copy(flag, &off);
@@ -1257,6 +1267,71 @@ fn a_free_flag_that_text_or_an_unknown_key_may_set_counts() {
         "k(\"ww\");",
     ] {
         let code = format!("{copy}\n{harmless}");
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
+}
+
+const SAVED_COPY: &str = "if (g) {\nvar q = f ? function () {\n  if (g) {\n    var y = g.apply(t, arguments);\n    g = null;\n    return y;\n  }\n} : function () {};\nf = false;\nreturn q;\n}\n";
+
+fn behind_a_wrapper(function: &str, returned: &str) -> String {
+    let joined =
+        format!("var r = f ? {ONE_LINE_TARGET} : function () {{}};\nf = false;\nreturn r;\n");
+    let function = function.replace("BODY", &format!("{SAVED_COPY}{joined}"));
+    format!(
+        "var c = function () {{\nvar f = true;\nvar g;\n{function}\n{returned}\n}}();\n{READER}"
+    )
+}
+
+#[test]
+fn a_copy_counts_when_a_wrapper_can_keep_the_callback() {
+    const NAMED: &str = "function h(t, fn) {\nBODY}";
+    for (function, returned) in [
+        (NAMED, "return function (a, b) { g = b; return h(a, b); };"),
+        (NAMED, "return (a, b) => { g = b; return h(a, b); };"),
+        (NAMED, "return (a, b) => (g = b, h(a, b));"),
+        (NAMED, "return { m(a, b) { g = b; return h(a, b); } }.m;"),
+        (
+            NAMED,
+            "return function (a, b) { return function (d, e) { g = e; return h(d, e); }(a, b); };",
+        ),
+        (NAMED, "return function (...a) { g = a[1]; return h(...a); };"),
+        (NAMED, "return h.bind(null);"),
+        (NAMED, "return k ? h : function (a, b) { g = b; return h(a, b); };"),
+        (
+            "var h = function (t, fn) {\nBODY};",
+            "return function (a, b) { g = b; return h(a, b); };",
+        ),
+        (
+            "",
+            "var h;\nreturn h = function (t, fn) {\nBODY}, function (a, b) { g = b; return h(a, b); };",
+        ),
+        (
+            "",
+            "return function (a, b) { g = b; return function (t, fn) {\nBODY}(a, b); };",
+        ),
+        ("", "return function (t, fn, z = g = fn) {\nBODY};"),
+    ] {
+        let returned = returned.replace(
+            "BODY",
+            &format!("{SAVED_COPY}var r = f ? {ONE_LINE_TARGET} : function () {{}};\nf = false;\nreturn r;\n"),
+        );
+        let code = behind_a_wrapper(function, &returned);
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+}
+
+#[test]
+fn a_copy_in_the_function_a_controller_returns_does_not_count() {
+    let handed = format!("function (t, fn) {{\n{SAVED_COPY}var r = f ? {ONE_LINE_TARGET} : function () {{}};\nf = false;\nreturn r;\n}}");
+    for returned in [
+        format!("return {handed};"),
+        format!("return ({handed});"),
+        format!("return k(), {handed};"),
+        format!("if (k) {{\nreturn {handed};\n}}"),
+        format!("return k ? {handed} : {handed};"),
+        format!("switch (k) {{\ncase 1:\nreturn {handed};\n}}"),
+    ] {
+        let code = behind_a_wrapper("", &returned);
         assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
     }
 }

@@ -175,14 +175,20 @@ fixture that then joins the differential.
   ever set to a constant that counts as false, when the handed-out function names `fn` only inside a
   joined target and does not reach its arguments another way, or when the copy stands outside every
   handed-out function the check recognises. It does not hold when the script could switch `f` on out
-  of sight: `f` is a name the language or a host defines (`escape`, `name`, `status`, `Math`); it is
-  spelled as a property, or as a word in a string or template that untwist can read, joined pieces
-  and constant variables included; the script mentions `eval` in any form or holds a `with`; it
+  of sight: `f` is a name the language or a host defines (`escape`, `name`, `status`, `Math`), as far
+  as untwist's lists of such names go: they are finite, and a host can define a name that is not on
+  them; it is spelled as a property, or as a word in a string or template that untwist can read, joined pieces
+  and constant variables included; the script spells `eval` as a name, a property or a
+  word in such a string, or holds a `with` (an `eval` reached under a key put together at run time,
+  `globalThis[["ev", "al"].join("")]`, is not seen); it
   writes an unknown key on the global object (`globalThis[k()] = …`); or another script given in the
   same run writes `f`. A copy that forwards the real `c` and `fn` counts whatever its
-  flag. A copy that tests the controller's own `f` does not count when the handed-out function names
-  `fn` only inside the joined target and does not reach its arguments another way: the callback that
-  reads the text runs only through `fn`, so no call that hands out the copy ever reads it. "Another
+  flag. A copy that tests the controller's own `f` does not count when it stands in the function the
+  controller itself returns, and that function names `fn` only inside the joined target and does not
+  reach its arguments another way: the callback that reads the text runs only through `fn`, so no
+  call that hands out the copy ever reads it. In a function the controller only calls or returns by
+  name the copy counts, because a wrapper around it can keep the callback
+  (`return function (a, b) { saved = b; return h(a, b); }`). "Another
   way" is `arguments` itself, or the name `arguments` or `caller` spelled anywhere as a property or
   in readable text (`h.arguments[1]`, `leak.caller`), in this script or another one of the same run.
   A reset to `undefined` counts only while the script neither binds nor assigns that name and
@@ -195,12 +201,23 @@ fixture that then joins the differential.
     it. The copy then calls `fn` by its own name from a function the check does not recognise as
     handed out (four parameters, another statement between the choice and the reset, a function
     called in place), or through another name inside the handed-out one. `f` is switched on by a
-    script that was not given in the same run, by text put together at run time
-    (`new Function(k())`), or by an unknown key written through another name of the global object or
-    a definer (`var g = globalThis; g[k()] = true`, `Object.assign(globalThis, k())`).
+    script that was not given in the same run; or, in this script or another one of the run, by text
+    put together at run time (`new Function(k())`, also through another name of `Function` or
+    `.constructor`), or by an unknown key written through another name of the global object or a
+    definer (`var g = globalThis; g[k()] = true`, `Object.assign(globalThis, k())`).
   - A copy behind the controller's own `f` in a function whose callback is read through a key
-    untwist cannot work out (`h[k()][1]` for `h.arguments[1]`), or by a script that was not given in
-    the same run (`leak.caller.arguments[1]`).
+    untwist cannot work out or, with `--no-deobfuscate --no-unminify`, has not folded
+    (`h[k()][1]` or `h[["argu", "ments"].join("")][1]` for `h.arguments[1]`), in this script or
+    another one of the run, or by a script that was not given in the same run
+    (`leak.caller.arguments[1]`).
+  - Two controllers with a reader each, where the second one's wrapper keeps its callback in a variable
+    that a copy in the first one calls, and both readers assign the same `n`.
+  - A controller variable replaced through the global object in a classic script (`globalThis.c = …`,
+    `this.c = …`, `Object.assign(globalThis, { c: … })`, `Reflect.set`, a computed key): the
+    controller the script assigns by name is checked, the one that runs is not. The same holds when
+    another script of the page assigns `c`. In a module the two are different variables.
+  - A reader whose callback is not written directly as the argument
+    (`n = c(this, s = function () { … })`): it is not seen as a reader.
   - A controller in one script whose reader is in another, given together or apart. Each script is
     judged alone: the reader's script is passed through, but the controller's script holds no reader,
     so it is reformatted.

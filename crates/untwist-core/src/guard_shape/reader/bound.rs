@@ -12,11 +12,14 @@ use rustc_hash::FxHashMap;
 use super::super::controller::{
     chosen_function, handed_out_params, handed_out_target, is_a_target_of, Forwarded,
 };
+use super::returned::is_returned_by;
 use super::unseen::{is_plain_data, Unseen};
 use super::{names, Printed};
 use crate::host_globals::{is_host_global, is_host_global_property};
 use crate::semantic::{is_foreign_global, keyed_by_another_input};
 use crate::visit_js::{walk_js, VisitJs};
+
+const MORE_HOST_NAMES: [&str; 4] = ["CloseEvent", "EventSource", "Storage", "URLPattern"];
 
 const READER_PARAMS: std::ops::RangeInclusive<usize> = 2..=3;
 
@@ -26,12 +29,13 @@ pub(super) struct Verdict {
     pub(super) skipped_free_flag: bool,
 }
 
-pub(super) fn judge_handed_out(
-    value: &Expression<'_>,
+pub(super) fn judge_handed_out<'a>(
+    value: &Expression<'a>,
     printed: Printed<'_>,
     flags: Option<Flags<'_>>,
 ) -> Verdict {
     let mut handed = HandedOut {
+        value,
         printed,
         flags,
         skipped_free_flag: false,
@@ -123,10 +127,14 @@ impl Flags<'_> {
 }
 
 fn is_known_or_foreign(name: &str) -> bool {
-    is_foreign_global(name) || is_host_global(name) || is_host_global_property(name)
+    is_foreign_global(name)
+        || is_host_global(name)
+        || is_host_global_property(name)
+        || MORE_HOST_NAMES.contains(&name)
 }
 
-struct HandedOut<'a, 't> {
+struct HandedOut<'a, 'v, 't> {
+    value: &'v Expression<'a>,
     printed: Printed<'t>,
     flags: Option<Flags<'t>>,
     skipped_free_flag: bool,
@@ -137,7 +145,7 @@ struct HandedOut<'a, 't> {
     broken: bool,
 }
 
-impl<'a> VisitJs<'a> for HandedOut<'a, '_> {
+impl<'a> VisitJs<'a> for HandedOut<'a, '_, '_> {
     crate::hooks!(
         visit_function,
         visit_conditional_expression,
@@ -180,7 +188,7 @@ impl<'a> VisitJs<'a> for HandedOut<'a, '_> {
     }
 }
 
-impl<'a> HandedOut<'a, '_> {
+impl<'a> HandedOut<'a, '_, '_> {
     fn is_off(&self, flags: Flags<'_>, test: &Expression<'_>) -> bool {
         let confined = self.confined_flag.is_some() && flags.hides_arguments();
         confined && self.shares_the_confined_flag(test)
@@ -202,10 +210,13 @@ impl<'a> HandedOut<'a, '_> {
             flag: None,
             found: false,
         };
+        mentions.visit_formal_parameters(&handed_out.params);
         mentions.visit_function_body(handed_out.body.as_ref()?);
-        (self.printed.on_one_line(target.span) && !mentions.found)
-            .then_some(mentions.flag)
-            .flatten()
+        (self.printed.on_one_line(target.span)
+            && !mentions.found
+            && is_returned_by(self.value, handed_out.span))
+        .then_some(mentions.flag)
+        .flatten()
     }
 }
 

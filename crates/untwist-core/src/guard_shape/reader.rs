@@ -14,6 +14,7 @@ use crate::parse::{has_error, parse_program};
 
 mod bound;
 mod pattern;
+mod returned;
 mod unseen;
 
 use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, Flags};
