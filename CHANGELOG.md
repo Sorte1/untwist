@@ -212,9 +212,9 @@ WebAssembly:
   (`const k = "JSON"; lib.thing[k] = myJSON`, also through `Object.defineProperty`), and when `Object`
   itself is replaced this way (`Object.assign(lib.thing, { Object: myObject })`) and a later
   `Object.assign` call then replaces a built-in. For `Object`, writing the name out
-  (`lib.thing.Object = myObject`) is not enough within one script. Nor is it always handled when other code hands out the built-in
-  object itself (`JSON`, `String.prototype`, `Array.prototype`) and a method on it is replaced. 0.9.0
-  does the same.
+  (`lib.thing.Object = myObject`) is not enough within one script. Nor is it always handled when other
+  code hands out the built-in object itself (`JSON`, `String.prototype`, `Array.prototype`) and a
+  method on it is replaced. 0.9.0 does the same.
 - Error message text: in `[function () { x; return 1 }].m()`, turning the surrounding function into an
   arrow makes the message repeat `(intermediate value)`. In both lanes, `new (P || (P =
   Promise))(...)` becomes `new (P ||= Promise)(...)`, so the message says `P is not a constructor`
