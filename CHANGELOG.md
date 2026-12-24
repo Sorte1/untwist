@@ -188,8 +188,12 @@ WebAssembly:
 - Default lane, also with one script: a value that comes straight out of an unknown call or off an
   event (`getW()`, `e.composedPath().pop()`, `e.relatedTarget`, `e.detail`) is never taken for the
   window. When it is the window and a built-in is replaced through it under a computed key
-  (`w[k] = ...`), the output can be wrong. A key written out (`w.JSON = ...`) is handled. 0.9.0 does
-  the same.
+  (`w[k] = ...`), the output can be wrong. A key written out (`w.JSON = ...`) is handled. The same is
+  not handled when the built-in is replaced through `Object.assign` or `Object.defineProperties`, even
+  with the name written out: after `Object.assign(getW(), { JSON: myJSON })`, calls to `JSON.parse` can
+  still be folded with the old `JSON`. Nor is it always handled when other code hands out the built-in
+  object itself (`JSON`, `String.prototype`, `Array.prototype`) and a method on it is replaced. 0.9.0
+  does the same.
 - Error message text: in `[function () { x; return 1 }].m()`, turning the surrounding function into an
   arrow makes the message repeat `(intermediate value)`. In both lanes, `new (P || (P =
   Promise))(...)` becomes `new (P ||= Promise)(...)`, so the message says `P is not a constructor`
