@@ -15,6 +15,7 @@ use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::is_constant_binding;
 
+use super::dead_rebind::is_rebound_object;
 use super::keys::key_assignment;
 use super::{cff_props, single_declarator};
 
@@ -65,6 +66,7 @@ fn const_declarator<'k, 'a>(
 struct AliasSearch<'s, 'a> {
     scoping: &'s Scoping,
     extended: bool,
+    may_rebind: bool,
     found: FxHashMap<SymbolId, Collapse<'a>>,
 }
 
@@ -140,6 +142,8 @@ impl<'a> VisitJs<'a> for AliasSearch<'_, 'a> {
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         for start in 0..it.len() {
             self.run_at(&it[start..]);
+            self.may_rebind =
+                self.may_rebind || self.extended && is_rebound_object(&it[start..], self.scoping);
         }
         walk_js::walk_statements(self, it);
     }
@@ -241,20 +245,44 @@ fn collapsible(scoping: &Scoping, symbol: SymbolId, seen: usize) -> bool {
             .all(|reference| !scoping.get_reference(*reference).is_write())
 }
 
-pub(super) fn collapse_object_aliases<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> usize {
+pub(super) struct Collapsed {
+    pub(super) changes: usize,
+    pub(super) may_rebind: bool,
+}
+
+pub(super) fn collapse_object_aliases<'a>(
+    program: &mut Program<'a>,
+    cx: &mut Cx<'a, '_>,
+) -> Collapsed {
     if untwist_core::semantic::scope_hazard(cx.scoping()).is_some() {
-        return 0;
+        return Collapsed {
+            changes: 0,
+            may_rebind: true,
+        };
     }
     let mut search = AliasSearch {
         scoping: cx.scoping(),
         extended: cx.opts.extended,
+        may_rebind: false,
         found: FxHashMap::default(),
     };
     search.visit_program(program);
-    let mut collapses = search.found;
-    if collapses.is_empty() {
-        return 0;
+    let may_rebind = search.may_rebind;
+    let changes = match search.found.is_empty() {
+        true => 0,
+        false => collapse_found(program, search.found, cx),
+    };
+    Collapsed {
+        changes,
+        may_rebind,
     }
+}
+
+fn collapse_found<'a>(
+    program: &mut Program<'a>,
+    mut collapses: FxHashMap<SymbolId, Collapse<'a>>,
+    cx: &mut Cx<'a, '_>,
+) -> usize {
     let mut shadowing = Shadowing {
         scoping: cx.scoping(),
         collapses: &collapses,

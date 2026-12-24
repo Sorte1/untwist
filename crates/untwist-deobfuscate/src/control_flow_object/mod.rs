@@ -705,13 +705,15 @@ impl<'a> Pass<'a> for ControlFlowObject<'a> {
         self.pending.clear();
         self.block_functions = BlockFunctions::default();
         let collapsed = alias::collapse_object_aliases(program, cx);
-        self.collapsed = collapsed > 0;
+        self.collapsed = collapsed.changes > 0;
         if self.collapsed {
-            cx.changed_by(collapsed);
+            cx.changed_by(collapsed.changes);
             return;
         }
-        let removed = remove_dead_rebinds(program, cx);
-        cx.changed_by(removed);
+        if collapsed.may_rebind {
+            let removed = remove_dead_rebinds(program, cx);
+            cx.changed_by(removed);
+        }
         let applied = inline_declared_objects(program, cx);
         cx.changed_by(applied);
     }

@@ -82,6 +82,10 @@ fn rebound_object<'p>(
     })
 }
 
+pub(super) fn is_rebound_object<'p>(statements: &'p [Statement<'p>], scoping: &Scoping) -> bool {
+    rebound_object(statements, scoping).is_some()
+}
+
 struct Search<'s, 'p> {
     scoping: &'s Scoping,
     found: Vec<ReboundObject<'p>>,
