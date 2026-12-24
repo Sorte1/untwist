@@ -156,45 +156,69 @@ fn sole_param<'k>(function: &'k Function<'_>) -> Option<&'k str> {
     }
 }
 
-fn hands_out_its_checker(block: &BlockStatement<'_>, param: &str, checker: &str) -> bool {
-    let [Statement::IfStatement(choice)] = block.body.as_slice() else {
-        return false;
+struct HandedOut<'n> {
+    checkers: &'n [&'n str],
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for HandedOut<'_> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_arrow_function_expression,
+        visit_class,
+        visit_return_statement
+    );
+
+    fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
+
+    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
+
+    fn visit_class(&mut self, _it: &Class<'a>) {}
+
+    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
+        self.found |= matches!(&it.argument, Some(Expression::Identifier(id))
+            if self.checkers.contains(&id.name.as_str()));
+    }
+}
+
+fn checker_name<'k>(statement: &'k Statement<'_>) -> Option<&'k str> {
+    let Statement::FunctionDeclaration(checker) = statement else {
+        return None;
     };
-    let Expression::Identifier(test) = &choice.test else {
-        return false;
-    };
-    let returned = match &choice.consequent {
-        Statement::BlockStatement(block) => match block.body.as_slice() {
-            [Statement::ReturnStatement(returned)] => Some(returned),
-            _ => None,
-        },
-        Statement::ReturnStatement(returned) => Some(returned),
+    sole_param(checker)?;
+    checker.id.as_ref().map(|id| id.name.as_str())
+}
+
+fn guarded_block<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k BlockStatement<'a>> {
+    match statement {
+        Statement::TryStatement(guarded) if guarded.handler.is_some() => Some(&guarded.block),
         _ => None,
-    };
-    test.name == param
-        && returned.is_some_and(|returned| {
-            matches!(&returned.argument, Some(Expression::Identifier(id)) if id.name == checker)
-        })
+    }
 }
 
 fn checks_its_own_text(function: &Function<'_>) -> bool {
-    let Some(param) = sole_param(function) else {
+    if sole_param(function).is_none() {
         return false;
-    };
+    }
     let Some(body) = &function.body else {
         return false;
     };
-    let [Statement::FunctionDeclaration(checker), Statement::TryStatement(guarded)] =
-        body.statements.as_slice()
-    else {
+    let mut attempts = body.statements.iter().filter_map(guarded_block).peekable();
+    if attempts.peek().is_none() {
         return false;
-    };
-    let Some(name) = checker.id.as_ref().map(|id| id.name.as_str()) else {
+    }
+    let checkers: Vec<&str> = body.statements.iter().filter_map(checker_name).collect();
+    if checkers.is_empty() {
         return false;
+    }
+    let mut handed = HandedOut {
+        checkers: &checkers,
+        found: false,
     };
-    sole_param(checker).is_some()
-        && guarded.handler.is_some()
-        && hands_out_its_checker(&guarded.block, param, name)
+    for block in attempts {
+        handed.visit_block_statement(block);
+    }
+    handed.found
 }
 
 fn freezes(function: &Function<'_>) -> bool {

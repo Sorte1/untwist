@@ -501,7 +501,10 @@ unminify pass, on the program as the deobfuscate stage left it.
   own keys: an arrow is not constructible and has no `prototype`, `arguments` or `caller` own
   property. Default and safe modes leave such callbacks alone; a function expression bound to a
   constant that is only ever called directly (`f(…)`) becomes an arrow in every mode outside the conservative comparison mode,
-  since nothing can tell.
+  since nothing can tell. The exception is code that tests its own text: obfuscator.io's debug
+  protection hands out its inner function and tests that text against `function *\( *\)`, so no arrow
+  is written inside a one-parameter function that declares a one-parameter function and returns it
+  from a `try` with a `catch`, whatever branches or statements dead-code injection puts around them.
 
 ## Destructuring
 
