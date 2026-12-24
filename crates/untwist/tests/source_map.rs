@@ -6,6 +6,7 @@ const STRING_ARRAY: &str =
 const CONTROL_FLOW: &str =
     include_str!("../../../fixtures/reference/deobfuscate/obfuscator.io-control-flow.js");
 const WEBPACK_4: &str = include_str!("../../../fixtures/reference/unpack/webpack-4.js");
+const LINE_BREAK_TEST: &str = include_str!("data/printed_line_tests/terser.js");
 const MODULE_VALUE: &str = "console.log(e);";
 const MODULE_EXPORTS: &str = "console.log(e.exports);";
 
@@ -406,6 +407,22 @@ fn a_map_stays_on_the_code_after_a_string_with_escaped_hidden_characters() {
             source_text_at(source, origin)
         );
     }
+}
+
+#[test]
+fn a_statement_after_a_joined_line_break_test_maps_to_its_source() {
+    let output = Pipeline::new(Options {
+        source_map: true,
+        ..Options::default()
+    })
+    .run(LINE_BREAK_TEST);
+    let code = output.code();
+    assert!(code.contains("function () {return 0;}"), "{code}");
+    let map = output.source_maps[0].as_ref().expect("a map");
+    assert_in_range(map, code, LINE_BREAK_TEST);
+    let (line, column) = position_of(code, "D.done = true");
+    let source = source_text_at(LINE_BREAK_TEST, original_at(map, line, column));
+    assert!(source.starts_with("D.done=!0"), "{source}");
 }
 
 fn unsafe_lane() -> Options {

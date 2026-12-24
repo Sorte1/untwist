@@ -1,7 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_syntax::operator::{BinaryOperator, UpdateOperator};
 
-use super::state::{is_counters, this_assignment_value, STATE_SLOTS};
+use super::state::{is_counters, this_assignment_value, STATE_HEAD, STATE_SLOTS, STATE_TAIL};
 use super::{has_no_params, is_named, is_number, param_name, returned};
 use crate::ast_util::prop::member_parts;
 
@@ -9,6 +9,7 @@ const EVAL: &str = "eval";
 const REGEXP: &str = "RegExp";
 const TEST: &str = "test";
 const TO_STRING: &str = "toString";
+const NOT_TEXT: &str = "\u{FFFD}";
 
 pub(crate) struct Stored<'k, 'a> {
     pub(crate) word: &'k Function<'a>,
@@ -53,8 +54,8 @@ fn state_slots<'k, 'a>(
     let spelled = word_function(spelled, refused)?;
     let shaped = is_named(param, refused.first()?)
         && is_counters(counts)
-        && is_text(start, refused)
-        && is_text(end, refused);
+        && may_spell(start, STATE_HEAD, refused)
+        && may_spell(end, STATE_TAIL, refused);
     let slots = Slots {
         seed,
         counters,
@@ -105,6 +106,25 @@ fn is_alias(statement: &Statement<'_>, refused: &[&str]) -> bool {
             && matches!(&declarator.init, Some(Expression::Identifier(id))
                 if !refused.contains(&id.name.as_str()))
     })
+}
+
+fn may_spell(expr: &Expression<'_>, known: &str, refused: &[&str]) -> bool {
+    is_text(expr, refused) && constant_text(expr).is_none_or(|text| text == known)
+}
+
+fn constant_text(expr: &Expression<'_>) -> Option<String> {
+    let mut text = String::new();
+    let mut open = vec![expr];
+    while let Some(expr) = open.pop() {
+        match expr.without_parentheses() {
+            Expression::StringLiteral(part) => {
+                text.push_str(part.value.as_str().unwrap_or(NOT_TEXT))
+            }
+            Expression::BinaryExpression(sum) => open.extend([&sum.right, &sum.left]),
+            _ => return None,
+        }
+    }
+    Some(text)
 }
 
 fn is_text(expr: &Expression<'_>, refused: &[&str]) -> bool {

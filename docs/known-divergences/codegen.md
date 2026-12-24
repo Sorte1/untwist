@@ -140,10 +140,23 @@ fixture that then joins the differential.
   and in a layered program `X` can hold a layer's console disable. Printed across lines, the test skips the
   check. It is joined only in this shape: no `else`, nothing else in the block, `X` ends with its five
   state assignments, `m` counts the regex test down, and `D` is stored in `X` and otherwise only called.
-  The three texts of the state may still be encoded, as string constants, `+` and calls to plain names. Every other line-break test is printed
+  The checker's word function (`function () { return "newState"; }`, whose text the regex reads) then
+  keeps the input's one line too. The two halves of the regex, when they are constants, must be
+  obfuscator.io's; they and the word may still be encoded, as `+` and calls to plain names with
+  constant arguments. Every other line-break test is printed
   across lines and answers "several lines", also where the input held it on one line. Since the check now
   runs as in the input, an output can hang, throw or stay silent where the input does, although it ended
   quietly in 0.9.0 (`reflow_line_break_tests.rs`, `printed_line_tests.rs`).
+- **Known gap: a state check with an encoded regex of its own.** A regex that is still encoded cannot be
+  compared, and the check is joined as if it were obfuscator.io's. Hand-written code such as
+  `this.d = k(0); this.e = k(1);`, where `k` returns the halves of `/function\(\)\{return'newState';\}/`,
+  passes its check in the input and fails it in the output, which prints the word function as
+  `function () {return "newState";}`. No obfuscator.io output has another regex, and leaving encoded
+  checks alone breaks real layered files.
+- **An input that fails its own state check may finish in the output.** Where a second layer rewrote the
+  word function (`function(){return t['c' + 'W'];}`), the regex fails and the input fills the heap.
+  The output resolves the word and prints it as the regex expects, so the check passes and the
+  program ends. 0.9.0 does the same (`printed_line_tests.rs`).
 - **A G1 check whose read target would still print across lines passes the input through.**
   The G1 templates above are a recogniser, so a near-miss used to leave the target across lines
   and the output hung (javascript-obfuscator 5.10.1 with dead-code injection, R51-SD). Every input

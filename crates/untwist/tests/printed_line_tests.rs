@@ -10,6 +10,10 @@ const LAYERED: [&str; 10] = [
     "n3-s119", "n3-s129",
 ];
 
+const RIGHT_UNDER_UNSAFE: [&str; 3] = ["n3-s112", "n3-s119", "n3-s122"];
+
+const TERSER: &str = include_str!("data/printed_line_tests/terser.js");
+
 const CHECKED: &str = r#"var D=function(n){if(D['done']===undefined){const X=function(v){console.log('made');this['a']=v;this['b']=[0x1,0x0,0x0];this['c']=function(){return'newState'};this['d']='\x5cw+\x20*\x5c(\x5c)\x20*{\x5cw+\x20*';this['e']='[\x27|\x22].+[\x27|\x22]\x3b?\x20*}';};X['prototype']['m']=function(){const r=new RegExp(this['d']+this['e']);const s=r['test'](this['c']['toString']())?--this['b'][0x1]:--this['b'][0x0];return this['n'](s);};X['prototype']['n']=function(v){if(!Boolean(~v)){return v;}return this['o'](this['a']);};X['prototype']['o']=function(v){for(let i=0x0,l=this['b']['length'];i<l;i++){this['b']['push'](Math['round'](Math['random']()));l=this['b']['length'];}return v(this['b'][0x0]);};if((''+function(){return 0x0;})['indexOf']('\x0a')===-0x1){new X(D)['m']();}D['done']=!![];}return n;};console.log(D(0x5));"#;
 
 const ACROSS_LINES: &str = "if ((\"\" + function () {\n  return 0;\n}).indexOf(\"\\n\") === -1) {\n  console.log(\"one line\");\n} else {\n  console.log(\"several lines\");\n}\n";
@@ -76,21 +80,84 @@ fn wrong_in(node: &Path, name: &str, source: &str, lanes: Vec<Lane>) -> Vec<Stri
         .collect()
 }
 
+fn layered(name: &str) -> String {
+    let path = format!(
+        "{}/tests/data/printed_line_tests/{name}.js",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn unsafe_lane_only() -> Vec<Lane> {
+    let lanes = lanes().into_iter();
+    lanes.filter(|(name, _)| *name == "unsafe").collect()
+}
+
 #[test]
 fn a_layered_program_whose_checker_tests_for_a_line_break_prints_like_its_input() {
     let Some(node) = node_or_skip() else { return };
-    let wrong: Vec<String> = LAYERED
+    let default = LAYERED.iter().flat_map(|name| {
+        let lanes = without_the_unsafe_lane();
+        wrong_in(&node, name, &layered(name), lanes)
+    });
+    let under_unsafe = RIGHT_UNDER_UNSAFE
         .iter()
-        .flat_map(|name| {
-            let path = format!(
-                "{}/tests/data/printed_line_tests/{name}.js",
-                env!("CARGO_MANIFEST_DIR")
-            );
-            let source = std::fs::read_to_string(path).unwrap();
-            wrong_in(&node, name, &source, without_the_unsafe_lane())
-        })
-        .collect();
+        .flat_map(|name| wrong_in(&node, name, &layered(name), unsafe_lane_only()));
+    let wrong: Vec<String> = default.chain(under_unsafe).collect();
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn a_check_minified_by_terser_still_runs() {
+    let Some(node) = node_or_skip() else { return };
+    let wrong = wrong_in_any_lane(&node, "terser", TERSER);
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+fn with_a_bounded_failure(source: &str) -> String {
+    let start = source.find("for(let i=0x0").unwrap();
+    let end = source[start..].find("};if(").unwrap() + start;
+    format!(
+        "{}console.log('bad');return 0x0;{}",
+        &source[..start],
+        &source[end..]
+    )
+}
+
+#[test]
+fn control_a_check_with_a_regex_of_its_own_prints_like_its_input() {
+    let Some(node) = node_or_skip() else { return };
+    let head = "'\\x5cw+\\x20*\\x5c(\\x5c)\\x20*{\\x5cw+\\x20*'";
+    let tail = "'[\\x27|\\x22].+[\\x27|\\x22]\\x3b?\\x20*}'";
+    let source = with_a_bounded_failure(CHECKED).replace("console.log('made');", "");
+    assert_eq!(
+        (source.matches(head).count(), source.matches(tail).count()),
+        (1, 1)
+    );
+    let source = source
+        .replace(head, "'function\\x5c(\\x5c)\\x5c{return\\x27'")
+        .replace(tail, "'newState\\x27\\x5c}'");
+    let wrong = wrong_in_any_lane(&node, "own regex", &source);
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn a_word_function_that_fails_the_check_in_the_input_passes_it_in_the_output() {
+    let Some(node) = node_or_skip() else { return };
+    let source = with_a_bounded_failure(CHECKED).replace(
+        "function(){return'newState'}",
+        "function () { return 'newState'; }",
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let printed = |code: &str| printed_as_commonjs(&node, dir.path(), code);
+    assert_eq!(printed(&source), Ok("made\nbad\n5\nexit 0\n".to_string()));
+    for (lane, transform) in lanes() {
+        assert_eq!(
+            printed(&transform(&source)),
+            Ok("made\n5\nexit 0\n".to_string()),
+            "{lane}"
+        );
+    }
 }
 
 #[test]

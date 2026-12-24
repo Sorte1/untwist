@@ -1,6 +1,6 @@
 use untwist_core::parse::parse_program;
 use untwist_core::print::{print, PrintStyle};
-use untwist_core::reflow::reflow_tallied;
+use untwist_core::reflow::{reflow_tallied, LineTests};
 
 const ONE_LINE: &str = "(\"\" + function () {return 0;}).indexOf(\"\\n\") === -1";
 
@@ -195,13 +195,32 @@ fn a_checker_whose_texts_are_still_encoded_is_the_decoders() {
     let encoded = [
         "this.d = f(g(k(\"0x4\", \"UL\"), k(\"0x5\", \"mx\")));",
         "this.d = k(1299, \"2r\") + \"w+\" + k(\"0x5\");",
-        "this.d = \"another text\";",
     ];
     for head in encoded {
         assert!(joins(&with_values(ENCODED_WORD, head)), "{head}");
         assert!(joins(&with_values(SPLIT_WORD, head)), "{head}");
         assert!(joins(&with_values(WORD, head)), "{head}");
     }
+}
+
+#[test]
+fn control_a_checker_with_another_constant_regex_keeps_the_lines() {
+    let tail = r#"this.e = "['|\"].+['|\"];? *}";"#;
+    let other_heads = [
+        "this.d = \"another text\";",
+        "this.d = \"another \" + \"text\";",
+        "this.d = \"function\\\\(\\\\)\\\\{return'\";",
+        "this.d = \"\";",
+    ];
+    for head in other_heads {
+        assert!(!joins(&with_values(WORD, head)), "{head}");
+        assert!(!joins(&with_values(ENCODED_WORD, head)), "{head}");
+    }
+    assert!(!joins(&changed(tail, "this.e = \"newState';\\\\}\";")));
+    assert!(joins(&with_values(
+        WORD,
+        r#"this.d = "\\w+ *\\(\\) " + "*{\\w+ *";"#
+    )));
 }
 
 #[test]
@@ -280,5 +299,19 @@ fn control_a_checker_without_the_regex_step_keeps_the_lines() {
     ];
     for (from, to) in kept {
         assert!(!joins(&changed(from, to)), "{to}");
+    }
+}
+
+#[test]
+fn control_a_printed_text_that_no_longer_matches_the_program_is_left_alone() {
+    let alloc = oxc_allocator::Allocator::default();
+    let parsed = parse_program(&alloc, DECODER);
+    let across = DECODER.replace("{return 0;}", "{\n      return 0;\n    }");
+    let tests = LineTests::of(&parsed.program, &across);
+    assert_eq!(tests.join(across.clone()), DECODER);
+    let doubled = format!("{across}{}", across.replacen("var D", "D", 1));
+    let unreadable = format!("{across}(");
+    for code in [doubled, unreadable, String::new()] {
+        assert_eq!(tests.join(code.clone()), code);
     }
 }
