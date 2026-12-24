@@ -1,6 +1,7 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
+use oxc_span::Span;
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
@@ -8,7 +9,8 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::controller::{
-    chosen_function, handed_out_params, is_a_target_of, is_falsy_constant, Forwarded,
+    chosen_function, handed_out_params, handed_out_target, is_a_target_of, is_falsy_constant,
+    Forwarded,
 };
 use super::{names, Printed};
 
@@ -31,6 +33,7 @@ pub(super) fn judge_handed_out(
         skipped_free_flag: false,
         resets_to_undefined: false,
         open: Vec::new(),
+        confined_flag: None,
         seen: false,
         broken: false,
     };
@@ -137,6 +140,7 @@ struct HandedOut<'a, 't> {
     skipped_free_flag: bool,
     resets_to_undefined: bool,
     open: Vec<Forwarded<'a>>,
+    confined_flag: Option<Ident<'a>>,
     seen: bool,
     broken: bool,
 }
@@ -162,19 +166,82 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
             .then(|| handed_out_params(it))
             .flatten();
         let outer = self.open.len();
+        let confined = params
+            .as_ref()
+            .filter(|_| self.flags.is_some())
+            .and_then(|[_, callee]| self.confining_flag(it, callee.as_str()));
+        let around = std::mem::replace(&mut self.confined_flag, confined);
         self.seen |= params.is_some();
         self.open.extend(params);
         crate::visit_js::walk_js::walk_function(self, it, flags);
         self.open.truncate(outer);
+        self.confined_flag = around;
     }
 
     fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
         let across =
             chosen_function(it).is_some_and(|target| !self.printed.on_one_line(target.span));
-        let free = across && self.flags.is_some_and(|flags| flags.is_never_on(&it.test));
+        let free = across
+            && (self.shares_the_confined_flag(&it.test)
+                || self.flags.is_some_and(|flags| flags.is_never_on(&it.test)));
         self.skipped_free_flag |= free;
         self.broken |= across && !free;
         crate::visit_js::walk_js::walk_conditional_expression(self, it);
+    }
+}
+
+impl<'a> HandedOut<'a, '_> {
+    fn shares_the_confined_flag(&self, test: &Expression<'_>) -> bool {
+        self.confined_flag
+            .as_ref()
+            .is_some_and(|flag| names(test, flag.as_str()))
+    }
+
+    fn confining_flag(&self, handed_out: &Function<'a>, callee: &str) -> Option<Ident<'a>> {
+        let target = handed_out_target(handed_out)?;
+        let mut mentions = Mentions {
+            callee,
+            target: target.span,
+            nested: 0,
+            flag: None,
+            found: false,
+        };
+        mentions.visit_function_body(handed_out.body.as_ref()?);
+        (self.printed.on_one_line(target.span) && !mentions.found)
+            .then_some(mentions.flag)
+            .flatten()
+    }
+}
+
+struct Mentions<'a, 'n> {
+    callee: &'n str,
+    target: Span,
+    nested: u32,
+    flag: Option<Ident<'a>>,
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for Mentions<'a, '_> {
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        if it.span == self.target {
+            return;
+        }
+        self.nested += 1;
+        walk_js::walk_function(self, it, flags);
+        self.nested -= 1;
+    }
+
+    fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
+        if let (Expression::Identifier(flag), Some(target)) = (&it.test, chosen_function(it)) {
+            if target.span == self.target {
+                self.flag = Some(flag.name);
+            }
+        }
+        walk_js::walk_conditional_expression(self, it);
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.found |= it.name == self.callee || it.name == ARGUMENTS && self.nested == 0;
     }
 }
 
@@ -196,6 +263,7 @@ struct Targets<'s, 't> {
     evals: Vec<DirectEval>,
 }
 
+const ARGUMENTS: &str = "arguments";
 const EVAL: &str = "eval";
 const UNDEFINED: &str = "undefined";
 

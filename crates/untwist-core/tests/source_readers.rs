@@ -1030,3 +1030,39 @@ fn a_method_of_the_data_a_controller_variable_holds_is_not_a_controller() {
     );
     assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
 }
+
+fn beside_a_foreign_copy(copy: &str, before: &str) -> String {
+    let joined =
+        format!("var q = f ? {ONE_LINE_TARGET} : function () {{}};\nf = false;\nreturn q;\n");
+    controller(&format!(
+        "{before}if (k(1)) {{\n{copy}}} else {{\n{joined}}}\n"
+    ))
+}
+
+const FOREIGN_COPY: &str = "var x = f ? function () {\n  if (g) {\n    var y = g.apply(j, arguments);\n    g = null;\n    return y;\n  }\n} : function () {};\nf = false;\nreturn x;\n";
+
+#[test]
+fn a_copy_that_cannot_run_the_callback_does_not_count() {
+    let code = format!("{}{READER}", beside_a_foreign_copy(FOREIGN_COPY, ""));
+    assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+}
+
+#[test]
+fn a_copy_counts_when_the_callback_can_run_another_way() {
+    let rows = [
+        (FOREIGN_COPY.to_string(), "fn();\n"),
+        (FOREIGN_COPY.to_string(), "g = fn;\n"),
+        (FOREIGN_COPY.to_string(), "g = arguments[1];\n"),
+        (FOREIGN_COPY.to_string(), "g = (() => arguments[1])();\n"),
+        (FOREIGN_COPY.to_string(), "eval(k);\n"),
+        (FOREIGN_COPY.replace("j, arguments", "fn, arguments"), ""),
+        (FOREIGN_COPY.replace("(g)", "(fn)"), ""),
+    ];
+    for (copy, before) in rows {
+        let code = format!("{}{READER}", beside_a_foreign_copy(&copy, before));
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+    let nested = format!("z = function () {{\n{FOREIGN_COPY}}};\n");
+    let code = format!("{}{READER}", beside_a_foreign_copy("return t;\n", &nested));
+    assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+}
