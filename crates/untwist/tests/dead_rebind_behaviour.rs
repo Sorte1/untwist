@@ -161,3 +161,42 @@ fn a_dead_use_that_runs_again_elsewhere_prints_like_its_input_control() {
         .collect();
     assert_eq!(wrong(&programs), Vec::<String>::new());
 }
+
+const SINK: &str = "function sink(o) { o.s = \"y\"; }\n";
+
+const LIVE_ALIAS_USES: [(&str, &str); 5] = [
+    (
+        "after the branch",
+        "if (T.eq(T.s, \"x\")) { k(\"live\"); } else { DEAD } sink(T); k(String(T.s));",
+    ),
+    (
+        "in a finally",
+        "try { if (T.eq(T.s, \"x\")) { k(\"live\"); return; } else { DEAD } } finally { sink(T); k(String(T.s)); }",
+    ),
+    (
+        "after a label",
+        "out: { if (T.eq(T.s, \"x\")) { k(\"live\"); break out; } else { DEAD } } sink(T); k(String(T.s));",
+    ),
+    (
+        "in a later switch case",
+        "switch (T.s) { case \"x\": if (T.eq(T.s, \"x\")) { k(\"live\"); } else { DEAD } case \"y\": sink(T); k(String(T.s)); }",
+    ),
+    (
+        "in the next round of a loop",
+        "for (var i = 0; i < 2; i++) { if (T.eq(T.s, \"x\")) { k(\"live\"); } else { DEAD k(\"dead ran\"); } sink(T); } k(String(T.s));",
+    ),
+];
+
+#[test]
+fn a_live_use_of_the_alias_alone_prints_like_its_input_control() {
+    let programs: Vec<(String, String)> = LIVE_ALIAS_USES
+        .iter()
+        .flat_map(|(place, body)| {
+            ["c = true; sink(T);", "c = k(1); sink(T);"].map(|dead| {
+                let source = format!("{SINK}{}", repeated(body, dead));
+                (format!("{place}: {dead}"), source)
+            })
+        })
+        .collect();
+    assert_eq!(wrong(&programs), Vec::<String>::new());
+}
