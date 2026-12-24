@@ -265,6 +265,13 @@ fn replacement<'a>(call: &mut CallExpression<'a>, cx: &Cx<'a, '_>) -> Option<Exp
     inlined_operation(call, operator, cx)
 }
 
+fn entered() -> Interest {
+    Interest::ENTER_PROGRAM
+        | Interest::ENTER_STATEMENT
+        | Interest::ENTER_EXPRESSION
+        | Interest::EXIT_FUNCTION
+}
+
 impl<'a> Pass<'a> for InlineImmediateCalls {
     fn name(&self) -> &'static str {
         PASS
@@ -279,7 +286,7 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         if !self.armed {
             return exit.on_expressions(ACTED_ON_EXPRESSIONS);
         }
-        (Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION | Interest::EXIT_FUNCTION | exit)
+        (entered() | exit)
             .on_expressions(PRINTING_EXPRESSIONS)
             .on_statements(ENTERED_STATEMENTS)
     }
@@ -288,13 +295,17 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         if self.armed {
             Interest::NONE
         } else {
-            Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION | Interest::EXIT_FUNCTION
+            entered()
         }
     }
 
     fn reset(&mut self) {
         self.printed = FxHashSet::default();
         self.active = self.armed;
+        self.checked.clear();
+    }
+
+    fn enter_program(&mut self, _program: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {
         self.checked.clear();
     }
 
