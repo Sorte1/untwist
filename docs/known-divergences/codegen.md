@@ -171,8 +171,11 @@ fixture that then joins the differential.
   through when the choice prints across lines, even if joined choices of nested controllers stand
   beside it. A choice whose `f` is bound nowhere in the script and at most set to a constant that
   counts as false does not count (dead-code injection leaves such copies; evaluating one throws or
-  picks the empty function), unless the script
-  holds a direct `eval` or a `with`. Other functions in the controller, such as the copies of other
+  picks the empty function), unless a set flag's name is also spelled as a property or a string
+  (`window.f = true`), or the script
+  holds a direct `eval` or a `with`. A copy that forwards the real `c` and `fn` counts whatever its
+  flag. A reset to `undefined` counts only while the script neither binds nor assigns that name and
+  holds no direct `eval` or `with`. Other functions in the controller, such as the copies of other
   protections that dead-code injection leaves there, may print across lines. The printer joins only
   the first choice it finds, so a controller that holds a second copy, even one that never runs, is
   passed through. Known gaps, where the output hangs and the input runs:

@@ -52,7 +52,7 @@ pub fn source_readers(code: &str) -> SourceReaders {
     if readers.broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() && !readers.doubtful && !tested {
+    if readers.bound.is_empty() && !readers.doubtful && !readers.resets_to_undefined && !tested {
         return SourceReaders::Guarded;
     }
     let semantic = SemanticBuilder::new().build(program).semantic;
@@ -80,8 +80,10 @@ fn settled(program: &Program<'_>, scoping: &Scoping, code: &str) -> bool {
     let mut readers = Readers::new(Some(code));
     readers.flags = Some(flags);
     readers.visit_program(program);
+    let by_name = readers.skipped_free_flag || readers.resets_to_undefined;
     if readers.doubtful
-        || readers.skipped_free_flag && may_be_declared_at_run_time(program, scoping)
+        || readers.resets_to_undefined && !flags.undefined_is_the_global_one()
+        || by_name && may_be_declared_at_run_time(program, scoping)
     {
         return false;
     }
@@ -289,6 +291,7 @@ struct Readers<'t> {
     bound: Vec<Option<ReferenceId>>,
     doubtful: bool,
     skipped_free_flag: bool,
+    resets_to_undefined: bool,
     found: bool,
     broken: bool,
 }
@@ -301,6 +304,7 @@ impl<'t> Readers<'t> {
             bound: Vec::new(),
             doubtful: false,
             skipped_free_flag: false,
+            resets_to_undefined: false,
             found: false,
             broken: false,
         }
@@ -319,6 +323,7 @@ impl<'t> Readers<'t> {
                     let verdict = judge_handed_out(inline, self.printed, self.flags);
                     self.doubtful |= !verdict.guarded;
                     self.skipped_free_flag |= verdict.skipped_free_flag;
+                    self.resets_to_undefined |= verdict.resets_to_undefined;
                 }
             }
         }

@@ -738,6 +738,10 @@ fn a_copy_whose_free_flag_may_be_switched_on_still_counts() {
         "[w] = o;",
         "for (w of o);",
         "eval(k);",
+        "window.w = true;",
+        "window[\"w\"] = true;",
+        "Object.defineProperty(window, \"w\", { value: true });",
+        "Object.assign(window, { w: true });",
     ] {
         let code = format!("{copy}\n{on}");
         assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
@@ -969,4 +973,60 @@ fn a_dead_copy_in_a_controller_called_in_place_does_not_count() {
         let code = format!("{in_place}\n{on}");
         assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
     }
+}
+
+#[test]
+fn a_copy_that_forwards_the_real_function_counts_even_if_its_flag_is_only_switched_off() {
+    for (caller, callee) in [("t", "fn"), ("u", "g")] {
+        let choice = format!("var q = w ? function () {{\n  if ({callee}) {{\n    var y = {callee}.apply({caller}, arguments);\n    {callee} = null;\n    return y;\n  }}\n}} : function () {{}};\nw = false;\nreturn q;\n");
+        let copy = match callee {
+            "fn" => format!("if (t === 1) {{\n{choice}}}\n"),
+            _ => format!("if (t === 1) {{\n  return function (u, g) {{\n{choice}}}(t, fn);\n}}\n"),
+        };
+        let code = beside_a_joined_choice(&copy, "");
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+}
+
+#[test]
+fn a_reset_to_undefined_counts_only_for_the_global_one() {
+    let reset = CONTROLLER_ONE_LINE.replace("fn = null", "fn = undefined");
+    assert_ne!(reset, CONTROLLER_ONE_LINE);
+    let plain = format!("{reset}{READER}");
+    let in_place = {
+        let controller = reset.trim_end().trim_start_matches("var c = ");
+        let reader = READER.replacen(
+            "c(this",
+            &format!("{}(this", controller.trim_end_matches(';')),
+            1,
+        );
+        reader
+    };
+    for code in [plain, in_place] {
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+        for shadowed in [
+            format!("var undefined = 1;\n{code}"),
+            format!("(function (undefined) {{\n{code}}})(1);"),
+            format!("{code}undefined = 1;"),
+            format!("{code}eval(k);"),
+            format!("with (o) {{\n{code}}}"),
+        ] {
+            assert_eq!(
+                source_readers(&shadowed),
+                SourceReaders::Unguarded,
+                "{shadowed}"
+            );
+        }
+    }
+    let null = format!("(function (undefined) {{\n{CONTROLLER_ONE_LINE}{READER}}})();");
+    assert_eq!(source_readers(&null), SourceReaders::Guarded, "{null}");
+}
+
+#[test]
+fn a_method_of_the_data_a_controller_variable_holds_is_not_a_controller() {
+    let code = format!(
+        "{CONTROLLER_ONE_LINE}c = {{}};\nc.m = k;\n{}",
+        READER.replacen("c(this", "c.m(this", 1)
+    );
+    assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
 }

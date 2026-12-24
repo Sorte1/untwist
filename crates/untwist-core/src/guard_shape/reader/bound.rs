@@ -16,6 +16,7 @@ const READER_PARAMS: std::ops::RangeInclusive<usize> = 2..=3;
 
 pub(super) struct Verdict {
     pub(super) guarded: bool,
+    pub(super) resets_to_undefined: bool,
     pub(super) skipped_free_flag: bool,
 }
 
@@ -28,6 +29,7 @@ pub(super) fn judge_handed_out(
         printed,
         flags,
         skipped_free_flag: false,
+        resets_to_undefined: false,
         open: Vec::new(),
         seen: false,
         broken: false,
@@ -35,6 +37,7 @@ pub(super) fn judge_handed_out(
     crate::visit_js::VisitJs::visit_expression(&mut handed, value);
     Verdict {
         guarded: handed.seen && !handed.broken,
+        resets_to_undefined: handed.resets_to_undefined,
         skipped_free_flag: handed.skipped_free_flag,
     }
 }
@@ -55,6 +58,19 @@ impl<'t> Flags<'t> {
 }
 
 impl Flags<'_> {
+    pub(super) fn undefined_is_the_global_one(&self) -> bool {
+        let written = self
+            .scoping
+            .root_unresolved_references()
+            .get(UNDEFINED)
+            .is_some_and(|references| {
+                references
+                    .iter()
+                    .any(|id| self.scoping.get_reference(*id).is_write())
+            });
+        !written && !self.scoping.symbol_names().any(|name| name == UNDEFINED)
+    }
+
     fn is_never_on(&self, flag: &Expression<'_>) -> bool {
         let Expression::Identifier(flag) = flag.without_parentheses() else {
             return false;
@@ -68,18 +84,24 @@ impl Flags<'_> {
                 .scoping
                 .root_unresolved_references()
                 .get(flag.name.as_str())
-                .is_some_and(|references| references.iter().all(|id| self.leaves_off(*id)))
+                .is_some_and(|references| {
+                    references
+                        .iter()
+                        .all(|id| self.leaves_off(*id, flag.name.as_str()))
+                })
     }
 
-    fn leaves_off(&self, reference: ReferenceId) -> bool {
+    fn leaves_off(&self, reference: ReferenceId, name: &str) -> bool {
         !self.scoping.get_reference(reference).is_write()
             || self.switched_off.references.contains(&reference)
+                && !self.switched_off.spelled.contains(name)
     }
 }
 
 #[derive(Default)]
 pub(super) struct SwitchedOff {
     references: FxHashSet<ReferenceId>,
+    spelled: FxHashSet<String>,
 }
 
 impl SwitchedOff {
@@ -99,19 +121,38 @@ impl<'a> VisitJs<'a> for SwitchedOff {
         }
         walk_js::walk_assignment_expression(self, it);
     }
+
+    fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
+        self.spelled.insert(it.name.to_string());
+    }
+
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        self.spelled.extend(it.value.as_str().map(str::to_string));
+    }
 }
 
 struct HandedOut<'a, 't> {
     printed: Printed<'t>,
     flags: Option<Flags<'t>>,
     skipped_free_flag: bool,
+    resets_to_undefined: bool,
     open: Vec<Forwarded<'a>>,
     seen: bool,
     broken: bool,
 }
 
 impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
-    crate::hooks!(visit_function, visit_conditional_expression);
+    crate::hooks!(
+        visit_function,
+        visit_conditional_expression,
+        visit_assignment_expression
+    );
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        self.resets_to_undefined |=
+            it.operator == AssignmentOperator::Assign && names(&it.right, UNDEFINED);
+        crate::visit_js::walk_js::walk_assignment_expression(self, it);
+    }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.broken |= !self.printed.on_one_line(it.span)
@@ -144,6 +185,7 @@ struct Definitions {
     guarded: u32,
     plain: u32,
     skipped_free_flag: bool,
+    resets_to_undefined: bool,
     poisoned: bool,
 }
 
@@ -155,6 +197,7 @@ struct Targets<'s, 't> {
 }
 
 const EVAL: &str = "eval";
+const UNDEFINED: &str = "undefined";
 
 fn with_scopes(scoping: &Scoping) -> bool {
     scoping
@@ -270,7 +313,9 @@ pub(super) fn settle_bound(
     }
     let has_eval = !targets.evals.is_empty();
     targets.wanted.iter().all(|(symbol, found)| {
-        if has_eval && found.skipped_free_flag {
+        if has_eval && (found.skipped_free_flag || found.resets_to_undefined)
+            || found.resets_to_undefined && !flags.undefined_is_the_global_one()
+        {
             return false;
         }
         let writes = scoping
@@ -306,6 +351,7 @@ impl Targets<'_, '_> {
         found.guarded += u32::from(verdict.guarded);
         found.plain += u32::from(is_plain_data(value));
         found.skipped_free_flag |= verdict.skipped_free_flag;
+        found.resets_to_undefined |= verdict.resets_to_undefined;
     }
 }
 
