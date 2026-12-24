@@ -1783,12 +1783,16 @@
   failing `o[w(n)]()` says `o[dec(...)] is not a function` where the input said `o[w(...)] is not a function`, and
   `o[w(106)]()` says `o.missing is not a function` when the call decodes to `"missing"`. The error type and the place
   where it is thrown stay the same. No premise covers this. 0.9.0 does it too.
-- **Known gap: under `--unsafe`, arrow functions inside a kept obfuscator.io debug protection can make the program loop
-  forever.** The protection looks for `function (` in the source text of its own function. When dead code or another
+- **Known gap: arrow functions inside a kept obfuscator.io debug protection can make the program loop forever, in both
+  lanes.** The protection looks for `function (` in the source text of its own function. When dead code or another
   layer keeps the protection in the output, `function-to-arrow` can rewrite the only nested function that matched, the
   check fails, and the program enters an endless loop before it has printed all its lines. In the generated files of
-  `tools/obfuscated/sweep.mjs` with seeds 71 to 75 this happened in 8 cases. In three of them (`rnd018-n3--objects`,
+  `tools/obfuscated/sweep.mjs` with seeds 71 to 75 this happened in 8 cases, all under `--unsafe`. In three of them (`rnd018-n3--objects`,
   seed 72; `rnd039-n2--functions` and `rnd039-n2--console-test`, seed 74) the output prints nothing where the input
   prints its lines, and `--disable function-to-arrow` makes it print what the input prints. The inputs of the other
   five disable the console and print nothing; there the output prints more of the source's lines with
-  `--disable function-to-arrow` than without it. 0.9.0 does the same.
+  `--disable function-to-arrow` than without it. The default lane can be affected too, because a function bound to a
+  constant that is only ever called becomes an arrow in every lane. We have seen that only in a small hand-written
+  file: a checker that holds `const trap = function () { while (true) {} }; return trap();` and is returned by the
+  function around it. Testing its text against `function *\( *\)` gives `true` in the input and `false` in the output
+  of both lanes, and `true` again with `--disable function-to-arrow`. 0.9.0 does the same in all of these.

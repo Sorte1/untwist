@@ -502,7 +502,7 @@ unminify pass, on the program as the deobfuscate stage left it.
   property. Default and safe modes leave such callbacks alone; a function expression bound to a
   constant that is only ever called directly (`f(…)`) becomes an arrow in every mode outside the conservative comparison mode,
   since only code that reads the source text of a function around it can tell. For obfuscator.io's debug protection
-  under `--unsafe` that is a known gap ([deobfuscate.md](deobfuscate.md)).
+  that is a known gap in both lanes ([deobfuscate.md](deobfuscate.md)).
 
 ## Destructuring
 

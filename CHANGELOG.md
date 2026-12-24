@@ -159,10 +159,11 @@ WebAssembly:
   - obfuscator.io, both lanes: an input whose string decoder fails its own check of its source text, for
     example because the file was reformatted over several lines, fills the memory until it fails, while
     the output can pass that check and finish. 0.9.0 does the same.
-  - obfuscator.io, `--unsafe`: a program whose debug protection is left in place can loop forever before
+  - obfuscator.io, both lanes: a program whose debug protection is left in place can loop forever before
     it has printed all its lines, and so print less than the input. Functions inside that protection are
-    rewritten as arrow functions, and its check of its own source text then fails.
-    `--disable function-to-arrow` avoids it. 0.9.0 does the same.
+    rewritten as arrow functions, and its check of its own source text then fails. In generated files we
+    have seen this only with `--unsafe`; in the default lane a small hand-written file shows the failing
+    check. `--disable function-to-arrow` avoids it. 0.9.0 does the same.
   - When a program fails by calling a missing method, the error message may name the string decoder, or
     show the string it returned, where the input's message names a wrapper or alias of the decoder
     (`o[dec(...)] is not a function` instead of `o[w(...)] is not a function`); the error type and the
