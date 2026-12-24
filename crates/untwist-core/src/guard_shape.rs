@@ -28,7 +28,7 @@ fn narrowed() -> bool {
 #[inline]
 pub fn may_be_a_guard(function: &Function<'_>) -> bool {
     let params = function.params.items.len();
-    if params > 2 {
+    if params > 3 {
         return false;
     }
     let Some(body) = &function.body else {
@@ -42,7 +42,7 @@ pub fn may_be_a_guard(function: &Function<'_>) -> bool {
         (0, statements) if cookie::opens_like_a_cookie(statements) => {
             !narrowed() && cookie::cookie_target(statements).is_some()
         }
-        (2, _) => !narrowed() && controller::handed_out_target(function).is_some(),
+        (2 | 3, _) => !narrowed() && controller::handed_out_target(function).is_some(),
         (1, [Statement::ExpressionStatement(only)]) => {
             matches!(only.expression, Expression::SequenceExpression(_))
         }
@@ -81,7 +81,7 @@ pub fn read_target<'k, 'a>(function: &'k Function<'a>) -> Option<&'k Function<'a
             .or_else(|| cookie::cookie_target(statements).filter(|_| !narrowed())),
         (1, _) => state::state_target(function, statements)
             .or_else(|| helper::helper_target(function, statements)),
-        (2, _) if !narrowed() => controller::handed_out_target(function),
+        (2 | 3, _) if !narrowed() => controller::handed_out_target(function),
         _ => None,
     }
 }

@@ -712,6 +712,38 @@ fn a_copy_with_a_free_flag_still_counts_when_code_could_declare_it() {
     }
 }
 
+#[test]
+fn an_injected_copy_whose_free_flag_is_only_ever_switched_off_does_not_count() {
+    for off in ["false", "!1", "null", "void 0", "0"] {
+        let copy = INJECTED_COPY
+            .replace("FLAG", "w")
+            .replace("z = false", &format!("w = {off}"));
+        let code = beside_a_joined_choice(&copy, "");
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
+}
+
+#[test]
+fn a_copy_whose_free_flag_may_be_switched_on_still_counts() {
+    let copy = INJECTED_COPY
+        .replace("FLAG", "w")
+        .replace("z = false", "w = false");
+    let copy = beside_a_joined_choice(&copy, "");
+    for on in [
+        "w = true;",
+        "w = k();",
+        "w = undefined;",
+        "w ||= true;",
+        "w++;",
+        "[w] = o;",
+        "for (w of o);",
+        "eval(k);",
+    ] {
+        let code = format!("{copy}\n{on}");
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+}
+
 const NESTED_CHOICE_WITH_A_FLAG_FROM_ELSEWHERE: &str = "if (typeof t === \"object\") {\n  return function (u, g) {\n    var q = zz ? function () {\n      if (g) {\n        var y = g.apply(u, arguments);\n        g = null;\n        return y;\n      }\n    } : function () {};\n    return q;\n  }(t, fn);\n}";
 
 #[test]
@@ -731,5 +763,210 @@ fn known_gap_a_target_that_forwards_in_another_way_is_not_recognised() {
     for body in bodies {
         let code = behind_a_decoy("if (f) {\nreturn TARGET;\n}", body);
         assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
+}
+
+const OLD_PATTERN_READER: &str = "var n = c(this, function () {
+  return e[k(1)](function () {
+    return !new x[k(2)](f[k(3)])[k(4)](n);
+  });
+});
+n();
+";
+
+fn handed_out_at_once(target: &str) -> [(&'static str, String); 6] {
+    let choice = format!("q = f ? {target} : function () {{}}, f = !1, q");
+    [
+        (
+            "after a declaration",
+            controller(&format!("var q;\nreturn {choice};\n")),
+        ),
+        (
+            "in a branch without a block",
+            controller(&format!("var q;\nif (t !== 4) return {choice};\nz(t);\n")),
+        ),
+        (
+            "in nested branches",
+            controller(&format!(
+                "var q;\n{}",
+                nested(6, format!("return {choice};\n"))
+            )),
+        ),
+        (
+            "behind other steps",
+            controller(&format!("var q;\nreturn k(1), k(2), {choice};\n")),
+        ),
+        (
+            "in a conditional",
+            controller(&format!("var q;\nreturn k(1) ? t : ({choice});\n")),
+        ),
+        (
+            "in an arrow controller",
+            format!("var c = (() => {{\nif (!k(1)) {{\nlet f = !0;\nreturn function (t, fn) {{\nvar q;\nreturn {choice};\n}};\n}}\n}})();\n"),
+        ),
+    ]
+}
+
+#[test]
+fn a_choice_handed_out_in_one_return_is_recognised() {
+    for (one, across) in handed_out_at_once(ONE_LINE_TARGET)
+        .into_iter()
+        .zip(handed_out_at_once(ACROSS_LINES_TARGET))
+    {
+        let guarded = source_readers(&format!("{}{READER}", one.1));
+        assert_eq!(guarded, SourceReaders::Guarded, "{}", one.0);
+        let unguarded = source_readers(&format!("{}{READER}", across.1));
+        assert_eq!(unguarded, SourceReaders::Unguarded, "{}", across.0);
+    }
+}
+
+#[test]
+fn a_reader_that_tests_a_new_pattern_is_seen() {
+    let across = format!("{CONTROLLER_ACROSS_LINES}{OLD_PATTERN_READER}");
+    assert_eq!(source_readers(&across), SourceReaders::Unguarded);
+    let one_line = format!("{CONTROLLER_ONE_LINE}{OLD_PATTERN_READER}");
+    assert_eq!(source_readers(&one_line), SourceReaders::Guarded);
+}
+
+#[test]
+fn a_method_of_a_new_object_that_takes_another_name_reads_no_source() {
+    let reader = OLD_PATTERN_READER.replace("[k(4)](n)", "[k(4)](m)");
+    let code = format!("{CONTROLLER_ACROSS_LINES}{reader}");
+    assert_eq!(source_readers(&code), SourceReaders::None);
+}
+
+fn folded(result: &str, flag_reset: &str, callee_reset: &str, target: &str) -> String {
+    let target = target.replace("fn = null", &format!("fn = {callee_reset}"));
+    let step = format!("return q = f ? {target} : function () {{}}, f = {flag_reset}, q;\n");
+    match result {
+        "declared" => controller(&format!("var q;\n{step}")),
+        "a parameter" => controller(&step).replace("(t, fn)", "(t, fn, q)"),
+        _ => format!("var q;\n{}", controller(&step)),
+    }
+}
+
+#[test]
+fn a_folded_hand_out_is_recognised_whatever_its_resets_and_result() {
+    let resets = ["!1", "false", "null", "void 0", "undefined", "0"];
+    for result in ["declared", "a parameter", "outer"] {
+        for flag_reset in resets {
+            for callee_reset in ["null", "void 0", "undefined"] {
+                let shape = format!("{result}, {flag_reset}, {callee_reset}");
+                let code = |target| {
+                    let controller = folded(result, flag_reset, callee_reset, target);
+                    source_readers(&format!("{controller}{READER}"))
+                };
+                assert_eq!(code(ONE_LINE_TARGET), SourceReaders::Guarded, "{shape}");
+                assert_eq!(
+                    code(ACROSS_LINES_TARGET),
+                    SourceReaders::Unguarded,
+                    "{shape}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_choice_assigned_before_the_reset_and_the_return_is_recognised() {
+    for (result, declaration, params) in [
+        ("declared", "var q;\n", "(t, fn)"),
+        (
+            "declared with others",
+            "var z = {}, q;\nz[k(1)] = k(2);\n",
+            "(t, fn)",
+        ),
+        ("a parameter", "", "(t, fn, q)"),
+        ("outer", "", "(t, fn)"),
+    ] {
+        for close in [
+            "f = false;\nreturn q;\n",
+            "f = null;\nreturn q;\n",
+            "return f = !1, q;\n",
+        ] {
+            let code = |target: &str| {
+                let steps = format!("q = f ? {target} : function () {{}};\n{close}");
+                let body = format!("{declaration}if (k(1)) {{\n{steps}}}\n");
+                source_readers(&format!(
+                    "{}{READER}",
+                    controller(&body).replace("(t, fn)", params)
+                ))
+            };
+            let shape = format!("{result}, {close}");
+            assert_eq!(code(ONE_LINE_TARGET), SourceReaders::Guarded, "{shape}");
+            assert_eq!(
+                code(ACROSS_LINES_TARGET),
+                SourceReaders::Unguarded,
+                "{shape}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_choice_assigned_to_something_else_than_the_returned_name_is_not_recognised() {
+    for steps in [
+        "z = f ? TARGET : function () {};\nf = false;\nreturn q;\n",
+        "q += f ? TARGET : function () {};\nf = false;\nreturn q;\n",
+        "q = f ? TARGET : function () {};\nf = true;\nreturn q;\n",
+        "q = f ? TARGET : function () {};\nreturn q;\n",
+    ] {
+        let body = format!("var q, z;\n{}", steps.replace("TARGET", ONE_LINE_TARGET));
+        let code = format!("{}{READER}", controller(&body));
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{steps}");
+    }
+}
+
+#[test]
+fn a_controller_whose_variable_also_holds_plain_data_is_resolved() {
+    let reused = |controller: &str, other: &str| {
+        let controller = controller.replacen("var c = ", "c = ", 1);
+        source_readers(&format!("var c;\n{controller}{READER}{other}\n"))
+    };
+    for other in ["c = {};", "var c = {};", "c = [];", "c = 1;", "c = \"x\";"] {
+        assert_eq!(
+            reused(CONTROLLER_ONE_LINE, other),
+            SourceReaders::Guarded,
+            "{other}"
+        );
+        assert_eq!(
+            reused(CONTROLLER_ACROSS_LINES, other),
+            SourceReaders::Unguarded,
+            "{other}"
+        );
+    }
+    for other in [
+        "c = k;",
+        "c = k();",
+        "c ||= {};",
+        "[c] = o;",
+        "c = function (a, b) {};",
+    ] {
+        assert_eq!(
+            reused(CONTROLLER_ONE_LINE, other),
+            SourceReaders::Unguarded,
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn a_dead_copy_in_a_controller_called_in_place_does_not_count() {
+    let copy = INJECTED_COPY
+        .replace("FLAG", "w")
+        .replace("z = false", "w = false");
+    let code = beside_a_joined_choice(&copy, "");
+    let (controller, reader) = code.split_once("var n = c(").unwrap();
+    let controller = controller.trim_end().trim_start_matches("var c = ");
+    let controller = controller.trim_end_matches(';');
+    let in_place = format!("var n = {controller}({reader}");
+    assert_eq!(
+        source_readers(&in_place),
+        SourceReaders::Guarded,
+        "{in_place}"
+    );
+    for on in ["w = true;", "eval(k);", "with (o) {\n  k();\n}"] {
+        let code = format!("{in_place}\n{on}");
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
     }
 }

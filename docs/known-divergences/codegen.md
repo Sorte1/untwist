@@ -92,7 +92,12 @@ fixture that then joins the differential.
   `fn[<any key>](c, arguments)` and the reset `fn = null` somewhere outside its nested
   functions. The flag, the empty alternate `function () {}` and the closing `f = false; return
   r` (or `return f = false, r`, hoisted function declarations skipped, unreachable code after it
-  allowed) stay exact. A function of this shape that is not a guard is
+  allowed) stay exact. A minifier folds the choice into the return,
+  `return r = f ? function () {…} : function () {}, f = !1, r` (uglify-js on versions 0.x to 2.x),
+  also as one arm of a conditional or in an `if` without a block, and Untwist's own output splits
+  that again into `r = f ? … : …; f = false; return r`. All of these are matched: `r` may be declared
+  in the function, be its third parameter or belong to an outer scope, `f` may be reset to any
+  constant that counts as false, and `fn` to `null` or `undefined`. A function of this shape that is not a guard is
   printed on one line too; that costs readability, never behaviour, since a one-line print is
   used only when it re-parses to the same tree (`reflow_guard_shapes.rs`,
   `fixtures/self-defending`).
@@ -145,7 +150,8 @@ fixture that then joins the differential.
   chain of at least three calls that passes `n` back in
   (`n.toString().search(r).toString().constructor(n)…`, or the older
   `Q.constructor("return /" + this + "/")().constructor(r).test(n)`; string-array calls in the
-  keys do not matter). The check runs on the final printed text, not on what the reflow meant to
+  keys do not matter), or calls a method of a new object with `n` as its only argument
+  (`new RegExp(r).test(n)`, the no-eval form of versions 0.x to 2.x, whatever the keys). The check runs on the final printed text, not on what the reflow meant to
   print: when the final tree holds a reader, the output is parsed again with scope analysis. `c`
   is resolved by binding, not by name. It must be a `var`/`let`/`const` binding (no parameter,
   function, class, catch or import binding of it, no destructuring) with exactly one value, its
@@ -157,13 +163,15 @@ fixture that then joins the differential.
   the controller. Every two-parameter controller target inside that value, in every branch the
   template matches and at any depth, must be printed without a line break in the output. So must
   every other `f ? function () { … } : function () {}` in that value, and every function in the
-  handed-out function that calls its second parameter with `apply` and then sets it to `null`,
+  handed-out function that calls its second parameter with `apply` and then sets it to `null` or
+  `undefined`,
   whatever picks it (`if`/`else`, a returned `?:`, a flattened `switch`). A choice that is found and
   joined does not vouch for one that is not. That includes the controller's own choice when
   control-flow flattening has moved it into a `switch`: it is not joined, so such a file is passed
   through when the choice prints across lines, even if joined choices of nested controllers stand
-  beside it. A choice whose `f` is bound and written nowhere in the script does not count (dead-code
-  injection leaves such copies; evaluating one throws before it picks a function), unless the script
+  beside it. A choice whose `f` is bound nowhere in the script and at most set to a constant that
+  counts as false does not count (dead-code injection leaves such copies; evaluating one throws or
+  picks the empty function), unless the script
   holds a direct `eval` or a `with`. Other functions in the controller, such as the copies of other
   protections that dead-code injection leaves there, may print across lines. The printer joins only
   the first choice it finds, so a controller that holds a second copy, even one that never runs, is
@@ -175,7 +183,7 @@ fixture that then joins the differential.
     `Reflect.apply(callee, caller, arguments)`, `callee.bind(caller).apply(null, arguments)`,
     `callee?.apply(caller, arguments)`, `callee.apply(this, arguments)`, a call through a copy
     (`var k = callee; callee = null; return k.apply(caller, arguments)`), a reset written as
-    `undefined`, `void 0` or `false`, and a call inside an arrow in the function.
+    `false`, and a call inside an arrow in the function.
   - An `f` that gets its value where this script does not show it, together with such a body or with
     a choice in another two-parameter function inside the handed-out one: through the global object
     (`window["f"] = …`, `Object.defineProperty`), from an indirect `eval` or `new Function`, or in

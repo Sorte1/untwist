@@ -328,7 +328,7 @@ here is not in a catalogue.
 - `ANONYMOUS_SHELL_STRIPPED`: a `function anonymous(...)` shell around the whole program was removed. Nothing to do.
 - `ANONYMOUS_SHELL_KEPT`: such a shell was found but kept, for the reason given. Nothing to do.
 - `ANONYMOUS_SHELL_SCOPED`: the stripped shell's body declares names, so it stays inside a called function. Nothing to do.
-- `GUARD_ON_ONE_LINE`: a surviving self-defending source check reads a function, which was printed on one line so the check still passes. Keep that line as it is when you edit the output.
+- `GUARD_ON_ONE_LINE`: a surviving self-defending source check reads a function, which was printed on one line so that this check still passes; the number says how many. It says nothing about a check untwist does not recognise: if the output hangs or stops early, run the input instead. Keep that line as it is when you edit the output.
 - `GUARD_KEPT_ACROSS_LINES`: a surviving source check reads a function that cannot be printed on one line; the output may hang where the input runs. Keep the input for running and the output for reading.
 - `SOURCE_READER_UNGUARDED`: a source check reads a function the output would print across lines; the input was passed through unchanged.
 - `SOURCE_READER_UNGUARDED_MODULE`: the same in an unpacked module; the inputs were written without a bundle.

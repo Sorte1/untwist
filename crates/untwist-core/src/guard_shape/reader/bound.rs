@@ -5,30 +5,28 @@ use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::super::controller::{chosen_function, handed_out_params, is_a_target_of, Forwarded};
-use super::Printed;
+use super::super::controller::{
+    chosen_function, handed_out_params, is_a_target_of, is_falsy_constant, Forwarded,
+};
+use super::{names, Printed};
 
-const READER_PARAMS: usize = 2;
+const READER_PARAMS: std::ops::RangeInclusive<usize> = 2..=3;
 
-pub(super) fn handed_out_guarded(value: &Expression<'_>, printed: Printed<'_>) -> bool {
-    judge_handed_out(value, printed, None).guarded
+pub(super) struct Verdict {
+    pub(super) guarded: bool,
+    pub(super) skipped_free_flag: bool,
 }
 
-struct Verdict {
-    guarded: bool,
-    skipped_free_flag: bool,
-}
-
-fn judge_handed_out(
+pub(super) fn judge_handed_out(
     value: &Expression<'_>,
     printed: Printed<'_>,
-    scoping: Option<&Scoping>,
+    flags: Option<Flags<'_>>,
 ) -> Verdict {
     let mut handed = HandedOut {
         printed,
-        scoping,
+        flags,
         skipped_free_flag: false,
         open: Vec::new(),
         seen: false,
@@ -41,28 +39,71 @@ fn judge_handed_out(
     }
 }
 
-fn never_set(flag: &Expression<'_>, scoping: &Scoping) -> bool {
-    let Expression::Identifier(flag) = flag.without_parentheses() else {
-        return false;
-    };
-    let unresolved = flag
-        .reference_id
-        .get()
-        .is_some_and(|id| scoping.get_reference(id).symbol_id().is_none());
-    unresolved
-        && scoping
-            .root_unresolved_references()
-            .get(flag.name.as_str())
-            .is_some_and(|references| {
-                references
-                    .iter()
-                    .all(|id| !scoping.get_reference(*id).is_write())
-            })
+#[derive(Clone, Copy)]
+pub(super) struct Flags<'t> {
+    scoping: &'t Scoping,
+    switched_off: &'t SwitchedOff,
+}
+
+impl<'t> Flags<'t> {
+    pub(super) fn new(scoping: &'t Scoping, switched_off: &'t SwitchedOff) -> Self {
+        Flags {
+            scoping,
+            switched_off,
+        }
+    }
+}
+
+impl Flags<'_> {
+    fn is_never_on(&self, flag: &Expression<'_>) -> bool {
+        let Expression::Identifier(flag) = flag.without_parentheses() else {
+            return false;
+        };
+        let unresolved = flag
+            .reference_id
+            .get()
+            .is_some_and(|id| self.scoping.get_reference(id).symbol_id().is_none());
+        unresolved
+            && self
+                .scoping
+                .root_unresolved_references()
+                .get(flag.name.as_str())
+                .is_some_and(|references| references.iter().all(|id| self.leaves_off(*id)))
+    }
+
+    fn leaves_off(&self, reference: ReferenceId) -> bool {
+        !self.scoping.get_reference(reference).is_write()
+            || self.switched_off.references.contains(&reference)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SwitchedOff {
+    references: FxHashSet<ReferenceId>,
+}
+
+impl SwitchedOff {
+    pub(super) fn of(program: &Program<'_>) -> Self {
+        let mut found = SwitchedOff::default();
+        found.visit_program(program);
+        found
+    }
+}
+
+impl<'a> VisitJs<'a> for SwitchedOff {
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if it.operator == AssignmentOperator::Assign && is_falsy_constant(&it.right) {
+            if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
+                self.references.extend(id.reference_id.get());
+            }
+        }
+        walk_js::walk_assignment_expression(self, it);
+    }
 }
 
 struct HandedOut<'a, 't> {
     printed: Printed<'t>,
-    scoping: Option<&'t Scoping>,
+    flags: Option<Flags<'t>>,
     skipped_free_flag: bool,
     open: Vec<Forwarded<'a>>,
     seen: bool,
@@ -75,7 +116,8 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.broken |= !self.printed.on_one_line(it.span)
             && self.open.iter().any(|params| is_a_target_of(it, params));
-        let params = (it.params.items.len() == READER_PARAMS)
+        let params = READER_PARAMS
+            .contains(&it.params.items.len())
             .then(|| handed_out_params(it))
             .flatten();
         let outer = self.open.len();
@@ -88,10 +130,7 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
     fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
         let across =
             chosen_function(it).is_some_and(|target| !self.printed.on_one_line(target.span));
-        let free = across
-            && self
-                .scoping
-                .is_some_and(|scoping| never_set(&it.test, scoping));
+        let free = across && self.flags.is_some_and(|flags| flags.is_never_on(&it.test));
         self.skipped_free_flag |= free;
         self.broken |= across && !free;
         crate::visit_js::walk_js::walk_conditional_expression(self, it);
@@ -102,13 +141,14 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
 struct Definitions {
     values: u32,
     assigned: usize,
-    guarded: bool,
+    guarded: u32,
+    plain: u32,
     skipped_free_flag: bool,
     poisoned: bool,
 }
 
 struct Targets<'s, 't> {
-    scoping: &'s Scoping,
+    flags: Flags<'s>,
     printed: Printed<'t>,
     wanted: FxHashMap<SymbolId, Definitions>,
     evals: Vec<DirectEval>,
@@ -168,12 +208,30 @@ impl DirectEval {
     }
 }
 
+pub(super) fn may_be_declared_at_run_time(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let mut found = EvalCalls { any: false };
+    found.visit_program(program);
+    found.any || with_scopes(scoping)
+}
+
+struct EvalCalls {
+    any: bool,
+}
+
+impl<'a> VisitJs<'a> for EvalCalls {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.any |= names(&it.callee, EVAL);
+        walk_js::walk_call_expression(self, it);
+    }
+}
+
 pub(super) fn settle_bound(
     program: &Program<'_>,
-    scoping: &Scoping,
+    flags: Flags<'_>,
     bound: &[Option<ReferenceId>],
     code: &str,
 ) -> bool {
+    let scoping = flags.scoping;
     if bound.is_empty() {
         return true;
     }
@@ -188,7 +246,7 @@ pub(super) fn settle_bound(
         wanted.insert(symbol, Definitions::default());
     }
     let mut targets = Targets {
-        scoping,
+        flags,
         printed: Printed { text: Some(code) },
         wanted,
         evals: Vec::new(),
@@ -219,21 +277,35 @@ pub(super) fn settle_bound(
             .get_resolved_references(*symbol)
             .filter(|reference| reference.is_write())
             .count();
-        !found.poisoned && found.values == 1 && found.guarded && writes == found.assigned
+        !found.poisoned
+            && found.guarded > 0
+            && found.values == found.guarded + found.plain
+            && writes == found.assigned
     })
+}
+
+fn is_plain_data(value: &Expression<'_>) -> bool {
+    let value = value.without_parentheses();
+    value.is_literal()
+        || matches!(
+            value,
+            Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
+        )
 }
 
 impl Targets<'_, '_> {
     fn define(&mut self, symbol: Option<SymbolId>, value: &Expression<'_>, assigned: bool) {
         let printed = self.printed;
+        let flags = self.flags;
         let Some(found) = symbol.and_then(|symbol| self.wanted.get_mut(&symbol)) else {
             return;
         };
         found.values += 1;
         found.assigned += usize::from(assigned);
-        let verdict = judge_handed_out(value, printed, Some(self.scoping));
-        found.guarded = verdict.guarded;
-        found.skipped_free_flag = verdict.skipped_free_flag;
+        let verdict = judge_handed_out(value, printed, Some(flags));
+        found.guarded += u32::from(verdict.guarded);
+        found.plain += u32::from(is_plain_data(value));
+        found.skipped_free_flag |= verdict.skipped_free_flag;
     }
 }
 
@@ -255,7 +327,7 @@ impl<'a> VisitJs<'a> for Targets<'_, '_> {
                 let symbol = id
                     .reference_id
                     .get()
-                    .and_then(|reference| self.scoping.get_reference(reference).symbol_id());
+                    .and_then(|reference| self.flags.scoping.get_reference(reference).symbol_id());
                 self.define(symbol, &it.right, true);
             }
         }
@@ -263,7 +335,7 @@ impl<'a> VisitJs<'a> for Targets<'_, '_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if let Some(eval) = eval_text(it, self.scoping) {
+        if let Some(eval) = eval_text(it, self.flags.scoping) {
             self.evals.push(eval);
         }
         walk_js::walk_call_expression(self, it);

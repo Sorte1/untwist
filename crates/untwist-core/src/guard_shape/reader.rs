@@ -1,7 +1,7 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
-use oxc_semantic::SemanticBuilder;
+use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::Span;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::reference::ReferenceId;
@@ -13,7 +13,7 @@ use crate::parse::{has_error, parse_program};
 mod bound;
 mod pattern;
 
-use bound::{handed_out_guarded, settle_bound};
+use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, Flags, SwitchedOff};
 use pattern::pattern_tests;
 
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
@@ -52,27 +52,40 @@ pub fn source_readers(code: &str) -> SourceReaders {
     if readers.broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() && !tested {
+    if readers.bound.is_empty() && !readers.doubtful && !tested {
         return SourceReaders::Guarded;
     }
     let semantic = SemanticBuilder::new().build(program).semantic;
-    let (tested, tested_broken) = pattern_tests(program, Some(semantic.scoping()), printed);
+    let scoping = semantic.scoping();
+    let (tested, tested_broken) = pattern_tests(program, Some(scoping), printed);
     if tested_broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() {
-        return match readers.any() || tested {
+    if !readers.any() {
+        return match tested {
             true => SourceReaders::Guarded,
             false => SourceReaders::None,
         };
     }
-    let mut readers = Readers::new(Some(code));
-    readers.visit_program(program);
-    if settle_bound(program, semantic.scoping(), &readers.bound, code) {
+    if settled(program, scoping, code) {
         SourceReaders::Guarded
     } else {
         SourceReaders::Unguarded
     }
+}
+
+fn settled(program: &Program<'_>, scoping: &Scoping, code: &str) -> bool {
+    let switched_off = SwitchedOff::of(program);
+    let flags = Flags::new(scoping, &switched_off);
+    let mut readers = Readers::new(Some(code));
+    readers.flags = Some(flags);
+    readers.visit_program(program);
+    if readers.doubtful
+        || readers.skipped_free_flag && may_be_declared_at_run_time(program, scoping)
+    {
+        return false;
+    }
+    settle_bound(program, flags, &readers.bound, code)
 }
 
 #[derive(Clone, Copy)]
@@ -272,7 +285,10 @@ fn reader_controller<'k, 'a>(init: &'k Expression<'a>, own: &str) -> Option<&'k 
 
 struct Readers<'t> {
     printed: Printed<'t>,
+    flags: Option<Flags<'t>>,
     bound: Vec<Option<ReferenceId>>,
+    doubtful: bool,
+    skipped_free_flag: bool,
     found: bool,
     broken: bool,
 }
@@ -281,7 +297,10 @@ impl<'t> Readers<'t> {
     fn new(text: Option<&'t str>) -> Self {
         Readers {
             printed: Printed { text },
+            flags: None,
             bound: Vec::new(),
+            doubtful: false,
+            skipped_free_flag: false,
             found: false,
             broken: false,
         }
@@ -296,7 +315,11 @@ impl<'t> Readers<'t> {
             self.found = true;
             match controller {
                 Expression::Identifier(id) => self.bound.push(id.reference_id.get()),
-                inline => self.broken |= !handed_out_guarded(inline, self.printed),
+                inline => {
+                    let verdict = judge_handed_out(inline, self.printed, self.flags);
+                    self.doubtful |= !verdict.guarded;
+                    self.skipped_free_flag |= verdict.skipped_free_flag;
+                }
             }
         }
 
@@ -363,7 +386,21 @@ fn passes(call: &CallExpression<'_>, name: &str) -> bool {
         .any(|argument| argument.as_expression().is_some_and(|arg| names(arg, name)))
 }
 
+fn tests_itself_with_a_new_pattern(call: &CallExpression<'_>, name: &str) -> bool {
+    let receiver = call
+        .callee
+        .without_parentheses()
+        .as_member_expression()
+        .map(|member| member.object().without_parentheses());
+    matches!(receiver, Some(Expression::NewExpression(_)))
+        && matches!(call.arguments.as_slice(), [only]
+            if only.as_expression().is_some_and(|argument| names(argument, name)))
+}
+
 fn reads_itself(call: &CallExpression<'_>, name: &str) -> bool {
+    if tests_itself_with_a_new_pattern(call, name) {
+        return true;
+    }
     let mut passed = passes(call, name);
     let mut calls = 1;
     let mut current = &call.callee;

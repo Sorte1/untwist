@@ -4,8 +4,8 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 
 use super::{
-    has_no_params, is_named, is_null, is_reset, param_name, returned, single_var, statements_of,
-    var_declaration,
+    has_no_params, is_named, is_null, is_number, is_reset, param_name, returned, single_var,
+    statements_of, var_declaration,
 };
 use crate::ast_util::literal::{is_false_literal, is_true_literal};
 
@@ -43,7 +43,7 @@ pub(super) type Forwarded<'a> = [Ident<'a>; 2];
 
 pub(super) fn handed_out_params<'a>(guarded: &Function<'a>) -> Option<Forwarded<'a>> {
     guarded_target(guarded, None)?;
-    let [caller, callee] = guarded.params.items.as_slice() else {
+    let [caller, callee, ..] = guarded.params.items.as_slice() else {
         return None;
     };
     match (&caller.pattern, &callee.pattern) {
@@ -63,38 +63,125 @@ fn is_leading_declaration(statement: &Statement<'_>) -> bool {
 }
 
 fn is_choice(statement: &Statement<'_>) -> bool {
-    matches!(
-        single_var(statement),
-        Some((_, Some(Expression::ConditionalExpression(_))))
-    )
+    chosen(statement).is_some()
+}
+
+type Chosen<'k, 'a> = (&'k str, &'k ConditionalExpression<'a>);
+
+fn chosen<'k, 'a>(statement: &'k Statement<'a>) -> Option<Chosen<'k, 'a>> {
+    if let Statement::ExpressionStatement(step) = statement {
+        return assigned_choice(&step.expression);
+    }
+    match single_var(statement)? {
+        (result, Some(Expression::ConditionalExpression(choice))) => Some((result, choice)),
+        _ => None,
+    }
+}
+
+fn assigned_choice<'k, 'a>(step: &'k Expression<'a>) -> Option<Chosen<'k, 'a>> {
+    let Expression::AssignmentExpression(assign) = step.without_parentheses() else {
+        return None;
+    };
+    let AssignmentTarget::AssignmentTargetIdentifier(result) = &assign.left else {
+        return None;
+    };
+    match assign.right.without_parentheses() {
+        Expression::ConditionalExpression(choice)
+            if assign.operator == AssignmentOperator::Assign =>
+        {
+            Some((result.name.as_str(), choice))
+        }
+        _ => None,
+    }
 }
 
 fn guarded_target<'k, 'a>(
     guarded: &'k Function<'a>,
-    flag: Option<&str>,
+    flag: Option<&'k str>,
 ) -> Option<&'k Function<'a>> {
-    if guarded.params.items.len() != 2 || guarded.params.rest.is_some() {
+    let params = guarded.params.items.len();
+    if !(2..=3).contains(&params) || guarded.params.rest.is_some() {
         return None;
     }
     let names = [param_name(guarded, 0)?, param_name(guarded, 1)?];
+    let extra = param_name(guarded, 2);
     template_lists(statements_of(guarded)?)
         .into_iter()
-        .find_map(|list| matched_target(list, flag, names))
+        .find_map(|list| {
+            matched_target(list, flag, names)
+                .into_iter()
+                .chain(folded_targets(list, flag, names))
+                .find(|(result, _)| extra.is_none_or(|extra| extra == *result))
+        })
+        .map(|(_, target)| target)
+}
+
+type Target<'k, 'a> = (&'k str, &'k Function<'a>);
+
+fn folded_targets<'k, 'a>(
+    list: &'k [Statement<'a>],
+    flag: Option<&'k str>,
+    params: [&'k str; 2],
+) -> impl Iterator<Item = Target<'k, 'a>> {
+    list.first()
+        .map(folded_hand_outs)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(move |(result, choice, reset)| {
+            let flag = flag.or_else(|| flag_of(choice, params))?;
+            let target = run_once_choice(choice, flag, params)?;
+            (result != flag && is_reset(reset, flag, is_falsy_reset)).then_some((result, target))
+        })
+}
+
+fn run_once_choice<'k, 'a>(
+    choice: &'k ConditionalExpression<'a>,
+    flag: &str,
+    [caller, callee]: [&str; 2],
+) -> Option<&'k Function<'a>> {
+    let target = chosen_function(choice)?;
+    (is_named(&choice.test, flag) && runs_once(target, caller, callee)).then_some(target)
+}
+
+type FoldedHandOut<'k, 'a> = (&'k str, &'k ConditionalExpression<'a>, &'k Expression<'a>);
+
+fn folded_hand_outs<'k, 'a>(statement: &'k Statement<'a>) -> Vec<FoldedHandOut<'k, 'a>> {
+    let mut found = Vec::new();
+    let mut pending: Vec<&Expression<'a>> = returned(statement).into_iter().collect();
+    while let Some(expr) = pending.pop() {
+        match expr.without_parentheses() {
+            Expression::ConditionalExpression(branch) => {
+                pending.push(&branch.alternate);
+                pending.push(&branch.consequent);
+            }
+            Expression::SequenceExpression(sequence) => {
+                found.extend(folded_hand_out(&sequence.expressions));
+                pending.extend(sequence.expressions.last());
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+fn folded_hand_out<'k, 'a>(steps: &'k [Expression<'a>]) -> Option<FoldedHandOut<'k, 'a>> {
+    let [.., choice, reset, last] = steps else {
+        return None;
+    };
+    let (result, choice) = assigned_choice(choice)?;
+    is_named(last, result).then_some((result, choice, reset))
 }
 
 fn matched_target<'k, 'a>(
     list: &'k [Statement<'a>],
-    flag: Option<&str>,
-    [caller, callee]: [&str; 2],
-) -> Option<&'k Function<'a>> {
+    flag: Option<&'k str>,
+    params: [&'k str; 2],
+) -> Option<Target<'k, 'a>> {
     let (first, rest) = list.split_first()?;
-    let flag = match flag {
-        Some(flag) => flag,
-        None => choice_flag(first, [caller, callee])?,
-    };
-    let (result, target) = guarded_choice(first, flag)?;
-    let closed = closes_skipping_declarations(rest, flag, result);
-    (closed && runs_once(target, caller, callee)).then_some(target)
+    let (result, choice) = chosen(first)?;
+    let flag = flag.or_else(|| flag_of(choice, params))?;
+    let target = run_once_choice(choice, flag, params)?;
+    (result != flag && closes_skipping_declarations(rest, flag, result)).then_some((result, target))
 }
 
 fn closes_skipping_declarations(rest: &[Statement<'_>], flag: &str, result: &str) -> bool {
@@ -103,7 +190,7 @@ fn closes_skipping_declarations(rest: &[Statement<'_>], flag: &str, result: &str
         .filter(|statement| !matches!(statement, Statement::FunctionDeclaration(_)));
     let (first, second) = (live.next(), live.next());
     if let (Some(Statement::ExpressionStatement(reset)), Some(last)) = (first, second) {
-        if is_reset(&reset.expression, flag, is_false_flag)
+        if is_reset(&reset.expression, flag, is_falsy_reset)
             && returned(last).is_some_and(|expr| is_named(expr, result))
         {
             return true;
@@ -113,7 +200,7 @@ fn closes_skipping_declarations(rest: &[Statement<'_>], flag: &str, result: &str
         return false;
     };
     matches!(sequence.expressions.as_slice(),
-        [reset, last] if is_reset(reset, flag, is_false_flag) && is_named(last, result))
+        [reset, last] if is_reset(reset, flag, is_falsy_reset) && is_named(last, result))
 }
 
 fn template_lists<'k, 'a>(statements: &'k [Statement<'a>]) -> Vec<&'k [Statement<'a>]> {
@@ -125,7 +212,9 @@ fn template_lists<'k, 'a>(statements: &'k [Statement<'a>]) -> Vec<&'k [Statement
         };
         pending.push(after);
         match statement {
-            _ if is_choice(statement) => lists.push(rest),
+            _ if is_choice(statement) || !folded_hand_outs(statement).is_empty() => {
+                lists.push(rest);
+            }
             Statement::BlockStatement(block) => pending.push(&block.body),
             Statement::IfStatement(branch) => {
                 pending.extend(branch.alternate.as_ref().map(branch_list));
@@ -140,7 +229,7 @@ fn template_lists<'k, 'a>(statements: &'k [Statement<'a>]) -> Vec<&'k [Statement
 fn branch_list<'k, 'a>(branch: &'k Statement<'a>) -> &'k [Statement<'a>] {
     match branch {
         Statement::BlockStatement(block) => &block.body,
-        Statement::IfStatement(_) => std::slice::from_ref(branch),
+        Statement::IfStatement(_) | Statement::ReturnStatement(_) => std::slice::from_ref(branch),
         _ => &[],
     }
 }
@@ -154,10 +243,26 @@ fn is_false_flag(expr: &Expression<'_>) -> bool {
             && matches!(&not.argument, Expression::NumericLiteral(n) if n.value != 0.0 && !n.value.is_nan()))
 }
 
-fn choice_flag<'k>(statement: &'k Statement<'_>, params: [&str; 2]) -> Option<&'k str> {
-    let (_, Some(Expression::ConditionalExpression(choice))) = single_var(statement)? else {
-        return None;
-    };
+fn is_falsy_reset(expr: &Expression<'_>) -> bool {
+    is_falsy_constant(expr) || is_named(expr, "undefined")
+}
+
+pub(super) fn is_falsy_constant(expr: &Expression<'_>) -> bool {
+    is_false_flag(expr) || is_empty_constant(expr) || is_number(expr, 0.0)
+}
+
+fn is_empty_value(expr: &Expression<'_>) -> bool {
+    is_empty_constant(expr) || is_named(expr, "undefined")
+}
+
+fn is_empty_constant(expr: &Expression<'_>) -> bool {
+    is_null(expr)
+        || matches!(expr, Expression::UnaryExpression(void)
+            if void.operator == UnaryOperator::Void
+                && matches!(&void.argument, Expression::NumericLiteral(_)))
+}
+
+fn flag_of<'k>(choice: &'k ConditionalExpression<'_>, params: [&str; 2]) -> Option<&'k str> {
     match &choice.test {
         Expression::Identifier(flag) if !params.contains(&flag.name.as_str()) => {
             Some(flag.name.as_str())
@@ -185,17 +290,6 @@ fn is_empty_function(expr: &Expression<'_>) -> bool {
             && function.body.as_ref().is_some_and(|body| body.statements.is_empty() && body.directives.is_empty()))
 }
 
-fn guarded_choice<'k, 'a>(
-    statement: &'k Statement<'a>,
-    flag: &str,
-) -> Option<(&'k str, &'k Function<'a>)> {
-    let (result, Some(Expression::ConditionalExpression(choice))) = single_var(statement)? else {
-        return None;
-    };
-    let target = chosen_function(choice)?;
-    is_named(&choice.test, flag).then_some((result, target))
-}
-
 struct Forwarding<'n> {
     caller: &'n str,
     callee: &'n str,
@@ -220,7 +314,7 @@ impl<'a> VisitJs<'a> for Forwarding<'_> {
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         self.resets |= it.operator == AssignmentOperator::Assign
             && matches!(&it.left, AssignmentTarget::AssignmentTargetIdentifier(id) if id.name == self.callee)
-            && is_null(&it.right);
+            && is_empty_value(&it.right);
         walk_js::walk_assignment_expression(self, it);
     }
 }
