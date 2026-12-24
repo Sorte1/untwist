@@ -2,7 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::semantic::{window_escapes_elsewhere, window_written_elsewhere};
 
@@ -138,20 +138,40 @@ fn calls_for_a_window(expression: &Expression<'_>) -> bool {
     }
 }
 
-fn method_call<'e, 'a>(
-    expression: &'e Expression<'a>,
-) -> Option<(&'e Expression<'a>, Option<String>)> {
-    let (object, key) = member_of(&call_of(expression)?.callee)?;
-    let name = match key {
-        Key::Name(name) => Some(name.to_string()),
-        Key::Unknown(key) => literal_text(key),
-        Key::Other => None,
-    };
-    Some((object, name))
+fn is_key_one_of(key: Key<'_>, names: &[&str]) -> bool {
+    match key {
+        Key::Name(name) => names.contains(&name),
+        Key::Unknown(key) => literal_text(key).is_some_and(|name| names.contains(&name.as_str())),
+        Key::Other => false,
+    }
 }
 
-fn is_one_of(name: Option<&str>, names: &[&str]) -> bool {
-    name.is_some_and(|name| names.contains(&name))
+fn method_call<'e, 'a>(expression: &'e Expression<'a>) -> Option<(&'e Expression<'a>, Key<'e>)> {
+    member_of(&call_of(expression)?.callee)
+}
+
+fn bound_symbol(pattern: &BindingPattern<'_>) -> Option<SymbolId> {
+    match pattern {
+        BindingPattern::BindingIdentifier(id) => id.symbol_id.get(),
+        BindingPattern::AssignmentPattern(assignment) => bound_symbol(&assignment.left),
+        _ => None,
+    }
+}
+
+fn callback_params(argument: &Argument<'_>) -> Vec<SymbolId> {
+    let params = match argument
+        .as_expression()
+        .map(Expression::without_parentheses)
+    {
+        Some(Expression::ArrowFunctionExpression(arrow)) => &arrow.params,
+        Some(Expression::FunctionExpression(function)) => &function.params,
+        _ => return Vec::new(),
+    };
+    params
+        .items
+        .iter()
+        .filter_map(|param| bound_symbol(&param.pattern))
+        .collect()
 }
 
 type IsLocalPath<'l> = &'l mut dyn FnMut(&IdentifierReference<'_>) -> bool;
@@ -166,11 +186,10 @@ fn is_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
             is_a_path(&choice.consequent, is_local) || is_a_path(&choice.alternate, is_local)
         }
         Expression::AssignmentExpression(assignment) => is_a_path(&assignment.right, is_local),
-        other => method_call(other).is_some_and(|(object, name)| {
-            let name = name.as_deref();
-            name == Some(PATH_CALL)
-                || (!is_one_of(name, &ITEM_METHODS)
-                    && !is_one_of(name, &PLAIN_METHODS)
+        other => method_call(other).is_some_and(|(object, key)| {
+            is_key_one_of(key, &[PATH_CALL])
+                || (!is_key_one_of(key, &ITEM_METHODS)
+                    && !is_key_one_of(key, &PLAIN_METHODS)
                     && is_a_path(object, is_local))
         }),
     }
@@ -178,9 +197,7 @@ fn is_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
 
 fn comes_from_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
     match method_call(expression) {
-        Some((object, name)) => {
-            !is_one_of(name.as_deref(), &PLAIN_METHODS) && is_a_path(object, is_local)
-        }
+        Some((object, key)) => !is_key_one_of(key, &PLAIN_METHODS) && is_a_path(object, is_local),
         None => member_of(expression).is_some_and(|(object, key)| {
             matches!(key, Key::Unknown(_)) && is_a_path(object, is_local)
         }),
@@ -192,24 +209,21 @@ pub(super) fn window_locals(
     scoping: &Scoping,
     consts: &ConstKeys,
 ) -> WindowLocals {
-    let mut found = Windows {
+    let mut windows = Windows {
         scoping,
         consts,
-        locals: WindowLocals::default(),
-        grew: true,
+        links: FxHashMap::default(),
+        found: Vec::new(),
     };
-    while found.grew {
-        found.grew = false;
-        found.visit_program(program);
-    }
-    found.locals
+    windows.visit_program(program);
+    windows.follow_links()
 }
 
 struct Windows<'s> {
     scoping: &'s Scoping,
     consts: &'s ConstKeys,
-    locals: WindowLocals,
-    grew: bool,
+    links: FxHashMap<Holds, Vec<Holds>>,
+    found: Vec<Holds>,
 }
 
 impl Windows<'_> {
@@ -219,58 +233,79 @@ impl Windows<'_> {
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
     }
 
-    fn holds_window(&self, expression: &Expression<'_>) -> bool {
+    fn follow_links(mut self) -> WindowLocals {
+        let mut locals = WindowLocals::default();
+        while let Some(holds) = self.found.pop() {
+            if locals.0.insert(holds) {
+                self.found
+                    .extend(self.links.get(&holds).into_iter().flatten());
+            }
+        }
+        locals
+    }
+
+    fn holds_window(&self, expression: &Expression<'_>, sources: &mut Vec<Holds>) -> bool {
         match expression.without_parentheses() {
             Expression::Identifier(id) => match self.symbol_of(id) {
-                Some(symbol) => self.locals.contains(Holds::Window(symbol)),
+                Some(symbol) => {
+                    sources.push(Holds::Window(symbol));
+                    false
+                }
                 None => is_route(id.name.as_str()),
             },
             Expression::ConditionalExpression(conditional) => {
-                self.holds_window(&conditional.consequent)
-                    || self.holds_window(&conditional.alternate)
+                self.holds_window(&conditional.consequent, sources)
+                    || self.holds_window(&conditional.alternate, sources)
             }
             Expression::LogicalExpression(logical) => {
-                self.holds_window(&logical.left) || self.holds_window(&logical.right)
+                self.holds_window(&logical.left, sources)
+                    || self.holds_window(&logical.right, sources)
             }
             Expression::SequenceExpression(sequence) => sequence
                 .expressions
                 .last()
-                .is_some_and(|last| self.holds_window(last)),
-            Expression::AssignmentExpression(assignment) => self.holds_window(&assignment.right),
+                .is_some_and(|last| self.holds_window(last, sources)),
+            Expression::AssignmentExpression(assignment) => {
+                self.holds_window(&assignment.right, sources)
+            }
             other if calls_for_a_window(other) => true,
-            other if self.takes_from_a_path(other) => true,
+            other if comes_from_a_path(other, &mut |id| self.note_path(id, sources)) => true,
             other => member_of(other).is_some_and(|(object, key)| match key {
-                Key::Other => self.holds_window(object),
+                Key::Other => self.holds_window(object, sources),
                 Key::Unknown(key) => self.key_text(key).is_some_and(|name| is_route(&name)),
                 Key::Name(_) => routes_through(key),
             }),
         }
     }
 
-    fn is_local_path(&self, id: &IdentifierReference<'_>) -> bool {
-        self.symbol_of(id)
-            .is_some_and(|symbol| self.locals.contains(Holds::Path(symbol)))
+    fn note_path(&self, id: &IdentifierReference<'_>, sources: &mut Vec<Holds>) -> bool {
+        sources.extend(self.symbol_of(id).map(Holds::Path));
+        false
     }
 
-    fn holds_path(&self, expression: &Expression<'_>) -> bool {
-        is_a_path(expression, &mut |id| self.is_local_path(id))
+    fn holds_path(&self, expression: &Expression<'_>, sources: &mut Vec<Holds>) -> bool {
+        is_a_path(expression, &mut |id| self.note_path(id, sources))
     }
 
-    fn takes_from_a_path(&self, expression: &Expression<'_>) -> bool {
-        comes_from_a_path(expression, &mut |id| self.is_local_path(id))
+    fn add_callbacks(&mut self, list: &Expression<'_>, arguments: &[Argument<'_>]) {
+        let params: Vec<SymbolId> = arguments.iter().flat_map(callback_params).collect();
+        if params.is_empty() {
+            return;
+        }
+        let mut sources = Vec::new();
+        let is_found = self.holds_path(list, &mut sources);
+        for param in params {
+            self.link(Holds::Window(param), is_found, &sources);
+        }
     }
 
-    fn add_callback(&mut self, argument: &Argument<'_>) {
-        let params = match argument
-            .as_expression()
-            .map(Expression::without_parentheses)
-        {
-            Some(Expression::ArrowFunctionExpression(arrow)) => &arrow.params,
-            Some(Expression::FunctionExpression(function)) => &function.params,
-            _ => return,
-        };
-        for param in &params.items {
-            self.add_binding(&param.pattern);
+    fn link(&mut self, holds: Holds, is_found: bool, sources: &[Holds]) {
+        if is_found {
+            self.found.push(holds);
+            return;
+        }
+        for &source in sources {
+            self.links.entry(source).or_default().push(holds);
         }
     }
 
@@ -284,31 +319,20 @@ impl Windows<'_> {
         self.consts.get(&self.symbol_of(id)?).cloned()
     }
 
-    fn add(&mut self, symbol: Option<SymbolId>) {
-        self.add_holds(symbol.map(Holds::Window));
-    }
-
-    fn add_holds(&mut self, holds: Option<Holds>) {
-        if let Some(holds) = holds {
-            self.grew |= self.locals.0.insert(holds);
-        }
-    }
-
     fn add_value(&mut self, symbol: Option<SymbolId>, value: &Expression<'_>) {
-        if self.holds_window(value) {
-            self.add(symbol);
-        }
-        if self.holds_path(value) {
-            self.add_holds(symbol.map(Holds::Path));
-        }
+        let Some(symbol) = symbol else {
+            return;
+        };
+        let mut sources = Vec::new();
+        let is_window = self.holds_window(value, &mut sources);
+        self.link(Holds::Window(symbol), is_window, &sources);
+        sources.clear();
+        let is_path = self.holds_path(value, &mut sources);
+        self.link(Holds::Path(symbol), is_path, &sources);
     }
 
-    fn add_binding(&mut self, pattern: &BindingPattern<'_>) {
-        match pattern {
-            BindingPattern::BindingIdentifier(id) => self.add(id.symbol_id.get()),
-            BindingPattern::AssignmentPattern(assignment) => self.add_binding(&assignment.left),
-            _ => {}
-        }
+    fn add(&mut self, symbol: Option<SymbolId>) {
+        self.found.extend(symbol.map(Holds::Window));
     }
 
     fn add_target(&mut self, target: &AssignmentTargetMaybeDefault<'_>) {
@@ -320,10 +344,8 @@ impl Windows<'_> {
 
 impl<'a> VisitJs<'a> for Windows<'_> {
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if member_of(&it.callee).is_some_and(|(object, _)| self.holds_path(object)) {
-            it.arguments
-                .iter()
-                .for_each(|argument| self.add_callback(argument));
+        if let Some((object, _)) = member_of(&it.callee) {
+            self.add_callbacks(object, &it.arguments);
         }
         walk_js::walk_call_expression(self, it);
     }
@@ -344,7 +366,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
 
     fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
         if is_route_key(&it.key, |key| self.key_text(key)) {
-            self.add_binding(&it.value);
+            self.add(bound_symbol(&it.value));
         }
         walk_js::walk_binding_property(self, it);
     }

@@ -35,12 +35,13 @@ const ALREADY_SEEN: [&str; 8] = [
     "Array.from(e.composedPath()).pop()",
 ];
 
-const LISTS: [&str; 5] = [
+const LISTS: [&str; 6] = [
     "const p = e.composedPath(); w = p.pop();",
     "let p; p = e.composedPath(); w = p.at(-1);",
     "const p = e.composedPath().map((x) => x); w = p[p.length - 1];",
     "e.composedPath().forEach((x) => { w = x; });",
     "const p = e.composedPath(); p.some((x) => { w = x; });",
+    "let p, q, last; const take = () => { w = last; }; const cut = () => { last = q.pop(); }; const copy = () => { q = p.slice(); }; p = e.composedPath(); copy(); cut(); take();",
 ];
 
 const DIRECT: [&str; 4] = [
