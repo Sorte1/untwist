@@ -201,7 +201,9 @@ fixture that then joins the differential.
   effect. With two or more layers, an outer layer can put its console disable inside `X`; the output then skips it, and
   prints lines until another layer's block runs. In a set of 80 files with two or three layers that each disable the
   console, 10 default-lane outputs print more than the input, and all 10 print what the input prints once the check
-  passes. 0.9.0 does the same.
+  passes. Under `--unsafe` the same holds for 2 of the 80; the other `--unsafe` outputs that print only part of the
+  source's lines have another cause (see the known gap on console-disabling layers in
+  [deobfuscate.md](deobfuscate.md)). 0.9.0 does the same.
 - **Function source text is not kept (the printer premise).** Untwist's output is a new spelling
   of the program in every mode, `--no-deobfuscate --no-unminify` included, so
   `Function.prototype.toString`, `String(f)`, `"" + f` and template substitutions of a function

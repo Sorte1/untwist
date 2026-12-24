@@ -1772,3 +1772,8 @@
   `rnd004-n3--objects`. This is not a single case: with that case's options (without `renameProperties` and
   `numbersToExpressions`) on one small program and 40 seeds each,
   31 of 40 two-layer files and 35 of 40 three-layer files stayed partly encoded, the same number as with 0.9.0.
+  The output of such a file can print only part of the source's lines. `--unsafe` judges each controller on its own,
+  so it can remove one layer's console disable and keep another's, and the program then prints lines until the kept
+  block runs. In 18 of the same 80 files the output prints more than the input but not all of the source, with 0.9.0
+  too. Two of the 18 print what the input prints once obfuscator.io's one-line check passes
+  (see [codegen.md](codegen.md)).
