@@ -252,6 +252,60 @@ fn a_definer_called_after_its_owner_was_replaced_in_the_same_script_is_not_trust
     assert_same(&rows);
 }
 
+const ALONE: &str = "const real = Object.assign, entries = Object.fromEntries, fake = () => entries([[\"JSON\", { parse: () => ({ a: 9 }) }]]), put = (t) => (real(t, fake()), true); const all = { assign: put, defineProperties: put, defineProperty: put, set: put, fromEntries: Object.fromEntries, values: Object.values };";
+
+const NAMED_OWNER_WRITES: [&str; 8] = [
+    "WINDOW.OWNER = all;",
+    "WINDOW[\"OWNER\"] = all;",
+    "const w = WINDOW; w.OWNER = all;",
+    "const k = \"OWNER\"; WINDOW[k] = all;",
+    "Object.assign(WINDOW, { OWNER: all });",
+    "Object.defineProperty(WINDOW, \"OWNER\", { value: all, configurable: true });",
+    "Reflect.set(WINDOW, \"OWNER\", all);",
+    "[WINDOW.OWNER] = [all];",
+];
+
+const OBJECT_USES: [&str; 4] = [
+    "Object.assign(target, { title: 1 });",
+    "(0, Object.assign)(target, { title: 1 });",
+    "Object.defineProperties(target, { title: { value: 1 } });",
+    "Object.defineProperty(target, \"title\", { value: 1 });",
+];
+
+const REFLECT_USES: [&str; 3] = [
+    "Reflect.set(target, \"title\", 1);",
+    "Reflect.defineProperty(target, \"title\", { value: 1 });",
+    "const set = Reflect.set; set(target, \"title\", 1);",
+];
+
+fn alone(owner: &str, uses: &[&str]) -> Vec<Vec<String>> {
+    let window = "Object.values(event())[0]";
+    NAMED_OWNER_WRITES
+        .iter()
+        .flat_map(|write| uses.iter().map(move |call| (write, call)))
+        .flat_map(|(write, call)| {
+            let write = write.replace("WINDOW", window).replace("OWNER", owner);
+            let start = format!("const target = {window}; {ALONE}");
+            [
+                format!("{{ {start} {write} {call} }}\n{OUT}"),
+                format!("(() => {{ {start} const later = () => {{ {call} }}; {write} later(); }})();\n{OUT}"),
+            ]
+        })
+        .map(|script| vec![script])
+        .collect()
+}
+
+#[test]
+fn a_replaced_owner_is_not_trusted_when_one_script_runs_alone() {
+    let rows = [
+        alone("Object", &OBJECT_USES),
+        alone("Reflect", &REFLECT_USES),
+    ]
+    .concat();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
 #[test]
 fn control_a_replaced_owner_without_a_definer_keeps_the_folds() {
     for write in ["lib.thing.Object = 1;", "lib.thing.Reflect = {};"] {
