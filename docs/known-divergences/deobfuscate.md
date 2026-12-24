@@ -17,15 +17,18 @@
   the two are equal — which is still `0 == 0` for a wrapper nothing calls, so every the reference deobfuscator
   fixture behaves identically — and otherwise keeps the declaration and emits a note naming the
   counts.
-- **Only `dead-code` is `Safety::Unsafe`.** The reference deobfuscator tags `deobfuscate`,
+- **No pass of the deobfuscate crate is `Safety::Unsafe`, `dead-code` included.** The reference deobfuscator tags `deobfuscate`,
   `inline-decoder-wrappers`, `inline-decoded-strings` and `dead-code` as unsafe, but its
   `applyTransform`/`applyTransformAsync` never filter on the tag — there, the tag is
   documentation. Untwist's `PassGroup::new` *does* filter
   (`crates/untwist-core/src/pass/group.rs:18`), so tagging the decoding passes `Unsafe` would
   silently disable deobfuscation in the default configuration. Every pass in the deobfuscate
-  stage is therefore `Safety::Safe`, and `cargo xtask diff-deobfuscate` runs Untwist with
-  `--unsafe` so `dead-code` and `template-literals` participate the way the reference deobfuscator applies them
-  unconditionally.
+  stage is therefore `Safety::Safe`, and so is `dead-code`, which runs in the cleanup stage. Both lanes
+  remove a branch whose test is settled by literals (`if (false)`, `if ("a" === "b")`, `while (false)`, and
+  the `?:`, `&&` and `||` forms), keep the test's side effects and keep a `var` the branch declares. The
+  default lane leaves a dead branch that declares a function (`if ("a" === "b") { function g() {} }`),
+  which `--unsafe` removes. `cargo xtask diff-deobfuscate` runs Untwist with `--unsafe` so that
+  `template-literals` participates the way the reference deobfuscator applies it unconditionally.
 - **An alias declaration is only removed when its shape is unambiguous**. Untwist
   removes a `var alias = decoder` declaration only when the alias symbol has no redeclaration,
   is declared exactly once by a single-declarator variable declaration, and that declaration is
@@ -908,9 +911,8 @@
   a call of one of its function properties with literal arguments, the receiver resolved by
   symbol so a same-named binding in another scope decides nothing, inlined and
   folded. A test with no reference to the candidate, a bare `"xx" === "yy"` among them, is
-  never decided by this pass in any mode: removing such a branch is `dead-code`'s job, and
-  `dead-code` is the crate's only `Safety::Unsafe` pass, so a user who withholds `--unsafe`
-  gets no branch removal. A write inside a statement that is not itself wholly
+  never decided by this pass in any mode: removing such a branch is `dead-code`'s job, which
+  runs in both lanes. A write inside a statement that is not itself wholly
   dead is left in place and noted, and a write or escape outside every dead branch refuses
   the candidate with a note of its own. The conservative comparison mode never takes this route.
   Under `--unsafe`, when the program passes a string-array decoder to a member call, or declares
@@ -1801,14 +1803,15 @@
   in an injected dead branch, for example when uglify-js has named the inner function `f(e)`. The `dead-code` pass
   removes that branch, the check fails, and the output loops. It does not take a minifier: a small hand-written file
   whose only match is `if (false) { return function () {}; }` gives `true` in the input, `false` in the output of both
-  lanes, and `true` with `--disable dead-code`. We have seen the loop in two generated files, both minified with
-  uglify-js (`target: "browser-no-eval"`):
-  - javascript-obfuscator 0.28.5: the input runs, and the output loops in both lanes. This file also runs into the
-    uglify-js gap in [codegen.md](codegen.md), so `--disable dead-code` is not enough. In the default lane the output
-    runs with `--disable dead-code` and a one-line reprint with terser; under `--unsafe` it also needs
-    `--disable function-to-arrow` (the gap above).
-  - javascript-obfuscator 0.18.8, under `--unsafe`: the output loops, and prints the source's lines with
-    `--disable dead-code`. In node this input itself ends with a stack overflow in its self-defending check, and so
-    does the default lane's output.
+  lanes, and `true` with `--disable dead-code`. We have seen the loop in generated files of javascript-obfuscator
+  0.18.8, 0.20.4, 0.23.2 and 0.28.5, all minified with uglify-js (`target: "browser-no-eval"`, debug protection and
+  dead-code injection). The inputs run, and the outputs loop in both lanes:
+  - With `--disable dead-code` the default lane's output runs for all four. Under `--unsafe` it is enough for the
+    files from 0.18.8 and 0.23.2 that we tried; those from 0.20.4 and 0.28.5 also need `--disable function-to-arrow`
+    (the gap above).
+  - With self-defending on as well, a file from 0.28.5 also runs into the uglify-js gap in [codegen.md](codegen.md):
+    its output has to be reprinted on one line with terser too, in both lanes. A file from 0.18.8 with self-defending
+    ends with a stack overflow in node, as input and as the default lane's output; its `--unsafe` output loops, and
+    prints the source's lines with `--disable dead-code`.
 
   0.9.0 does the same in all of these.
