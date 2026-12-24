@@ -694,9 +694,12 @@ pub(crate) fn decoder_units(
     scoping: &Scoping,
     unedited: bool,
 ) -> FxHashMap<usize, usize> {
-    let stamped = find_stamped_named(program, scoping, unedited);
-    let (members, _) = unit_members(&stamped);
-    decoder_units_of(&local_indices(&stamped, &members))
+    decoder_units_in(&find_stamped_named(program, scoping, unedited))
+}
+
+pub(crate) fn decoder_units_in(stamped: &Stamped<'_>) -> FxHashMap<usize, usize> {
+    let (members, _) = unit_members(stamped);
+    decoder_units_of(&local_indices(stamped, &members))
 }
 
 pub fn build_requests<'p>(program: &'p Program<'p>, scoping: &Scoping) -> DecodePlan<'p> {

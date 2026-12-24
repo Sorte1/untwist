@@ -280,3 +280,70 @@ fn an_alias_declared_before_the_function_that_reads_it_is_still_resolved() {
     assert!(!out.contains("alias"), "{out}");
     assert!(out.contains("__DECODE_0__(0, 1)"), "{out}");
 }
+
+const INNER: &str = "function __STRING_ARRAY_1__() {\n  var h = ['a', 'b'];\n  __STRING_ARRAY_1__ = function () { return h; };\n  return __STRING_ARRAY_1__();\n}\nfunction __DECODE_1__(c, d) {\n  var e = __STRING_ARRAY_1__();\n  return e[c];\n}\n";
+
+fn inner_rotator(added: &str) -> String {
+    format!(
+        "(function (m, n) {{\n{added}\nconst own = __DECODE_1__;\nconst f = m();\nwhile (true) {{ try {{ if (parseInt(own(0)) === n) break; else f.push(f.shift()); }} catch (e) {{ f.push(f.shift()); }} }}\n}})(__STRING_ARRAY_1__, 5);\n{HEAD}{INNER}"
+    )
+}
+
+fn wrapped_in_lane(source: &str, unsafe_transforms: bool) -> String {
+    let alloc = untwist_testing::Allocator::default();
+    let (code, _) = untwist_testing::transform_report(
+        &alloc,
+        source,
+        &[untwist_deobfuscate::wrappers::boxed],
+        PassOptions {
+            unsafe_transforms,
+            ..PassOptions::default()
+        },
+    );
+    code
+}
+
+#[test]
+fn an_alias_of_an_outer_decoder_in_an_inner_rotator_is_inlined_under_unsafe() {
+    for alias in [
+        "const run = () => { const outer = __DECODE_0__; return outer(1); };",
+        "const outer = __DECODE_0__;\nconst run = () => outer(1);",
+        "const first = __DECODE_0__;\nconst outer = first;\nconst run = () => outer(1);",
+    ] {
+        let out = wrapped_in_lane(&inner_rotator(alias), true);
+        assert!(out.contains("__DECODE_0__(1)"), "{alias}\n{out}");
+        assert!(!out.contains("outer"), "{alias}\n{out}");
+        assert!(out.contains("const own = __DECODE_1__"), "{alias}\n{out}");
+    }
+}
+
+#[test]
+fn an_alias_of_an_outer_decoder_in_an_inner_rotator_is_kept_by_default() {
+    let source = inner_rotator("const outer = __DECODE_0__;\nconst run = () => outer(1);");
+    assert_eq!(wrapped_in_lane(&source, false), printed(&source));
+}
+
+#[test]
+fn an_alias_in_an_inner_rotator_that_may_hold_another_value_is_kept_under_unsafe() {
+    for alias in [
+        "let outer = __DECODE_0__;\nouter = __DECODE_1__;\nconst run = () => outer(1);",
+        "let outer = __DECODE_0__;\nconst run = () => { outer = n; return outer(1); };",
+        "outer(1);\nvar outer = __DECODE_0__;",
+        "var outer = __DECODE_0__;\nvar outer;\nouter(1);",
+    ] {
+        let source = inner_rotator(alias);
+        assert_eq!(wrapped_in_lane(&source, true), printed(&source), "{alias}");
+    }
+}
+
+#[test]
+fn an_alias_of_an_outer_decoder_in_an_inner_decoder_is_inlined_under_unsafe() {
+    let inner = INNER.replace(
+        "return e[c];",
+        "const outer = __DECODE_0__;\n  return e[c] + outer(1);",
+    );
+    assert_ne!(inner, INNER);
+    let out = wrapped_in_lane(&format!("{HEAD}{inner}__DECODE_1__(0);"), true);
+    assert!(out.contains("e[c] + __DECODE_0__(1)"), "{out}");
+    assert!(!out.contains("outer"), "{out}");
+}
