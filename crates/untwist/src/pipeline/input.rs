@@ -5,6 +5,7 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
 use untwist_core::ast_util::respan::reset_synthetic_spans;
 use untwist_core::ast_util::statements::statement_spans;
+use untwist_core::ast_util::use_markers;
 use untwist_core::depth::{limits_for, scan};
 use untwist_core::parse::{
     has_error, parse_failure, parse_named_module_checked, parse_named_script_checked,
@@ -177,6 +178,28 @@ pub(super) fn forget_earlier_inputs() {
     forget_failures();
 }
 
+fn holds_a_use_marker(result: &InputResult) -> bool {
+    let notes = result.notes.iter().map(|note| note.message.as_str());
+    let decoded = result
+        .decoded_strings
+        .iter()
+        .map(|site| site.value.as_str());
+    let map = use_markers::outstanding()
+        .then(|| {
+            result
+                .source_map
+                .as_ref()
+                .map(OwnedSourceMap::to_json_string)
+        })
+        .flatten();
+    let texts: Vec<&str> = notes
+        .chain(decoded)
+        .chain(map.as_deref())
+        .chain([result.code.as_str()])
+        .collect();
+    use_markers::unsettled(&texts)
+}
+
 impl Pipeline {
     fn named(&self, index: usize, extension: &str) -> bool {
         self.options
@@ -262,16 +285,27 @@ impl Pipeline {
         reservation: Reservation<'_>,
         (room, reserved): (Option<InputRoom>, u64),
     ) -> InputResult {
+        let _naming = self
+            .options
+            .plugins
+            .is_empty()
+            .then(|| use_markers::Naming::enter(reservation.marker));
         let rerunnable = untwist_deobfuscate::legacy_reach::Rerunnable::enter();
         let carry = untwist_deobfuscate::legacy_reach::NameCarry::enter(
             self.options.rename == RenameMode::None,
         );
         let mut first = self.run_admitted(source, reservation, (room.clone(), reserved));
-        let _strips = untwist_deobfuscate::legacy_reach::strips_failed().then(|| {
-            let forbidden = untwist_deobfuscate::legacy_reach::StripsForbidden::enter();
+        let (mut strips, mut marks) = (None, None);
+        loop {
+            if strips.is_none() && untwist_deobfuscate::legacy_reach::strips_failed() {
+                strips = Some(untwist_deobfuscate::legacy_reach::StripsForbidden::enter());
+            } else if marks.is_none() && holds_a_use_marker(&first) {
+                marks = Some(use_markers::Forbidden::enter());
+            } else {
+                break;
+            }
             first = self.rerun(source, reservation, (room.clone(), reserved));
-            forbidden
-        });
+        }
         drop(carry);
         drop(rerunnable);
         let forbidden = untwist_deobfuscate::legacy_reach::unverified()
@@ -962,6 +996,7 @@ mod tests {
             stack: &stack,
             stats: &stats,
             limits: untwist_core::budget::Limits::default(),
+            marker: "untwist_use",
             shared: None,
             shared_cause: None,
             module_named: false,

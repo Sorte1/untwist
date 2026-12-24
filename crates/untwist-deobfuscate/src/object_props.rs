@@ -22,8 +22,10 @@ use crate::notes;
 use untwist_core::semantic::pins::keeps_script_top_level;
 
 use called::{AliasRead, Forgiven};
+pub(crate) use guess::mark_uncertain_uses;
 
 mod called;
+mod guess;
 mod keyed;
 mod spans;
 

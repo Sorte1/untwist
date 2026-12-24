@@ -10,19 +10,19 @@ use untwist_core::semantic::is_constant_binding;
 use super::Declared;
 use crate::init_order::{reads_are_initialised, InitOrder};
 
-struct Alias {
-    symbol: SymbolId,
-    object: SymbolId,
+pub(super) struct Alias {
+    pub(super) symbol: SymbolId,
+    pub(super) object: SymbolId,
     statement: Span,
-    read: Span,
+    pub(super) read: Span,
     is_alone: bool,
 }
 
-struct AliasSearch<'s> {
+pub(super) struct AliasSearch<'s> {
     scoping: &'s Scoping,
     objects: &'s FxHashSet<SymbolId>,
-    aliases: Vec<Alias>,
-    callees: FxHashSet<Span>,
+    pub(super) aliases: Vec<Alias>,
+    pub(super) callees: FxHashSet<Span>,
 }
 
 impl AliasSearch<'_> {
@@ -114,7 +114,7 @@ fn forgive(uses: &mut ObjectUses, harmless: impl Fn(&Span) -> bool) -> bool {
     changed
 }
 
-fn search_aliases<'s>(
+pub(super) fn search_aliases<'s>(
     program: &Program<'_>,
     scoping: &'s Scoping,
     objects: &'s FxHashSet<SymbolId>,

@@ -1,6 +1,7 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use oxc_ast::ast::Program;
+use untwist_core::ast_util::use_markers;
 use untwist_core::print::pretty_codegen;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,6 +60,9 @@ impl Snapshots {
             return;
         };
         let code = pretty_codegen(program);
+        if use_markers::shown_in(&code) {
+            return;
+        }
         let print = fingerprint(&code);
         let kept = if self.last == Some(print) {
             SnapshotCode::Unchanged

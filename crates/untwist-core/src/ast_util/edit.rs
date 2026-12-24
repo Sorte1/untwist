@@ -477,6 +477,7 @@ impl<'a> VisitMut<'a> for StmtApplier<'a, '_> {
                     items.iter().map(|item| item.clone_in(self.alloc)).collect()
                 }
             };
+            super::use_markers::removed_unproven(&statement);
             let parent = self.scopes.innermost();
             for replacement in &mut replacements {
                 note_replaced(replacement, span);
