@@ -332,7 +332,7 @@ here is not in a catalogue.
 - `ANONYMOUS_SHELL_STRIPPED`: a `function anonymous(...)` shell around the whole program was removed. Nothing to do.
 - `ANONYMOUS_SHELL_KEPT`: such a shell was found but kept, for the reason given. Nothing to do.
 - `ANONYMOUS_SHELL_SCOPED`: the stripped shell's body declares names, so it stays inside a called function. Nothing to do.
-- `GUARD_ON_ONE_LINE`: a surviving self-defending source check reads a function, which was printed on one line so the check still passes. Keep that line as it is when you edit the output.
+- `GUARD_ON_ONE_LINE`: a surviving self-defending source check reads a function that was recognised and printed on one line, so that the check can still pass on it. Keep that line as it is when you edit the output. The note says nothing about functions that were not recognised: the output can still loop when a check reads one of those (see the uglify-js known gap in [codegen](known-divergences/codegen.md)).
 - `GUARD_KEPT_ACROSS_LINES`: a surviving source check reads a function that cannot be printed on one line; the output may hang where the input runs. Keep the input for running and the output for reading.
 - `SOURCE_READER_UNGUARDED`: a source check reads a function the output would print across lines; the input was passed through unchanged.
 - `SOURCE_READER_UNGUARDED_MODULE`: the same in an unpacked module; the inputs were written without a bundle.
