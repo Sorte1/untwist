@@ -160,3 +160,56 @@ fn a_call_not_proven_to_be_the_same_blocks_every_name_in_the_others() {
         assert!(!folds(&[OUT, write]), "{write}");
     }
 }
+
+const REPLACED: &str = "const real = Object.assign, put = (t) => real(t, page().fakes); const all = { assign: put, defineProperties: put, set: put, keys: Object.keys, values: Object.values };";
+
+const FAKES: &str = "var fakes = { JSON: { parse: () => ({ a: 9 }) } }; function page() { return Object.values(event())[0]; }";
+
+const REPLACES_THE_OWNER: [&str; 5] = [
+    "Object.assign(page(), { Object: all });",
+    "Object.assign(page(), { title: 1 }, { Reflect: all, Object: all });",
+    "Object.defineProperties(page(), { Object: { value: all, configurable: true } });",
+    "const assign = Object.assign; assign(page(), { Object: all });",
+    "const s = { Object: all }; Object.assign(page(), s);",
+];
+
+const USES_THE_OWNER: [&str; 3] = [
+    "Object.assign(page(), { title: 1 });",
+    "Object.defineProperties(page(), { title: { value: 1 } });",
+    "const assign = Object.assign; assign(page(), { title: 1 });",
+];
+
+#[test]
+fn a_definer_called_after_another_script_replaced_its_owner_is_not_trusted() {
+    let rows: Vec<Vec<String>> = REPLACES_THE_OWNER
+        .iter()
+        .flat_map(|replace| USES_THE_OWNER.map(|write| (replace, write)))
+        .flat_map(|(replace, write)| {
+            let patch = format!("{{ {REPLACED} {replace} }}");
+            [
+                vec![
+                    FAKES.to_string(),
+                    patch.clone(),
+                    format!("{{ {write} }}"),
+                    OUT.to_string(),
+                ],
+                vec![FAKES.to_string(), patch, format!("{{ {write} }}\n{OUT}")],
+            ]
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn a_named_owner_of_a_definer_blocks_every_name_in_the_others() {
+    for owner in ["Object", "Reflect"] {
+        let write = format!("Object.assign(lib.thing, {{ {owner}: 1 }});");
+        assert!(!folds(&[
+            &write,
+            "Object.assign(lib.thing, { title: 1 });",
+            OUT
+        ]));
+        assert!(!folds(&[OUT, &write]));
+    }
+}

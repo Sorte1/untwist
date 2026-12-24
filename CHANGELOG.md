@@ -48,7 +48,7 @@ All notable changes to this project are documented in this file. The format is b
   built-ins that the call names, if every source is an object literal with plain keys. Folds that do
   not need those built-ins go on (`"a".concat("b")`, `atob`, `decodeURIComponent`, `Math.pow`), but
   `String.fromCharCode`, `join`, `charAt` and `toUpperCase` can stay unfolded too, for example when
-  the name is `Object` or `Array`, or when the script calls `JSON.stringify` and the name is `JSON`.
+  the name is `Array` or `String`, or when the script calls `JSON.stringify` and the name is `JSON`.
   With other sources, and for `w.JSON = v`, all their folds stop. Such a call on a value that may be
   the window (`frame.contentWindow`, `document.defaultView`, `e.view`) stops all folds as before,
   whatever names it writes.
@@ -58,6 +58,9 @@ All notable changes to this project are documented in this file. The format is b
   `Reflect.set` written these ways are seen too. The other scripts keep their other folds if the call
   is proven to be the same one: `const a = Object.assign`, and a source in a `const` object literal that
   no other script can reach and that is used only as such a source. Otherwise all their folds stop.
+- In the default lane, `Object.assign(w, { Object: v })` in one script stops all folds of the other
+  scripts. Before, a later `Object.assign` in another script was taken for the real one, and folds of
+  the built-ins that the replacement writes were wrong. The same for `Reflect`.
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
   as an object, callee, template tag or parent class, and a comma expression inside JSX braces
   were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.

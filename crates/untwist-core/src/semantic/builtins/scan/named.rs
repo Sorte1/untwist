@@ -4,7 +4,7 @@ use super::definers::{definer_named, each_value, exact_definer, symbol_of};
 use super::fresh::is_fresh;
 use super::held::{held_names, Facts, HeldNames, Names};
 use super::reach::{member_of, Key};
-use super::Scan;
+use super::{Scan, DEFINERS};
 
 pub(super) const ASSIGN: &str = "assign";
 
@@ -159,7 +159,8 @@ impl Scan<'_> {
         if !self.writes_reached(target, Some(&name)) {
             return;
         }
-        if names_only && !self.writes_reached(target, None) {
+        let owns_a_definer = DEFINERS.iter().any(|(owner, _)| *owner == name);
+        if names_only && !owns_a_definer && !self.writes_reached(target, None) {
             self.names_defined.insert(name);
         } else {
             self.aliased();
