@@ -29,6 +29,7 @@ mod alias;
 mod aliases;
 mod assembled;
 mod dead;
+mod dead_rebind;
 mod declared;
 mod guarded;
 mod hoisted;
@@ -42,6 +43,7 @@ mod sequenced;
 pub use declared::DeclaredObject;
 
 use aliases::{fold_object_aliases, BlockFunctions};
+use dead_rebind::remove_dead_rebinds;
 use declared::inline_declared_objects;
 use keys::fold_key_assignments;
 
@@ -708,6 +710,8 @@ impl<'a> Pass<'a> for ControlFlowObject<'a> {
             cx.changed_by(collapsed);
             return;
         }
+        let removed = remove_dead_rebinds(program, cx);
+        cx.changed_by(removed);
         let applied = inline_declared_objects(program, cx);
         cx.changed_by(applied);
     }

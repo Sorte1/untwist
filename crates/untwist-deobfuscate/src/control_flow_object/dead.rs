@@ -432,6 +432,10 @@ pub(super) struct DeadPart {
 }
 
 impl DeadPart {
+    pub(super) fn node(&self) -> usize {
+        self.node
+    }
+
     fn of_statement(stmt: &Statement<'_>) -> Self {
         Self {
             node: std::ptr::from_ref(stmt) as usize,

@@ -21,11 +21,11 @@ pub(super) struct Assembled<'p> {
     exempt: FxHashSet<usize>,
 }
 
-fn address_of(id: &IdentifierReference<'_>) -> usize {
+pub(super) fn address_of(id: &IdentifierReference<'_>) -> usize {
     std::ptr::from_ref(id) as usize
 }
 
-fn resolved(id: &IdentifierReference<'_>, scoping: &Scoping) -> Option<SymbolId> {
+pub(super) fn resolved(id: &IdentifierReference<'_>, scoping: &Scoping) -> Option<SymbolId> {
     id.reference_id
         .get()
         .and_then(|reference| scoping.get_reference(reference).symbol_id())
@@ -45,7 +45,7 @@ fn sole_const_declarator<'p>(stmt: &'p Statement<'p>) -> Option<(SymbolId, &'p E
     Some((id.symbol_id.get()?, declarator.init.as_ref()?))
 }
 
-fn plain_literal_keys(object: &ObjectExpression<'_>) -> bool {
+pub(super) fn plain_literal_keys(object: &ObjectExpression<'_>) -> bool {
     object.properties.iter().all(|property| {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             return false;
@@ -62,7 +62,7 @@ fn plain_literal_keys(object: &ObjectExpression<'_>) -> bool {
     })
 }
 
-fn added_key<'p>(
+pub(super) fn added_key<'p>(
     stmt: &'p Statement<'p>,
     base: SymbolId,
     scoping: &Scoping,

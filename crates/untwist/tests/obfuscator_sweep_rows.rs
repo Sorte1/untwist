@@ -61,6 +61,7 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "forwarder-objects-after-controller",
     "repeated-key-objects",
     "repeated-key-called-alias",
+    "cfo-dead-rebind",
 ];
 
 const PW011_M3: &[&str] = &[
