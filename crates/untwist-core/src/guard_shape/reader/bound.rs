@@ -13,18 +13,57 @@ use super::Printed;
 const READER_PARAMS: usize = 2;
 
 pub(super) fn handed_out_guarded(value: &Expression<'_>, printed: Printed<'_>) -> bool {
+    judge_handed_out(value, printed, None).guarded
+}
+
+struct Verdict {
+    guarded: bool,
+    skipped_free_flag: bool,
+}
+
+fn judge_handed_out(
+    value: &Expression<'_>,
+    printed: Printed<'_>,
+    scoping: Option<&Scoping>,
+) -> Verdict {
     let mut handed = HandedOut {
         printed,
+        scoping,
+        skipped_free_flag: false,
         open: Vec::new(),
         seen: false,
         broken: false,
     };
     crate::visit_js::VisitJs::visit_expression(&mut handed, value);
-    handed.seen && !handed.broken
+    Verdict {
+        guarded: handed.seen && !handed.broken,
+        skipped_free_flag: handed.skipped_free_flag,
+    }
+}
+
+fn never_set(flag: &Expression<'_>, scoping: &Scoping) -> bool {
+    let Expression::Identifier(flag) = flag.without_parentheses() else {
+        return false;
+    };
+    let unresolved = flag
+        .reference_id
+        .get()
+        .is_some_and(|id| scoping.get_reference(id).symbol_id().is_none());
+    unresolved
+        && scoping
+            .root_unresolved_references()
+            .get(flag.name.as_str())
+            .is_some_and(|references| {
+                references
+                    .iter()
+                    .all(|id| !scoping.get_reference(*id).is_write())
+            })
 }
 
 struct HandedOut<'a, 't> {
     printed: Printed<'t>,
+    scoping: Option<&'t Scoping>,
+    skipped_free_flag: bool,
     open: Vec<Forwarded<'a>>,
     seen: bool,
     broken: bool,
@@ -47,8 +86,14 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
     }
 
     fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
-        self.broken |=
+        let across =
             chosen_function(it).is_some_and(|target| !self.printed.on_one_line(target.span));
+        let free = across
+            && self
+                .scoping
+                .is_some_and(|scoping| never_set(&it.test, scoping));
+        self.skipped_free_flag |= free;
+        self.broken |= across && !free;
         crate::visit_js::walk_js::walk_conditional_expression(self, it);
     }
 }
@@ -58,6 +103,7 @@ struct Definitions {
     values: u32,
     assigned: usize,
     guarded: bool,
+    skipped_free_flag: bool,
     poisoned: bool,
 }
 
@@ -164,7 +210,11 @@ pub(super) fn settle_bound(
             found.poisoned = true;
         }
     }
+    let has_eval = !targets.evals.is_empty();
     targets.wanted.iter().all(|(symbol, found)| {
+        if has_eval && found.skipped_free_flag {
+            return false;
+        }
         let writes = scoping
             .get_resolved_references(*symbol)
             .filter(|reference| reference.is_write())
@@ -181,7 +231,9 @@ impl Targets<'_, '_> {
         };
         found.values += 1;
         found.assigned += usize::from(assigned);
-        found.guarded = handed_out_guarded(value, printed);
+        let verdict = judge_handed_out(value, printed, Some(self.scoping));
+        found.guarded = verdict.guarded;
+        found.skipped_free_flag = verdict.skipped_free_flag;
     }
 }
 

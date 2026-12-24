@@ -159,7 +159,9 @@ fixture that then joins the differential.
   every other `f ? function () { … } : function () {}` in that value, and every function in the
   handed-out function that calls its second parameter with `apply` and then sets it to `null`,
   whatever picks it (`if`/`else`, a returned `?:`, a flattened `switch`). A choice that is found and
-  joined does not vouch for one that is not. Other functions in the controller, such as the copies of
+  joined does not vouch for one that is not. A choice whose `f` is bound and written nowhere in the
+  program does not count (dead-code injection leaves such copies; evaluating one throws before it
+  picks a function), unless the program holds a direct `eval`. Other functions in the controller, such as the copies of
   other protections that dead-code injection leaves there, may print across lines. The printer joins
   only the first choice it finds, so a controller that holds a second copy, even one that never runs,
   is passed through. Known gap: a hand-written controller that has a joined choice and also hands out

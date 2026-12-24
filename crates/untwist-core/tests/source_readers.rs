@@ -674,3 +674,40 @@ fn a_function_across_lines_beside_the_handed_out_one_leaves_it_guarded() {
         SourceReaders::Guarded
     );
 }
+
+const INJECTED_COPY: &str = "if (t === \"x\") {\n  var q = FLAG ? function () {\n    if (g) {\n      var y = h.apply(j, arguments);\n      g = null;\n      return y;\n    }\n  } : function () {};\n  z = false;\n  return q;\n}";
+
+#[test]
+fn an_injected_copy_whose_flag_is_bound_nowhere_does_not_unguard_the_controller() {
+    let code = beside_a_joined_choice(&INJECTED_COPY.replace("FLAG", "_0x3d368f"), "");
+    assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+}
+
+#[test]
+fn a_copy_whose_flag_is_bound_anywhere_still_counts() {
+    let copy = beside_a_joined_choice(&INJECTED_COPY.replace("FLAG", "w"), "");
+    for bound in [
+        format!("var w = true;\n{copy}"),
+        format!("{copy}\nvar w;"),
+        format!("w = true;\n{copy}"),
+        format!("for (w in o);\n{copy}"),
+        format!("[w] = o;\n{copy}"),
+        copy.replacen("var f = true;", "var f = true, w = true;", 1),
+        copy.replacen("if (t ===", "var w = true;\nif (t ===", 1),
+    ] {
+        assert_eq!(source_readers(&bound), SourceReaders::Unguarded, "{bound}");
+    }
+}
+
+#[test]
+fn a_copy_with_a_free_flag_still_counts_when_code_could_declare_it() {
+    let copy = beside_a_joined_choice(&INJECTED_COPY.replace("FLAG", "w"), "");
+    for extra in [
+        "eval(\"var w = true\");",
+        "eval(k);",
+        "with (o) {\n  k();\n}",
+    ] {
+        let code = format!("{extra}\n{copy}");
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+}
