@@ -299,13 +299,18 @@ fn debug_protection(before: &str, attempt: &str, trap: &str) -> String {
     )
 }
 
-const HANDED_OUT: [(&str, &str, &str); 6] = [
+const HANDED_OUT: [(&str, &str, &str); 11] = [
     ("as emitted", "", "    if (a) {\n      return check;\n    } else {\n      check(0);\n    }"),
     ("behind a declaration", "  const k = s;\n", "    if (a) {\n      return check;\n    } else {\n      check(0);\n    }"),
     ("beside another function", "  function k(x, y) {\n    return s(y, x);\n  }\n", "    if (a) {\n      return check;\n    }\n    check(0);"),
     ("inside an injected branch", "", "    if (a) {\n      if (s(1) === \"x\") {\n        return check;\n      } else {\n        return t;\n      }\n    } else {\n      check(0);\n    }"),
     ("in a later branch", "", "    if (s(1) !== \"x\") {\n      t(\"0\");\n    } else if (a) {\n      return check;\n    } else {\n      check(0);\n    }"),
     ("under a negated test", "", "    if (!a) {\n      check(0);\n    } else {\n      return check;\n    }"),
+    ("in a conditional", "", "    if (a) {\n      return s(1) === \"x\" ? t : check;\n    } else {\n      check(0);\n    }"),
+    ("in the first arm of a conditional", "", "    if (a) {\n      return s(1) === \"x\" ? check : t;\n    }\n    check(0);"),
+    ("in nested conditionals", "", "    return a ? s(1) ? t : s(2) ? check : s : check(0);"),
+    ("in a nested try", "", "    try {\n      if (a) {\n        return check;\n      }\n    } catch (e) {}\n    check(0);"),
+    ("in a later step of a return", "", "    if (a) {\n      return s(1), check;\n    }\n    check(0);"),
 ];
 
 #[test]
@@ -346,4 +351,24 @@ fn a_checker_handed_out_without_a_catch_is_not_a_debug_protection() {
     let plain = |source: String| source.replace("catch (e) {}", "finally {}");
     let expected = debug_protection("", "    return check;", TRAP_ARROW);
     assert_eq!(run_with(&plain(guarded), false, true), plain(expected));
+}
+
+#[test]
+fn a_callback_inside_a_handed_out_checker_stays_under_unsafe() {
+    let trap = "  return [0].map(function () {\n    while (true) {}\n  });";
+    let source = debug_protection("", "    return check;", trap);
+    assert_eq!(run_with(&source, true, true), source);
+    let kept = debug_protection("", "    return t;", trap);
+    let arrow = trap.replace("function ()", "() =>");
+    let expected = debug_protection("", "    return t;", &arrow);
+    assert_eq!(run_with(&kept, true, true), expected);
+}
+
+#[test]
+fn a_conditional_that_only_tests_or_calls_the_checker_is_not_a_debug_protection() {
+    for attempt in ["    return check ? t : s;", "    return a ? check(1) : t;"] {
+        let source = debug_protection("", attempt, TRAP);
+        let expected = debug_protection("", attempt, TRAP_ARROW);
+        assert_eq!(run_with(&source, false, true), expected, "{attempt}");
+    }
 }

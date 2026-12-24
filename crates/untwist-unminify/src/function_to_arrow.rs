@@ -176,8 +176,24 @@ impl<'a> VisitJs<'a> for HandedOut<'_> {
     fn visit_class(&mut self, _it: &Class<'a>) {}
 
     fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
-        self.found |= matches!(&it.argument, Some(Expression::Identifier(id))
-            if self.checkers.contains(&id.name.as_str()));
+        self.found |= it
+            .argument
+            .as_ref()
+            .is_some_and(|value| may_be_one_of(value, self.checkers));
+    }
+}
+
+fn may_be_one_of(value: &Expression<'_>, names: &[&str]) -> bool {
+    match value.without_parentheses() {
+        Expression::Identifier(id) => names.contains(&id.name.as_str()),
+        Expression::ConditionalExpression(choice) => {
+            may_be_one_of(&choice.consequent, names) || may_be_one_of(&choice.alternate, names)
+        }
+        Expression::SequenceExpression(steps) => steps
+            .expressions
+            .last()
+            .is_some_and(|last| may_be_one_of(last, names)),
+        _ => false,
     }
 }
 
