@@ -42,6 +42,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- In the default lane, `Object.assign(w, { JSON: v })` and `Object.defineProperties(w, { JSON: d })` on
+  an object the scan cannot place now stop the folds of the built-ins they name, like `w.JSON = v`.
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
   as an object, callee, template tag or parent class, and a comma expression inside JSX braces
   were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.

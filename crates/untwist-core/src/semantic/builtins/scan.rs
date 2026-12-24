@@ -24,6 +24,7 @@ mod fresh;
 mod functions;
 mod keys;
 mod modules;
+mod named;
 mod numeric;
 mod parts;
 mod reach;
@@ -1428,6 +1429,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         if self.defines_on_window(&it.callee, &it.arguments) {
             self.not_allowed();
         }
+        self.judge_named_definitions(it);
         if self.is_definer(&it.callee) && self.defines_on_promise(&it.arguments) {
             self.promise_written = true;
         }
