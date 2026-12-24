@@ -15,14 +15,17 @@ pub(super) struct CheckerRun<'k> {
     pub(super) decoder: &'k str,
 }
 
-pub(super) fn is_state_checker(before: &[Statement<'_>], run: &CheckerRun<'_>) -> bool {
-    checked_state(before, run).is_some_and(|(constructor, methods, stored)| {
-        !mentions_besides_storing(constructor, stored.param)
-            && only_calls_the_slot(&methods, stored.slot)
-    })
+pub(super) fn state_word<'k, 'a>(
+    before: &'k [Statement<'a>],
+    run: &CheckerRun<'_>,
+) -> Option<&'k Function<'a>> {
+    let (constructor, methods, stored) = checked_state(before, run)?;
+    let only_called = !mentions_besides_storing(constructor, stored.param)
+        && only_calls_the_slot(&methods, stored.slot);
+    only_called.then_some(stored.word)
 }
 
-type Checked<'k, 'a> = (&'k Function<'a>, Vec<Method<'k, 'a>>, Stored<'k>);
+type Checked<'k, 'a> = (&'k Function<'a>, Vec<Method<'k, 'a>>, Stored<'k, 'a>);
 
 fn checked_state<'k, 'a>(
     before: &'k [Statement<'a>],

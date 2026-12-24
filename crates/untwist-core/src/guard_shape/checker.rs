@@ -10,7 +10,8 @@ const REGEXP: &str = "RegExp";
 const TEST: &str = "test";
 const TO_STRING: &str = "toString";
 
-pub(crate) struct Stored<'k> {
+pub(crate) struct Stored<'k, 'a> {
+    pub(crate) word: &'k Function<'a>,
     pub(crate) slot: &'k str,
     pub(crate) param: &'k str,
 }
@@ -23,20 +24,24 @@ struct Slots<'k> {
     tail: &'k str,
 }
 
-pub(crate) fn state_checker<'k>(
-    constructor: &'k Function<'_>,
+pub(crate) fn state_checker<'k, 'a>(
+    constructor: &'k Function<'a>,
     check: &Function<'_>,
     decoder: &str,
-) -> Option<Stored<'k>> {
+) -> Option<Stored<'k, 'a>> {
     let param = param_name(constructor, 0)?;
-    let slots = state_slots(constructor, &[param, decoder, EVAL])?;
+    let (slots, word) = state_slots(constructor, &[param, decoder, EVAL])?;
     is_regex_check(check, &slots).then_some(Stored {
+        word,
         slot: slots.seed,
         param,
     })
 }
 
-fn state_slots<'k>(constructor: &'k Function<'_>, refused: &[&str]) -> Option<Slots<'k>> {
+fn state_slots<'k, 'a>(
+    constructor: &'k Function<'a>,
+    refused: &[&str],
+) -> Option<(Slots<'k>, &'k Function<'a>)> {
     let statements = &constructor.body.as_ref()?.statements;
     let state = statements.get(statements.len().checked_sub(STATE_SLOTS)?..)?;
     let set: Vec<_> = state.iter().filter_map(state_assignment).collect();
@@ -45,18 +50,19 @@ fn state_slots<'k>(constructor: &'k Function<'_>, refused: &[&str]) -> Option<Sl
     else {
         return None;
     };
+    let spelled = word_function(spelled, refused)?;
     let shaped = is_named(param, refused.first()?)
         && is_counters(counts)
-        && is_word_function(spelled, refused)
         && is_text(start, refused)
         && is_text(end, refused);
-    shaped.then_some(Slots {
+    let slots = Slots {
         seed,
         counters,
         word,
         head,
         tail,
-    })
+    };
+    shaped.then_some((slots, spelled))
 }
 
 fn state_assignment<'k, 'a>(statement: &'k Statement<'a>) -> Option<(&'k str, &'k Expression<'a>)> {
@@ -75,22 +81,19 @@ fn state_assignment<'k, 'a>(statement: &'k Statement<'a>) -> Option<(&'k str, &'
     Some((slot, value))
 }
 
-fn is_word_function(expr: &Expression<'_>, refused: &[&str]) -> bool {
+fn word_function<'k, 'a>(expr: &'k Expression<'a>, refused: &[&str]) -> Option<&'k Function<'a>> {
     let Expression::FunctionExpression(function) = expr else {
-        return false;
+        return None;
     };
-    let Some(body) = &function.body else {
-        return false;
-    };
-    let Some((last, aliases)) = body.statements.split_last() else {
-        return false;
-    };
-    has_no_params(function)
+    let body = function.body.as_ref()?;
+    let (last, aliases) = body.statements.split_last()?;
+    let shaped = has_no_params(function)
         && !function.r#async
         && !function.generator
         && body.directives.is_empty()
         && aliases.iter().all(|alias| is_alias(alias, refused))
-        && returned(last).is_some_and(|value| is_text(value, refused))
+        && returned(last).is_some_and(|value| is_text(value, refused));
+    shaped.then_some(function)
 }
 
 fn is_alias(statement: &Statement<'_>, refused: &[&str]) -> bool {

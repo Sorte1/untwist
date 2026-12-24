@@ -5,7 +5,7 @@ use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
 use super::guards::{fixed_point_text, holds_a_line_terminator, splice_guards, Guard};
 use super::settle;
-use super::state_checker::{is_state_checker, CheckerRun};
+use super::state_checker::{state_word, CheckerRun};
 use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 use crate::print::compact_function_text;
@@ -95,7 +95,8 @@ impl Tests<'_> {
             let Some((function, run)) = guarded_check(branch) else {
                 continue;
             };
-            if is_state_checker(&statements[..index], &run) {
+            if let Some(word) = state_word(&statements[..index], &run) {
+                (self.note)(word);
                 (self.note)(function);
             }
         }

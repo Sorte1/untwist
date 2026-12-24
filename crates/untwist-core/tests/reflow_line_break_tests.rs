@@ -182,6 +182,8 @@ const HEAD: &str = r#"this.d = "\\w+ *\\(\\) *{\\w+ *";"#;
 const ENCODED_WORD: &str =
     "this.c = function () {\n const g = k;\n const h = k;\n return g(h(k(\"0x2\", \"N9\"), k(\"0x3\", \"lg\")));\n};";
 
+const SPLIT_WORD: &str = "this.c = function () {return \"ne\" + k(\"0x2\") + \"te\";};";
+
 fn with_values(word: &str, head: &str) -> String {
     let source = changed(WORD, word);
     assert_eq!(source.matches(HEAD).count(), 1);
@@ -197,8 +199,18 @@ fn a_checker_whose_texts_are_still_encoded_is_the_decoders() {
     ];
     for head in encoded {
         assert!(joins(&with_values(ENCODED_WORD, head)), "{head}");
+        assert!(joins(&with_values(SPLIT_WORD, head)), "{head}");
         assert!(joins(&with_values(WORD, head)), "{head}");
     }
+}
+
+#[test]
+fn the_encoded_function_whose_text_is_checked_keeps_the_lines_of_the_input() {
+    let split = with_values(SPLIT_WORD, HEAD);
+    assert!(pretty(&split).contains(SPLIT_WORD));
+    let across = split.replace(SPLIT_WORD, &SPLIT_WORD.replace("{return", "{\nreturn"));
+    assert!(joins(&across));
+    assert!(!pretty(&across).contains(SPLIT_WORD));
 }
 
 #[test]
