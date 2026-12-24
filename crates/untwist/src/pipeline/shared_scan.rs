@@ -531,6 +531,11 @@ fn foreign_of(all: &[Seen], own: usize, unsafe_transforms: bool) -> SharedGlobal
         for (name, input) in names_written_through_a_window(all, own) {
             note_foreign(&mut shared, name, input);
         }
+        for (index, seen) in all.iter().enumerate() {
+            for name in &seen.window.defined_names {
+                note_foreign(&mut shared, name, index + 1);
+            }
+        }
     }
     if let Some(index) = window_met_outside(all, own).filter(|_| !unsafe_transforms) {
         shared.every_foreign = true;

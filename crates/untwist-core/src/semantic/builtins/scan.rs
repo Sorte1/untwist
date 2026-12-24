@@ -240,6 +240,7 @@ struct Scan<'s> {
     window_writes: Cell<bool>,
     any_name_written: Cell<bool>,
     names_written: RefCell<FxHashSet<String>>,
+    names_defined: FxHashSet<String>,
     store_writes: RefCell<FxHashSet<SymbolId>>,
     flow: bool,
     kept_value: Option<usize>,
@@ -483,6 +484,7 @@ impl<'s> Scan<'s> {
             window_writes: Cell::new(false),
             any_name_written: Cell::new(false),
             names_written: RefCell::new(FxHashSet::default()),
+            names_defined: FxHashSet::default(),
             store_writes: RefCell::new(FxHashSet::default()),
             flow: false,
             kept_value: None,
@@ -1426,10 +1428,10 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.visit_arguments(&it.arguments);
             return;
         }
-        if self.defines_on_window(&it.callee, &it.arguments) {
+        let names_only = self.judge_named_definitions(it);
+        if !names_only && self.defines_on_window(&it.callee, &it.arguments) {
             self.not_allowed();
         }
-        self.judge_named_definitions(it);
         if self.is_definer(&it.callee) && self.defines_on_promise(&it.arguments) {
             self.promise_written = true;
         }

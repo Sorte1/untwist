@@ -13,6 +13,7 @@ pub struct WindowFlow {
     pub leaves_by_a_pattern: bool,
     pub written: bool,
     pub written_names: Vec<String>,
+    pub defined_names: Vec<String>,
     pub kept: Vec<String>,
     pub stores: Vec<String>,
     pub reads_unknown_keys: bool,
@@ -48,6 +49,7 @@ impl Scan<'_> {
             leaves_by_a_pattern: uses.handed_on,
             written: self.any_name_written.get() || symbols.iter().any(swapped),
             written_names: self.names_written.borrow().iter().cloned().collect(),
+            defined_names: self.names_defined.iter().cloned().collect(),
             kept: self.names_of(self.shared_symbols().filter(|id| self.window_local(*id))),
             stores: self.names_of(
                 symbols

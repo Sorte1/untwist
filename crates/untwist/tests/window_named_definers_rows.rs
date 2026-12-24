@@ -16,8 +16,8 @@ const NAMED: [&str; 14] = [
     "Object.assign(SRC, SRC ? { JSON: FAKE } : {});",
     "Object.assign(SRC, { a: 1, ...{ JSON: FAKE } });",
     "Object.defineProperties(SRC, { JSON: { value: FAKE, configurable: true } });",
-    "Object.defineProperties(SRC, { a: { value: 1 }, \"JSON\": { get: () => (FAKE) } });",
-    "Object.defineProperties(SRC, { [\"JSON\"]: { value: FAKE } });",
+    "Object.defineProperties(SRC, { a: { value: 1 }, \"JSON\": { get: () => (FAKE), configurable: true } });",
+    "Object.defineProperties(SRC, { [\"JSON\"]: { value: FAKE, configurable: true } });",
     "globalThis.Object.assign(SRC, { JSON: FAKE });",
     "const key = \"JSON\"; Object.assign(SRC, { [key]: FAKE });",
 ];
@@ -98,5 +98,71 @@ fn a_named_built_in_blocks_only_that_name() {
         let code = outputs(&[source]).concat();
         assert!(code.contains("console.log(8)"), "{code}");
         assert!(code.contains("JSON.parse("), "{code}");
+    }
+}
+
+fn page_orders(write: &str) -> Vec<Vec<String>> {
+    let later = format!("listen(() => {{ {OUT} }});");
+    let dispatch = "dispatch();".to_string();
+    let write = written(write, UNPLACED);
+    let write_later = format!("listen(() => {{ {write} }});");
+    let out = OUT.to_string();
+    vec![
+        vec![write.clone(), out.clone()],
+        vec![out.clone(), write.clone(), out.clone()],
+        vec![later.clone(), write.clone(), dispatch.clone()],
+        vec![format!("{later} {OUT}"), format!("{write} dispatch();")],
+        vec![write_later.clone(), dispatch.clone(), out],
+        vec![later, write_later, dispatch.clone(), dispatch],
+    ]
+}
+
+#[test]
+fn a_built_in_named_by_a_definer_is_not_folded_in_any_order_of_scripts() {
+    let rows: Vec<Vec<String>> = NAMED.iter().flat_map(|write| page_orders(write)).collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+const ONE_NAME: [&str; 5] = [
+    "Object.assign(lib.thing, { JSON: FAKE });",
+    "Object.assign(lib.thing, { title: 1 }, { \"JSON\": FAKE, Date: 1 });",
+    "const w = lib.thing; Object.assign(w, { JSON: FAKE });",
+    "Object.assign(last, { JSON: FAKE });",
+    "Object.defineProperties(lib.thing, { JSON: { value: FAKE } });",
+];
+
+#[test]
+fn a_definer_in_one_script_blocks_only_the_names_it_writes_in_the_others() {
+    let read = format!("console.log(\"a\".concat(\"b\"), Math.pow(2, 3)); {OUT}");
+    for write in ONE_NAME {
+        let write = write.replace("FAKE", FAKE);
+        for scripts in [[write.clone(), read.clone()], [read.clone(), write.clone()]] {
+            let code = outputs(&scripts).concat();
+            assert!(code.contains("console.log(`ab`, 8)"), "{write}\n{code}");
+            assert!(code.contains("JSON.parse("), "{write}\n{code}");
+        }
+    }
+}
+
+const NOT_ONLY_NAMES: [&str; 11] = [
+    "Object.assign(lib.thing, { Date: 1, ...props });",
+    "Object.assign(lib.thing, { Date: 1 }, props);",
+    "Object.assign(lib.thing, { Date: 1, [name]: 1 });",
+    "Object.assign(lib.thing, { Date: 1, __proto__: props });",
+    "Object.assign(lib.thing, { get Date() { return 1; } });",
+    "Object.assign(lib.thing, { Date: 1, prototype: 1 });",
+    "Object.assign(lib.thing, { Date: 1, constructor: 1 });",
+    "Object.assign(lib.prototype, { Date: 1 });",
+    "Object.defineProperties(lib.thing, { Date: descriptor });",
+    "Object.defineProperties(lib.thing, { Date: { ...descriptor } });",
+    "Object.assign = lib.assign; Object.assign(lib.thing, { Date: 1 });",
+];
+
+#[test]
+fn a_definer_that_may_write_more_than_its_names_blocks_every_built_in() {
+    for write in NOT_ONLY_NAMES {
+        assert!(!folds(&[write, OUT]), "{write}");
+        assert!(!folds(&[OUT, write]), "{write}");
     }
 }
