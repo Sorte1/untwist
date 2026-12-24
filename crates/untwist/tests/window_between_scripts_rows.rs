@@ -1,20 +1,7 @@
-use untwist::{Options, Pipeline};
-use untwist_testing::node::run;
-use untwist_testing::node_rows::{node_or_skip, observed};
+#[path = "common/window_page.rs"]
+mod window_page;
 
-const HOST: &str = r#"
-for (const name of ["window", "self", "frames", "top", "parent"]) {
-  Object.defineProperty(globalThis, name, { value: globalThis, writable: true, configurable: true });
-}
-globalThis.document = { get defaultView() { return globalThis; } };
-globalThis.ownerDocument = document;
-let handlers = [];
-globalThis.listen = (handler) => { handlers.push(handler); };
-globalThis.dispatch = () => { handlers.forEach((handler) => handler({ view: globalThis, target: globalThis })); };
-"#;
-
-const OUT: &str = r#"console.log(JSON.parse('{"a":1}').a);"#;
-const FAKE: &str = "{ parse: () => ({ a: 9 }) }";
+use window_page::{assert_none_throws, assert_same, folds, outputs, FAKE, OUT};
 
 const HOLDS: [&str; 4] = [
     "var last; listen((e) => { last = e.view; });",
@@ -191,64 +178,6 @@ fn reader_rows() -> Vec<Vec<String>> {
         .collect()
 }
 
-fn outputs(scripts: &[String]) -> Vec<String> {
-    let sources: Vec<&str> = scripts.iter().map(String::as_str).collect();
-    Pipeline::new(Options {
-        unpack: false,
-        ..Options::default()
-    })
-    .run_many(&sources)
-    .codes
-}
-
-fn page(rows: &[Vec<String>]) -> String {
-    let rows = serde_json::to_string(rows).unwrap();
-    let host = serde_json::to_string(HOST).unwrap();
-    format!(
-        "const vm = require(\"vm\");\nfor (const scripts of {rows}) {{\n  const lines = [];\n  const context = vm.createContext({{ atob, console: {{ log: (...a) => lines.push(a.join(\" \")) }} }});\n  vm.runInContext({host}, context);\n  for (const script of scripts) {{\n    try {{ vm.runInContext(script, context); }} catch (e) {{ lines.push(\"THROW \" + (e && e.name)); }}\n  }}\n  console.log(JSON.stringify(lines));\n}}\n"
-    )
-}
-
-fn printed(node: &std::path::Path, rows: &[Vec<String>]) -> Vec<String> {
-    let temp = tempfile::tempdir().unwrap();
-    let main = temp.path().join("page.cjs");
-    std::fs::write(&main, page(rows)).unwrap();
-    let out = run(node, &main).unwrap().expect("the page ends");
-    observed(&out).lines().map(str::to_string).collect()
-}
-
-fn assert_none_throws(rows: &[Vec<String>]) {
-    let Some(node) = node_or_skip() else {
-        return;
-    };
-    let lines = printed(&node, rows);
-    let thrown = lines.iter().filter(|line| line.contains("THROW")).count();
-    assert_eq!(thrown, 0, "{lines:?}");
-}
-
-fn assert_same(rows: &[Vec<String>]) {
-    let Some(node) = node_or_skip() else {
-        return;
-    };
-    let folded: Vec<Vec<String>> = rows.iter().map(|row| outputs(row)).collect();
-    let before = printed(&node, rows);
-    let after = printed(&node, &folded);
-    assert!(before.len() >= rows.len(), "{before:?}");
-    let wrong: Vec<String> = rows
-        .iter()
-        .zip(before.iter().zip(&after))
-        .filter(|(_, (before, after))| before != after)
-        .map(|(row, (before, after))| format!("{before} became {after}: {row:#?}"))
-        .collect();
-    assert!(
-        wrong.is_empty(),
-        "{} of {} wrong\n{}",
-        wrong.len(),
-        rows.len(),
-        wrong.join("\n")
-    );
-}
-
 #[test]
 fn a_write_through_the_scripts_own_kept_window_is_seen_by_the_others() {
     assert_same(&own_write_rows());
@@ -272,13 +201,6 @@ fn a_local_that_may_get_the_window_is_not_a_harmless_store() {
 #[test]
 fn a_script_sees_a_write_another_makes_with_its_window_and_its_writer() {
     assert_same(&reader_rows());
-}
-
-const FOLDED: &str = "console.log(1)";
-
-fn folds(scripts: &[&str]) -> bool {
-    let scripts: Vec<String> = scripts.iter().map(|text| text.to_string()).collect();
-    outputs(&scripts).iter().any(|code| code.contains(FOLDED))
 }
 
 const NAMED_WRITES: [&str; 7] = [

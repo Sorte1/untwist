@@ -10,9 +10,9 @@ use super::keys::{literal_text, ConstKeys};
 use super::reach::{call_of, key_of, member_of, Key, CODE_RUNNERS, TIMERS};
 use super::{Builtins, Scan, This, GLOBAL_OBJECTS};
 
-const WINDOW_CALLS: [&str; 2] = ["open", "composedPath"];
+const WINDOW_CALLS: [&str; 2] = ["open", PATH_CALL];
 
-const WINDOW_ROUTES: [&str; 9] = [
+const WINDOW_ROUTES: [&str; 10] = [
     "defaultView",
     "contentWindow",
     "currentTarget",
@@ -22,14 +22,51 @@ const WINDOW_ROUTES: [&str; 9] = [
     "source",
     "opener",
     "ownerGlobal",
+    "relatedTarget",
 ];
 
-pub(super) type WindowLocals = FxHashSet<SymbolId>;
+const PATH_CALL: &str = "composedPath";
+
+const TAKERS: [&str; 9] = [
+    "pop", "shift", "at", "find", "findLast", "slice", "reverse", "filter", "concat",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Holds {
+    Window(SymbolId),
+    Path(SymbolId),
+}
+
+#[derive(Default)]
+pub(super) struct WindowLocals(FxHashSet<Holds>);
+
+impl WindowLocals {
+    pub(super) fn contains(&self, holds: Holds) -> bool {
+        self.0.contains(&holds)
+    }
+}
+
+impl Holds {
+    fn slot(self) -> usize {
+        match self {
+            Holds::Window(symbol) => symbol.index() * 2,
+            Holds::Path(symbol) => symbol.index() * 2 + 1,
+        }
+    }
+
+    fn at_slot(slot: usize) -> Self {
+        let symbol = SymbolId::from_usize(slot / 2);
+        match slot % 2 {
+            0 => Holds::Window(symbol),
+            _ => Holds::Path(symbol),
+        }
+    }
+}
 
 const WORD: usize = u64::BITS as usize;
 
-pub(super) fn defer(deferred: &mut Vec<u64>, symbol: SymbolId) {
-    let index = symbol.index();
+pub(super) fn defer(deferred: &mut Vec<u64>, holds: Holds) {
+    let index = holds.slot();
     if deferred.len() <= index / WORD {
         deferred.resize(index / WORD + 1, 0);
     }
@@ -49,6 +86,15 @@ pub(super) fn property_route(key: &PropertyKey<'_>) -> bool {
         .is_some_and(|name| name.as_str().is_some_and(is_route))
 }
 
+pub(super) fn bound_target<'e, 'a>(
+    target: &'e AssignmentTargetMaybeDefault<'a>,
+) -> Option<&'e AssignmentTarget<'a>> {
+    match target {
+        AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with) => Some(&with.binding),
+        other => other.as_assignment_target(),
+    }
+}
+
 fn calls_for_a_window(expression: &Expression<'_>) -> bool {
     let Some(call) = call_of(expression) else {
         return false;
@@ -65,6 +111,45 @@ fn calls_for_a_window(expression: &Expression<'_>) -> bool {
     }
 }
 
+fn is_named(key: Key<'_>, wanted: &str) -> bool {
+    match key {
+        Key::Name(name) => name == wanted,
+        Key::Unknown(key) => literal_text(key).is_some_and(|name| name == wanted),
+        Key::Other => false,
+    }
+}
+
+fn asks_for_a_path(expression: &Expression<'_>) -> bool {
+    call_of(expression)
+        .and_then(|call| member_of(&call.callee))
+        .is_some_and(|(_, key)| is_named(key, PATH_CALL))
+}
+
+fn taken_from<'e, 'a>(expression: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
+    let (object, key) = member_of(&call_of(expression)?.callee)?;
+    matches!(key, Key::Name(name) if TAKERS.contains(&name)).then_some(object)
+}
+
+fn is_a_path(
+    expression: &Expression<'_>,
+    is_local: &mut dyn FnMut(&IdentifierReference<'_>) -> bool,
+) -> bool {
+    match expression.without_parentheses() {
+        Expression::Identifier(id) => is_local(id),
+        Expression::LogicalExpression(logical) => {
+            is_a_path(&logical.left, is_local) || is_a_path(&logical.right, is_local)
+        }
+        Expression::ConditionalExpression(choice) => {
+            is_a_path(&choice.consequent, is_local) || is_a_path(&choice.alternate, is_local)
+        }
+        Expression::AssignmentExpression(assignment) => is_a_path(&assignment.right, is_local),
+        other => {
+            asks_for_a_path(other)
+                || taken_from(other).is_some_and(|object| is_a_path(object, is_local))
+        }
+    }
+}
+
 pub(super) fn window_locals(
     program: &Program<'_>,
     scoping: &Scoping,
@@ -73,7 +158,7 @@ pub(super) fn window_locals(
     let mut found = Windows {
         scoping,
         consts,
-        locals: FxHashSet::default(),
+        locals: WindowLocals::default(),
         grew: true,
     };
     while found.grew {
@@ -100,7 +185,7 @@ impl Windows<'_> {
     fn holds_window(&self, expression: &Expression<'_>) -> bool {
         match expression.without_parentheses() {
             Expression::Identifier(id) => match self.symbol_of(id) {
-                Some(symbol) => self.locals.contains(&symbol),
+                Some(symbol) => self.locals.contains(Holds::Window(symbol)),
                 None => is_route(id.name.as_str()),
             },
             Expression::ConditionalExpression(conditional) => {
@@ -116,12 +201,23 @@ impl Windows<'_> {
                 .is_some_and(|last| self.holds_window(last)),
             Expression::AssignmentExpression(assignment) => self.holds_window(&assignment.right),
             other if calls_for_a_window(other) => true,
-            other => member_of(other).is_some_and(|(object, key)| match key {
-                Key::Other => self.holds_window(object),
-                Key::Unknown(key) => self.key_text(key).is_some_and(|name| is_route(&name)),
-                Key::Name(_) => routes_through(key),
-            }),
+            other => match (taken_from(other), member_of(other)) {
+                (Some(object), _) => self.holds_path(object),
+                (None, Some((object, Key::Other))) => self.holds_window(object),
+                (None, Some((_, Key::Unknown(key)))) => {
+                    self.key_text(key).is_some_and(|name| is_route(&name))
+                }
+                (None, Some((_, key))) => routes_through(key),
+                (None, None) => false,
+            },
         }
+    }
+
+    fn holds_path(&self, expression: &Expression<'_>) -> bool {
+        is_a_path(expression, &mut |id| {
+            self.symbol_of(id)
+                .is_some_and(|symbol| self.locals.contains(Holds::Path(symbol)))
+        })
     }
 
     fn key_text(&self, key: &Expression<'_>) -> Option<String> {
@@ -135,10 +231,21 @@ impl Windows<'_> {
     }
 
     fn add(&mut self, symbol: Option<SymbolId>) {
-        if let Some(symbol) = symbol {
-            if self.locals.insert(symbol) {
-                self.grew = true;
-            }
+        self.add_holds(symbol.map(Holds::Window));
+    }
+
+    fn add_holds(&mut self, holds: Option<Holds>) {
+        if let Some(holds) = holds {
+            self.grew |= self.locals.0.insert(holds);
+        }
+    }
+
+    fn add_value(&mut self, symbol: Option<SymbolId>, value: &Expression<'_>) {
+        if self.holds_window(value) {
+            self.add(symbol);
+        }
+        if self.holds_path(value) {
+            self.add_holds(symbol.map(Holds::Path));
         }
     }
 
@@ -151,14 +258,7 @@ impl Windows<'_> {
     }
 
     fn add_target(&mut self, target: &AssignmentTargetMaybeDefault<'_>) {
-        let target = match target {
-            AssignmentTargetMaybeDefault::AssignmentTargetWithDefault(with) => &with.binding,
-            other => match other.as_assignment_target() {
-                Some(target) => target,
-                None => return,
-            },
-        };
-        if let AssignmentTarget::AssignmentTargetIdentifier(id) = target {
+        if let Some(AssignmentTarget::AssignmentTargetIdentifier(id)) = bound_target(target) {
             self.add(self.symbol_of(id));
         }
     }
@@ -167,18 +267,14 @@ impl Windows<'_> {
 impl<'a> VisitJs<'a> for Windows<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            if self.holds_window(init) {
-                self.add(id.symbol_id.get());
-            }
+            self.add_value(id.symbol_id.get(), init);
         }
         walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
-            if self.holds_window(&it.right) {
-                self.add(self.symbol_of(id));
-            }
+            self.add_value(self.symbol_of(id), &it.right);
         }
         walk_js::walk_assignment_expression(self, it);
     }
@@ -212,6 +308,15 @@ impl<'a> VisitJs<'a> for Windows<'_> {
 }
 
 impl Scan<'_> {
+    fn takes_from_a_path(&self, expression: &Expression<'_>) -> bool {
+        taken_from(expression).is_some_and(|object| {
+            is_a_path(object, &mut |id| {
+                self.symbol_of(id)
+                    .is_some_and(|symbol| self.window_holds(Holds::Path(symbol)))
+            })
+        })
+    }
+
     pub(super) fn may_be_window(&self, expression: &Expression<'_>) -> bool {
         match expression.without_parentheses() {
             Expression::Identifier(id) => {
@@ -237,7 +342,7 @@ impl Scan<'_> {
                 .last()
                 .is_some_and(|last| self.may_be_window(last)),
             Expression::AssignmentExpression(assignment) => self.may_be_window(&assignment.right),
-            other if calls_for_a_window(other) => true,
+            other if calls_for_a_window(other) || self.takes_from_a_path(other) => true,
             other => member_of(other).is_some_and(|(object, key)| match key {
                 Key::Other => self.may_be_window(object),
                 Key::Unknown(key) => self.known_key(key).is_some_and(|name| is_route(&name)),
@@ -341,7 +446,7 @@ impl Scan<'_> {
         deferred.iter().enumerate().any(|(word, bits)| {
             (0..WORD)
                 .filter(|bit| bits & (1 << bit) != 0)
-                .any(|bit| self.window_local(SymbolId::from_usize(word * WORD + bit)))
+                .any(|bit| self.window_holds(Holds::at_slot(word * WORD + bit)))
         })
     }
 

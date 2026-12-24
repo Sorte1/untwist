@@ -623,8 +623,12 @@ impl Scan<'_> {
     }
 
     pub(super) fn window_local(&self, symbol: SymbolId) -> bool {
+        self.window_holds(windows::Holds::Window(symbol))
+    }
+
+    pub(super) fn window_holds(&self, holds: windows::Holds) -> bool {
         if self.deferring.get() && self.windows.get().is_none() {
-            windows::defer(&mut self.deferred.borrow_mut(), symbol);
+            windows::defer(&mut self.deferred.borrow_mut(), holds);
             return false;
         }
         self.windows
@@ -635,7 +639,13 @@ impl Scan<'_> {
                     .get_or_init(|| keys::const_keys(self.program, self.scoping));
                 windows::window_locals(self.program, self.scoping, consts)
             })
-            .contains(&symbol)
+            .contains(holds)
+    }
+
+    pub(super) fn symbol_of(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
+        id.reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
     }
 
     fn escapes(&self, function: &Function<'_>) -> bool {
