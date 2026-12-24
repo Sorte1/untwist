@@ -45,7 +45,7 @@ fn sole_const_declarator<'p>(stmt: &'p Statement<'p>) -> Option<(SymbolId, &'p E
     Some((id.symbol_id.get()?, declarator.init.as_ref()?))
 }
 
-pub(super) fn plain_literal_keys(object: &ObjectExpression<'_>) -> bool {
+fn plain_literal_keys(object: &ObjectExpression<'_>) -> bool {
     object.properties.iter().all(|property| {
         let ObjectPropertyKind::ObjectProperty(property) = property else {
             return false;
@@ -62,7 +62,7 @@ pub(super) fn plain_literal_keys(object: &ObjectExpression<'_>) -> bool {
     })
 }
 
-pub(super) fn added_key<'p>(
+fn added_key<'p>(
     stmt: &'p Statement<'p>,
     base: SymbolId,
     scoping: &Scoping,
@@ -100,12 +100,15 @@ pub(super) fn added_key<'p>(
     Some((name, &assignment.right, address_of(object)))
 }
 
-pub(super) fn assembled_alias<'p>(
+type SoleDeclarator<'p> = fn(&'p Statement<'p>) -> Option<(SymbolId, &'p Expression<'p>)>;
+
+pub(super) fn assembled_by<'p>(
     statements: &'p [Statement<'p>],
     scoping: &Scoping,
+    sole: SoleDeclarator<'p>,
 ) -> Option<(SymbolId, Assembled<'p>)> {
     let (first, rest) = statements.split_first()?;
-    let (base, Expression::ObjectExpression(object)) = sole_const_declarator(first)? else {
+    let (base, Expression::ObjectExpression(object)) = sole(first)? else {
         return None;
     };
     if !plain_literal_keys(object) {
@@ -119,15 +122,14 @@ pub(super) fn assembled_alias<'p>(
             exempt.insert(address);
             continue;
         }
-        let (alias, Expression::Identifier(init)) = sole_const_declarator(stmt)? else {
+        let (alias, Expression::Identifier(init)) = sole(stmt)? else {
             return None;
         };
         if resolved(init, scoping) != Some(base) {
             return None;
         }
         exempt.insert(address_of(init));
-        let constant = is_constant_binding(scoping, base) && is_constant_binding(scoping, alias);
-        return constant.then_some((
+        return Some((
             alias,
             Assembled {
                 root: None,
@@ -141,6 +143,15 @@ pub(super) fn assembled_alias<'p>(
     None
 }
 
+pub(super) fn assembled_alias<'p>(
+    statements: &'p [Statement<'p>],
+    scoping: &Scoping,
+) -> Option<(SymbolId, Assembled<'p>)> {
+    assembled_by(statements, scoping, sole_const_declarator).filter(|(alias, assembled)| {
+        is_constant_binding(scoping, assembled.base) && is_constant_binding(scoping, *alias)
+    })
+}
+
 impl<'p> Assembled<'p> {
     pub(super) fn base(&self) -> SymbolId {
         self.base
@@ -148,6 +159,14 @@ impl<'p> Assembled<'p> {
 
     pub(super) fn object(&self) -> &'p ObjectExpression<'p> {
         self.object
+    }
+
+    pub(super) fn added(&self) -> &[(&'p str, &'p Expression<'p>)] {
+        &self.added
+    }
+
+    pub(super) fn builds(&self, id: &IdentifierReference<'_>) -> bool {
+        self.exempt.contains(&address_of(id))
     }
 
     pub(super) fn added_values(&self) -> impl Iterator<Item = &'p Expression<'p>> + '_ {

@@ -8,46 +8,56 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::edit::StmtEdits;
-use untwist_core::ast_util::readonly::scan_object_uses;
+use untwist_core::ast_util::readonly::UsesScan;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::is_constant_binding;
 
 use crate::notes;
 
 use super::aliases::opaque_scope;
-use super::assembled::{added_key, address_of, plain_literal_keys, resolved};
+use super::assembled::{assembled_by, resolved, Assembled};
 use super::dead::{dead_branch_parts, predicate_branches, DeadPart};
 use super::nested_proof::annex_b_written;
 use super::{cff_value, is_dispatch_object, single_declarator, CffProps, PASS};
 
 struct ReboundObject<'p> {
-    base: SymbolId,
     alias: SymbolId,
+    assembled: Assembled<'p>,
     props: CffProps<'p, 'p>,
-    building: FxHashSet<usize>,
+}
+
+fn is_nested(scoping: &Scoping, symbol: SymbolId) -> bool {
+    scoping.symbol_scope_id(symbol) != scoping.root_scope_id()
 }
 
 fn is_rebound_local(scoping: &Scoping, symbol: SymbolId) -> bool {
     scoping.symbol_is_mutated(symbol)
         && scoping.symbol_redeclarations(symbol).is_empty()
-        && scoping.symbol_scope_id(symbol) != scoping.root_scope_id()
+        && is_nested(scoping, symbol)
 }
 
-fn literal_props<'p>(object: &'p ObjectExpression<'p>) -> Option<CffProps<'p, 'p>> {
-    if !plain_literal_keys(object) {
-        return None;
-    }
-    object
-        .properties
+fn is_constant_local(scoping: &Scoping, symbol: SymbolId) -> bool {
+    is_constant_binding(scoping, symbol) && is_nested(scoping, symbol)
+}
+
+fn sole_declarator<'p>(stmt: &'p Statement<'p>) -> Option<(SymbolId, &'p Expression<'p>)> {
+    let (id, init) = single_declarator(stmt)?;
+    Some((id.symbol_id.get()?, init?))
+}
+
+fn props_of<'p>(assembled: &Assembled<'p>) -> Option<CffProps<'p, 'p>> {
+    let literal = assembled.object().properties.iter().map(|property| {
+        let ObjectPropertyKind::ObjectProperty(property) = property else {
+            return None;
+        };
+        let name = untwist_core::ast_util::prop::prop_name(&property.key)?;
+        Some((name, cff_value(&property.value)?))
+    });
+    let added = assembled
+        .added()
         .iter()
-        .map(|property| {
-            let ObjectPropertyKind::ObjectProperty(property) = property else {
-                return None;
-            };
-            let name = untwist_core::ast_util::prop::prop_name(&property.key)?;
-            Some((name, cff_value(&property.value)?))
-        })
-        .collect()
+        .map(|(name, value)| Some((Cow::Borrowed(*name), cff_value(value)?)));
+    literal.chain(added).collect()
 }
 
 fn has_repeated_key(props: &CffProps<'_, '_>) -> bool {
@@ -59,40 +69,16 @@ fn rebound_object<'p>(
     statements: &'p [Statement<'p>],
     scoping: &Scoping,
 ) -> Option<ReboundObject<'p>> {
-    let (first, rest) = statements.split_first()?;
-    let (id, Some(Expression::ObjectExpression(object))) = single_declarator(first)? else {
-        return None;
-    };
-    let base = id.symbol_id.get()?;
-    if !is_rebound_local(scoping, base) {
+    let (alias, assembled) = assembled_by(statements, scoping, sole_declarator)?;
+    if !is_rebound_local(scoping, assembled.base()) || !is_constant_local(scoping, alias) {
         return None;
     }
-    let mut props = literal_props(object)?;
-    let mut building = FxHashSet::default();
-    let mut rest = rest.iter();
-    let alias = loop {
-        let stmt = rest.next()?;
-        let Some((name, value, target)) = added_key(stmt, base, scoping) else {
-            break stmt;
-        };
-        props.push((Cow::Borrowed(name), cff_value(value)?));
-        building.insert(target);
-    };
-    let (alias, Some(Expression::Identifier(init))) = single_declarator(alias)? else {
-        return None;
-    };
-    let alias = alias.symbol_id.get()?;
-    building.insert(address_of(init));
-    let known = resolved(init, scoping) == Some(base)
-        && is_constant_binding(scoping, alias)
-        && !props.is_empty()
-        && !has_repeated_key(&props)
-        && is_dispatch_object(&props);
+    let props = props_of(&assembled)?;
+    let known = !props.is_empty() && !has_repeated_key(&props) && is_dispatch_object(&props);
     known.then_some(ReboundObject {
-        base,
         alias,
+        assembled,
         props,
-        building,
     })
 }
 
@@ -111,25 +97,56 @@ impl<'p> VisitJs<'p> for Search<'_, 'p> {
     }
 }
 
+struct LiveUses<'k> {
+    dead: &'k FxHashSet<usize>,
+    uses: UsesScan<'k>,
+}
+
+impl<'a> VisitJs<'a> for LiveUses<'_> {
+    fn visit_statement(&mut self, it: &Statement<'a>) {
+        if !self.dead.contains(&(std::ptr::from_ref(it) as usize)) {
+            walk_js::walk_statement(self, it);
+        }
+    }
+
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        let live = !self.dead.contains(&(std::ptr::from_ref(it) as usize));
+        if live && self.uses.descends_into(it) {
+            walk_js::walk_expression(self, it);
+        }
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.uses.reference(it);
+    }
+}
+
 fn alias_only_reads_its_keys(
     program: &Program<'_>,
     object: &ReboundObject<'_>,
+    dead: &FxHashSet<usize>,
     scoping: &Scoping,
 ) -> bool {
-    let uses = scan_object_uses(program, scoping, object.alias);
-    uses.writes == 0
-        && uses.opaque == 0
-        && uses
-            .reads
-            .iter()
-            .all(|read| object.props.iter().any(|(key, _)| *key == read.name))
+    let symbols = FxHashSet::from_iter([object.alias]);
+    let mut live = LiveUses {
+        dead,
+        uses: UsesScan::new(scoping, &symbols),
+    };
+    live.visit_program(program);
+    live.uses.finish().of(object.alias).is_some_and(|uses| {
+        uses.writes == 0
+            && uses.opaque == 0
+            && uses
+                .reads
+                .iter()
+                .all(|read| object.props.iter().any(|(key, _)| *key == read.name))
+    })
 }
 
 struct DeadRebinds<'k> {
     scoping: &'k Scoping,
-    base: SymbolId,
-    building: &'k FxHashSet<usize>,
-    dead: FxHashSet<usize>,
+    assembled: &'k Assembled<'k>,
+    dead: &'k FxHashSet<usize>,
     depth: usize,
     listed: bool,
     statement: Option<Span>,
@@ -162,6 +179,9 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for DeadRebinds<'_> {
     }
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
+        if self.unproven {
+            return;
+        }
         let outer = self.statement;
         let listed = std::mem::take(&mut self.listed);
         self.within(std::ptr::from_ref(it) as usize, |scan| {
@@ -176,14 +196,16 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for DeadRebinds<'_> {
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
+        if self.unproven {
+            return;
+        }
         self.within(std::ptr::from_ref(it) as usize, |scan| {
             untwist_core::visit_js::walk_js::walk_expression(scan, it);
         });
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        if resolved(it, self.scoping) != Some(self.base) || self.building.contains(&address_of(it))
-        {
+        if resolved(it, self.scoping) != Some(self.assembled.base()) || self.assembled.builds(it) {
             return;
         }
         match self.statement.filter(|span| !span.is_empty()) {
@@ -196,14 +218,16 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for DeadRebinds<'_> {
 fn dead_rebinds(
     program: &Program<'_>,
     object: &ReboundObject<'_>,
-    dead: &[DeadPart],
+    dead: &FxHashSet<usize>,
     scoping: &Scoping,
 ) -> Vec<Span> {
+    if dead.is_empty() || !alias_only_reads_its_keys(program, object, dead, scoping) {
+        return Vec::new();
+    }
     let mut scan = DeadRebinds {
         scoping,
-        base: object.base,
-        building: &object.building,
-        dead: dead.iter().map(DeadPart::node).collect(),
+        assembled: &object.assembled,
+        dead,
         depth: 0,
         listed: false,
         statement: None,
@@ -228,13 +252,10 @@ fn planned<'p>(program: &'p Program<'p>, cx: &Cx<'_, '_>) -> FxHashSet<Span> {
         return FxHashSet::default();
     }
     if let Some(writes) = annex_b_written(program, scoping) {
-        search
-            .found
-            .retain(|object| !writes.may_write(object.base) && !writes.may_write(object.alias));
+        search.found.retain(|object| {
+            !writes.may_write(object.assembled.base()) && !writes.may_write(object.alias)
+        });
     }
-    search
-        .found
-        .retain(|object| alias_only_reads_its_keys(program, object, scoping));
     if search.found.is_empty() {
         return FxHashSet::default();
     }
@@ -243,7 +264,10 @@ fn planned<'p>(program: &'p Program<'p>, cx: &Cx<'_, '_>) -> FxHashSet<Span> {
         .found
         .iter()
         .flat_map(|object| {
-            let dead = dead_branch_parts(&branches, object.alias, &object.props, cx);
+            let dead = dead_branch_parts(&branches, object.alias, &object.props, cx)
+                .iter()
+                .map(DeadPart::node)
+                .collect();
             dead_rebinds(program, object, &dead, scoping)
         })
         .collect()
