@@ -3,7 +3,10 @@ mod window_page;
 
 use window_page::{assert_none_throws, assert_same, folds, split, written, FAKE, HELPED, OUT};
 
-const ROUTES: [&str; 20] = [
+const ROUTES: [&str; 18] = [
+    "e.composedPath().find((x) => x === globalThis)",
+    "e.composedPath().findLast((x) => x === globalThis)",
+    "e.composedPath().filter((x) => x === globalThis)[0]",
     "e.composedPath().pop()",
     "e.composedPath().at(-1)",
     "e.composedPath().reverse().shift()",
@@ -18,19 +21,18 @@ const ROUTES: [&str; 20] = [
     "e.composedPath().sort(() => 0)[1]",
     "e.composedPath().with(0, 1)[1]",
     "e[\"composed\" + \"Path\"]()[\"p\" + \"op\"]()",
+    "[...e.composedPath().values()][1]",
+];
+
+const ALREADY_SEEN: [&str; 8] = [
     "(e.composedPath ? e.composedPath() : []).pop()",
     "(e.none || e.composedPath()).pop()",
     "((p) => p)(e.composedPath()).pop()",
-    "[...e.composedPath().values()][1]",
     "Array.prototype.pop.call(e.composedPath())",
     "[].at.call(e.composedPath(), -1)",
-];
-
-const ALREADY_SEEN: [&str; 4] = [
     "e.composedPath()[1]",
-    "e.composedPath().find((x) => x === globalThis)",
-    "e.composedPath().findLast((x) => x === globalThis)",
-    "e.composedPath().filter((x) => x === globalThis)[0]",
+    "e.composedPath().filter(Boolean)[1]",
+    "Array.from(e.composedPath()).pop()",
 ];
 
 const LISTS: [&str; 5] = [
@@ -90,7 +92,7 @@ fn a_window_taken_from_a_kept_event_path_is_seen_by_a_computed_write() {
 }
 
 #[test]
-fn control_an_index_or_a_search_of_an_event_path_was_seen_before() {
+fn control_an_index_or_a_copy_of_an_event_path_was_seen_before() {
     let rows = route_rows(&taken(&ALREADY_SEEN));
     assert_none_throws(&rows);
     assert_same(&rows);
