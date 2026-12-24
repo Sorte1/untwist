@@ -4,7 +4,7 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::definers::{symbol_of, DefinerHolders, FoundDefiners};
+use super::definers::{exact_definer, symbol_of, DefinerHolders, ExactDefiners, FoundDefiners};
 use super::numeric::ARGUMENTS;
 use crate::semantic::{block_function_symbols, AnnexBWrites};
 
@@ -57,6 +57,7 @@ fn number_text(value: f64) -> Option<String> {
 pub(super) struct Constants {
     pub(super) keys: ConstKeys,
     pub(super) definers: DefinerHolders,
+    pub(super) exact: ExactDefiners,
 }
 
 pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> Constants {
@@ -66,9 +67,11 @@ pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) 
         definers: FoundDefiners::default(),
     };
     found.visit_program(program);
+    let (definers, exact) = found.definers.close();
     Constants {
         keys: found.keys,
-        definers: found.definers.close(),
+        definers,
+        exact,
     }
 }
 
@@ -88,6 +91,12 @@ impl<'a> VisitJs<'a> for Consts<'_> {
                     .contains(SymbolFlags::ConstVariable);
                 if let Some(text) = constant.then(|| literal_text(init)).flatten() {
                     self.keys.insert(symbol, text);
+                }
+                if constant {
+                    let method = exact_definer(init, self.scoping, &ExactDefiners::default());
+                    self.definers
+                        .exact
+                        .extend(method.map(|method| (symbol, method)));
                 }
                 self.definers.hold(symbol, init, self.scoping);
             }

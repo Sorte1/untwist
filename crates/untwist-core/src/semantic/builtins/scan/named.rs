@@ -1,14 +1,14 @@
 use oxc_ast::ast::*;
 
-use super::definers::{definer_named, each_value, symbol_of};
+use super::definers::{definer_named, each_value, exact_definer, symbol_of};
 use super::fresh::is_fresh;
-use super::held::{held_names, Facts, Names};
+use super::held::{held_names, Facts, HeldNames, Names};
 use super::reach::{member_of, Key};
 use super::Scan;
 
-const ASSIGN: &str = "assign";
+pub(super) const ASSIGN: &str = "assign";
 
-const DEFINE_PROPERTIES: &str = "defineProperties";
+pub(super) const DEFINE_PROPERTIES: &str = "defineProperties";
 
 const PROTOTYPE_KEYS: [&str; 3] = ["prototype", "constructor", "__proto__"];
 
@@ -23,14 +23,14 @@ fn is_literal_key(property: &ObjectPropertyKind<'_>) -> bool {
         })
 }
 
-fn is_plain_literal(source: &Expression<'_>) -> bool {
+pub(super) fn is_plain_literal(source: &Expression<'_>) -> bool {
     match source.without_parentheses() {
         Expression::ObjectExpression(object) => object.properties.iter().all(is_literal_key),
         _ => false,
     }
 }
 
-fn has_literal_descriptors(source: &Expression<'_>) -> bool {
+pub(super) fn has_literal_descriptors(source: &Expression<'_>) -> bool {
     let Expression::ObjectExpression(object) = source.without_parentheses() else {
         return false;
     };
@@ -49,17 +49,6 @@ fn may_be_a_prototype(target: &Expression<'_>) -> bool {
     }
 }
 
-fn writes_only_its_names(call: &CallExpression<'_>, method: &str) -> bool {
-    let mut parts = call.arguments.iter().map(Argument::as_expression);
-    let target = parts.next().flatten();
-    target.is_some_and(|target| !may_be_a_prototype(target))
-        && parts.all(|source| {
-            source.is_some_and(|source| {
-                is_plain_literal(source) && (method == ASSIGN || has_literal_descriptors(source))
-            })
-        })
-}
-
 fn whole_argument<'e, 'a>(argument: &'e Argument<'a>) -> Option<&'e Expression<'a>> {
     match argument {
         Argument::SpreadElement(spread) => Some(&spread.argument),
@@ -68,20 +57,60 @@ fn whole_argument<'e, 'a>(argument: &'e Argument<'a>) -> Option<&'e Expression<'
 }
 
 impl Scan<'_> {
-    fn source_names(&self, source: &Expression<'_>) -> Vec<String> {
-        let facts = Facts {
+    fn facts(&self) -> Facts<'_> {
+        let constants = self.constants();
+        Facts {
             scoping: self.scoping,
-            consts: &self.constants().keys,
-        };
-        let names = Names::of(source, facts);
-        if !names.has_links() {
-            return names.known();
+            consts: &constants.keys,
+            exact: &constants.exact,
         }
-        let held = self.held.get_or_init(|| {
+    }
+
+    fn held(&self) -> &HeldNames {
+        self.held.get_or_init(|| {
             self.record("held");
-            held_names(self.program, facts)
-        });
-        names.follow(held)
+            held_names(self.program, self.facts())
+        })
+    }
+
+    fn source_names(&self, source: &Expression<'_>) -> Vec<String> {
+        let names = Names::of(source, self.facts());
+        match names.has_links() {
+            true => names.follow(self.held()),
+            false => names.known(),
+        }
+    }
+
+    fn is_unchanged_literal(&self, source: &Expression<'_>, method: &str) -> bool {
+        let Expression::Identifier(id) = source.without_parentheses() else {
+            return false;
+        };
+        symbol_of(self.scoping, id)
+            .filter(|symbol| !self.is_reachable_by_scripts(*symbol))
+            .is_some_and(|symbol| {
+                self.held()
+                    .is_unchanged_literal(symbol, method, self.scoping)
+            })
+    }
+
+    fn writes_only_its_names(&self, call: &CallExpression<'_>) -> bool {
+        let facts = self.facts();
+        let direct = definer_named(&call.callee).filter(|_| self.is_definer(&call.callee));
+        let Some(method) =
+            direct.or_else(|| exact_definer(&call.callee, facts.scoping, facts.exact))
+        else {
+            return false;
+        };
+        let mut parts = call.arguments.iter().map(Argument::as_expression);
+        let target = parts.next().flatten();
+        target.is_some_and(|target| !may_be_a_prototype(target))
+            && parts.all(|source| {
+                source.is_some_and(|source| {
+                    self.is_unchanged_literal(source, method)
+                        || is_plain_literal(source)
+                            && (method == ASSIGN || has_literal_descriptors(source))
+                })
+            })
     }
 
     pub(super) fn definers(&self, callee: &Expression<'_>) -> Vec<&'static str> {
@@ -103,20 +132,19 @@ impl Scan<'_> {
         call: &CallExpression<'_>,
         definers: &[&'static str],
     ) {
-        let Some(method) = definers
+        let copies = [ASSIGN, DEFINE_PROPERTIES]
             .iter()
-            .find(|method| [ASSIGN, DEFINE_PROPERTIES].contains(method))
-        else {
+            .any(|method| definers.contains(method));
+        if !copies {
             return;
-        };
+        }
         let Some((first, sources)) = call.arguments.split_first() else {
             return;
         };
         let Some(target) = first.as_expression().filter(|target| !is_fresh(target)) else {
             return;
         };
-        let names_only =
-            self.flow && self.is_definer(&call.callee) && writes_only_its_names(call, method);
+        let names_only = self.flow && self.writes_only_its_names(call);
         for source in sources.iter().filter_map(whole_argument) {
             for name in self.source_names(source) {
                 self.judge_named_definition(target, name, names_only);

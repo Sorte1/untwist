@@ -1,7 +1,7 @@
 #[path = "common/window_page.rs"]
 mod window_page;
 
-use window_page::{assert_none_throws, assert_same, folds, split, written, OUT};
+use window_page::{assert_none_throws, assert_same, folds, outputs, split, written, FAKE, OUT};
 
 const UNPLACED: &str = "Object.values(event())[0]";
 
@@ -106,5 +106,57 @@ fn control_other_spellings_with_other_names_keep_the_folds() {
             assert!(folds(&[&format!("{source} {OUT}")]), "{source}");
             assert!(folds(&[&source, OUT]), "{source}");
         }
+    }
+}
+
+const SAME_CALL: [&str; 8] = [
+    "(0, Object.assign)(lib.thing, { JSON: FAKE });",
+    "const a = Object.assign; a(lib.thing, { JSON: FAKE });",
+    "const a = (0, Object.assign); (0, a)(lib.thing, { a: 1 }, { JSON: FAKE });",
+    "const a = Object.defineProperties; a(lib.thing, { JSON: { value: FAKE } });",
+    "{ const s = { JSON: FAKE }; Object.assign(lib.thing, s); }",
+    "(() => { const s = { JSON: FAKE }; Object.assign(lib.thing, s); Object.assign(lib.other, s); })();",
+    "{ const s = { JSON: { value: FAKE } }; Object.defineProperties(lib.thing, s); }",
+    "{ const a = Object.assign, s = { JSON: FAKE }; a(lib.thing, s); }",
+];
+
+#[test]
+fn a_call_proven_to_be_the_same_blocks_only_the_names_it_writes_in_the_others() {
+    let read = format!("console.log(\"a\".concat(\"b\"), Math.pow(2, 3)); {OUT}");
+    for write in SAME_CALL {
+        let write = write.replace("FAKE", FAKE);
+        for scripts in [[write.clone(), read.clone()], [read.clone(), write.clone()]] {
+            let code = outputs(&scripts).concat();
+            assert!(code.contains("console.log(`ab`, 8)"), "{write}\n{code}");
+            assert!(code.contains("JSON.parse("), "{write}\n{code}");
+        }
+    }
+}
+
+const NOT_PROVEN: [&str; 17] = [
+    "let a = Object.assign; a(lib.thing, { Date: 1 });",
+    "const a = Object.assign || lib.assign; a(lib.thing, { Date: 1 });",
+    "const a = Object.assign; a(lib.thing, { Date: 1 }, props);",
+    "const a = Object.assign; a(lib.prototype, { Date: 1 });",
+    "{ const Object = lib.object; const a = Object.assign; a(lib.thing, { Date: 1 }); }",
+    "const s = { Date: 1 }; Object.assign(lib.thing, s);",
+    "{ let s = { Date: 1 }; Object.assign(lib.thing, s); }",
+    "{ const s = { Date: 1 }; s[name] = 1; Object.assign(lib.thing, s); }",
+    "{ const s = { Date: 1 }; use(s); Object.assign(lib.thing, s); }",
+    "{ const s = { Date: 1 }; Object.assign(s, props); Object.assign(lib.thing, s); }",
+    "{ const s = { Date: 1 }; lib.assign(lib.thing, s); Object.assign(lib.thing, s); }",
+    "{ const s = { Date: 1 }; Reflect.set(lib, \"s\", s); Object.assign(lib.thing, s); }",
+    "{ const s = { Date: 1, ...props }; Object.assign(lib.thing, s); }",
+    "{ const s = { get Date() { return 1; } }; Object.assign(lib.thing, s); }",
+    "{ const s = { Date: descriptor }; Object.defineProperties(lib.thing, s); }",
+    "{ const s = { Date: 1 }; Object.assign(lib.thing, { ...s }); }",
+    "{ const Object = lib.object, s = { Date: 1 }; Object.assign(lib.thing, s); }",
+];
+
+#[test]
+fn a_call_not_proven_to_be_the_same_blocks_every_name_in_the_others() {
+    for write in NOT_PROVEN {
+        assert!(!folds(&[write, OUT]), "{write}");
+        assert!(!folds(&[OUT, write]), "{write}");
     }
 }

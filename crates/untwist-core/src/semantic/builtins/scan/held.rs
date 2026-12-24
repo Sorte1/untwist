@@ -1,13 +1,24 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
-use oxc_syntax::symbol::SymbolId;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use super::definers::{each_value, symbol_of};
+use super::definers::{each_value, exact_definer, symbol_of, ExactDefiners};
 use super::keys::{literal_text, ConstKeys};
+use super::named::{has_literal_descriptors, is_plain_literal, ASSIGN, DEFINE_PROPERTIES};
 
-pub(super) type HeldNames = FxHashMap<SymbolId, Names>;
+#[derive(Default)]
+pub(super) struct HeldNames {
+    names: FxHashMap<SymbolId, Names>,
+    literals: FxHashMap<SymbolId, Literal>,
+    given: FxHashMap<SymbolId, usize>,
+}
+
+#[derive(Clone, Copy)]
+struct Literal {
+    describes: bool,
+}
 
 #[derive(Default)]
 pub(super) struct Names {
@@ -19,6 +30,7 @@ pub(super) struct Names {
 pub(super) struct Facts<'s> {
     pub(super) scoping: &'s Scoping,
     pub(super) consts: &'s ConstKeys,
+    pub(super) exact: &'s ExactDefiners,
 }
 
 pub(super) fn held_names(program: &Program<'_>, facts: Facts<'_>) -> HeldNames {
@@ -105,12 +117,27 @@ impl Names {
             if !seen.insert(symbol) {
                 continue;
             }
-            if let Some(found) = held.get(&symbol) {
+            if let Some(found) = held.names.get(&symbol) {
                 names.extend(found.names.iter().cloned());
                 links.extend(&found.links);
             }
         }
         names
+    }
+}
+
+impl HeldNames {
+    pub(super) fn is_unchanged_literal(
+        &self,
+        symbol: SymbolId,
+        method: &str,
+        scoping: &Scoping,
+    ) -> bool {
+        let given = self.given.get(&symbol).copied().unwrap_or(0);
+        self.literals
+            .get(&symbol)
+            .is_some_and(|literal| method == ASSIGN || literal.describes)
+            && given == scoping.get_resolved_reference_ids(symbol).len()
     }
 }
 
@@ -122,7 +149,42 @@ struct Holders<'s> {
 impl Holders<'_> {
     fn hold(&mut self, symbol: Option<SymbolId>, value: &Expression<'_>) {
         if let Some(symbol) = symbol {
-            self.held.entry(symbol).or_default().add(value, self.facts);
+            self.held
+                .names
+                .entry(symbol)
+                .or_default()
+                .add(value, self.facts);
+        }
+    }
+
+    fn note_literal(&mut self, symbol: Option<SymbolId>, init: &Expression<'_>) {
+        let constant = symbol.filter(|symbol| {
+            self.facts
+                .scoping
+                .symbol_flags(*symbol)
+                .contains(SymbolFlags::ConstVariable)
+        });
+        if let Some(symbol) = constant.filter(|_| is_plain_literal(init)) {
+            let describes = has_literal_descriptors(init);
+            self.held.literals.insert(symbol, Literal { describes });
+        }
+    }
+
+    fn note_sources(&mut self, call: &CallExpression<'_>) {
+        let copies = exact_definer(&call.callee, self.facts.scoping, self.facts.exact)
+            .is_some_and(|method| [ASSIGN, DEFINE_PROPERTIES].contains(&method));
+        if !copies {
+            return;
+        }
+        for source in call.arguments.iter().skip(1) {
+            let Some(Expression::Identifier(id)) =
+                source.as_expression().map(Expression::without_parentheses)
+            else {
+                continue;
+            };
+            if let Some(symbol) = symbol_of(self.facts.scoping, id) {
+                *self.held.given.entry(symbol).or_default() += 1;
+            }
         }
     }
 
@@ -140,7 +202,12 @@ impl Holders<'_> {
             MemberExpression::PrivateFieldExpression(_) => None,
         };
         if let Some(symbol) = symbol_of(self.facts.scoping, id) {
-            self.held.entry(symbol).or_default().names.extend(name);
+            self.held
+                .names
+                .entry(symbol)
+                .or_default()
+                .names
+                .extend(name);
         }
     }
 }
@@ -149,6 +216,7 @@ impl<'a> VisitJs<'a> for Holders<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             self.hold(id.symbol_id.get(), init);
+            self.note_literal(id.symbol_id.get(), init);
         }
         walk_js::walk_variable_declarator(self, it);
     }
@@ -160,5 +228,10 @@ impl<'a> VisitJs<'a> for Holders<'_> {
             self.hold_member(member);
         }
         walk_js::walk_assignment_expression(self, it);
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.note_sources(it);
+        walk_js::walk_call_expression(self, it);
     }
 }

@@ -55,7 +55,9 @@ All notable changes to this project are documented in this file. The format is b
 - The same holds when the call is written another way: after a comma (`(0, Object.assign)(w, { JSON: v })`,
   as bundlers print it), through a variable (`const a = Object.assign`), and with the source in a variable
   or a spread argument (`const s = { JSON: v }; Object.assign(w, s)`). `Object.defineProperty` and
-  `Reflect.set` written these ways are seen too. These calls stop all folds of the other scripts.
+  `Reflect.set` written these ways are seen too. The other scripts keep their other folds if the call
+  is proven to be the same one: `const a = Object.assign`, and a source in a `const` object literal that
+  no other script can reach and that is used only as such a source. Otherwise all their folds stop.
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
   as an object, callee, template tag or parent class, and a comma expression inside JSX braces
   were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.

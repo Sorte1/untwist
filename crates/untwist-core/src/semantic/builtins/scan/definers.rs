@@ -8,6 +8,8 @@ use super::DEFINERS;
 
 pub(super) type DefinerHolders = FxHashMap<SymbolId, Vec<&'static str>>;
 
+pub(super) type ExactDefiners = FxHashMap<SymbolId, &'static str>;
+
 pub(super) fn definer_named(callee: &Expression<'_>) -> Option<&'static str> {
     let (object, Key::Name(name)) = member_of(callee)? else {
         return None;
@@ -54,10 +56,34 @@ pub(super) fn each_value<'e, 'a>(
     }
 }
 
+pub(super) fn exact_definer(
+    callee: &Expression<'_>,
+    scoping: &Scoping,
+    exact: &ExactDefiners,
+) -> Option<&'static str> {
+    match callee.without_parentheses() {
+        Expression::SequenceExpression(sequence) => sequence
+            .expressions
+            .last()
+            .and_then(|last| exact_definer(last, scoping, exact)),
+        Expression::Identifier(id) => {
+            symbol_of(scoping, id).and_then(|symbol| exact.get(&symbol).copied())
+        }
+        Expression::StaticMemberExpression(member) => {
+            let Expression::Identifier(owner) = member.object.without_parentheses() else {
+                return None;
+            };
+            definer_named(callee).filter(|_| symbol_of(scoping, owner).is_none())
+        }
+        _ => None,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct FoundDefiners {
     held: DefinerHolders,
     links: Vec<(SymbolId, SymbolId)>,
+    pub(super) exact: ExactDefiners,
 }
 
 impl FoundDefiners {
@@ -72,7 +98,7 @@ impl FoundDefiners {
         });
     }
 
-    pub(super) fn close(mut self) -> DefinerHolders {
+    pub(super) fn close(mut self) -> (DefinerHolders, ExactDefiners) {
         let mut changed = !self.held.is_empty();
         while changed {
             changed = false;
@@ -87,6 +113,6 @@ impl FoundDefiners {
                 }
             }
         }
-        self.held
+        (self.held, self.exact)
     }
 }
