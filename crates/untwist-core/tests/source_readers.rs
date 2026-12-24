@@ -1092,3 +1092,14 @@ fn a_flag_another_input_writes_may_be_on() {
     let _guard = assume_shared_globals(Some(shared));
     assert_eq!(source_readers(&copy), SourceReaders::Unguarded);
 }
+
+#[test]
+fn a_choice_named_like_its_own_flag_stays_guarded() {
+    let code = format!(
+        "{}{READER}",
+        controller(&format!(
+            "var f = f ? {ONE_LINE_TARGET} : function () {{}};\nf = false;\nreturn f;\n"
+        ))
+    );
+    assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+}

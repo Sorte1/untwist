@@ -181,7 +181,7 @@ fn matched_target<'k, 'a>(
     let (result, choice) = chosen(first)?;
     let flag = flag.or_else(|| flag_of(choice, params))?;
     let target = run_once_choice(choice, flag, params)?;
-    (result != flag && closes_skipping_declarations(rest, flag, result)).then_some((result, target))
+    closes_skipping_declarations(rest, flag, result).then_some((result, target))
 }
 
 fn closes_skipping_declarations(rest: &[Statement<'_>], flag: &str, result: &str) -> bool {
