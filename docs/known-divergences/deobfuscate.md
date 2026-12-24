@@ -1796,3 +1796,19 @@
   file: a checker that holds `const trap = function () { while (true) {} }; return trap();` and is returned by the
   function around it. Testing its text against `function *\( *\)` gives `true` in the input and `false` in the output
   of both lanes, and `true` again with `--disable function-to-arrow`. 0.9.0 does the same in all of these.
+- **Known gap: removing dead code inside a kept obfuscator.io debug protection can make the program loop forever, in both
+  lanes.** The protection tests the text of its own inner function against `function *\( *\)`. The only match can sit
+  in an injected dead branch, for example when uglify-js has named the inner function `f(e)`. The `dead-code` pass
+  removes that branch, the check fails, and the output loops. It does not take a minifier: a small hand-written file
+  whose only match is `if (false) { return function () {}; }` gives `true` in the input, `false` in the output of both
+  lanes, and `true` with `--disable dead-code`. We have seen the loop in two generated files, both minified with
+  uglify-js (`target: "browser-no-eval"`):
+  - javascript-obfuscator 0.28.5: the input runs, and the output loops in both lanes. This file also runs into the
+    uglify-js gap in [codegen.md](codegen.md), so `--disable dead-code` is not enough. In the default lane the output
+    runs with `--disable dead-code` and a one-line reprint with terser; under `--unsafe` it also needs
+    `--disable function-to-arrow` (the gap above).
+  - javascript-obfuscator 0.18.8, under `--unsafe`: the output loops, and prints the source's lines with
+    `--disable dead-code`. In node this input itself ends with a stack overflow in its self-defending check, and so
+    does the default lane's output.
+
+  0.9.0 does the same in all of these.

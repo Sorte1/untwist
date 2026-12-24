@@ -169,6 +169,10 @@ WebAssembly:
     rewritten as arrow functions, and its check of its own source text then fails. In generated files we
     have seen this only with `--unsafe`; in the default lane a small hand-written file shows the failing
     check. `--disable function-to-arrow` avoids it. 0.9.0 does the same.
+  - obfuscator.io, both lanes: the text that a kept debug protection checks can depend on injected dead
+    code. Removing that code makes the check fail, and the output can loop where the input runs.
+    `--disable dead-code` avoids this, but a file minified with uglify-js can also need the workarounds
+    of the self-defending and arrow function gaps above. 0.9.0 does the same.
   - When a program fails by calling a missing method, the error message may name the string decoder, or
     show the string it returned, where the input's message names a wrapper or alias of the decoder
     (`o[dec(...)] is not a function` instead of `o[w(...)] is not a function`); the error type and the
