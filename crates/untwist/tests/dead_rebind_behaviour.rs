@@ -52,6 +52,42 @@ const DEAD: [&str; 6] = [
     "c = function () { T.eq = c; };",
 ];
 
+const REPEATED: [(&str, &str); 5] = [
+    (
+        "after the branch",
+        "if (T.eq(T.s, \"x\")) { k(\"live\"); } else { DEAD } DEAD k(typeof c); k(String(T.s));",
+    ),
+    (
+        "in a finally",
+        "try { if (T.eq(T.s, \"x\")) { k(\"live\"); return; } else { DEAD } } finally { DEAD k(typeof c); k(String(T.s)); }",
+    ),
+    (
+        "after a label",
+        "out: { if (T.eq(T.s, \"x\")) { k(\"live\"); break out; } else { DEAD } } DEAD k(typeof c); k(String(T.s));",
+    ),
+    (
+        "in a later switch case",
+        "switch (T.s) { case \"x\": if (T.eq(T.s, \"x\")) { k(\"live\"); } else { DEAD } case \"y\": DEAD k(typeof c); k(String(T.s)); }",
+    ),
+    (
+        "in the next round of a loop",
+        "for (var i = 0; i < 3; i++) { if (T.eq(T.s, \"x\")) { k(\"live\"); } else { DEAD k(\"dead ran\"); } if (i === 0) { T.s = \"y\"; } } k(typeof c); k(String(T.s));",
+    ),
+];
+
+const REPEATABLE_DEAD: [&str; 4] = [
+    "c = true;",
+    "c = true; k(typeof T);",
+    "T.s = \"y\"; c = T;",
+    "delete T.s; c = 1;",
+];
+
+const TESTED_BRANCH: &str = "if (T.eq(T.s, TESTED)) { k(\"live\"); } else { DEAD }";
+
+fn repeated(body: &str, dead: &str) -> String {
+    LOCAL.replace(TESTED_BRANCH, body).replace("DEAD", dead)
+}
+
 fn code(source: &str, unsafe_transforms: bool) -> String {
     let options = Options {
         unsafe_transforms,
@@ -112,4 +148,16 @@ fn uses_of_the_alias_inside_the_dead_branch_do_not_keep_the_object() {
         let output = code(&local("T.s", dead), true);
         assert!(!output.contains("eq"), "{dead}: {output}");
     }
+}
+
+#[test]
+fn a_dead_use_that_runs_again_elsewhere_prints_like_its_input_control() {
+    assert!(LOCAL.contains(TESTED_BRANCH));
+    let programs: Vec<(String, String)> = REPEATED
+        .iter()
+        .flat_map(|(place, body)| {
+            REPEATABLE_DEAD.map(|dead| (format!("{place}: {dead}"), repeated(body, dead)))
+        })
+        .collect();
+    assert_eq!(wrong(&programs), Vec::<String>::new());
 }
