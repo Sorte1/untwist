@@ -919,7 +919,9 @@ fn fold_external_key_objects<'a>(
     opts: &PassOptions,
     aggregate: &Aggregate,
 ) -> (Semantics, bool) {
-    if !opts.unsafe_transforms || !aggregate.notes.holds_message(notes::NO_LITERAL_INITIALISER) {
+    let has_constant_left = aggregate.notes.holds_message(notes::NO_LITERAL_INITIALISER)
+        || aggregate.stamped && unstamp::has_survivor(program.source_text, &sem.scoping);
+    if !opts.unsafe_transforms || !has_constant_left {
         return (sem, false);
     }
     let ctors: [PassCtor<'a>; 2] = [

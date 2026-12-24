@@ -21,6 +21,8 @@ use crate::init_order::{
 use crate::notes;
 use untwist_core::semantic::pins::keeps_script_top_level;
 
+use called::{AliasRead, Forgiven};
+
 mod called;
 mod keyed;
 mod spans;
@@ -286,14 +288,15 @@ struct Wants {
 fn order_and_uses(
     program: &Program<'_>,
     cx: &mut Cx<'_, '_>,
-    symbols: &FxHashSet<SymbolId>,
+    candidates: &[Declared],
     wants: Wants,
-) -> (LentOrder, UsesBySymbol, FxHashSet<SymbolId>) {
+) -> (LentOrder, UsesBySymbol, Forgiven) {
+    let symbols: FxHashSet<SymbolId> = candidates.iter().map(|declared| declared.symbol).collect();
     let shares = cx.opts.shares_init_order;
-    let (order, mut uses) = lend_order_and_uses(shares, program, cx, symbols);
+    let (order, mut uses) = lend_order_and_uses(shares, program, cx, &symbols);
     let aliased = match wants.called_aliases {
-        true => called::forgive_called_aliases(program, cx.scoping(), &mut uses.uses),
-        false => FxHashSet::default(),
+        true => called::forgive_called_aliases(program, cx.scoping(), candidates, &mut uses.uses),
+        false => Forgiven::default(),
     };
     let mut uses = readonly_uses(uses);
     #[cfg(debug_assertions)]
@@ -314,6 +317,34 @@ fn order_and_uses(
     }
     uses.shrink_to_fit();
     (order, uses, aliased)
+}
+
+fn add_alias_reads(
+    mut aliases: Vec<AliasRead>,
+    (candidates, uses): (&mut Vec<Declared>, &mut UsesBySymbol),
+    order: &InitOrder,
+    program: &Program<'_>,
+    cx: &mut Cx<'_, '_>,
+) {
+    if aliases.is_empty() {
+        return;
+    }
+    aliases.retain(|alias| alias.is_set_after_its_object(order));
+    crate::proof::refuse_annex_b_bindings(
+        &mut aliases,
+        |alias| {
+            (
+                alias.declared.statement,
+                [alias.declared.symbol, alias.object.0],
+            )
+        },
+        program,
+        cx,
+    );
+    for alias in aliases {
+        uses.insert(alias.declared.symbol, alias.uses);
+        candidates.push(alias.declared);
+    }
 }
 
 fn candidate_reads(uses: &ObjectUses) -> Reads<'_> {
@@ -429,20 +460,26 @@ impl<'a> Pass<'a> for InlineObjectProps {
         if candidates.is_empty() {
             return;
         }
-        let symbols: FxHashSet<SymbolId> =
-            candidates.iter().map(|declared| declared.symbol).collect();
         let shares = cx.opts.shares_init_order;
         let wants = Wants {
             keyed: self.superset_only && !cx.opts.rule_disabled(KEYED_RULE),
             called_aliases: self.called_aliases,
         };
-        let (order, uses, aliased) = order_and_uses(program, cx, &symbols, wants);
+        let (order, mut uses, forgiven) = order_and_uses(program, cx, &candidates, wants);
         let keeps_root = keeps_script_top_level(program, cx.opts);
         let unreferenced = unreferenced_statements(&candidates, keeps_root, cx.scoping());
         candidates.retain(|declared| uses.contains_key(&declared.symbol));
         crate::proof::refuse_annex_b_bindings(
             &mut candidates,
             |declared| (declared.statement, [declared.symbol]),
+            program,
+            cx,
+        );
+        let kept_objects = forgiven.kept;
+        add_alias_reads(
+            forgiven.aliases,
+            (&mut candidates, &mut uses),
+            &order,
             program,
             cx,
         );
@@ -474,7 +511,7 @@ impl<'a> Pass<'a> for InlineObjectProps {
         for (candidate, reads) in admitted {
             let scoping = cx.scoping();
             let is_root = scoping.symbol_scope_id(candidate.symbol) == scoping.root_scope_id();
-            let kept = keeps_root && is_root || aliased.contains(&candidate.symbol);
+            let kept = keeps_root && is_root || kept_objects.contains(&candidate.symbol);
             let candidate = (candidate, kept);
             inline_declared_object(
                 (&values, &quoted),
