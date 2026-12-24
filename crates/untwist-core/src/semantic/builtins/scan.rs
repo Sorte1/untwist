@@ -1287,7 +1287,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     ) {
         let reaches = self.pattern_key_reaches(it.computed, &it.name);
         self.pattern_read(reaches);
-        let window = windows::property_route(&it.name);
+        let window = self.property_route(&it.name);
         self.pattern_hands_on(window && self.is_untracked(&it.binding));
         walk_js::walk_assignment_target_property_property(self, it);
     }

@@ -16,7 +16,6 @@ globalThis.dispatch = () => { handlers.forEach((handler) => handler(event())); }
 const event = () => ({
   view: globalThis,
   target: globalThis,
-  relatedTarget: globalThis,
   composedPath: () => [document, globalThis],
 });
 "#;

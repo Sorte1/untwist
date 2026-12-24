@@ -4,7 +4,7 @@ use oxc_syntax::symbol::SymbolId;
 
 use super::fresh::fresh_symbols;
 use super::reach::{key_of, Key};
-use super::windows::{bound_target, is_route, property_route};
+use super::windows::{bound_target, is_route};
 use super::{Scan, GLOBAL_OBJECTS};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -148,7 +148,8 @@ impl<'a> VisitJs<'a> for WindowUses<'_, '_> {
     }
 
     fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
-        self.unknown_keys |= property_route(&it.key) && self.scan.opens_binding(&it.value);
+        self.unknown_keys |=
+            self.scan.property_route(&it.key) && self.scan.opens_binding(&it.value);
         walk_js::walk_binding_property(self, it);
     }
 
@@ -156,7 +157,9 @@ impl<'a> VisitJs<'a> for WindowUses<'_, '_> {
         &mut self,
         it: &AssignmentTargetPropertyProperty<'a>,
     ) {
-        if let Some(target) = bound_target(&it.binding).filter(|_| property_route(&it.name)) {
+        if let Some(target) =
+            bound_target(&it.binding).filter(|_| self.scan.property_route(&it.name))
+        {
             self.unknown_keys |= self.scan.opens_target(target);
         }
         walk_js::walk_assignment_target_property_property(self, it);

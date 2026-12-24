@@ -1,32 +1,44 @@
 #[path = "common/window_page.rs"]
 mod window_page;
 
-use window_page::{assert_none_throws, assert_same, folds, split, written, HELPED, OUT};
+use window_page::{assert_none_throws, assert_same, folds, split, written, FAKE, HELPED, OUT};
 
-const ROUTES: [&str; 13] = [
+const ROUTES: [&str; 20] = [
     "e.composedPath().pop()",
     "e.composedPath().at(-1)",
     "e.composedPath().reverse().shift()",
-    "e.composedPath().find((x) => x === globalThis)",
-    "e.composedPath().findLast((x) => x === globalThis)",
     "e.composedPath().slice(-1)[0]",
-    "e.composedPath().filter((x) => x === globalThis)[0]",
-    "e[\"composed\" + \"Path\"]().pop()",
+    "e.composedPath().concat().pop()",
+    "e.composedPath().splice(-1)[0]",
+    "e.composedPath().toReversed()[0]",
+    "e.composedPath().reduce((a, b) => b)",
+    "e.composedPath().reduceRight((a) => a)",
+    "e.composedPath().flat().pop()",
+    "e.composedPath().map((x) => x)[1]",
+    "e.composedPath().sort(() => 0)[1]",
+    "e.composedPath().with(0, 1)[1]",
+    "e[\"composed\" + \"Path\"]()[\"p\" + \"op\"]()",
     "(e.composedPath ? e.composedPath() : []).pop()",
     "(e.none || e.composedPath()).pop()",
-    "e.relatedTarget",
     "((p) => p)(e.composedPath()).pop()",
-    "(0, e.relatedTarget)",
+    "[...e.composedPath().values()][1]",
+    "Array.prototype.pop.call(e.composedPath())",
+    "[].at.call(e.composedPath(), -1)",
 ];
 
-const LISTS: [&str; 2] = [
+const ALREADY_SEEN: [&str; 4] = [
+    "e.composedPath()[1]",
+    "e.composedPath().find((x) => x === globalThis)",
+    "e.composedPath().findLast((x) => x === globalThis)",
+    "e.composedPath().filter((x) => x === globalThis)[0]",
+];
+
+const LISTS: [&str; 5] = [
     "const p = e.composedPath(); w = p.pop();",
     "let p; p = e.composedPath(); w = p.at(-1);",
-];
-
-const PICKS: [&str; 2] = [
-    "({ relatedTarget: w } = e);",
-    "const { relatedTarget } = e; w = relatedTarget;",
+    "const p = e.composedPath().map((x) => x); w = p[p.length - 1];",
+    "e.composedPath().forEach((x) => { w = x; });",
+    "const p = e.composedPath(); p.some((x) => { w = x; });",
 ];
 
 const DIRECT: [&str; 4] = [
@@ -36,16 +48,12 @@ const DIRECT: [&str; 4] = [
     "for (const k of [\"JSON\"]) Reflect.set(SRC, k, FAKE);",
 ];
 
-fn takes() -> Vec<String> {
-    ROUTES
-        .iter()
-        .map(|route| format!("w = {route};"))
-        .chain(LISTS.iter().chain(&PICKS).map(|take| take.to_string()))
-        .collect()
+fn taken(routes: &[&str]) -> Vec<String> {
+    routes.iter().map(|route| format!("w = {route};")).collect()
 }
 
-fn route_rows() -> Vec<Vec<String>> {
-    takes()
+fn route_rows(takes: &[String]) -> Vec<Vec<String>> {
+    takes
         .iter()
         .flat_map(|take| {
             DIRECT
@@ -68,9 +76,40 @@ fn route_rows() -> Vec<Vec<String>> {
 }
 
 #[test]
-fn a_window_taken_from_an_event_is_seen_by_a_computed_write() {
-    assert_none_throws(&route_rows());
-    assert_same(&route_rows());
+fn a_window_taken_from_an_event_path_is_seen_by_a_computed_write() {
+    let rows = route_rows(&taken(&ROUTES));
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn a_window_taken_from_a_kept_event_path_is_seen_by_a_computed_write() {
+    let rows = route_rows(&LISTS.map(str::to_string));
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn control_an_index_or_a_search_of_an_event_path_was_seen_before() {
+    let rows = route_rows(&taken(&ALREADY_SEEN));
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn a_window_a_path_callback_gets_is_seen_by_a_write_in_the_callback() {
+    let rows: Vec<Vec<String>> = ["forEach", "map", "some"]
+        .iter()
+        .flat_map(|method| DIRECT.iter().map(move |write| (method, write)))
+        .flat_map(|(method, write)| {
+            let write = write.replace("SRC", "x").replace("FAKE", FAKE);
+            split(&[format!(
+                "listen((e) => {{ e.composedPath().{method}((x) => {{ {write} }}); }}); dispatch();"
+            )])
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
 }
 
 const ELEMENTS: [&str; 10] = [
@@ -105,7 +144,7 @@ fn a_computed_write_to_an_element_or_a_call_result_keeps_the_folds() {
     }
 }
 
-const ORDINARY_READS: [&str; 8] = [
+const ORDINARY_READS: [&str; 15] = [
     "use(opts.path);",
     "use(opts.path.slice(1));",
     "const { path } = opts; use(path);",
@@ -114,10 +153,17 @@ const ORDINARY_READS: [&str; 8] = [
     "on((e) => { use(e.detail); });",
     "on((e) => { const { detail } = e; use(detail); });",
     "function g(e) { return e.detail; }",
+    "on((e) => { if (!el.contains(e.relatedTarget)) use(e.relatedTarget); });",
+    "on((e) => { const { relatedTarget } = e; use(relatedTarget); });",
+    "on((e) => { if (e.composedPath().includes(box)) use(1); });",
+    "on((e) => { use(e.composedPath().some((x) => x === box)); });",
+    "on((e) => { use(e.composedPath().length); });",
+    "on((e) => { use(e.composedPath()[0].closest(\"a\")); });",
+    "on((e) => { use(e.composedPath().find(isOpen).getAttribute(\"x\")); });",
 ];
 
 #[test]
-fn a_property_named_path_or_detail_beside_a_computed_write_keeps_the_folds() {
+fn control_a_property_named_path_or_detail_beside_a_computed_write_keeps_the_folds() {
     for read in ORDINARY_READS {
         for write in [
             "const el = document.createElement(\"div\"); el[name] = 1;",

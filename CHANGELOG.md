@@ -42,11 +42,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
-- In the default lane, a built-in replaced under a computed key through a window that came from an
-  event (`e.composedPath().pop()`, `e.relatedTarget`) is no longer folded, in one script or several.
-  The same holds for a window that a destructuring assignment hands to an undeclared name or a
-  property (`({ defaultView: last } = document)`). A window from `e.path`, `e.detail` or an unknown
-  function stays a known gap (`docs/known-divergences/layers.md`).
+- In the default lane, a built-in replaced under a computed key through a window taken from an event's
+  `composedPath()` (`e.composedPath().pop()`, a `forEach` callback) is no longer folded, in one
+  script or several. The same holds for a window that a destructuring pattern hands to an undeclared
+  name or a property (`({ defaultView: last } = document)`), also under a key held in a `const`. A
+  window from `e.path`, `e.detail`, `e.relatedTarget` or an unknown function stays a known gap
+  (`docs/known-divergences/layers.md`).
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
   as an object, callee, template tag or parent class, and a comma expression inside JSX braces
   were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.

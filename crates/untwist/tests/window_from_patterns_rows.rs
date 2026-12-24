@@ -3,7 +3,7 @@ mod window_page;
 
 use window_page::{assert_none_throws, assert_same, folds, split, written, HELPED, OUT};
 
-const PATTERNS: [&str; 7] = [
+const PATTERNS: [&str; 10] = [
     "({ defaultView: last } = document);",
     "({ \"defaultView\": last } = document);",
     "({ defaultView: last = 1 } = document);",
@@ -11,6 +11,9 @@ const PATTERNS: [&str; 7] = [
     "[{ defaultView: last }] = [document];",
     "({ a: { defaultView: last } } = { a: document });",
     "var last; ({ defaultView: last } = document);",
+    "const key = \"defaultView\"; ({ [key]: last } = document);",
+    "const key = \"defaultView\"; const { [key]: last } = document;",
+    "const key = \"defaultView\"; let last; ({ [key]: last } = document);",
 ];
 
 #[test]

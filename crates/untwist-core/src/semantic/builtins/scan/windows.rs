@@ -12,7 +12,7 @@ use super::{Builtins, Scan, This, GLOBAL_OBJECTS};
 
 const WINDOW_CALLS: [&str; 2] = ["open", PATH_CALL];
 
-const WINDOW_ROUTES: [&str; 10] = [
+const WINDOW_ROUTES: [&str; 9] = [
     "defaultView",
     "contentWindow",
     "currentTarget",
@@ -22,13 +22,32 @@ const WINDOW_ROUTES: [&str; 10] = [
     "source",
     "opener",
     "ownerGlobal",
-    "relatedTarget",
 ];
 
 const PATH_CALL: &str = "composedPath";
 
-const TAKERS: [&str; 9] = [
-    "pop", "shift", "at", "find", "findLast", "slice", "reverse", "filter", "concat",
+const ITEM_METHODS: [&str; 7] = [
+    "pop",
+    "shift",
+    "at",
+    "find",
+    "findLast",
+    "reduce",
+    "reduceRight",
+];
+
+const PLAIN_METHODS: [&str; 11] = [
+    "includes",
+    "indexOf",
+    "lastIndexOf",
+    "findIndex",
+    "findLastIndex",
+    "some",
+    "every",
+    "join",
+    "forEach",
+    "push",
+    "unshift",
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,9 +100,17 @@ fn routes_through(key: Key<'_>) -> bool {
     matches!(key, Key::Name(name) if is_route(name))
 }
 
-pub(super) fn property_route(key: &PropertyKey<'_>) -> bool {
-    key.static_name()
-        .is_some_and(|name| name.as_str().is_some_and(is_route))
+pub(super) fn is_route_key(
+    key: &PropertyKey<'_>,
+    text_of: impl Fn(&Expression<'_>) -> Option<String>,
+) -> bool {
+    match key.static_name() {
+        Some(name) => name.as_str().is_some_and(is_route),
+        None => key
+            .as_expression()
+            .and_then(text_of)
+            .is_some_and(|name| is_route(&name)),
+    }
 }
 
 pub(super) fn bound_target<'e, 'a>(
@@ -111,29 +138,25 @@ fn calls_for_a_window(expression: &Expression<'_>) -> bool {
     }
 }
 
-fn is_named(key: Key<'_>, wanted: &str) -> bool {
-    match key {
-        Key::Name(name) => name == wanted,
-        Key::Unknown(key) => literal_text(key).is_some_and(|name| name == wanted),
-        Key::Other => false,
-    }
-}
-
-fn asks_for_a_path(expression: &Expression<'_>) -> bool {
-    call_of(expression)
-        .and_then(|call| member_of(&call.callee))
-        .is_some_and(|(_, key)| is_named(key, PATH_CALL))
-}
-
-fn taken_from<'e, 'a>(expression: &'e Expression<'a>) -> Option<&'e Expression<'a>> {
+fn method_call<'e, 'a>(
+    expression: &'e Expression<'a>,
+) -> Option<(&'e Expression<'a>, Option<String>)> {
     let (object, key) = member_of(&call_of(expression)?.callee)?;
-    matches!(key, Key::Name(name) if TAKERS.contains(&name)).then_some(object)
+    let name = match key {
+        Key::Name(name) => Some(name.to_string()),
+        Key::Unknown(key) => literal_text(key),
+        Key::Other => None,
+    };
+    Some((object, name))
 }
 
-fn is_a_path(
-    expression: &Expression<'_>,
-    is_local: &mut dyn FnMut(&IdentifierReference<'_>) -> bool,
-) -> bool {
+fn is_one_of(name: Option<&str>, names: &[&str]) -> bool {
+    name.is_some_and(|name| names.contains(&name))
+}
+
+type IsLocalPath<'l> = &'l mut dyn FnMut(&IdentifierReference<'_>) -> bool;
+
+fn is_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
     match expression.without_parentheses() {
         Expression::Identifier(id) => is_local(id),
         Expression::LogicalExpression(logical) => {
@@ -143,10 +166,24 @@ fn is_a_path(
             is_a_path(&choice.consequent, is_local) || is_a_path(&choice.alternate, is_local)
         }
         Expression::AssignmentExpression(assignment) => is_a_path(&assignment.right, is_local),
-        other => {
-            asks_for_a_path(other)
-                || taken_from(other).is_some_and(|object| is_a_path(object, is_local))
+        other => method_call(other).is_some_and(|(object, name)| {
+            let name = name.as_deref();
+            name == Some(PATH_CALL)
+                || (!is_one_of(name, &ITEM_METHODS)
+                    && !is_one_of(name, &PLAIN_METHODS)
+                    && is_a_path(object, is_local))
+        }),
+    }
+}
+
+fn comes_from_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
+    match method_call(expression) {
+        Some((object, name)) => {
+            !is_one_of(name.as_deref(), &PLAIN_METHODS) && is_a_path(object, is_local)
         }
+        None => member_of(expression).is_some_and(|(object, key)| {
+            matches!(key, Key::Unknown(_)) && is_a_path(object, is_local)
+        }),
     }
 }
 
@@ -201,23 +238,40 @@ impl Windows<'_> {
                 .is_some_and(|last| self.holds_window(last)),
             Expression::AssignmentExpression(assignment) => self.holds_window(&assignment.right),
             other if calls_for_a_window(other) => true,
-            other => match (taken_from(other), member_of(other)) {
-                (Some(object), _) => self.holds_path(object),
-                (None, Some((object, Key::Other))) => self.holds_window(object),
-                (None, Some((_, Key::Unknown(key)))) => {
-                    self.key_text(key).is_some_and(|name| is_route(&name))
-                }
-                (None, Some((_, key))) => routes_through(key),
-                (None, None) => false,
-            },
+            other if self.takes_from_a_path(other) => true,
+            other => member_of(other).is_some_and(|(object, key)| match key {
+                Key::Other => self.holds_window(object),
+                Key::Unknown(key) => self.key_text(key).is_some_and(|name| is_route(&name)),
+                Key::Name(_) => routes_through(key),
+            }),
         }
     }
 
+    fn is_local_path(&self, id: &IdentifierReference<'_>) -> bool {
+        self.symbol_of(id)
+            .is_some_and(|symbol| self.locals.contains(Holds::Path(symbol)))
+    }
+
     fn holds_path(&self, expression: &Expression<'_>) -> bool {
-        is_a_path(expression, &mut |id| {
-            self.symbol_of(id)
-                .is_some_and(|symbol| self.locals.contains(Holds::Path(symbol)))
-        })
+        is_a_path(expression, &mut |id| self.is_local_path(id))
+    }
+
+    fn takes_from_a_path(&self, expression: &Expression<'_>) -> bool {
+        comes_from_a_path(expression, &mut |id| self.is_local_path(id))
+    }
+
+    fn add_callback(&mut self, argument: &Argument<'_>) {
+        let params = match argument
+            .as_expression()
+            .map(Expression::without_parentheses)
+        {
+            Some(Expression::ArrowFunctionExpression(arrow)) => &arrow.params,
+            Some(Expression::FunctionExpression(function)) => &function.params,
+            _ => return,
+        };
+        for param in &params.items {
+            self.add_binding(&param.pattern);
+        }
     }
 
     fn key_text(&self, key: &Expression<'_>) -> Option<String> {
@@ -265,6 +319,15 @@ impl Windows<'_> {
 }
 
 impl<'a> VisitJs<'a> for Windows<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if member_of(&it.callee).is_some_and(|(object, _)| self.holds_path(object)) {
+            it.arguments
+                .iter()
+                .for_each(|argument| self.add_callback(argument));
+        }
+        walk_js::walk_call_expression(self, it);
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             self.add_value(id.symbol_id.get(), init);
@@ -280,7 +343,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
     }
 
     fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
-        if property_route(&it.key) {
+        if is_route_key(&it.key, |key| self.key_text(key)) {
             self.add_binding(&it.value);
         }
         walk_js::walk_binding_property(self, it);
@@ -290,7 +353,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
         &mut self,
         it: &AssignmentTargetPropertyProperty<'a>,
     ) {
-        if property_route(&it.name) {
+        if is_route_key(&it.name, |key| self.key_text(key)) {
             self.add_target(&it.binding);
         }
         walk_js::walk_assignment_target_property_property(self, it);
@@ -309,12 +372,14 @@ impl<'a> VisitJs<'a> for Windows<'_> {
 
 impl Scan<'_> {
     fn takes_from_a_path(&self, expression: &Expression<'_>) -> bool {
-        taken_from(expression).is_some_and(|object| {
-            is_a_path(object, &mut |id| {
-                self.symbol_of(id)
-                    .is_some_and(|symbol| self.window_holds(Holds::Path(symbol)))
-            })
+        comes_from_a_path(expression, &mut |id| {
+            self.symbol_of(id)
+                .is_some_and(|symbol| self.window_holds(Holds::Path(symbol)))
         })
+    }
+
+    pub(super) fn property_route(&self, key: &PropertyKey<'_>) -> bool {
+        is_route_key(key, |key| self.known_key(key))
     }
 
     pub(super) fn may_be_window(&self, expression: &Expression<'_>) -> bool {
