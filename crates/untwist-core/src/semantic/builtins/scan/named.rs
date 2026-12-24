@@ -1,7 +1,8 @@
 use oxc_ast::ast::*;
 
+use super::definers::{definer_named, each_value, symbol_of};
 use super::fresh::is_fresh;
-use super::held::{definer_named, held_values, Facts, Held};
+use super::held::{held_names, Facts, Names};
 use super::reach::{member_of, Key};
 use super::Scan;
 
@@ -67,31 +68,34 @@ fn whole_argument<'e, 'a>(argument: &'e Argument<'a>) -> Option<&'e Expression<'
 }
 
 impl Scan<'_> {
-    fn held(&self, expression: &Expression<'_>) -> Held {
+    fn source_names(&self, source: &Expression<'_>) -> Vec<String> {
         let facts = Facts {
             scoping: self.scoping,
-            consts: self.const_table(),
+            consts: &self.constants().keys,
         };
-        let held = Held::of(expression, facts);
-        if !held.has_links() {
-            return held;
+        let names = Names::of(source, facts);
+        if !names.has_links() {
+            return names.known();
         }
-        let values = self.values.get_or_init(|| {
-            self.record("values");
-            held_values(self.program, facts)
+        let held = self.held.get_or_init(|| {
+            self.record("held");
+            held_names(self.program, facts)
         });
-        held.follow(values)
+        names.follow(held)
     }
 
     pub(super) fn definers(&self, callee: &Expression<'_>) -> Vec<&'static str> {
-        match callee.without_parentheses() {
-            Expression::Identifier(_)
-            | Expression::SequenceExpression(_)
-            | Expression::ConditionalExpression(_)
-            | Expression::LogicalExpression(_)
-            | Expression::AssignmentExpression(_) => self.held(callee).definers,
-            other => definer_named(other).into_iter().collect(),
-        }
+        let mut definers = Vec::new();
+        each_value(callee, &mut |value| {
+            if let Expression::Identifier(id) = value {
+                let held = symbol_of(self.scoping, id)
+                    .and_then(|symbol| self.constants().definers.get(&symbol));
+                definers.extend(held.into_iter().flatten());
+            } else {
+                definers.extend(definer_named(value));
+            }
+        });
+        definers
     }
 
     pub(super) fn judge_named_definitions(
@@ -114,7 +118,7 @@ impl Scan<'_> {
         let names_only =
             self.flow && self.is_definer(&call.callee) && writes_only_its_names(call, method);
         for source in sources.iter().filter_map(whole_argument) {
-            for name in self.held(source).names {
+            for name in self.source_names(source) {
                 self.judge_named_definition(target, name, names_only);
             }
         }

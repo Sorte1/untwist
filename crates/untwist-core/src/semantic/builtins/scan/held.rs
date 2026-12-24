@@ -4,16 +4,14 @@ use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::definers::{each_value, symbol_of};
 use super::keys::{literal_text, ConstKeys};
-use super::reach::{member_of, Key};
-use super::DEFINERS;
 
-pub(super) type HeldValues = FxHashMap<SymbolId, Held>;
+pub(super) type HeldNames = FxHashMap<SymbolId, Names>;
 
 #[derive(Default)]
-pub(super) struct Held {
-    pub(super) definers: Vec<&'static str>,
-    pub(super) names: Vec<String>,
+pub(super) struct Names {
+    names: Vec<String>,
     links: Vec<SymbolId>,
 }
 
@@ -23,44 +21,21 @@ pub(super) struct Facts<'s> {
     pub(super) consts: &'s ConstKeys,
 }
 
-pub(super) fn definer_named(callee: &Expression<'_>) -> Option<&'static str> {
-    let (object, Key::Name(name)) = member_of(callee)? else {
-        return None;
-    };
-    let owner = match object.without_parentheses() {
-        Expression::Identifier(id) => id.name.as_str(),
-        other => match member_of(other)? {
-            (_, Key::Name(name)) => name,
-            _ => return None,
-        },
-    };
-    DEFINERS
-        .iter()
-        .find(|(definer, method)| *definer == owner && *method == name)
-        .map(|(_, method)| *method)
-}
-
-pub(super) fn held_values(program: &Program<'_>, facts: Facts<'_>) -> HeldValues {
-    let mut found = Values {
+pub(super) fn held_names(program: &Program<'_>, facts: Facts<'_>) -> HeldNames {
+    let mut found = Holders {
         facts,
-        values: HeldValues::default(),
+        held: HeldNames::default(),
     };
     found.visit_program(program);
-    found.values
+    found.held
 }
 
 impl Facts<'_> {
-    fn symbol_of(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
-        id.reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-    }
-
     fn key_text(&self, key: &Expression<'_>) -> Option<String> {
         literal_text(key).or_else(|| match key.without_parentheses() {
-            Expression::Identifier(id) => self
-                .symbol_of(id)
-                .and_then(|symbol| self.consts.get(&symbol).cloned()),
+            Expression::Identifier(id) => {
+                symbol_of(self.scoping, id).and_then(|symbol| self.consts.get(&symbol).cloned())
+            }
             _ => None,
         })
     }
@@ -73,44 +48,20 @@ impl Facts<'_> {
     }
 }
 
-impl Held {
+impl Names {
     pub(super) fn of(expression: &Expression<'_>, facts: Facts<'_>) -> Self {
-        let mut held = Self::default();
-        held.add(expression, facts);
-        held
+        let mut names = Self::default();
+        names.add(expression, facts);
+        names
     }
 
-    fn is_empty(&self) -> bool {
-        self.definers.is_empty() && self.names.is_empty() && self.links.is_empty()
-    }
-
-    fn join(&mut self, other: Self) {
-        self.definers.extend(other.definers);
-        self.names.extend(other.names);
-        self.links.extend(other.links);
-    }
-
-    pub(super) fn add(&mut self, expression: &Expression<'_>, facts: Facts<'_>) {
-        match expression.without_parentheses() {
-            Expression::Identifier(id) => self.links.extend(facts.symbol_of(id)),
-            Expression::SequenceExpression(sequence) => {
-                if let Some(last) = sequence.expressions.last() {
-                    self.add(last, facts);
-                }
-            }
-            Expression::ConditionalExpression(choice) => {
-                self.add(&choice.consequent, facts);
-                self.add(&choice.alternate, facts);
-            }
-            Expression::LogicalExpression(logical) => {
-                self.add(&logical.left, facts);
-                self.add(&logical.right, facts);
-            }
-            Expression::AssignmentExpression(assignment) => self.add(&assignment.right, facts),
+    fn add(&mut self, expression: &Expression<'_>, facts: Facts<'_>) {
+        each_value(expression, &mut |value| match value {
+            Expression::Identifier(id) => self.links.extend(symbol_of(facts.scoping, id)),
             Expression::ObjectExpression(object) => self.add_object(object, facts),
             Expression::ArrayExpression(array) => self.add_array(array, facts),
-            other => self.definers.extend(definer_named(other)),
-        }
+            _ => {}
+        });
     }
 
     fn add_object(&mut self, object: &ObjectExpression<'_>, facts: Facts<'_>) {
@@ -126,46 +77,52 @@ impl Held {
 
     fn add_array(&mut self, array: &ArrayExpression<'_>, facts: Facts<'_>) {
         for element in &array.elements {
-            match element {
-                ArrayExpressionElement::SpreadElement(spread) => self.add(&spread.argument, facts),
-                other => {
-                    if let Some(element) = other.as_expression() {
-                        self.add(element, facts);
-                    }
-                }
+            let element = match element {
+                ArrayExpressionElement::SpreadElement(spread) => Some(&spread.argument),
+                other => other.as_expression(),
+            };
+            if let Some(element) = element {
+                self.add(element, facts);
             }
         }
-    }
-
-    pub(super) fn follow(mut self, values: &HeldValues) -> Self {
-        let mut seen = FxHashSet::default();
-        while let Some(symbol) = self.links.pop() {
-            if !seen.insert(symbol) {
-                continue;
-            }
-            if let Some(held) = values.get(&symbol) {
-                self.definers.extend(&held.definers);
-                self.names.extend(held.names.iter().cloned());
-                self.links.extend(&held.links);
-            }
-        }
-        self
     }
 
     pub(super) fn has_links(&self) -> bool {
         !self.links.is_empty()
     }
+
+    pub(super) fn known(self) -> Vec<String> {
+        self.names
+    }
+
+    pub(super) fn follow(self, held: &HeldNames) -> Vec<String> {
+        let Self {
+            mut names,
+            mut links,
+        } = self;
+        let mut seen = FxHashSet::default();
+        while let Some(symbol) = links.pop() {
+            if !seen.insert(symbol) {
+                continue;
+            }
+            if let Some(found) = held.get(&symbol) {
+                names.extend(found.names.iter().cloned());
+                links.extend(&found.links);
+            }
+        }
+        names
+    }
 }
 
-struct Values<'s> {
+struct Holders<'s> {
     facts: Facts<'s>,
-    values: HeldValues,
+    held: HeldNames,
 }
 
-impl Values<'_> {
-    fn hold(&mut self, symbol: Option<SymbolId>, held: Held) {
-        if let Some(symbol) = symbol.filter(|_| !held.is_empty()) {
-            self.values.entry(symbol).or_default().join(held);
+impl Holders<'_> {
+    fn hold(&mut self, symbol: Option<SymbolId>, value: &Expression<'_>) {
+        if let Some(symbol) = symbol {
+            self.held.entry(symbol).or_default().add(value, self.facts);
         }
     }
 
@@ -182,25 +139,23 @@ impl Values<'_> {
             }
             MemberExpression::PrivateFieldExpression(_) => None,
         };
-        let held = Held {
-            names: name.into_iter().collect(),
-            ..Held::default()
-        };
-        self.hold(self.facts.symbol_of(id), held);
+        if let Some(symbol) = symbol_of(self.facts.scoping, id) {
+            self.held.entry(symbol).or_default().names.extend(name);
+        }
     }
 }
 
-impl<'a> VisitJs<'a> for Values<'_> {
+impl<'a> VisitJs<'a> for Holders<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            self.hold(id.symbol_id.get(), Held::of(init, self.facts));
+            self.hold(id.symbol_id.get(), init);
         }
         walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
-            self.hold(self.facts.symbol_of(id), Held::of(&it.right, self.facts));
+            self.hold(symbol_of(self.facts.scoping, id), &it.right);
         } else if let Some(member) = it.left.as_member_expression() {
             self.hold_member(member);
         }

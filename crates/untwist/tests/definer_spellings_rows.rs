@@ -5,7 +5,7 @@ use window_page::{assert_none_throws, assert_same, folds, split, written, OUT};
 
 const UNPLACED: &str = "Object.values(event())[0]";
 
-const CALLEES: [&str; 12] = [
+const CALLEES: [&str; 15] = [
     "(0, Object.assign)(SRC, { JSON: FAKE });",
     "(1, 0, Object.assign)(SRC, { a: 1 }, { JSON: FAKE });",
     "(0, Object.defineProperties)(SRC, { JSON: { value: FAKE, configurable: true } });",
@@ -18,9 +18,12 @@ const CALLEES: [&str; 12] = [
     "const a = Object.defineProperties; a(SRC, { JSON: { value: FAKE, configurable: true } });",
     "const a = Object.defineProperty; a(SRC, \"JSON\", { value: FAKE, configurable: true });",
     "(Object.assign || null)(SRC, { JSON: FAKE });",
+    "const a = Object.assign; a(...[SRC, { JSON: FAKE }]);",
+    "const b = Object.assign, a = b; let c; c = a; c(SRC, { JSON: FAKE });",
+    "const n = \"JSON\", a = Object.assign; a(SRC, { [n]: FAKE });",
 ];
 
-const SOURCES: [&str; 9] = [
+const SOURCES: [&str; 11] = [
     "const s = { JSON: FAKE }; Object.assign(SRC, s);",
     "let s; s = { a: 1, JSON: FAKE }; Object.assign(SRC, { b: 1 }, s);",
     "const s = { JSON: FAKE }; Object.assign(SRC, { b: 1, ...s });",
@@ -30,6 +33,8 @@ const SOURCES: [&str; 9] = [
     "const s = { JSON: FAKE }; Object.assign(SRC, ...[s]);",
     "const s = { JSON: { value: FAKE, configurable: true } }; Object.defineProperties(SRC, s);",
     "const a = Object.assign, s = { JSON: FAKE }; a(SRC, s);",
+    "const s = {}; s.JSON = FAKE; Object.assign(SRC, s);",
+    "const r = { JSON: FAKE }, s = r; Object.assign(SRC, s);",
 ];
 
 const SEEN_BEFORE: [&str; 6] = [

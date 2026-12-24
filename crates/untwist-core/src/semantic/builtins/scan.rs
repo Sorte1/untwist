@@ -18,6 +18,7 @@ mod aliases;
 mod allow;
 mod audit;
 mod closed;
+mod definers;
 mod escapes;
 mod flow;
 mod fresh;
@@ -212,14 +213,14 @@ impl Frame {
 
 struct Scan<'s> {
     program: &'s Program<'s>,
-    consts: OnceCell<keys::ConstKeys>,
+    consts: OnceCell<keys::Constants>,
     symbols: OnceCell<keys::SymbolKeys>,
     symbol_kept: OnceCell<bool>,
     functions: OnceCell<functions::FunctionBindings>,
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
     aliases: OnceCell<aliases::GlobalAliases>,
-    values: OnceCell<held::HeldValues>,
+    held: OnceCell<held::HeldNames>,
     closed: OnceCell<bool>,
     numeric: OnceCell<numeric::KeyBindings>,
     reached: RefCell<FxHashMap<usize, bool>>,
@@ -464,7 +465,7 @@ impl<'s> Scan<'s> {
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
             aliases: OnceCell::new(),
-            values: OnceCell::new(),
+            held: OnceCell::new(),
             closed: OnceCell::new(),
             numeric: OnceCell::new(),
             reached: RefCell::new(FxHashMap::default()),
@@ -526,13 +527,13 @@ impl<'s> Scan<'s> {
 }
 
 impl Scan<'_> {
-    fn const_table(&self) -> &keys::ConstKeys {
+    fn constants(&self) -> &keys::Constants {
         self.consts
-            .get_or_init(|| keys::const_keys(self.program, self.scoping))
+            .get_or_init(|| keys::constants(self.program, self.scoping))
     }
 
     pub(super) fn const_key(&self, symbol: SymbolId) -> Option<String> {
-        self.const_table().get(&symbol).cloned()
+        self.constants().keys.get(&symbol).cloned()
     }
 
     fn symbol_key(&self, key: &Expression<'_>) -> bool {
@@ -638,10 +639,7 @@ impl Scan<'_> {
         self.windows
             .get_or_init(|| {
                 self.record("windows");
-                let consts = self
-                    .consts
-                    .get_or_init(|| keys::const_keys(self.program, self.scoping));
-                windows::window_locals(self.program, self.scoping, consts)
+                windows::window_locals(self.program, self.scoping, &self.constants().keys)
             })
             .contains(&symbol)
     }
@@ -1068,7 +1066,8 @@ impl Scan<'_> {
         if !discarded || !self.is_definer(&call.callee) {
             return false;
         }
-        if !held::definer_named(&call.callee).is_some_and(|method| KEYED_DEFINERS.contains(&method))
+        if !definers::definer_named(&call.callee)
+            .is_some_and(|method| KEYED_DEFINERS.contains(&method))
         {
             return false;
         }
@@ -1411,7 +1410,11 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.visit_arguments(&it.arguments);
             return;
         }
-        let definers = self.definers(&it.callee);
+        let definers = match it.arguments.as_slice() {
+            [] => Vec::new(),
+            [only] if !only.is_spread() => Vec::new(),
+            _ => self.definers(&it.callee),
+        };
         self.judge_named_definitions(it, &definers);
         if definers
             .iter()

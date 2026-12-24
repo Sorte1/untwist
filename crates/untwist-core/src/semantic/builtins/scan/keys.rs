@@ -4,6 +4,7 @@ use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::definers::{symbol_of, DefinerHolders, FoundDefiners};
 use super::numeric::ARGUMENTS;
 use crate::semantic::{block_function_symbols, AnnexBWrites};
 
@@ -53,33 +54,54 @@ fn number_text(value: f64) -> Option<String> {
     }
 }
 
-pub(super) fn const_keys(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> ConstKeys {
+pub(super) struct Constants {
+    pub(super) keys: ConstKeys,
+    pub(super) definers: DefinerHolders,
+}
+
+pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> Constants {
     let mut found = Consts {
         scoping,
         keys: FxHashMap::default(),
+        definers: FoundDefiners::default(),
     };
     found.visit_program(program);
-    found.keys
+    Constants {
+        keys: found.keys,
+        definers: found.definers.close(),
+    }
 }
 
 struct Consts<'s> {
     scoping: &'s oxc_semantic::Scoping,
     keys: ConstKeys,
+    definers: FoundDefiners,
 }
 
 impl<'a> VisitJs<'a> for Consts<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            let symbol = id.symbol_id.get().filter(|symbol| {
-                self.scoping
-                    .symbol_flags(*symbol)
-                    .contains(SymbolFlags::ConstVariable)
-            });
-            if let (Some(symbol), Some(text)) = (symbol, literal_text(init)) {
-                self.keys.insert(symbol, text);
+            if let Some(symbol) = id.symbol_id.get() {
+                let constant = self
+                    .scoping
+                    .symbol_flags(symbol)
+                    .contains(SymbolFlags::ConstVariable);
+                if let Some(text) = constant.then(|| literal_text(init)).flatten() {
+                    self.keys.insert(symbol, text);
+                }
+                self.definers.hold(symbol, init, self.scoping);
             }
         }
         walk_js::walk_variable_declarator(self, it);
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
+            if let Some(symbol) = symbol_of(self.scoping, id) {
+                self.definers.hold(symbol, &it.right, self.scoping);
+            }
+        }
+        walk_js::walk_assignment_expression(self, it);
     }
 }
 
