@@ -162,7 +162,7 @@ fixture that then joins the differential.
   input runs; it is passed through unchanged". The tree walk that finds readers is unchanged; the
   second parse runs only for programs that hold one. A controller written as an arrow (terser's
   `unsafe_arrows`) is not a template, so those programs are passed through. A target can still be
-  missed: see the known gap on self-defending checks with encoded strings below.
+  missed: see the known gap on deeply nested self-defending checks below.
   Older obfuscator.io lines (0.x) also test, inside the same `c(this, cb)` callback, that a bait
   `function () { return "\x77\x69…"; }` keeps its hex escapes; no reprint keeps a string's
   escapes, so a callback holding a parameterless function returning `"window"` (assigned or called
@@ -196,10 +196,11 @@ fixture that then joins the differential.
   When a stage panics, the tree printed instead is checked too. A source check of another shape
   (another obfuscator's, or a read through a member such as `F.toString()` outside G1) is not
   seen; see the next item.
-- **Known gap: a self-defending check with encoded strings and injected dead code can make the default lane's output
-  hang.** The one-line print and the pass-through above can both miss the function a G1 check reads when its strings
-  are still encoded and dead code surrounds it. The function is then printed on several lines, the check's
-  regular expression backtracks, and the output hangs before it prints anything. In
+- **Known gap: a self-defending check nested deeply in injected dead code can make the default lane's output hang.**
+  The function a G1 check reads is recognised only up to four nested `if` or block levels inside its controller. When
+  injected dead code nests it deeper, it is printed on several lines. The input is not passed through either if
+  another function of that controller was recognised and is on one line, because that counts as enough. The check's
+  regular expression then backtracks, and the output hangs before it prints anything. In
   `tools/obfuscated/sweep.mjs` with seed 71 this happened in 4 of the 1,112 cases that ran, all with three layers:
   `rnd019-n3--classes`, `rnd019-n3--console-test`, `rnd019-n3--empty-log` and `rnd028-n3--console-test`. The first
   three inputs print their lines and exit; the last prints its line and keeps running. In `rnd019-n3--console-test`,
