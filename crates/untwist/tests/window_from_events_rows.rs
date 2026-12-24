@@ -3,7 +3,9 @@ mod window_page;
 
 use window_page::{assert_none_throws, assert_same, folds, split, written, FAKE, HELPED, OUT};
 
-const ROUTES: [&str; 18] = [
+const ROUTES: [&str; 20] = [
+    "e.composedPath()[\"1\"]",
+    "e.composedPath()[`1`]",
     "e.composedPath().find((x) => x === globalThis)",
     "e.composedPath().findLast((x) => x === globalThis)",
     "e.composedPath().filter((x) => x === globalThis)[0]",
@@ -99,9 +101,39 @@ fn control_an_index_or_a_copy_of_an_event_path_was_seen_before() {
     assert_same(&rows);
 }
 
+const CALLBACK_METHODS: [&str; 11] = [
+    "forEach",
+    "map",
+    "some",
+    "every",
+    "filter",
+    "find",
+    "findIndex",
+    "findLast",
+    "findLastIndex",
+    "flatMap",
+    "sort",
+];
+
+const LIST_CALLBACKS: [&str; 5] = [
+    "forEach((x, i, all) => { w = all.pop(); })",
+    "map((x, i, all) => { w = all.at(-1); })",
+    "some(function (x, i, all) { w = all.slice(-1)[0]; })",
+    "find((x, i, all) => { const kept = all; w = kept.pop(); })",
+    "reduce((a, x, i, all) => { w = all.at(-1); }, 0)",
+];
+
+#[test]
+fn a_window_taken_from_the_list_a_path_callback_gets_is_seen_by_a_computed_write() {
+    let takes = LIST_CALLBACKS.map(|call| format!("e.composedPath().{call};"));
+    let rows = route_rows(&takes);
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
 #[test]
 fn a_window_a_path_callback_gets_is_seen_by_a_write_in_the_callback() {
-    let rows: Vec<Vec<String>> = ["forEach", "map", "some"]
+    let rows: Vec<Vec<String>> = CALLBACK_METHODS
         .iter()
         .flat_map(|method| DIRECT.iter().map(move |write| (method, write)))
         .flat_map(|(method, write)| {
@@ -137,7 +169,7 @@ const PAGE_WRITES: [&str; 5] = [
 ];
 
 #[test]
-fn a_computed_write_to_an_element_or_a_call_result_keeps_the_folds() {
+fn control_a_computed_write_to_an_element_or_a_call_result_keeps_the_folds() {
     for element in ELEMENTS {
         for write in PAGE_WRITES {
             let source = write.replace("SRC", element);
@@ -180,7 +212,7 @@ fn control_a_property_named_path_or_detail_beside_a_computed_write_keeps_the_fol
 }
 
 #[test]
-fn a_slice_of_what_is_no_event_path_does_not_hand_on_a_window() {
+fn control_a_slice_of_what_is_no_event_path_does_not_hand_on_a_window() {
     let write = "((o, k) => { o[k] = 1; })(box, name);";
     for take in [
         "const text = opts.source; use(text.slice(1));",

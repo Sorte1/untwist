@@ -158,7 +158,9 @@ fn bound_symbol(pattern: &BindingPattern<'_>) -> Option<SymbolId> {
     }
 }
 
-fn callback_params(argument: &Argument<'_>) -> Vec<SymbolId> {
+const LIST_PARAM: usize = 2;
+
+fn callback_params(argument: &Argument<'_>) -> Vec<Holds> {
     let params = match argument
         .as_expression()
         .map(Expression::without_parentheses)
@@ -170,7 +172,13 @@ fn callback_params(argument: &Argument<'_>) -> Vec<SymbolId> {
     params
         .items
         .iter()
-        .filter_map(|param| bound_symbol(&param.pattern))
+        .enumerate()
+        .filter_map(|(index, param)| Some((index, bound_symbol(&param.pattern)?)))
+        .flat_map(|(index, symbol)| {
+            let list = (index >= LIST_PARAM).then_some(Holds::Path(symbol));
+            [Some(Holds::Window(symbol)), list]
+        })
+        .flatten()
         .collect()
 }
 
@@ -195,12 +203,19 @@ fn is_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
     }
 }
 
+fn is_index(key: Key<'_>) -> bool {
+    match key {
+        Key::Name(name) => name.bytes().all(|byte| byte.is_ascii_digit()),
+        Key::Unknown(_) => true,
+        Key::Other => false,
+    }
+}
+
 fn comes_from_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
     match method_call(expression) {
         Some((object, key)) => !is_key_one_of(key, &PLAIN_METHODS) && is_a_path(object, is_local),
-        None => member_of(expression).is_some_and(|(object, key)| {
-            matches!(key, Key::Unknown(_)) && is_a_path(object, is_local)
-        }),
+        None => member_of(expression)
+            .is_some_and(|(object, key)| is_index(key) && is_a_path(object, is_local)),
     }
 }
 
@@ -288,14 +303,14 @@ impl Windows<'_> {
     }
 
     fn add_callbacks(&mut self, list: &Expression<'_>, arguments: &[Argument<'_>]) {
-        let params: Vec<SymbolId> = arguments.iter().flat_map(callback_params).collect();
+        let params: Vec<Holds> = arguments.iter().flat_map(callback_params).collect();
         if params.is_empty() {
             return;
         }
         let mut sources = Vec::new();
         let is_found = self.holds_path(list, &mut sources);
         for param in params {
-            self.link(Holds::Window(param), is_found, &sources);
+            self.link(param, is_found, &sources);
         }
     }
 

@@ -3,14 +3,13 @@ mod window_page;
 
 use window_page::{assert_none_throws, assert_same, folds, split, written, HELPED, OUT};
 
-const PATTERNS: [&str; 10] = [
+const PATTERNS: [&str; 9] = [
     "({ defaultView: last } = document);",
     "({ \"defaultView\": last } = document);",
     "({ defaultView: last = 1 } = document);",
     "for ({ defaultView: last } of [document]);",
     "[{ defaultView: last }] = [document];",
     "({ a: { defaultView: last } } = { a: document });",
-    "var last; ({ defaultView: last } = document);",
     "const key = \"defaultView\"; ({ [key]: last } = document);",
     "const key = \"defaultView\"; const { [key]: last } = document;",
     "const key = \"defaultView\"; let last; ({ [key]: last } = document);",
@@ -35,7 +34,15 @@ fn a_window_a_pattern_hands_to_an_undeclared_name_is_seen() {
 }
 
 #[test]
-fn a_pattern_that_takes_no_window_keeps_the_folds() {
+fn control_a_window_a_pattern_puts_in_a_declared_var_was_seen_before() {
+    let pattern = "var last; ({ defaultView: last } = document);";
+    let rows = split(&[format!("{pattern} {}", written(HELPED, "last"))]);
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn control_a_pattern_that_takes_no_window_keeps_the_folds() {
     let helper = "((o, k) => { o[k] = 1; })(box, name);";
     for pattern in [
         "({ title: last } = document);",
