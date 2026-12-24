@@ -1,3 +1,4 @@
+use crate::checked_text::{CheckedTexts, Matches};
 use crate::transpile_util::{is_undefined_identifier, reference_symbol};
 use oxc_allocator::{Box as ABox, Vec as AVec};
 use oxc_ast::ast::*;
@@ -8,7 +9,10 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashSet;
 use untwist_core::ast_util::frame_reads::reads_function_frame;
 use untwist_core::ast_util::scope::binding_symbol;
-use untwist_core::pass::{Cx, Interest, Locality, Pass};
+use untwist_core::pass::{
+    Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, StatementKind,
+    StatementVariants,
+};
 use untwist_core::semantic::catch_var_declarations;
 
 mod guards;
@@ -21,6 +25,7 @@ const MAX_PARAMETER_INDEX: usize = 256;
 pub struct DefaultParameters {
     frame_read: bool,
     catch_var_scopes: Option<FxHashSet<ScopeId>>,
+    checked: CheckedTexts,
 }
 
 impl DefaultParameters {
@@ -58,16 +63,38 @@ impl<'a> Pass<'a> for DefaultParameters {
     }
 
     fn interest(&self) -> Interest {
-        Interest::ENTER_PROGRAM | Interest::EXIT_FUNCTION
+        (Interest::ENTER_PROGRAM
+            | Interest::ENTER_STATEMENT
+            | Interest::ENTER_EXPRESSION
+            | Interest::EXIT_FUNCTION)
+            .on_expressions(ExpressionVariants::of(&[
+                ExpressionKind::FunctionExpression,
+            ]))
+            .on_statements(StatementVariants::of(&[StatementKind::FunctionDeclaration]))
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         self.frame_read = !cx.opts.unsafe_transforms && reads_function_frame(program, cx.scoping());
         self.catch_var_scopes = None;
+        self.checked.clear();
+    }
+
+    fn enter_statement(&mut self, node: &mut Statement<'a>, _cx: &mut Cx<'a, '_>) {
+        if let Statement::FunctionDeclaration(function) = node {
+            self.checked.enter(function);
+        }
+    }
+
+    fn enter_expression(&mut self, node: &mut Expression<'a>, _cx: &mut Cx<'a, '_>) {
+        if let Expression::FunctionExpression(function) = node {
+            self.checked.enter(function);
+        }
     }
 
     fn exit_function(&mut self, node: &mut Function<'a>, cx: &mut Cx<'a, '_>) {
-        if self.frame_read {
+        self.checked.exit(node);
+        let before = Matches::default().itself(node);
+        if self.frame_read || !self.checked.spares(&before) {
             return;
         }
         let Some(host) = guards::host(node, cx) else {
@@ -80,8 +107,13 @@ impl<'a> Pass<'a> for DefaultParameters {
         let Some(body) = body.as_deref_mut() else {
             return;
         };
+        let mut restored = false;
         while restore_one(params, &mut body.statements, &host, cx) {
             cx.changed();
+            restored = true;
+        }
+        if restored {
+            self.checked.give_up(before);
         }
     }
 }

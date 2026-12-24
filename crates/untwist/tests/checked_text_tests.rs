@@ -1,7 +1,7 @@
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{node_or_skip, printed_as_commonjs};
 
-const CHECKED: [(&str, &str); 3] = [
+const CHECKED: [(&str, &str); 5] = [
     (
         "handed out in a branch",
         include_str!("data/checked_text/handed-out-in-a-branch.js"),
@@ -14,8 +14,25 @@ const CHECKED: [(&str, &str); 3] = [
         "a callback inside the checker",
         include_str!("data/checked_text/callback-trap.js"),
     ),
+    (
+        "matched only by a dead branch",
+        include_str!("data/checked_text/dead-branch.js"),
+    ),
+    (
+        "matched only by a dead conditional",
+        include_str!("data/checked_text/dead-ternary.js"),
+    ),
 ];
-const GENERATED: &str = include_str!("data/checked_text/no-eval-0.18.8-flattened-uglify.js");
+const GENERATED: [(&str, &str); 2] = [
+    (
+        include_str!("data/checked_text/no-eval-0.18.8-flattened-uglify.js"),
+        "settings 1 of 2\nlabel 2",
+    ),
+    (
+        include_str!("data/checked_text/no-eval-0.28.5-control-uglify.js"),
+        "grades low0 low3 mid6 high9\ncaught TypeError",
+    ),
+];
 
 fn lanes() -> [(&'static str, Options); 4] {
     let default = Options::default();
@@ -63,10 +80,70 @@ fn a_generated_no_eval_debug_protection_ends_in_every_lane() {
     };
     let dir = tempfile::tempdir().unwrap();
     let printed = |text: &str| printed_as_commonjs(&node, dir.path(), text).unwrap();
-    let expected = printed(GENERATED);
-    assert!(expected.contains("settings 1 of 2\nlabel 2"), "{expected}");
-    for (lane, options) in lanes() {
-        let out = Pipeline::new(options).run(GENERATED);
-        assert_eq!(printed(out.code()), expected, "{lane}");
+    for (source, start) in GENERATED {
+        let expected = printed(source);
+        assert!(expected.contains(start), "{expected}");
+        for (lane, options) in lanes() {
+            let out = Pipeline::new(options).run(source);
+            assert_eq!(printed(out.code()), expected, "{start} ({lane})");
+        }
+    }
+}
+
+const FRAME: &str = include_str!("data/checked_text/dead-branch.js");
+const FRAME_BODY: &str =
+    "if (false) {\n        return function () {};\n      }\n      return pick;";
+
+const LAST_MATCHES: [&str; 10] = [
+    r#"if ("ab" !== "cd") { return pick; } else { return function () {}; }"#,
+    r#"return ("ab" === "cd" && function () {}) || pick;"#,
+    r#"while (false) { pick(function () {}); } return pick;"#,
+    r#"if ("ab" !== "cd") { return pick; } pick(function () {}); return 1;"#,
+    r#"if (pick && "ab" === "cd") { pick(function () {}); } return pick;"#,
+    r#"if ("ab" === "cd") { return 1; } else if ("ab" === "ce") { return function () {}; } else { return pick; }"#,
+    r#"if ("ab" === "cd") { return function () {}; } if ("ab" === "ce") { return function () { return 1; }; } return pick;"#,
+    r#"if ("ab" === "cd") { if ("ab" === "ce") { return function () {}; } return 2; } return pick;"#,
+    r#"return (function () { return 5; })();"#,
+    r#"return pick(function () { var q = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : 1; return q; });"#,
+];
+
+fn framed(body: &str) -> String {
+    let source = FRAME.replace(FRAME_BODY, body);
+    assert_ne!(source, FRAME, "{body}");
+    source
+}
+
+#[test]
+fn the_last_match_in_a_checked_text_survives_every_pass() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let printed = |text: &str| printed_as_commonjs(&node, dir.path(), text).unwrap();
+    for body in LAST_MATCHES {
+        let source = framed(body);
+        assert!(printed(&source).contains("true true\ndone"), "{body}");
+        for (lane, options) in lanes() {
+            let out = Pipeline::new(options).run(&source);
+            assert!(
+                printed(out.code()).contains("true true\ndone"),
+                "{body} ({lane}): {}",
+                out.code()
+            );
+        }
+    }
+}
+
+#[test]
+fn dead_code_goes_when_the_checked_text_keeps_another_match_or_nothing_checks_it() {
+    let dead = r#"if ("ab" === "cd") { return function () {}; }"#;
+    let kept = "pick.map(function () { return pick; });";
+    let spare = framed(&format!("{dead} {kept} return pick;"));
+    let unchecked = framed(&format!("{dead} return pick;")).replace("return check;", "return a;");
+    let unmatched = framed(r#"if ("ab" === "cd") { return function (q) {}; } return pick;"#);
+    for source in [spare, unchecked, unmatched] {
+        let out = Pipeline::new(Options::default()).run(&source);
+        assert!(!out.code().contains("\"cd\""), "{}", out.code());
+        assert!(!out.code().contains("if (false)"), "{}", out.code());
     }
 }

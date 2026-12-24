@@ -16,6 +16,7 @@ use untwist_core::pass::{
 use untwist_core::semantic::unbound::is_unbound_name;
 use untwist_core::semantic::{may_call_eval, misbound_catch_vars, program_is_strict, scope_hazard};
 use untwist_eval::fold::{fold_to_const, Const, FoldOptions};
+use untwist_unminify::checked_text::{CheckedTexts, Matches};
 
 use crate::constant_test::literal_truthiness;
 use crate::merge_rename::{hoist_needs_braces, shadows_dropped, DroppedBranch, Givers};
@@ -510,6 +511,7 @@ pub struct DeadCode<'a> {
     dropped: FxHashSet<ReferenceId>,
     drop: Option<DroppedBranch>,
     known_bits: crate::known_bits::KnownBits,
+    checked: CheckedTexts,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -830,6 +832,34 @@ impl<'a> DeadCode<'a> {
         }
     }
 
+    fn may_drop(&mut self, dropped: impl FnOnce() -> Matches) -> bool {
+        !self.checked.is_open() || self.checked.give_up(dropped())
+    }
+
+    fn may_drop_branch(&mut self, statement: &Statement<'_>, taken: bool) -> bool {
+        self.may_drop(|| {
+            let dropped = match statement {
+                Statement::IfStatement(node) if taken => node.alternate.as_ref(),
+                Statement::IfStatement(node) => Some(&node.consequent),
+                other => Some(other),
+            };
+            Matches::default().statement(dropped)
+        })
+    }
+
+    fn may_choose(&mut self, expr: &Expression<'_>, first: bool) -> bool {
+        self.may_drop(|| {
+            let dropped = match expr {
+                Expression::ConditionalExpression(node) if first => &node.alternate,
+                Expression::ConditionalExpression(node) => &node.consequent,
+                Expression::LogicalExpression(node) if first => &node.right,
+                Expression::LogicalExpression(node) => &node.left,
+                _ => return Matches::default(),
+            };
+            Matches::default().expression(dropped)
+        })
+    }
+
     fn decision_of_statement(
         &mut self,
         statement: &Statement<'a>,
@@ -952,7 +982,10 @@ impl<'a> DeadCode<'a> {
         let mut changes = 0usize;
         let mut unreachable = false;
         for statement in taken {
-            if unreachable && runs_nothing_hoisted(&statement) {
+            if unreachable
+                && runs_nothing_hoisted(&statement)
+                && self.may_drop(|| Matches::default().statement(Some(&statement)))
+            {
                 changes += 1;
                 continue;
             }
@@ -962,6 +995,10 @@ impl<'a> DeadCode<'a> {
                     stmts.push(statement);
                     break;
                 };
+                if !self.may_drop_branch(&statement, decision.value) {
+                    stmts.push(statement);
+                    break;
+                }
                 let before = stmts.len();
                 let folded = match statement {
                     Statement::WhileStatement(node) => self.fold_dead_loop(node, stmts, cx),
@@ -1047,6 +1084,13 @@ impl<'a> DeadCode<'a> {
                 return changed;
             };
             let neutral = decision.value != absorbing;
+            let dropped = || match neutral {
+                true => Matches::default().expression(&logical.right),
+                false => Matches::default().statement(Some(stmt)),
+            };
+            if !self.may_drop(dropped) {
+                return changed;
+            }
             let step = if neutral || crate::mutants::settled_rights_dropped_anywhere() {
                 self.drop_right(stmt, cx)
             } else {
@@ -1109,7 +1153,7 @@ impl<'a> DeadCode<'a> {
         let settled = self.decide(&logical.right, cx).is_some_and(|decision| {
             decision.value == neutral || crate::mutants::settled_rights_dropped_anywhere()
         });
-        if !settled {
+        if !settled || !self.may_drop(|| Matches::default().expression(&logical.right)) {
             return false;
         }
         let left = logical.left.take_in(cx);
@@ -1174,10 +1218,14 @@ const ACTED_ON_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
     ExpressionKind::UnaryExpression,
     ExpressionKind::CallExpression,
     ExpressionKind::TaggedTemplateExpression,
+    ExpressionKind::FunctionExpression,
 ]);
 
-const ACTED_ON_STATEMENTS: StatementVariants =
-    StatementVariants::of(&[StatementKind::IfStatement, StatementKind::WhileStatement]);
+const ACTED_ON_STATEMENTS: StatementVariants = StatementVariants::of(&[
+    StatementKind::IfStatement,
+    StatementKind::WhileStatement,
+    StatementKind::FunctionDeclaration,
+]);
 
 impl<'a> Pass<'a> for DeadCode<'a> {
     fn name(&self) -> &'static str {
@@ -1187,6 +1235,8 @@ impl<'a> Pass<'a> for DeadCode<'a> {
     fn interest(&self) -> Interest {
         (Interest::ENTER_PROGRAM
             | Interest::ENTER_EXPRESSION
+            | Interest::ENTER_STATEMENT
+            | Interest::EXIT_FUNCTION
             | Interest::EXIT_STATEMENTS
             | Interest::EXIT_STATEMENT
             | Interest::EXIT_EXPRESSION
@@ -1235,7 +1285,21 @@ impl<'a> Pass<'a> for DeadCode<'a> {
         cx.changed_by(changes);
     }
 
+    fn enter_statement(&mut self, stmt: &mut Statement<'a>, _cx: &mut Cx<'a, '_>) {
+        if let Statement::FunctionDeclaration(function) = stmt {
+            self.checked.enter(function);
+        }
+    }
+
+    fn exit_function(&mut self, node: &mut Function<'a>, _cx: &mut Cx<'a, '_>) {
+        self.checked.exit(node);
+    }
+
     fn enter_expression(&mut self, expr: &mut Expression<'a>, _cx: &mut Cx<'a, '_>) {
+        if let Expression::FunctionExpression(function) = expr {
+            self.checked.enter(function);
+            return;
+        }
         let called = match &*expr {
             Expression::CallExpression(call) => Some(&call.callee),
             Expression::TaggedTemplateExpression(tagged) => Some(&tagged.tag),
@@ -1281,6 +1345,9 @@ impl<'a> Pass<'a> for DeadCode<'a> {
         let Some(keep_consequent) = self.expression_choice(expr, cx) else {
             return;
         };
+        if !self.may_choose(expr, keep_consequent) {
+            return;
+        }
         let placeholder = Expression::new_null_literal(SPAN, cx);
         let chosen = match std::mem::replace(expr, placeholder) {
             Expression::ConditionalExpression(conditional) => {
@@ -1313,6 +1380,7 @@ impl<'a> Pass<'a> for DeadCode<'a> {
         self.eval = None;
         self.guarded = Vec::new();
         self.callees = Vec::new();
+        self.checked.clear();
     }
 
     fn enter_program(&mut self, node: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
@@ -1321,6 +1389,7 @@ impl<'a> Pass<'a> for DeadCode<'a> {
         self.unsafe_lane = cx.opts.unsafe_transforms;
         self.armed = 0;
         self.dropped.clear();
+        self.checked.clear();
         let with = &mut self.with;
         self.known_bits.learn(node, cx, || {
             *with.get_or_insert_with(|| has_with(cx.scoping()))
