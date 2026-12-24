@@ -17,6 +17,11 @@
   the two are equal — which is still `0 == 0` for a wrapper nothing calls, so every the reference deobfuscator
   fixture behaves identically — and otherwise keeps the declaration and emits a note naming the
   counts.
+- **`dead-code` and `inline-immediate-calls` keep the last `function ()` a debug protection tests.**
+  obfuscator.io's debug protection tests its inner function's own text against `function *\( *\)`.
+  Neither pass takes away the last anonymous function without parameters in such a text, so a dead
+  branch or an immediate call that holds it stays. The recognised shape and its known gaps are in
+  [untranspile.md](untranspile.md), under `function-to-arrow`.
 - **Only `dead-code` is `Safety::Unsafe`.** The reference deobfuscator tags `deobfuscate`,
   `inline-decoder-wrappers`, `inline-decoded-strings` and `dead-code` as unsafe, but its
   `applyTransform`/`applyTransformAsync` never filter on the tag — there, the tag is

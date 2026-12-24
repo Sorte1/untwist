@@ -511,17 +511,22 @@ unminify pass, on the program as the deobfuscate stage left it.
   or as the value of a conditional, from a `try` with a `catch`, whatever branches or statements
   dead-code injection puts around them.
 - **The last `function ()` in that tested text stays.** uglify-js names the inner function, so the
-  only match can sit in a dead branch that obfuscator.io injected (0.28.5 and 0.18.8, target
+  only match can sit in a dead branch that obfuscator.io injected (0.18.8 to 0.28.5, target
   browser-no-eval). `dead-code`, `inline-immediate-calls` and `default-parameters` leave such an
   inner function's last anonymous function without parameters as it is, and with it the dead branch
   around it. Everything else in the function is still cleaned, and so is that branch when another
-  match remains. The recognised shape is the one of the item above.
+  match remains. The recognised shape is the one of the item above. Not kept: the check's second
+  pattern, `\+\+ *(?:[a-zA-Z_$][0-9a-zA-Z_$]*)`. When the only `++name` in the tested text sits in
+  dead code, `dead-code` removes it and that test fails; no generated file is known where it does.
 - **Known gap: a hand-written variant of that debug protection can still get the arrow.** Not
-  recognised, in either lane: an outer function with no, two, rest or default parameters; an inner
+  recognised, in either lane: an outer function with no, two, rest or default parameters, or one
+  that is a class method, an arrow or an `export function`; an inner
   function held in a variable or with two parameters; a `try` without a `catch`, or no `try`; a
   `try` inside an `if`, a block, a label or, under `--unsafe`, a `switch`; and an inner function
   returned through a variable, through `&&`, after the `try`, or from the `catch` or `finally`. The
-  test then fails, and with obfuscator.io's own trap the output loops. No generated file is known to
+  test then fails, and with obfuscator.io's own trap the output loops. In all these shapes the item
+  above doesn't hold either: removing a dead branch that holds the only `function ()` in the tested
+  text has the same effect. No generated file is known to
   have any of these shapes (1,521 debug-protection inputs from versions 0.18.8 to 5.11, checked by
   running).
 
