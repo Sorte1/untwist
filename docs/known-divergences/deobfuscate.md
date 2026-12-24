@@ -798,9 +798,9 @@
   may still run, so the default lane keeps it, and this debug protection was kept with it …`: the
   default lane keeps a protection that may still run. A controller that the shape check does not
   recognise (for example one whose `apply` key is still encoded) counts as kept. This rule only covers
-protections that are removed. A kept console disable can still run later than in the input, or not
-at all, when a check on a function's line breaks skips the code around it: see the known gap on
-obfuscator.io's one-line check in [codegen.md](codegen.md). A debug
+  protections that are removed. A kept console disable can still run later than in the input, or not
+  at all, when a check on a function's line breaks skips the code around it: see the known gap on
+  obfuscator.io's one-line check in [codegen.md](codegen.md). A debug
   protection or call controller declared at the top level of a classic script is kept when code
   that may hold the global object may reach or list its name (`debug-protection: a debug
   protection function is a top-level name of a classic script, and code that may hold the global
