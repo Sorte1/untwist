@@ -176,3 +176,97 @@ fn control_a_line_break_test_outside_the_decoder_keeps_its_lines() {
         assert!(!joins(source), "{source}");
     }
 }
+
+const WORD: &str = "this.c = function () {return \"newState\";};";
+const HEAD: &str = r#"this.d = "\\w+ *\\(\\) *{\\w+ *";"#;
+const ENCODED_WORD: &str =
+    "this.c = function () {\n const g = k;\n const h = k;\n return g(h(k(\"0x2\", \"N9\"), k(\"0x3\", \"lg\")));\n};";
+
+fn with_values(word: &str, head: &str) -> String {
+    let source = changed(WORD, word);
+    assert_eq!(source.matches(HEAD).count(), 1);
+    source.replacen(HEAD, head, 1)
+}
+
+#[test]
+fn a_checker_whose_texts_are_still_encoded_is_the_decoders() {
+    let encoded = [
+        "this.d = f(g(k(\"0x4\", \"UL\"), k(\"0x5\", \"mx\")));",
+        "this.d = k(1299, \"2r\") + \"w+\" + k(\"0x5\");",
+        "this.d = \"another text\";",
+    ];
+    for head in encoded {
+        assert!(joins(&with_values(ENCODED_WORD, head)), "{head}");
+        assert!(joins(&with_values(WORD, head)), "{head}");
+    }
+}
+
+#[test]
+fn control_a_checker_with_any_other_value_keeps_the_lines() {
+    let refused = [
+        "this.d = function () {return \"x\";};",
+        "this.d = () => \"x\";",
+        "this.d = k(function () {return \"x\";});",
+        "this.d = z = \"x\";",
+        "this.d = k(z = \"x\");",
+        "this.d = this.c;",
+        "this.d = k(this);",
+        "this.d = k(v);",
+        "this.d = \"\" + v;",
+        "this.d = v(\"0x1\");",
+        "this.d = k(D);",
+        "this.d = \"\" + D;",
+        "this.d = D(\"0x1\");",
+        "this.d = k(z);",
+        "this.d = z;",
+        "this.d = z.k(\"0x1\");",
+        "this.d = new k(\"0x1\");",
+        "this.d = k(...\"0x1\");",
+        "this.d = k?.(\"0x1\");",
+        "this.d = eval(\"0x1\");",
+        "this.d = \"x\" - \"y\";",
+        "this.d = `${z}`;",
+        "this.d = 1;",
+    ];
+    for head in refused {
+        assert!(!joins(&with_values(WORD, head)), "{head}");
+    }
+    let refused = [
+        "this.c = \"newState\";",
+        "this.c = () => {return \"newState\";};",
+        "this.c = function (w) {return \"newState\";};",
+        "this.c = function () {return \"\" + D;};",
+        "this.c = function () {return k(v);};",
+        "this.c = function () {const g = D;return g(\"0x1\");};",
+        "this.c = function () {const g = eval;return g(\"0x1\");};",
+        "this.c = function () {const g = k(\"0x1\");return g(\"0x1\");};",
+        "this.c = function () {other();return \"newState\";};",
+    ];
+    for word in refused {
+        assert!(!joins(&with_values(word, HEAD)), "{word}");
+    }
+}
+
+#[test]
+fn control_a_checker_without_the_regex_step_keeps_the_lines() {
+    let kept = [
+        ("new RegExp(this.d + this.e)", "new RegExp(this.e + this.d)"),
+        ("new RegExp(this.d + this.e)", "new RegExp(this.d)"),
+        ("new RegExp(this.d + this.e)", "other(this.d + this.e)"),
+        ("r.test(this.c.toString())", "r.test(this.e.toString())"),
+        ("r.test(this.c.toString())", "q.test(this.c.toString())"),
+        ("r.test(this.c.toString())", "r.exec(this.c.toString())"),
+        ("r.test(this.c.toString())", "r.test(\"\" + this.c)"),
+        ("? --this.b[1] :", "? --this.b[0] :"),
+        ("return this.n(s);", "return this.n(r);"),
+        ("return this.n(s);", "return s;"),
+        (
+            "X.prototype.o = function",
+            "X.prototype.m = function () {\n      other();\n    };\n    X.prototype.o = function",
+        ),
+        ("return this.n(s);", "other();\n      return this.n(s);"),
+    ];
+    for (from, to) in kept {
+        assert!(!joins(&changed(from, to)), "{to}");
+    }
+}

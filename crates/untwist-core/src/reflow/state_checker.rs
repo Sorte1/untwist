@@ -4,29 +4,46 @@ use oxc_ast::ast::*;
 use oxc_syntax::operator::AssignmentOperator;
 
 use crate::ast_util::prop::member_parts;
-use crate::guard_shape::state_slot;
+use crate::guard_shape::{state_checker, Stored};
 use crate::visit_js::{walk_js, VisitJs};
 
 const PROTOTYPE: &str = "prototype";
 
-pub(super) fn is_state_checker(before: &[Statement<'_>], name: &str) -> bool {
-    let Some((index, checker)) = before
+pub(super) struct CheckerRun<'k> {
+    pub(super) checker: &'k str,
+    pub(super) method: Cow<'k, str>,
+    pub(super) decoder: &'k str,
+}
+
+pub(super) fn is_state_checker(before: &[Statement<'_>], run: &CheckerRun<'_>) -> bool {
+    checked_state(before, run).is_some_and(|(constructor, methods, stored)| {
+        !mentions_besides_storing(constructor, stored.param)
+            && only_calls_the_slot(&methods, stored.slot)
+    })
+}
+
+type Checked<'k, 'a> = (&'k Function<'a>, Vec<Method<'k, 'a>>, Stored<'k>);
+
+fn checked_state<'k, 'a>(
+    before: &'k [Statement<'a>],
+    run: &CheckerRun<'_>,
+) -> Option<Checked<'k, 'a>> {
+    let (index, constructor) = before
         .iter()
         .enumerate()
-        .find_map(|(index, statement)| Some((index, declared_function(statement, name)?)))
-    else {
-        return false;
-    };
-    let Some((slot, stored)) = state_slot(checker) else {
-        return false;
-    };
-    let methods: Option<Vec<_>> = before[index + 1..]
+        .find_map(|(index, statement)| Some((index, declared_function(statement, run.checker)?)))?;
+    let methods: Vec<_> = before[index + 1..]
         .iter()
-        .map(|statement| method_of(statement, name))
-        .collect();
-    methods.is_some_and(|methods| {
-        !mentions_besides_storing(checker, stored) && only_calls_the_slot(&methods, &slot)
-    })
+        .map(|statement| method_of(statement, run.checker))
+        .collect::<Option<_>>()?;
+    let (_, check) = only_method(&methods, &run.method)?;
+    let stored = state_checker(constructor, check, run.decoder)?;
+    Some((constructor, methods, stored))
+}
+
+fn only_method<'m, 'k, 'a>(methods: &'m [Method<'k, 'a>], key: &str) -> Option<&'m Method<'k, 'a>> {
+    let mut named = methods.iter().filter(|(name, _)| name == key);
+    named.next().filter(|_| named.next().is_none())
 }
 
 fn declared_function<'k, 'a>(statement: &'k Statement<'a>, name: &str) -> Option<&'k Function<'a>> {
@@ -88,11 +105,7 @@ fn only_calls_the_slot(methods: &[Method<'_, '_>], slot: &str) -> bool {
     }
     reads.loose == 0
         && reads.passed_to.iter().all(|key| {
-            let mut named = methods.iter().filter(|(name, _)| name == key);
-            named
-                .next()
-                .is_some_and(|(_, method)| only_calls_its_argument(method))
-                && named.next().is_none()
+            only_method(methods, key).is_some_and(|(_, method)| only_calls_its_argument(method))
         })
 }
 

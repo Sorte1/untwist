@@ -138,8 +138,9 @@ fixture that then joins the differential.
 - **The string decoder's line-break test is printed on one line if the input held it on one line.**
   obfuscator.io's decoder runs `if (("" + function () { return 0; }).indexOf("\n") === -1) { new X(D).m(); }`,
   and in a layered program `X` can hold a layer's console disable. Printed across lines, the test skips the
-  check. It is joined only in this shape: no `else`, nothing else in the block, `X` the state constructor
-  of the G1 checks, and `D` stored in it and otherwise only called. Every other line-break test is printed
+  check. It is joined only in this shape: no `else`, nothing else in the block, `X` ends with its five
+  state assignments, `m` counts the regex test down, and `D` is stored in `X` and otherwise only called.
+  The three texts of the state may still be encoded, as string constants, `+` and calls to plain names. Every other line-break test is printed
   across lines and answers "several lines", also where the input held it on one line. Since the check now
   runs as in the input, an output can hang, throw or stay silent where the input does, although it ended
   quietly in 0.9.0 (`reflow_line_break_tests.rs`, `printed_line_tests.rs`).

@@ -194,6 +194,19 @@ fn control_a_function_that_reads_its_own_text_in_another_way_prints_like_its_inp
 }
 
 #[test]
+fn a_check_whose_texts_stay_encoded_still_runs() {
+    let Some(node) = node_or_skip() else { return };
+    let encoded = CHECKED
+        .replace("return'newState'", "return k('newState','q')")
+        .replace("this['e']='", "this['e']=k('q','q')+'");
+    let source =
+        format!("function k(t,s){{return t.split(s).join(process.argv0?'':'x');}}{encoded}");
+    assert_eq!(source.matches("k('").count(), 2);
+    let wrong = wrong_in_any_lane(&node, "encoded texts", &source);
+    assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
 fn an_input_with_other_line_ends_prints_like_it() {
     let Some(node) = node_or_skip() else { return };
     for ends in ["\r\n", "\r"] {

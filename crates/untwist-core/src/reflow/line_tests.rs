@@ -5,7 +5,7 @@ use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
 use super::guards::{fixed_point_text, holds_a_line_terminator, splice_guards, Guard};
 use super::settle;
-use super::state_checker::is_state_checker;
+use super::state_checker::{is_state_checker, CheckerRun};
 use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 use crate::print::compact_function_text;
@@ -92,10 +92,10 @@ impl Tests<'_> {
             let Statement::IfStatement(branch) = statement else {
                 continue;
             };
-            let Some((function, checker)) = guarded_check(branch) else {
+            let Some((function, run)) = guarded_check(branch) else {
                 continue;
             };
-            if is_state_checker(&statements[..index], checker) {
+            if is_state_checker(&statements[..index], &run) {
                 (self.note)(function);
             }
         }
@@ -116,7 +116,9 @@ impl<'a> VisitJs<'a> for Tests<'_> {
     }
 }
 
-fn guarded_check<'k, 'a>(branch: &'k IfStatement<'a>) -> Option<(&'k Function<'a>, &'k str)> {
+fn guarded_check<'k, 'a>(
+    branch: &'k IfStatement<'a>,
+) -> Option<(&'k Function<'a>, CheckerRun<'k>)> {
     if branch.alternate.is_some() {
         return None;
     }
@@ -130,22 +132,26 @@ fn guarded_check<'k, 'a>(branch: &'k IfStatement<'a>) -> Option<(&'k Function<'a
     Some((tested_function(&branch.test)?, checker_run(checked)?))
 }
 
-fn checker_run<'k>(statement: &'k Statement<'_>) -> Option<&'k str> {
+fn checker_run<'k>(statement: &'k Statement<'_>) -> Option<CheckerRun<'k>> {
     let Statement::ExpressionStatement(only) = statement else {
         return None;
     };
     let Expression::CallExpression(call) = &only.expression else {
         return None;
     };
-    let Expression::NewExpression(made) = member_parts(&call.callee)?.0.without_parentheses()
-    else {
+    let (made, method) = member_parts(&call.callee)?;
+    let Expression::NewExpression(made) = made.without_parentheses() else {
         return None;
     };
     match (&made.callee, made.arguments.as_slice()) {
-        (Expression::Identifier(checker), [Argument::Identifier(_)])
+        (Expression::Identifier(checker), [Argument::Identifier(decoder)])
             if call.arguments.is_empty() =>
         {
-            Some(checker.name.as_str())
+            Some(CheckerRun {
+                checker: checker.name.as_str(),
+                method,
+                decoder: decoder.name.as_str(),
+            })
         }
         _ => None,
     }

@@ -3,14 +3,15 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use oxc_ast::ast::*;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 
+mod checker;
 mod controller;
 mod cookie;
 mod helper;
 mod reader;
 mod state;
 
+pub(crate) use checker::{state_checker, Stored};
 pub use reader::{reads_source, source_readers, SourceReaders};
-pub(crate) use state::state_slot;
 
 const FOLD_DEPTH: u32 = 16;
 const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=";
