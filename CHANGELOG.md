@@ -208,7 +208,11 @@ WebAssembly:
   (`w[k] = ...`), the output can be wrong. A key written out (`w.JSON = ...`) is handled. The same is
   not handled when the built-in is replaced through `Object.assign` or `Object.defineProperties`, even
   with the name written out: after `Object.assign(getW(), { JSON: myJSON })`, calls to `JSON.parse` can
-  still be folded with the old `JSON`. Nor is it always handled when other code hands out the built-in
+  still be folded with the old `JSON`. The same happens when the name is held in a constant
+  (`const k = "JSON"; lib.thing[k] = myJSON`, also through `Object.defineProperty`), and when `Object`
+  itself is replaced this way (`Object.assign(lib.thing, { Object: myObject })`) and a later
+  `Object.assign` call then replaces a built-in. For `Object`, writing the name out
+  (`lib.thing.Object = myObject`) is not enough within one script. Nor is it always handled when other code hands out the built-in
   object itself (`JSON`, `String.prototype`, `Array.prototype`) and a method on it is replaced. 0.9.0
   does the same.
 - Error message text: in `[function () { x; return 1 }].m()`, turning the surrounding function into an
