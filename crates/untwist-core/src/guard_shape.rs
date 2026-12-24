@@ -10,6 +10,7 @@ mod reader;
 mod state;
 
 pub use reader::{reads_source, source_readers, SourceReaders};
+pub(crate) use state::state_slot;
 
 const FOLD_DEPTH: u32 = 16;
 const ALPHABET: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=";

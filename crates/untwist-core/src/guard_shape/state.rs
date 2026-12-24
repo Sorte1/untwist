@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use oxc_ast::ast::*;
 use oxc_syntax::operator::AssignmentOperator;
 
@@ -47,6 +49,24 @@ pub(super) fn state_target<'k, 'a>(
         ),
         _ => None,
     }
+}
+
+pub(crate) fn state_slot<'k>(function: &'k Function<'_>) -> Option<(Cow<'k, str>, &'k str)> {
+    let statements = &function.body.as_ref()?.statements;
+    let state = statements.get(statements.len().checked_sub(STATE_SLOTS)?..)?;
+    state_target(function, state)?;
+    let Statement::ExpressionStatement(first) = state.first()? else {
+        return None;
+    };
+    let Expression::AssignmentExpression(stored) = &first.expression else {
+        return None;
+    };
+    let slot = stored
+        .left
+        .as_member_expression()?
+        .static_property_name()?
+        .as_str()?;
+    Some((Cow::Borrowed(slot), param_name(function, 0)?))
 }
 
 fn is_counters(expr: &Expression<'_>) -> bool {

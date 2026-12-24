@@ -135,6 +135,14 @@ fixture that then joins the differential.
   Proving the input text single-line would need a walk on every row and the arena kept alive across
   the reflow; obfuscator.io never emits the template multi-line or spaced. A span-based check that
   rides an existing walk could lift this premise.
+- **The string decoder's line-break test is printed on one line if the input held it on one line.**
+  obfuscator.io's decoder runs `if (("" + function () { return 0; }).indexOf("\n") === -1) { new X(D).m(); }`,
+  and in a layered program `X` can hold a layer's console disable. Printed across lines, the test skips the
+  check. It is joined only in this shape: no `else`, nothing else in the block, `X` the state constructor
+  of the G1 checks, and `D` stored in it and otherwise only called. Every other line-break test is printed
+  across lines and answers "several lines", also where the input held it on one line. Since the check now
+  runs as in the input, an output can hang, throw or stay silent where the input does, although it ended
+  quietly in 0.9.0 (`reflow_line_break_tests.rs`, `printed_line_tests.rs`).
 - **A G1 check whose read target would still print across lines passes the input through.**
   The G1 templates above are a recogniser, so a near-miss used to leave the target across lines
   and the output hung (javascript-obfuscator 5.10.1 with dead-code injection, R51-SD). Every input
