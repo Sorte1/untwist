@@ -145,6 +145,25 @@ fn a_definer_in_one_script_blocks_only_the_names_it_writes_in_the_others() {
     }
 }
 
+const KEEPS: &str = "var last = document.defaultView;";
+
+#[test]
+fn a_named_built_in_is_seen_on_a_window_that_another_script_keeps() {
+    let rows: Vec<Vec<String>> = NAMED
+        .iter()
+        .map(|write| written(write, "last"))
+        .flat_map(|write| {
+            [
+                vec![KEEPS.to_string(), write.clone(), OUT.to_string()],
+                vec![KEEPS.to_string(), format!("{write}\n{OUT}")],
+                vec![format!("var last = {UNPLACED};"), write, OUT.to_string()],
+            ]
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
 const NOT_ONLY_NAMES: [&str; 11] = [
     "Object.assign(lib.thing, { Date: 1, ...props });",
     "Object.assign(lib.thing, { Date: 1 }, props);",
@@ -225,8 +244,6 @@ const OTHER_NAMES: [&str; 5] = [
     "Object.assign(last, { title: 1 });",
 ];
 
-const KEEPS: &str = "var last = document.defaultView;";
-
 #[test]
 fn a_definer_replaced_by_name_is_not_trusted_on_a_possible_window() {
     let later = format!("listen(() => {{ {OUT} }});");
@@ -255,21 +272,4 @@ fn a_definer_replaced_through_outside_code_is_not_trusted_on_a_possible_window()
             assert!(!folds(&scripts), "{replace} {write}");
         }
     }
-}
-
-#[test]
-fn a_built_in_named_on_a_window_from_another_script_is_not_folded() {
-    let rows: Vec<Vec<String>> = NAMED
-        .iter()
-        .map(|write| written(write, "last"))
-        .flat_map(|write| {
-            [
-                vec![KEEPS.to_string(), write.clone(), OUT.to_string()],
-                vec![KEEPS.to_string(), format!("{write}\n{OUT}")],
-                vec![format!("var last = {UNPLACED};"), write, OUT.to_string()],
-            ]
-        })
-        .collect();
-    assert_none_throws(&rows);
-    assert_same(&rows);
 }

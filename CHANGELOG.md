@@ -45,8 +45,11 @@ All notable changes to this project are documented in this file. The format is b
 - In the default lane, `Object.assign(w, { JSON: v })` and `Object.defineProperties(w, { JSON: d })` on
   an object the scan cannot place no longer leave folded calls to the old `JSON`. In one script this
   is like `w.JSON = v`. With several scripts in one run, the other scripts keep their calls to the
-  built-ins that the call names and still fold the rest, if every source is an object literal with
-  plain keys; otherwise, and for `w.JSON = v`, all their folds stop. Such a call on a value that may be
+  built-ins that the call names, if every source is an object literal with plain keys. Folds that do
+  not need those built-ins go on (`"a".concat("b")`, `atob`, `decodeURIComponent`, `Math.pow`), but
+  `String.fromCharCode`, `join`, `charAt` and `toUpperCase` can stay unfolded too, for example when
+  the name is `Object` or `Array`, or when the script calls `JSON.stringify` and the name is `JSON`.
+  With other sources, and for `w.JSON = v`, all their folds stop. Such a call on a value that may be
   the window (`frame.contentWindow`, `document.defaultView`, `e.view`) stops all folds as before,
   whatever names it writes.
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
