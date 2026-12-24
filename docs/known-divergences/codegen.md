@@ -154,8 +154,9 @@ fixture that then joins the differential.
   (`new RegExp(r).test(n)`, the no-eval form of versions 0.x to 2.x, whatever the keys). The check runs on the final printed text, not on what the reflow meant to
   print: when the final tree holds a reader, the output is parsed again with scope analysis. `c`
   is resolved by binding, not by name. It must be a `var`/`let`/`const` binding (no parameter,
-  function, class, catch or import binding of it, no destructuring) with exactly one value, its
-  initialiser or one plain `c = …` assignment, and no other write; a program with a `with`
+  function, class, catch or import binding of it, no destructuring) that gets its values from
+  initialisers and plain `c = …` assignments only. Each value must be a controller that passes, or
+  plain data (a literal, `{…}` or `[…]`: minifiers reuse a variable), and at least one a controller; a program with a `with`
   statement has no resolved controller, and neither does a `var`/`let` controller when a direct
   `eval` inside its scope takes an argument that is not a string literal without escapes, or
   whose text spells the controller's name (a `const` cannot be rewritten that way). A write through the global
@@ -163,8 +164,7 @@ fixture that then joins the differential.
   the controller. Every two-parameter controller target inside that value, in every branch the
   template matches and at any depth, must be printed without a line break in the output. So must
   every other `f ? function () { … } : function () {}` in that value, and every function in the
-  handed-out function that calls its second parameter with `apply` and then sets it to `null` or
-  `undefined`,
+  handed-out function that calls its second parameter with `apply` and then sets it to `null` or `undefined`,
   whatever picks it (`if`/`else`, a returned `?:`, a flattened `switch`). A choice that is found and
   joined does not vouch for one that is not. That includes the controller's own choice when
   control-flow flattening has moved it into a `switch`: it is not joined, so such a file is passed
