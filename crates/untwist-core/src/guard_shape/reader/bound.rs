@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
@@ -48,13 +50,19 @@ pub(super) fn judge_handed_out(
 
 #[derive(Clone, Copy)]
 pub(super) struct Flags<'t> {
+    program: &'t Program<'t>,
     scoping: &'t Scoping,
-    switched_off: &'t SwitchedOff,
+    switched_off: &'t OnceCell<SwitchedOff>,
 }
 
 impl<'t> Flags<'t> {
-    pub(super) fn new(scoping: &'t Scoping, switched_off: &'t SwitchedOff) -> Self {
+    pub(super) fn new(
+        program: &'t Program<'t>,
+        scoping: &'t Scoping,
+        switched_off: &'t OnceCell<SwitchedOff>,
+    ) -> Self {
         Flags {
+            program,
             scoping,
             switched_off,
         }
@@ -102,8 +110,10 @@ impl Flags<'_> {
     }
 
     fn switches_off(&self, reference: ReferenceId, name: &str) -> bool {
-        self.switched_off.references.contains(&reference)
-            && !self.switched_off.spelled.contains(name)
+        let found = self
+            .switched_off
+            .get_or_init(|| SwitchedOff::of(self.program));
+        found.references.contains(&reference) && !found.spelled.contains(name)
     }
 }
 
@@ -114,7 +124,7 @@ pub(super) struct SwitchedOff {
 }
 
 impl SwitchedOff {
-    pub(super) fn of(program: &Program<'_>) -> Self {
+    fn of(program: &Program<'_>) -> Self {
         let mut found = SwitchedOff::default();
         found.visit_program(program);
         found

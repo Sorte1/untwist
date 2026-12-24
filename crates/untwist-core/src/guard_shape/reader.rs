@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
@@ -13,7 +15,7 @@ use crate::parse::{has_error, parse_program};
 mod bound;
 mod pattern;
 
-use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, Flags, SwitchedOff};
+use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, Flags};
 use pattern::pattern_tests;
 
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
@@ -75,8 +77,8 @@ pub fn source_readers(code: &str) -> SourceReaders {
 }
 
 fn settled(program: &Program<'_>, scoping: &Scoping, code: &str) -> bool {
-    let switched_off = SwitchedOff::of(program);
-    let flags = Flags::new(scoping, &switched_off);
+    let switched_off = OnceCell::new();
+    let flags = Flags::new(program, scoping, &switched_off);
     let mut readers = Readers::new(Some(code));
     readers.flags = Some(flags);
     readers.visit_program(program);
