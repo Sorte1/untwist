@@ -13,6 +13,7 @@ use super::super::controller::{
     Forwarded,
 };
 use super::{names, Printed};
+use crate::semantic::is_foreign_global;
 
 const READER_PARAMS: std::ops::RangeInclusive<usize> = 2..=3;
 
@@ -74,7 +75,7 @@ impl Flags<'_> {
         !written && !self.scoping.symbol_names().any(|name| name == UNDEFINED)
     }
 
-    fn is_never_on(&self, flag: &Expression<'_>) -> bool {
+    fn is_never_on(&self, flag: &Expression<'_>, may_be_switched_off: bool) -> bool {
         let Expression::Identifier(flag) = flag.without_parentheses() else {
             return false;
         };
@@ -83,21 +84,26 @@ impl Flags<'_> {
             .get()
             .is_some_and(|id| self.scoping.get_reference(id).symbol_id().is_none());
         unresolved
+            && !is_foreign_global(flag.name.as_str())
             && self
                 .scoping
                 .root_unresolved_references()
                 .get(flag.name.as_str())
                 .is_some_and(|references| {
-                    references
-                        .iter()
-                        .all(|id| self.leaves_off(*id, flag.name.as_str()))
+                    references.iter().all(|id| {
+                        self.is_read(*id)
+                            || may_be_switched_off && self.switches_off(*id, flag.name.as_str())
+                    })
                 })
     }
 
-    fn leaves_off(&self, reference: ReferenceId, name: &str) -> bool {
+    fn is_read(&self, reference: ReferenceId) -> bool {
         !self.scoping.get_reference(reference).is_write()
-            || self.switched_off.references.contains(&reference)
-                && !self.switched_off.spelled.contains(name)
+    }
+
+    fn switches_off(&self, reference: ReferenceId, name: &str) -> bool {
+        self.switched_off.references.contains(&reference)
+            && !self.switched_off.spelled.contains(name)
     }
 }
 
@@ -183,7 +189,12 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
             chosen_function(it).is_some_and(|target| !self.printed.on_one_line(target.span));
         let free = across
             && (self.shares_the_confined_flag(&it.test)
-                || self.flags.is_some_and(|flags| flags.is_never_on(&it.test)));
+                || self.flags.is_some_and(|flags| {
+                    flags.is_never_on(
+                        &it.test,
+                        self.open.is_empty() || self.confined_flag.is_some(),
+                    )
+                }));
         self.skipped_free_flag |= free;
         self.broken |= across && !free;
         crate::visit_js::walk_js::walk_conditional_expression(self, it);

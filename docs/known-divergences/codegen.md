@@ -169,11 +169,13 @@ fixture that then joins the differential.
   joined does not vouch for one that is not. That includes the controller's own choice when
   control-flow flattening has moved it into a `switch`: it is not joined, so such a file is passed
   through when the choice prints across lines, even if joined choices of nested controllers stand
-  beside it. A choice whose `f` is bound nowhere in the script and at most set to a constant that
-  counts as false does not count (dead-code injection leaves such copies; evaluating one throws or
-  picks the empty function), unless a set flag's name is also spelled as a property or a string
-  (`window.f = true`), or the script
-  holds a direct `eval` or a `with`. A copy that forwards the real `c` and `fn` counts whatever its
+  beside it. A choice whose `f` the script neither binds nor writes does not count (dead-code
+  injection leaves such copies; evaluating one throws), unless the script holds a direct `eval` or
+  a `with`, or another script given in the same run writes `f`. A choice whose undeclared `f` is
+  only ever set to a constant that counts as false does not count either, when its handed-out
+  function names `fn` only inside a joined target and does not use `arguments` itself, or when it
+  stands outside every handed-out function, unless `f` is also spelled as a property or a string
+  (`window.f = true`). A copy that forwards the real `c` and `fn` counts whatever its
   flag. A copy that tests the controller's own `f` does not count when the handed-out function names
   `fn` only inside the joined target and does not use `arguments` itself: the callback that reads
   the text runs only through `fn`, so no call that hands out the copy ever reads it. A reset to
@@ -182,6 +184,10 @@ fixture that then joins the differential.
   protections that dead-code injection leaves there, may print across lines. The printer joins only
   the first choice it finds, so a controller that holds a second copy, even one that never runs, is
   passed through. Known gaps, where the output hangs and the input runs:
+  - A dead copy in the handed-out function whose undeclared `f` this script never writes by name, but
+    that runs after all and calls `fn` through another name. Two routes switch it on: a script that
+    was not given in the same run sets `f` to true, or this script sets it through a computed key
+    (`globalThis[key] = true`).
   - A hand-written controller that has a joined choice and also hands out a function with another
     body, printed across lines. Only `callee.apply(caller, arguments)` followed by `callee = null` is
     recognised. Not recognised are `callee.call(caller, ...arguments)`, `callee.call(caller)`, a rest

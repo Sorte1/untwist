@@ -1,4 +1,5 @@
 use untwist_core::guard_shape::{source_readers, SourceReaders};
+use untwist_core::semantic::{assume_shared_globals, SharedGlobals};
 
 const CONTROLLER_ONE_LINE: &str = "var c = function () {
   var f = true;
@@ -1065,4 +1066,29 @@ fn a_copy_counts_when_the_callback_can_run_another_way() {
     let nested = format!("z = function () {{\n{FOREIGN_COPY}}};\n");
     let code = format!("{}{READER}", beside_a_foreign_copy("return t;\n", &nested));
     assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+}
+
+#[test]
+fn a_copy_whose_flag_another_script_could_set_counts_when_it_can_run_the_callback() {
+    let copy = FOREIGN_COPY
+        .replace("f ? ", "w ? ")
+        .replace("f = false", "w = false");
+    let apart = format!("{}{READER}", beside_a_foreign_copy(&copy, ""));
+    assert_eq!(source_readers(&apart), SourceReaders::Guarded, "{apart}");
+    for before in ["g = fn;\n", "g = arguments[1];\n", "z = { g: fn };\n"] {
+        let code = format!("{}{READER}", beside_a_foreign_copy(&copy, before));
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+}
+
+#[test]
+fn a_flag_another_input_writes_may_be_on() {
+    let copy = beside_a_joined_choice(&INJECTED_COPY.replace("FLAG", "w"), "");
+    assert_eq!(source_readers(&copy), SourceReaders::Guarded);
+    let shared = SharedGlobals {
+        foreign: ["w".to_string()].into_iter().collect(),
+        ..SharedGlobals::default()
+    };
+    let _guard = assume_shared_globals(Some(shared));
+    assert_eq!(source_readers(&copy), SourceReaders::Unguarded);
 }

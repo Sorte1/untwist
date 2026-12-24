@@ -322,6 +322,7 @@ impl Pipeline {
         (room, reserved): (Option<InputRoom>, u64),
     ) -> InputResult {
         let shared_cause = reservation.shared_cause;
+        let foreign = reservation.shared.cloned().map(SharedGlobals::foreign_only);
         let mut result = InputResult {
             snapshots: Snapshots::new(self.options.stage_snapshots),
             ..InputResult::default()
@@ -335,6 +336,7 @@ impl Pipeline {
                 .library_keys
                 .take()
                 .map(|keys| keys.printed_as(&code));
+            let _foreign = assume_shared_globals(foreign);
             if result.readers.unguarded(&code) {
                 return Some(Err(SOURCE_READER_UNGUARDED));
             }
