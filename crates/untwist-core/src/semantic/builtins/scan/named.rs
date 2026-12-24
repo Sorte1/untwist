@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_syntax::symbol::SymbolFlags;
 
 use super::definers::{definer_named, each_value, exact_definer, owns_a_definer, symbol_of};
 use super::fresh::is_fresh;
@@ -105,20 +104,10 @@ impl Scan<'_> {
             [_] => false,
             [target, ..] => !target.as_expression().is_some_and(is_fresh),
         };
-        match may_write && !self.calls_a_declared_function(&call.callee) {
+        match may_write {
             true => self.definers(&call.callee),
             false => Vec::new(),
         }
-    }
-
-    fn calls_a_declared_function(&self, callee: &Expression<'_>) -> bool {
-        let Expression::Identifier(id) = callee.without_parentheses() else {
-            return false;
-        };
-        symbol_of(self.scoping, id).is_some_and(|symbol| {
-            self.scoping.symbol_flags(symbol) == SymbolFlags::Function
-                && !self.scoping.symbol_is_mutated(symbol)
-        })
     }
 
     fn writes_only_its_names(&self, call: &CallExpression<'_>) -> bool {
