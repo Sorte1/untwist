@@ -5,6 +5,7 @@ use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::respan::{fresh_spans_expression, SYNTHETIC_BASE};
 use untwist_core::ast_util::search;
+use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 
 pub(super) fn sorted_spans(spans: impl Iterator<Item = Span>) -> Vec<Span> {
     let mut spans: Vec<Span> = spans.collect();
@@ -144,6 +145,11 @@ impl Applier<'_, '_> {
 }
 
 impl<'a> VisitMut<'a> for Applier<'a, '_> {
+    fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
+        let alloc = self.alloc;
+        walk_object_property_keeping_key(self, it, alloc);
+    }
+
     fn visit_statement(&mut self, it: &mut Statement<'a>) {
         if self.may_hold(it.span()) {
             walk_mut::walk_statement(self, it);

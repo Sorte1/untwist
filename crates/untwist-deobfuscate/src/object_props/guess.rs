@@ -1,83 +1,30 @@
 use oxc_allocator::{Allocator, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast::builder::AstBuilder;
-use oxc_ast_visit::{walk_js, walk_mut, VisitJs, VisitMut};
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{Span, SPAN};
 use oxc_syntax::number::NumberBase;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::readonly::{scan_symbol_uses, ObjectUses};
-use untwist_core::ast_util::respan::fresh_span;
-use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::ast_util::use_markers;
 use untwist_core::semantic::{is_constant_binding, scope_hazard};
 
-use super::called::search_aliases;
+use super::called::search_aliases_and_values;
+use super::spans::Edits;
 use super::{Declared, Search};
 use crate::branch_reach::in_branches;
 
-struct Values {
-    found: FxHashSet<Span>,
-}
-
-impl<'a> VisitJs<'a> for Values {
-    fn visit_expression(&mut self, it: &Expression<'a>) {
-        if let Expression::Identifier(id) = it {
-            self.found.insert(id.span);
-        }
-        walk_js::walk_expression(self, it);
-    }
-}
-
-struct MarkUses<'m, 'a> {
-    uses: &'m FxHashSet<Span>,
-    name: &'a str,
-    alloc: &'a Allocator,
-    placed: usize,
-}
-
-impl<'a> MarkUses<'_, 'a> {
-    fn marker(&self) -> Option<Expression<'a>> {
-        let builder = AstBuilder::new(self.alloc);
-        let number = f64::from(use_markers::place());
-        let argument = Expression::new_numeric_literal(
-            fresh_span()?,
-            number,
-            None,
-            NumberBase::Decimal,
-            &builder,
-        );
-        let mut arguments = AVec::new_in(&builder);
-        arguments.push(Argument::from(argument));
-        let callee = Expression::new_identifier(fresh_span()?, self.name, &builder);
-        let span = fresh_span()?;
-        Some(Expression::new_call_expression(
-            span, callee, None, arguments, false, &builder,
-        ))
-    }
-}
-
-impl<'a> VisitMut<'a> for MarkUses<'_, 'a> {
-    fn visit_expression(&mut self, it: &mut Expression<'a>) {
-        let is_use = matches!(it, Expression::Identifier(id) if self.uses.contains(&id.span));
-        if !is_use {
-            walk_mut::walk_expression(self, it);
-            return;
-        }
-        match self.marker() {
-            Some(marker) => {
-                *it = marker;
-                self.placed += 1;
-            }
-            None => use_markers::fail(),
-        }
-    }
-
-    fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
-        let alloc = self.alloc;
-        walk_object_property_keeping_key(self, it, alloc);
-    }
+fn marker<'a>(alloc: &'a Allocator, name: &'a str) -> Expression<'a> {
+    let builder = AstBuilder::new(alloc);
+    let number = f64::from(use_markers::place());
+    let argument =
+        Expression::new_numeric_literal(SPAN, number, None, NumberBase::Decimal, &builder);
+    let mut arguments = AVec::new_in(&builder);
+    arguments.push(Argument::from(argument));
+    let callee = Expression::new_identifier(SPAN, name, &builder);
+    Expression::new_call_expression(SPAN, callee, None, arguments, false, &builder)
 }
 
 fn own_reads(declared: &Declared, uses: &ObjectUses) -> usize {
@@ -148,7 +95,7 @@ fn planned_uses(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<Span> {
     if symbols.is_empty() {
         return FxHashSet::default();
     }
-    let search = search_aliases(program, scoping, &symbols);
+    let search = search_aliases_and_values(program, scoping, &symbols);
     let mut harmless = search.callees;
     harmless.extend(search.aliases.iter().map(|alias| alias.read));
     let mut members: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
@@ -171,25 +118,26 @@ fn planned_uses(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<Span> {
         .filter_map(|group| uses_to_mark(&group, &uses, &harmless))
         .filter(|spans| !spans.is_empty())
         .collect();
-    markable(program, scoping, groups)
+    markable(program, scoping, groups, &search.values)
 }
 
-fn markable(program: &Program<'_>, scoping: &Scoping, groups: Vec<Vec<Span>>) -> FxHashSet<Span> {
+fn markable(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    groups: Vec<Vec<Span>>,
+    values: &FxHashSet<Span>,
+) -> FxHashSet<Span> {
     let spans: FxHashSet<Span> = groups.iter().flatten().copied().collect();
     if spans.is_empty() {
         return spans;
     }
     let branched = in_branches(program, scoping, &spans);
-    let mut values = Values {
-        found: FxHashSet::default(),
-    };
-    values.visit_program(program);
     groups
         .into_iter()
         .filter(|spans| {
             spans
                 .iter()
-                .all(|span| *span != SPAN && branched.contains(span) && values.found.contains(span))
+                .all(|span| *span != SPAN && branched.contains(span) && values.contains(span))
         })
         .flatten()
         .collect()
@@ -220,15 +168,15 @@ pub(crate) fn mark_uncertain_uses<'a>(
     if uses.is_empty() {
         return false;
     }
-    let mut marking = MarkUses {
-        uses: &uses,
-        name: alloc.alloc_str(&name),
-        alloc,
-        placed: 0,
-    };
-    marking.visit_program(program);
-    if marking.placed != uses.len() {
+    let name = alloc.alloc_str(&name);
+    let mut edits = Edits::default();
+    let inserted = uses
+        .iter()
+        .filter(|span| edits.insert(**span, marker(alloc, name)))
+        .count();
+    let placed = edits.apply(program, alloc);
+    if inserted != uses.len() || placed != uses.len() {
         use_markers::fail();
     }
-    marking.placed > 0
+    placed > 0
 }

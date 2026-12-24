@@ -23,6 +23,8 @@ pub(super) struct AliasSearch<'s> {
     objects: &'s FxHashSet<SymbolId>,
     pub(super) aliases: Vec<Alias>,
     pub(super) callees: FxHashSet<Span>,
+    pub(super) values: FxHashSet<Span>,
+    keeps_values: bool,
 }
 
 impl AliasSearch<'_> {
@@ -60,6 +62,13 @@ impl AliasSearch<'_> {
 }
 
 impl<'a> VisitJs<'a> for AliasSearch<'_> {
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        if let (true, Expression::Identifier(id)) = (self.keeps_values, it) {
+            self.values.insert(id.span);
+        }
+        walk_js::walk_expression(self, it);
+    }
+
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
         let declaration = (it.span, it.declarations.len() == 1);
         for declarator in &it.declarations {
@@ -114,12 +123,15 @@ fn forgive(uses: &mut ObjectUses, harmless: impl Fn(&Span) -> bool) -> bool {
     changed
 }
 
-pub(super) fn search_aliases<'s>(
+fn search_aliases<'s>(
     program: &Program<'_>,
     scoping: &'s Scoping,
     objects: &'s FxHashSet<SymbolId>,
+    keeps_values: bool,
 ) -> AliasSearch<'s> {
     let mut search = AliasSearch {
+        values: FxHashSet::default(),
+        keeps_values,
         scoping,
         objects,
         aliases: Vec::new(),
@@ -127,6 +139,14 @@ pub(super) fn search_aliases<'s>(
     };
     search.visit_program(program);
     search
+}
+
+pub(super) fn search_aliases_and_values<'s>(
+    program: &Program<'_>,
+    scoping: &'s Scoping,
+    objects: &'s FxHashSet<SymbolId>,
+) -> AliasSearch<'s> {
+    search_aliases(program, scoping, objects, true)
 }
 
 fn inert_aliases(
@@ -193,7 +213,7 @@ pub(super) fn forgive_called_aliases(
         .iter()
         .map(|declared| (declared.symbol, declared))
         .collect();
-    let mut search = search_aliases(program, scoping, &objects);
+    let mut search = search_aliases(program, scoping, &objects, false);
     let inert = inert_aliases(program, &mut search, &declared);
     let sources: FxHashSet<Span> = inert.iter().map(|(alias, _)| alias.read).collect();
     let callees = search.callees;
