@@ -93,6 +93,10 @@ The promise holds under these premises, which no rewrite checks:
     built with `new RegExp("...")` counts as a literal pattern only while the program never
     assigns the global `RegExp` ([unminify](known-divergences/unminify.md)).
 
+No premise covers this known gap: when a call of a missing method fails, the error message may
+name the string decoder, or show the string it returned, where the input's message names a wrapper or
+alias of the decoder ([deobfuscate](known-divergences/deobfuscate.md)).
+
 Inside those premises the default lane also keeps:
 
 - every function's and class's `name` (unless `--rename` is given, which renames what it was

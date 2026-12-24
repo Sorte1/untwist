@@ -156,6 +156,10 @@ WebAssembly:
   - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
     d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
     lane is not affected. 0.9.0 does the same.
+  - When a program fails by calling a missing method, the error message may name the string decoder, or
+    show the string it returned, where the input's message names a wrapper or alias of the decoder
+    (`o[dec(...)] is not a function` instead of `o[w(...)] is not a function`); the error type and the
+    place where it is thrown stay the same. This happens in both lanes, and 0.9.0 does it too.
 - Closure Compiler:
   - Under `--unsafe`, 5 of 50 fixtures keep a state machine: a `break` that ends a `for...of` loop from
     inside a `try` with a `finally` (Closure's output closes the iterator twice), a generator that

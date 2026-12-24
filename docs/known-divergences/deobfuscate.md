@@ -1777,3 +1777,9 @@
   block runs. In 18 of the same 80 files the output prints more than the input but not all of the source, with 0.9.0
   too. Two of the 18 print what the input prints once obfuscator.io's one-line check passes
   (see [codegen.md](codegen.md)).
+- **Known gap: an error message can name the string decoder instead of its wrapper, in both lanes.** When a program
+  fails by calling a missing method, the error message may name the string decoder, or show the string it returned,
+  where the input's message names a wrapper or alias of the decoder. With `function w(x) { return dec(x - 5); }`, a
+  failing `o[w(n)]()` says `o[dec(...)] is not a function` where the input said `o[w(...)] is not a function`, and
+  `o[w(106)]()` says `o.missing is not a function` when the call decodes to `"missing"`. The error type and the place
+  where it is thrown stay the same. No premise covers this. 0.9.0 does it too.
