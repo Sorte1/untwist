@@ -156,6 +156,10 @@ WebAssembly:
   - `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
     d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
     lane is not affected. 0.9.0 does the same.
+  - obfuscator.io, `--unsafe`: a program whose debug protection is left in place can loop forever before
+    it has printed all its lines, and so print less than the input. Functions inside that protection are
+    rewritten as arrow functions, and its check of its own source text then fails.
+    `--disable function-to-arrow` avoids it. 0.9.0 does the same.
   - When a program fails by calling a missing method, the error message may name the string decoder, or
     show the string it returned, where the input's message names a wrapper or alias of the decoder
     (`o[dec(...)] is not a function` instead of `o[w(...)] is not a function`); the error type and the
