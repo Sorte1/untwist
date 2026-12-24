@@ -318,13 +318,13 @@ fn an_alias_of_an_outer_decoder_in_an_inner_rotator_is_inlined_under_unsafe() {
 }
 
 #[test]
-fn an_alias_of_an_outer_decoder_in_an_inner_rotator_is_kept_by_default() {
+fn control_an_alias_of_an_outer_decoder_in_an_inner_rotator_is_kept_by_default() {
     let source = inner_rotator("const outer = __DECODE_0__;\nconst run = () => outer(1);");
     assert_eq!(wrapped_in_lane(&source, false), printed(&source));
 }
 
 #[test]
-fn an_alias_in_an_inner_rotator_that_may_hold_another_value_is_kept_under_unsafe() {
+fn control_an_alias_in_an_inner_rotator_that_may_hold_another_value_is_kept_under_unsafe() {
     for alias in [
         "let outer = __DECODE_0__;\nouter = __DECODE_1__;\nconst run = () => outer(1);",
         "let outer = __DECODE_0__;\nconst run = () => { outer = n; return outer(1); };",
