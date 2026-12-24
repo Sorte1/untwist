@@ -110,6 +110,21 @@ impl Flags<'_> {
             && !self.unseen().may_write(flag.name.as_str())
     }
 
+    pub(super) fn is_written_once(&self, variable: Option<SymbolId>) -> bool {
+        variable.is_some_and(|symbol| {
+            let assigned = self
+                .scoping
+                .get_resolved_references(symbol)
+                .filter(|reference| reference.is_write())
+                .count();
+            assigned + self.unseen().declared_values(symbol) == 1
+        })
+    }
+
+    pub(super) fn symbol_of(&self, reference: Option<ReferenceId>) -> Option<SymbolId> {
+        reference.and_then(|id| self.scoping.get_reference(id).symbol_id())
+    }
+
     fn is_read(&self, reference: ReferenceId) -> bool {
         !self.scoping.get_reference(reference).is_write()
     }
@@ -260,6 +275,7 @@ impl<'a> VisitJs<'a> for Mentions<'a, '_> {
 
 #[derive(Default)]
 struct Definitions {
+    readers: Vec<Option<SymbolId>>,
     values: u32,
     assigned: usize,
     guarded: u32,
@@ -352,10 +368,15 @@ impl<'a> VisitJs<'a> for EvalCalls {
     }
 }
 
+pub(super) struct BoundReader {
+    pub(super) controller: Option<ReferenceId>,
+    pub(super) variable: Option<SymbolId>,
+}
+
 pub(super) fn settle_bound(
     program: &Program<'_>,
     flags: Flags<'_>,
-    bound: &[Option<ReferenceId>],
+    bound: &[BoundReader],
     code: &str,
 ) -> bool {
     let scoping = flags.scoping;
@@ -365,12 +386,16 @@ pub(super) fn settle_bound(
     if with_scopes(scoping) {
         return false;
     }
-    let mut wanted = FxHashMap::default();
-    for reference in bound {
-        let Some(symbol) = reference.and_then(|id| scoping.get_reference(id).symbol_id()) else {
+    let mut wanted: FxHashMap<SymbolId, Definitions> = FxHashMap::default();
+    for reader in bound {
+        let Some(symbol) = flags.symbol_of(reader.controller) else {
             return false;
         };
-        wanted.insert(symbol, Definitions::default());
+        wanted
+            .entry(symbol)
+            .or_default()
+            .readers
+            .push(reader.variable);
     }
     let mut targets = Targets {
         flags,
@@ -399,6 +424,11 @@ pub(super) fn settle_bound(
     targets.wanted.iter().all(|(symbol, found)| {
         if has_eval && (found.skipped_free_flag || found.resets_to_undefined)
             || found.resets_to_undefined && !flags.undefined_is_the_global_one()
+            || found.skipped_free_flag
+                && !found
+                    .readers
+                    .iter()
+                    .all(|variable| flags.is_written_once(*variable))
         {
             return false;
         }

@@ -1335,3 +1335,58 @@ fn a_copy_in_the_function_a_controller_returns_does_not_count() {
         assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
     }
 }
+
+fn two_controllers_with(readers: &str) -> String {
+    let joined =
+        format!("var r = f ? {ONE_LINE_TARGET} : function () {{}};\nf = false;\nreturn r;\n");
+    let called = READER.trim_end().trim_end_matches("n();").trim_end();
+    let own = called.trim_start_matches("var ");
+    let keeping = called.replacen("c(this", "d(this", 1);
+    let readers = readers
+        .replace("KEEPING", keeping.trim_start_matches("var "))
+        .replace("OWN", own);
+    format!("var g;\nvar c = function () {{\nvar f = true;\nreturn function (t, fn) {{\n{SAVED_COPY}{joined}}};\n}}();\nvar d = function () {{\nvar f = true;\nfunction h(t, fn) {{\n{joined}}}\nreturn function (a, b) {{ g = b; return h(a, b); }};\n}}();\n{readers}\nn();\n")
+}
+
+#[test]
+fn a_copy_counts_when_the_readers_variable_is_written_more_than_once() {
+    for readers in [
+        "var KEEPING\nvar OWN",
+        "var KEEPING\nOWN",
+        "var n;\nKEEPING\nOWN",
+        "let n;\nKEEPING\nOWN",
+        "KEEPING\nOWN",
+        "var OWN\nn = k;",
+        "var OWN\n[n] = k;",
+        "var OWN\nn++;",
+        "var OWN\nfunction n() {}",
+        "var OWN\nfor (var n of k) {}",
+        "(function (n) {\nOWN\n})(k);",
+    ] {
+        let code = two_controllers_with(readers);
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+    }
+    for readers in [
+        "var OWN",
+        "let OWN",
+        "var n;\nOWN",
+        "var n;\nvar OWN",
+        "(function () {\nvar KEEPING\n})();\nvar OWN",
+    ] {
+        let code = two_controllers_with(readers);
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
+}
+
+#[test]
+fn a_reader_in_place_whose_variable_is_written_twice_counts_its_copies() {
+    let copy = INJECTED_COPY
+        .replace("FLAG", "w")
+        .replace("z = false", "w = false");
+    let code = called_in_place(&beside_a_joined_choice(&copy, ""));
+    assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    let twice = format!("{code}\nn = k;");
+    assert_eq!(source_readers(&twice), SourceReaders::Unguarded, "{twice}");
+    let plain = format!("{CONTROLLER_ONE_LINE}{READER}n = k;\n");
+    assert_eq!(source_readers(&plain), SourceReaders::Guarded, "{plain}");
+}

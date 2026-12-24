@@ -191,6 +191,9 @@ fixture that then joins the differential.
   (`return function (a, b) { saved = b; return h(a, b); }`). "Another
   way" is `arguments` itself, or the name `arguments` or `caller` spelled anywhere as a property or
   in readable text (`h.arguments[1]`, `leak.caller`), in this script or another one of the same run.
+  No copy is discounted for a reader whose own `n` is undeclared or gets a value more than once in
+  the script (a second `var n = …`, a later assignment, a parameter): another reader's callback
+  could then run and read this one's copy.
   A reset to `undefined` counts only while the script neither binds nor assigns that name and
   holds no direct `eval` or `with`. Other functions in the controller, such as the copies of other
   protections that dead-code injection leaves there, may print across lines. The printer joins only
@@ -210,8 +213,9 @@ fixture that then joins the differential.
     (`h[k()][1]` or `h[["argu", "ments"].join("")][1]` for `h.arguments[1]`), in this script or
     another one of the run, or by a script that was not given in the same run
     (`leak.caller.arguments[1]`).
-  - Two controllers with a reader each, where the second one's wrapper keeps its callback in a variable
-    that a copy in the first one calls, and both readers assign the same `n`.
+  - One reader that runs more than once while `c` gets another controller in between: a wrapper in the
+    first controller keeps the callback in a variable, and a copy in the second one calls it. The
+    same with two readers when another script assigns this reader's `n`.
   - A controller variable replaced through the global object in a classic script (`globalThis.c = …`,
     `this.c = …`, `Object.assign(globalThis, { c: … })`, `Reflect.set`, a computed key): the
     controller the script assigns by name is checked, the one that runs is not. The same holds when

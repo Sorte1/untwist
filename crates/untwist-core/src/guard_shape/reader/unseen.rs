@@ -3,7 +3,8 @@ use oxc_semantic::Scoping;
 use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeFlags;
-use rustc_hash::FxHashSet;
+use oxc_syntax::symbol::SymbolId;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::super::controller::is_falsy_constant;
 use super::bound::EVAL;
@@ -22,6 +23,7 @@ const GLOBAL_OBJECTS: [&str; 7] = [
 
 pub(super) struct Unseen {
     switched_off: FxHashSet<ReferenceId>,
+    declared_values: FxHashMap<SymbolId, usize>,
     names: FxHashSet<String>,
     writes_any_global: bool,
     runs_text: bool,
@@ -38,6 +40,7 @@ impl Unseen {
             || scoping.symbol_names().any(|name| name == EVAL);
         Unseen {
             switched_off: writes.switched_off,
+            declared_values: writes.declared_values,
             names,
             writes_any_global: writes.any_global,
             runs_text,
@@ -52,6 +55,10 @@ impl Unseen {
         self.switched_off.contains(&reference)
     }
 
+    pub(super) fn declared_values(&self, symbol: SymbolId) -> usize {
+        self.declared_values.get(&symbol).copied().unwrap_or(0)
+    }
+
     pub(super) fn may_write(&self, name: &str) -> bool {
         self.runs_text || self.writes_any_global || self.spells(name)
     }
@@ -60,6 +67,7 @@ impl Unseen {
 #[derive(Default)]
 struct Writes {
     switched_off: FxHashSet<ReferenceId>,
+    declared_values: FxHashMap<SymbolId, usize>,
     any_global: bool,
     functions: u32,
 }
@@ -78,8 +86,34 @@ impl<'a> VisitJs<'a> for Writes {
     crate::hooks!(
         visit_assignment_expression,
         visit_simple_assignment_target,
+        visit_variable_declarator,
+        visit_for_statement_left,
+        visit_binding_identifier,
         visit_function
     );
+
+    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
+        if it.init.is_some() {
+            walk_js::walk_variable_declarator(self, it);
+        }
+    }
+
+    fn visit_for_statement_left(&mut self, it: &ForStatementLeft<'a>) {
+        match it {
+            ForStatementLeft::VariableDeclaration(declaration) => {
+                for declarator in &declaration.declarations {
+                    walk_js::walk_variable_declarator(self, declarator);
+                }
+            }
+            _ => walk_js::walk_for_statement_left(self, it),
+        }
+    }
+
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        if let Some(symbol) = it.symbol_id.get() {
+            *self.declared_values.entry(symbol).or_default() += 1;
+        }
+    }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if it.operator == AssignmentOperator::Assign && is_falsy_constant(&it.right) {
