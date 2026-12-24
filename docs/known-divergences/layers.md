@@ -25,6 +25,7 @@ Built-in scan (default lane) is an allowlist. A built-in root (`Object`, `Array`
 **Known gap** in the built-in scan (default lane, also in 0.9.0):
 
 - Several scripts in one run: each script is scanned on its own, so a possible window that one script keeps (`document.defaultView`, `contentWindow`, `open()`, `opener`, `e.view`, `e.target`) and a write another script makes through it (`w.JSON = v`, `Object.assign(w, { JSON: v })`) are not joined, and folds of the replaced built-in can be wrong. The same scripts in one file are refused. A global object read by its own name (`const H = globalThis`) is covered between scripts.
+- Also with one script: a built-in replaced by `Object.assign` or `Object.defineProperties` on an object the scan cannot place (`lib.thing`, `getW()`) is seen when the call is written with `Object.assign` or `Object.defineProperties` and names the built-in in an object literal (`Object.assign(w, { JSON: v })`). Not seen, so folds of that built-in can be wrong when the object is the window: a call through a comma or an alias (`(0, Object.assign)(w, { JSON: v })`, which bundlers write; `const a = Object.assign; a(w, { JSON: v })`), and a source in a variable or a spread argument (`const s = { JSON: v }; Object.assign(w, s)`, `Object.assign(w, ...[{ JSON: v }])`). A built-in object that code outside the script gives out is not recognised either, however it is written to (`Object.assign(lib.json, { parse: f })`, `lib.json.parse = f`).
 
 ## Loader layers
 

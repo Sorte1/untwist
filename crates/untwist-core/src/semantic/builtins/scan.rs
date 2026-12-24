@@ -1428,8 +1428,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.visit_arguments(&it.arguments);
             return;
         }
-        let names_only = self.judge_named_definitions(it);
-        if !names_only && self.defines_on_window(&it.callee, &it.arguments) {
+        self.judge_named_definitions(it);
+        if self.defines_on_window(&it.callee, &it.arguments) {
             self.not_allowed();
         }
         if self.is_definer(&it.callee) && self.defines_on_promise(&it.arguments) {

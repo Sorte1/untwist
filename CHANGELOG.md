@@ -43,7 +43,12 @@ All notable changes to this project are documented in this file. The format is b
 ### Fixed
 
 - In the default lane, `Object.assign(w, { JSON: v })` and `Object.defineProperties(w, { JSON: d })` on
-  an object the scan cannot place now stop the folds of the built-ins they name, like `w.JSON = v`.
+  an object the scan cannot place no longer leave folded calls to the old `JSON`. In one script this
+  is like `w.JSON = v`. With several scripts in one run, the other scripts keep their calls to the
+  built-ins that the call names and still fold the rest, if every source is an object literal with
+  plain keys; otherwise, and for `w.JSON = v`, all their folds stop. Such a call on a value that may be
+  the window (`frame.contentWindow`, `document.defaultView`, `e.view`) stops all folds as before,
+  whatever names it writes.
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
   as an object, callee, template tag or parent class, and a comma expression inside JSX braces
   were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.

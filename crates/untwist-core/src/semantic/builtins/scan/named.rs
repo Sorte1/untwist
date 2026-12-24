@@ -90,16 +90,16 @@ impl Scan<'_> {
         }
     }
 
-    pub(super) fn judge_named_definitions(&mut self, call: &CallExpression<'_>) -> bool {
+    pub(super) fn judge_named_definitions(&mut self, call: &CallExpression<'_>) {
         let Some(method) = self
             .definer_like(&call.callee)
             .filter(|method| [ASSIGN, DEFINE_PROPERTIES].contains(method))
         else {
-            return false;
+            return;
         };
         let mut parts = call.arguments.iter().map(Argument::as_expression);
         let Some(target) = parts.next().flatten().filter(|target| !is_fresh(target)) else {
-            return false;
+            return;
         };
         let mut keys = Vec::new();
         for source in parts.flatten() {
@@ -112,7 +112,6 @@ impl Scan<'_> {
                 self.judge_named_definition(target, name, names_only);
             }
         }
-        names_only
     }
 
     fn judge_named_definition(&mut self, target: &Expression<'_>, name: String, names_only: bool) {

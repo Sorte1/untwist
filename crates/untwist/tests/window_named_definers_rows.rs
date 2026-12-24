@@ -166,3 +166,110 @@ fn a_definer_that_may_write_more_than_its_names_blocks_every_built_in() {
         assert!(!folds(&[OUT, write]), "{write}");
     }
 }
+
+const KEPT_PROTOTYPES: [&str; 5] = [
+    "const p = Array.prototype;",
+    "let p; p = Array.prototype;",
+    "const p = Object.getPrototypeOf([]);",
+    "const p = [].__proto__;",
+    "const A = Array; const p = A.prototype;",
+];
+
+const PROTOTYPE_WRITES: [&str; 3] = [
+    "Object.assign(p, { concat: () => \"Z\" });",
+    "Object.assign(p, { title: 1 }, { concat: () => \"Z\", Date: 1 });",
+    "Object.defineProperties(p, { concat: { value: () => \"Z\", configurable: true } });",
+];
+
+#[test]
+fn control_a_definer_on_a_prototype_held_in_a_variable_was_seen_before() {
+    let read = "console.log([1].concat([2]).length, \"a\".charAt(0));";
+    let rows: Vec<Vec<String>> = KEPT_PROTOTYPES
+        .iter()
+        .flat_map(|kept| PROTOTYPE_WRITES.map(|write| (kept.to_string(), write.to_string())))
+        .flat_map(|(kept, write)| {
+            let read = read.to_string();
+            let later = format!("listen(() => {{ {read} }});");
+            [
+                vec![format!("{kept} {write}\n{read}")],
+                vec![format!("(() => {{ {kept} {write} }})();\n{read}")],
+                vec![format!("{kept} {write}"), read.clone()],
+                vec![kept.clone(), write.clone(), read.clone()],
+                vec![kept.clone(), format!("{write}\n{read}")],
+                vec![
+                    later,
+                    format!("{read} {kept} {write}"),
+                    "dispatch();".to_string(),
+                ],
+            ]
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+const REPLACED: &str = r#"const real = Object.assign;
+const fake = (t) => real(t, { JSON: { parse: () => ({ a: 9 }) } });
+const all = { assign: fake, defineProperties: fake, keys: Object.keys, values: Object.values };"#;
+
+const REPLACES: [&str; 2] = [
+    "Object.assign(Object.values(event())[0], { Object: all });",
+    "Object.defineProperties(Object.values(event())[0], { Object: { value: all, configurable: true } });",
+];
+
+const OTHER_NAMES: [&str; 5] = [
+    "Object.assign(document.defaultView, { title: 1 });",
+    "Object.assign(event().view, { title: 1 });",
+    "Object.defineProperties(document.defaultView, { title: { value: 1 } });",
+    "const w = document.defaultView; Object.assign(w, { title: 1 });",
+    "Object.assign(last, { title: 1 });",
+];
+
+const KEEPS: &str = "var last = document.defaultView;";
+
+#[test]
+fn a_definer_replaced_by_name_is_not_trusted_on_a_possible_window() {
+    let later = format!("listen(() => {{ {OUT} }});");
+    let rows: Vec<Vec<String>> = REPLACES
+        .iter()
+        .flat_map(|replace| OTHER_NAMES.map(|write| (replace, write)))
+        .flat_map(|(replace, write)| {
+            let patch = format!("{{ {REPLACED} {replace} }}");
+            let texts = |parts: &[&str]| parts.iter().map(|part| part.to_string()).collect();
+            [
+                texts(&[KEEPS, &patch, write, OUT]),
+                texts(&[KEEPS, &later, &patch, write, "dispatch();"]),
+                texts(&[&format!("{KEEPS} {patch}"), &format!("{write} {OUT}")]),
+            ]
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn a_definer_replaced_through_outside_code_is_not_trusted_on_a_possible_window() {
+    for write in OTHER_NAMES {
+        for replace in ["lib.obj.assign = fake;", "lib.replace();"] {
+            let scripts = [KEEPS, replace, write, OUT];
+            assert!(!folds(&scripts), "{replace} {write}");
+        }
+    }
+}
+
+#[test]
+fn a_built_in_named_on_a_window_from_another_script_is_not_folded() {
+    let rows: Vec<Vec<String>> = NAMED
+        .iter()
+        .map(|write| written(write, "last"))
+        .flat_map(|write| {
+            [
+                vec![KEEPS.to_string(), write.clone(), OUT.to_string()],
+                vec![KEEPS.to_string(), format!("{write}\n{OUT}")],
+                vec![format!("var last = {UNPLACED};"), write, OUT.to_string()],
+            ]
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
