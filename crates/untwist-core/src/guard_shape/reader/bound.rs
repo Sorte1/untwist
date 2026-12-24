@@ -7,7 +7,7 @@ use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 
-use super::super::controller::{chosen_function, hands_out_a_target};
+use super::super::controller::{chosen_function, handed_out_params, is_a_target_of, Forwarded};
 use super::Printed;
 
 const READER_PARAMS: usize = 2;
@@ -15,6 +15,7 @@ const READER_PARAMS: usize = 2;
 pub(super) fn handed_out_guarded(value: &Expression<'_>, printed: Printed<'_>) -> bool {
     let mut handed = HandedOut {
         printed,
+        open: Vec::new(),
         seen: false,
         broken: false,
     };
@@ -22,18 +23,27 @@ pub(super) fn handed_out_guarded(value: &Expression<'_>, printed: Printed<'_>) -
     handed.seen && !handed.broken
 }
 
-struct HandedOut<'t> {
+struct HandedOut<'a, 't> {
     printed: Printed<'t>,
+    open: Vec<Forwarded<'a>>,
     seen: bool,
     broken: bool,
 }
 
-impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'_> {
+impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
     crate::hooks!(visit_function, visit_conditional_expression);
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        self.seen |= it.params.items.len() == READER_PARAMS && hands_out_a_target(it);
+        self.broken |= !self.printed.on_one_line(it.span)
+            && self.open.iter().any(|params| is_a_target_of(it, params));
+        let params = (it.params.items.len() == READER_PARAMS)
+            .then(|| handed_out_params(it))
+            .flatten();
+        let outer = self.open.len();
+        self.seen |= params.is_some();
+        self.open.extend(params);
         crate::visit_js::walk_js::walk_function(self, it, flags);
+        self.open.truncate(outer);
     }
 
     fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {

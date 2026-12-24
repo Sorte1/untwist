@@ -471,3 +471,206 @@ fn a_choice_copied_into_the_reader_itself_does_not_unguard_it() {
     let code = format!("{CONTROLLER_ONE_LINE}{reader}");
     assert_eq!(source_readers(&code), SourceReaders::Guarded);
 }
+
+const JOINED_DECOY: &str = "if (typeof t === \"number\") {
+      var r = f ? function () {if (fn) {var x = fn.apply(t, arguments);fn = null;return x;}} : function () {};
+      f = false;
+      return r;
+    }
+";
+
+const TARGET_ACROSS_LINES: &str = "function () {
+      if (fn) {
+        var y = fn.apply(t, arguments);
+        fn = null;
+        return y;
+      }
+    }";
+
+const TARGET_ON_ONE_LINE: &str =
+    "function () {if (fn) {var y = fn.apply(t, arguments);fn = null;return y;}}";
+
+const RETURNED_IN_ANOTHER_FORM: [(&str, &str); 29] = [
+    (
+        "if/else assignment",
+        "var q;\nif (f) {\nq = TARGET;\n} else {\nq = function () {};\n}\nf = false;\nreturn q;",
+    ),
+    (
+        "returned from if/else",
+        "var k = f;\nf = false;\nif (k) {\nreturn TARGET;\n} else {\nreturn function () {};\n}",
+    ),
+    (
+        "logical operators",
+        "var q = f && TARGET || function () {};\nf = false;\nreturn q;",
+    ),
+    ("nullish operator", "return null ?? TARGET;"),
+    ("sequence", "return f = false, TARGET;"),
+    ("parentheses", "return (TARGET);"),
+    (
+        "negated test",
+        "var q = !f ? function () {} : TARGET;\nf = false;\nreturn q;",
+    ),
+    (
+        "arrow as the empty side",
+        "var q = f ? TARGET : () => {};\nf = false;\nreturn q;",
+    ),
+    (
+        "bare return as the empty side",
+        "var q = f ? TARGET : function () { return; };\nf = false;\nreturn q;",
+    ),
+    (
+        "copied between variables",
+        "var a = TARGET;\nvar b = a;\nvar q = b;\nreturn q;",
+    ),
+    ("held in an object", "var o = { q: TARGET };\nreturn o.q;"),
+    ("handed back by a call", "return Object(TARGET);"),
+    (
+        "written by a nested function",
+        "var q;\n(function () {q = TARGET;})();\nreturn q;",
+    ),
+    ("written with ||=", "var q;\nq ||= TARGET;\nreturn q;"),
+    ("written with &&=", "var q = 1;\nq &&= TARGET;\nreturn q;"),
+    ("written with ??=", "var q;\nq ??= TARGET;\nreturn q;"),
+    (
+        "written by a destructuring declaration",
+        "var { q } = { q: TARGET };\nreturn q;",
+    ),
+    (
+        "written by a destructuring assignment",
+        "var q;\n[q] = [TARGET];\nreturn q;",
+    ),
+    (
+        "written by a default value",
+        "var { q = TARGET } = {};\nreturn q;",
+    ),
+    (
+        "written by a for-of head",
+        "for (var q of [TARGET]) {}\nreturn q;",
+    ),
+    (
+        "written by a for-in head",
+        "var q;\nvar z = TARGET;\nfor (q in { a: 1 }) {}\nreturn q;",
+    ),
+    (
+        "written by a second var",
+        "var q = 1;\nvar q = TARGET;\nreturn q;",
+    ),
+    ("a returned assignment", "var q;\nreturn q = TARGET;"),
+    ("returned from try", "try {\nreturn TARGET;\n} catch (x) {}"),
+    (
+        "returned from catch",
+        "try {\nx();\n} catch (x) {\nreturn TARGET;\n}",
+    ),
+    (
+        "returned from finally",
+        "try {} finally {\nreturn TARGET;\n}",
+    ),
+    (
+        "returned from a switch",
+        "switch (f) {\ncase true:\nreturn TARGET;\n}",
+    ),
+    ("returned from a loop", "while (f) {\nreturn TARGET;\n}"),
+    ("returned from a label", "out: {\nreturn TARGET;\n}"),
+];
+
+const INJECTED: [(&str, &str); 7] = [
+    ("callback handed to a call", "if (!fn) {\n  k(c, this, function () {\n    var r = new RegExp(\"function *\");\n    r.test(k(\"init\"));\n  })();\n}"),
+    ("receiver of a member", "if (!fn) {\n  t = function () {\n    return true;\n  }.constructor(\"debugger\").call(\"action\");\n}"),
+    ("added to a string", "if (!fn) {\n  t = \"\" + function () {\n    return 0;\n  };\n}"),
+    ("local variable", "if (!fn) {\n  var z = function () {\n    var g;\n    try {\n      g = Function(\"return this\")();\n    } catch (x) {\n      g = window;\n    }\n    return g;\n  };\n  z();\n}"),
+    ("returned function", "if (!fn) {\n  return function (a) {\n    return a;\n  };\n}"),
+    ("returned call", "if (!fn) {\n  return n.toString().search(\"x\").constructor(function () {\n    return 0;\n  });\n}"),
+    ("call without the reset", "if (!fn) {\n  var z = function () {\n    return fn.apply(t, arguments);\n  };\n}"),
+];
+
+fn behind_a_decoy(choice: &str, target: &str) -> String {
+    let choice = choice.replace("TARGET", target);
+    format!("var c = function () {{\n  var f = true;\n  return function (t, fn) {{\n    {JOINED_DECOY}{choice}\n  }};\n}}();\n{READER}")
+}
+
+fn beside_a_joined_choice(statements: &str, target: &str) -> String {
+    let statements = statements.replace("TARGET", target);
+    let marker = "  return function (t, fn) {\n";
+    CONTROLLER_ONE_LINE.replacen(marker, &format!("{marker}{statements}\n"), 1) + READER
+}
+
+#[test]
+fn a_joined_choice_does_not_vouch_for_a_target_returned_in_another_form() {
+    for (form, choice) in RETURNED_IN_ANOTHER_FORM {
+        let across = behind_a_decoy(choice, TARGET_ACROSS_LINES);
+        assert_eq!(source_readers(&across), SourceReaders::Unguarded, "{form}");
+    }
+}
+
+#[test]
+fn a_target_returned_in_another_form_on_one_line_stays_guarded() {
+    for (form, choice) in RETURNED_IN_ANOTHER_FORM {
+        let joined = behind_a_decoy(choice, TARGET_ON_ONE_LINE);
+        assert_eq!(source_readers(&joined), SourceReaders::Guarded, "{form}");
+    }
+}
+
+#[test]
+fn a_returned_function_declaration_counts_like_an_expression() {
+    let declared = TARGET_ACROSS_LINES.replacen("function ()", "function q()", 1);
+    let code = behind_a_decoy(&format!("{declared}\nreturn q;"), "");
+    assert_eq!(source_readers(&code), SourceReaders::Unguarded);
+    let declared = TARGET_ON_ONE_LINE.replacen("function ()", "function q()", 1);
+    let code = behind_a_decoy(&format!("{declared}\nreturn q;"), "");
+    assert_eq!(source_readers(&code), SourceReaders::Guarded);
+}
+
+#[test]
+fn an_injected_function_across_lines_leaves_the_controller_guarded() {
+    for (shape, statements) in INJECTED {
+        let code = beside_a_joined_choice(statements, "");
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{shape}");
+    }
+}
+
+#[test]
+fn a_minified_target_is_recognised_under_any_parameter_names() {
+    let bodies = [
+        "function () {\n  if (B) {\n    var r = B.apply(A, arguments);\n    return B = null, r;\n  }\n}",
+        "function () {\n  if (B) {\n    var r = B[\"apply\"](A, arguments);\n    B = null;\n    return r;\n  }\n}",
+        "function () {\n  var r;\n  return B ? (r = B.apply(A, arguments), B = null, r) : void 0;\n}",
+        "function () {\n  if (B) {\n    var r = B[k(1)](A, arguments);\n    return (B = null), r;\n  }\n}",
+    ];
+    let named = |body: &str, caller: &str, callee: &str| {
+        let body = body.replace('A', caller).replace('B', callee);
+        let code = behind_a_decoy("if (f) {\nreturn TARGET;\n}", &body);
+        let (head, reader) = code.split_once("var n = ").unwrap();
+        let head = head
+            .replace("(t, fn)", &format!("({caller}, {callee})"))
+            .replace("typeof t", &format!("typeof {caller}"))
+            .replace("if (fn)", &format!("if ({callee})"))
+            .replace("fn.apply(t,", &format!("{callee}.apply({caller},"))
+            .replace("fn = null", &format!("{callee} = null"));
+        format!("{head}var n = {reader}")
+    };
+    for body in bodies {
+        for (caller, callee) in [("t", "fn"), ("n", "e"), ("_0x1a", "_0x2b")] {
+            let across = named(body, caller, callee);
+            assert_eq!(
+                source_readers(&across),
+                SourceReaders::Unguarded,
+                "{across}"
+            );
+            let joined = named(&body.replace('\n', " "), caller, callee);
+            assert_eq!(source_readers(&joined), SourceReaders::Guarded, "{joined}");
+        }
+    }
+}
+
+#[test]
+fn a_function_across_lines_beside_the_handed_out_one_leaves_it_guarded() {
+    let beside = CONTROLLER_ONE_LINE.replacen(
+        "var f = true;",
+        "var f = true;\n  var g = function () {\n    return 1;\n  };",
+        1,
+    );
+    assert_eq!(
+        source_readers(&format!("{beside}{READER}")),
+        SourceReaders::Guarded
+    );
+}

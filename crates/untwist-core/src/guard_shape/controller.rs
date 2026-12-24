@@ -39,8 +39,23 @@ pub(super) fn handed_out_target<'k, 'a>(guarded: &'k Function<'a>) -> Option<&'k
     guarded_target(guarded, None)
 }
 
-pub(super) fn hands_out_a_target(guarded: &Function<'_>) -> bool {
-    guarded_target(guarded, None).is_some()
+pub(super) type Forwarded<'a> = [Ident<'a>; 2];
+
+pub(super) fn handed_out_params<'a>(guarded: &Function<'a>) -> Option<Forwarded<'a>> {
+    guarded_target(guarded, None)?;
+    let [caller, callee] = guarded.params.items.as_slice() else {
+        return None;
+    };
+    match (&caller.pattern, &callee.pattern) {
+        (BindingPattern::BindingIdentifier(caller), BindingPattern::BindingIdentifier(callee)) => {
+            Some([caller.name, callee.name])
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn is_a_target_of(function: &Function<'_>, [caller, callee]: &Forwarded<'_>) -> bool {
+    runs_once(function, caller, callee)
 }
 
 fn is_leading_declaration(statement: &Statement<'_>) -> bool {

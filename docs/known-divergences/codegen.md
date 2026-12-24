@@ -156,8 +156,15 @@ fixture that then joins the differential.
   object (`window.c = …`, an indirect `eval`) is not seen. When `c` is not a name, the callee itself is
   the controller. Every two-parameter controller target inside that value, in every branch the
   template matches and at any depth, must be printed without a line break in the output. So must
-  every other `f ? function () { … } : function () {}` in that value: one that is found and joined
-  does not vouch for one that is not (a choice in a flattened `switch`, for example). If the binding does not
+  every other `f ? function () { … } : function () {}` in that value, and every function in the
+  handed-out function that calls its second parameter with `apply` and then sets it to `null`,
+  whatever picks it (`if`/`else`, a returned `?:`, a flattened `switch`). A choice that is found and
+  joined does not vouch for one that is not. Other functions in the controller, such as the copies of
+  other protections that dead-code injection leaves there, may print across lines. The printer joins
+  only the first choice it finds, so a controller that holds a second copy, even one that never runs,
+  is passed through. Known gap: a hand-written controller that has a joined choice and also hands out
+  a function with another body, printed across lines, is not recognised, and the output hangs. If the
+  binding does not
   qualify, no target is found, or one is printed across lines, the input is passed through
   unchanged with the note "a self-defending check reads the source text of a function the output
   prints across lines (or one it cannot find), so the reformatted output would hang where the
