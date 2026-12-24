@@ -161,7 +161,7 @@ fn a_call_not_proven_to_be_the_same_blocks_every_name_in_the_others() {
     }
 }
 
-const REPLACED: &str = "const real = Object.assign, put = (t) => real(t, page().fakes); const all = { assign: put, defineProperties: put, set: put, keys: Object.keys, values: Object.values };";
+const REPLACED: &str = "const real = Object.assign, put = (t) => real(t, page().fakes); const all = { assign: put, defineProperties: put, defineProperty: put, set: put, keys: Object.keys, values: Object.values };";
 
 const FAKES: &str = "var fakes = { JSON: { parse: () => ({ a: 9 }) } }; function page() { return Object.values(event())[0]; }";
 
@@ -211,5 +211,94 @@ fn a_named_owner_of_a_definer_blocks_every_name_in_the_others() {
             OUT
         ]));
         assert!(!folds(&[OUT, &write]));
+    }
+}
+
+const OWNER_WRITES: [&str; 8] = [
+    "Object.assign(page(), { Object: all });",
+    "(0, Object.assign)(page(), { title: 1 }, { Object: all });",
+    "Object.defineProperties(page(), { Object: { value: all, configurable: true } });",
+    "Object.defineProperty(page(), \"Object\", { value: all, configurable: true });",
+    "Reflect.set(page(), \"Object\", all);",
+    "page().Object = all;",
+    "const k = \"Object\"; page()[k] = all;",
+    "const k = \"Object\"; Object.assign(page(), { [k]: all });",
+];
+
+const OWNER_USES: [&str; 5] = [
+    "Object.assign(page(), { title: 1 });",
+    "(0, Object.assign)(page(), { title: 1 });",
+    "Object.assign.call(Object, page(), { title: 1 });",
+    "Object.defineProperties(page(), { title: { value: 1 } });",
+    "Object.defineProperty(page(), \"title\", { value: 1 });",
+];
+
+#[test]
+fn a_definer_called_after_its_owner_was_replaced_in_the_same_script_is_not_trusted() {
+    let rows: Vec<Vec<String>> = OWNER_WRITES
+        .iter()
+        .flat_map(|replace| OWNER_USES.map(|write| (replace, write)))
+        .flat_map(|(replace, write)| {
+            let patch = format!("{{ {REPLACED} {replace} }}");
+            [
+                format!("{patch}\n{write}\n{OUT}"),
+                format!("const later = () => {{ {write} }};\n{patch}\nlater();\n{OUT}"),
+                format!("(() => {{ {patch} {write} }})();\n{OUT}"),
+            ]
+            .map(|script| vec![FAKES.to_string(), script])
+        })
+        .collect();
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn control_a_replaced_owner_without_a_definer_keeps_the_folds() {
+    for write in ["lib.thing.Object = 1;", "lib.thing.Reflect = {};"] {
+        assert!(folds(&[&format!("{write} {OUT}")]), "{write}");
+    }
+}
+
+const CONST_KEYS: [&str; 9] = [
+    "const k = \"JSON\"; SRC[k] = FAKE;",
+    "const k = `JSON`; SRC[k] = FAKE;",
+    "const k = \"JS\" + \"ON\"; SRC[k] = FAKE;",
+    "const k = \"JSON\", v = SRC; v[k] = FAKE;",
+    "const k = \"JSON\"; SRC[k] ||= FAKE; SRC[k] = FAKE;",
+    "const k = \"JSON\"; [SRC[k]] = [FAKE];",
+    "const k = \"JSON\"; Object.defineProperty(SRC, k, { value: FAKE, configurable: true });",
+    "const k = \"JSON\"; Reflect.set(SRC, k, FAKE);",
+    "const k = \"JSON\", d = Object.defineProperty; d(SRC, k, { value: FAKE, configurable: true });",
+];
+
+#[test]
+fn a_built_in_named_by_a_constant_key_is_not_folded() {
+    let rows = rows(&CONST_KEYS);
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn control_a_constant_key_with_another_name_keeps_the_folds() {
+    for write in CONST_KEYS {
+        let source = write
+            .replace("JSON", "title")
+            .replace("\"JS\" + \"ON\"", "\"ti\" + \"tle\"")
+            .replace("SRC", "lib.thing")
+            .replace("FAKE", "1");
+        assert!(folds(&[&format!("{source} {OUT}")]), "{source}");
+        assert!(folds(&[&source, OUT]), "{source}");
+    }
+}
+
+#[test]
+fn a_definer_called_with_only_a_target_keeps_the_folds() {
+    for call in ["Object.assign", "(0, Object.assign)"] {
+        for window in ["frame.contentWindow", "document.defaultView"] {
+            let source = format!("{call}({window});");
+            let spread = format!("{call}(...[{window}, {{ JSON: 1 }}]);");
+            assert!(folds(&[&format!("{source} {OUT}")]), "{source}");
+            assert!(!folds(&[&format!("{spread} {OUT}")]), "{spread}");
+        }
     }
 }

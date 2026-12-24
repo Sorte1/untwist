@@ -1,12 +1,13 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::definers::{each_value, exact_definer, symbol_of, ExactDefiners};
-use super::keys::{literal_text, ConstKeys};
+use super::keys::{key_text, ConstKeys};
 use super::named::{has_literal_descriptors, is_plain_literal, ASSIGN, DEFINE_PROPERTIES};
+use super::reach::{key_of, Key};
+use crate::visit_js::{walk_js, VisitJs};
 
 #[derive(Default)]
 pub(super) struct HeldNames {
@@ -44,12 +45,7 @@ pub(super) fn held_names(program: &Program<'_>, facts: Facts<'_>) -> HeldNames {
 
 impl Facts<'_> {
     fn key_text(&self, key: &Expression<'_>) -> Option<String> {
-        literal_text(key).or_else(|| match key.without_parentheses() {
-            Expression::Identifier(id) => {
-                symbol_of(self.scoping, id).and_then(|symbol| self.consts.get(&symbol).cloned())
-            }
-            _ => None,
-        })
+        key_text(key, self.scoping, self.consts)
     }
 
     fn property_name(&self, key: &PropertyKey<'_>) -> Option<String> {
@@ -192,14 +188,17 @@ impl Holders<'_> {
         let Expression::Identifier(id) = target.object().without_parentheses() else {
             return;
         };
-        let name = match target {
+        let key = match target {
             MemberExpression::StaticMemberExpression(member) => {
-                Some(member.property.name.to_string())
+                Key::Name(member.property.name.as_str())
             }
-            MemberExpression::ComputedMemberExpression(member) => {
-                self.facts.key_text(&member.expression)
-            }
-            MemberExpression::PrivateFieldExpression(_) => None,
+            MemberExpression::ComputedMemberExpression(member) => key_of(&member.expression),
+            MemberExpression::PrivateFieldExpression(_) => return,
+        };
+        let name = match key {
+            Key::Name(name) => Some(name.to_string()),
+            Key::Unknown(key) => self.facts.key_text(key),
+            Key::Other => None,
         };
         if let Some(symbol) = symbol_of(self.facts.scoping, id) {
             self.held
@@ -213,6 +212,12 @@ impl Holders<'_> {
 }
 
 impl<'a> VisitJs<'a> for Holders<'_> {
+    crate::hooks!(
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_call_expression
+    );
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             self.hold(id.symbol_id.get(), init);

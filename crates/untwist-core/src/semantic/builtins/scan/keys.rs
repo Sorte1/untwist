@@ -1,5 +1,6 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_semantic::Scoping;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -38,6 +39,17 @@ pub(super) fn literal_text(expression: &Expression<'_>) -> Option<String> {
     }
 }
 
+pub(super) fn key_text(
+    key: &Expression<'_>,
+    scoping: &Scoping,
+    consts: &ConstKeys,
+) -> Option<String> {
+    literal_text(key).or_else(|| match key.without_parentheses() {
+        Expression::Identifier(id) => consts.get(&symbol_of(scoping, id)?).cloned(),
+        _ => None,
+    })
+}
+
 fn is_number(expression: &Expression<'_>) -> bool {
     matches!(
         expression.without_parentheses(),
@@ -66,7 +78,7 @@ pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) 
         keys: FxHashMap::default(),
         definers: FoundDefiners::default(),
     };
-    found.visit_program(program);
+    crate::visit_js::VisitJs::visit_program(&mut found, program);
     let (definers, exact) = found.definers.close();
     Constants {
         keys: found.keys,
@@ -81,7 +93,9 @@ struct Consts<'s> {
     definers: FoundDefiners,
 }
 
-impl<'a> VisitJs<'a> for Consts<'_> {
+impl<'a> crate::visit_js::VisitJs<'a> for Consts<'_> {
+    crate::hooks!(visit_variable_declarator, visit_assignment_expression);
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             if let Some(symbol) = id.symbol_id.get() {
@@ -101,7 +115,7 @@ impl<'a> VisitJs<'a> for Consts<'_> {
                 self.definers.hold(symbol, init, self.scoping);
             }
         }
-        walk_js::walk_variable_declarator(self, it);
+        crate::visit_js::walk_js::walk_variable_declarator(self, it);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -110,7 +124,7 @@ impl<'a> VisitJs<'a> for Consts<'_> {
                 self.definers.hold(symbol, &it.right, self.scoping);
             }
         }
-        walk_js::walk_assignment_expression(self, it);
+        crate::visit_js::walk_js::walk_assignment_expression(self, it);
     }
 }
 

@@ -5,6 +5,7 @@ use rustc_hash::FxHashMap;
 
 use super::reach::{member_of, Key};
 use super::DEFINERS;
+use crate::visit_js::{walk_js, VisitJs};
 
 pub(super) type DefinerHolders = FxHashMap<SymbolId, Vec<&'static str>>;
 
@@ -25,6 +26,31 @@ pub(super) fn definer_named(callee: &Expression<'_>) -> Option<&'static str> {
         .iter()
         .find(|(definer, method)| *definer == owner && *method == name)
         .map(|(_, method)| *method)
+}
+
+pub(super) fn owns_a_definer(name: &str) -> bool {
+    DEFINERS.iter().any(|(owner, _)| *owner == name)
+}
+
+struct DefinerReads {
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for DefinerReads {
+    crate::hooks!(visit_expression);
+
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        self.found = self.found || definer_named(it).is_some();
+        if !self.found {
+            walk_js::walk_expression(self, it);
+        }
+    }
+}
+
+pub(super) fn names_a_definer(program: &Program<'_>) -> bool {
+    let mut reads = DefinerReads { found: false };
+    reads.visit_program(program);
+    reads.found
 }
 
 pub(super) fn symbol_of(scoping: &Scoping, id: &IdentifierReference<'_>) -> Option<SymbolId> {

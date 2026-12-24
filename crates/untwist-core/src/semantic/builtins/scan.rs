@@ -40,6 +40,7 @@ pub use audit::audit_scans_for_tests;
 use audit::Outcome;
 #[cfg(feature = "test-hooks")]
 pub use audit::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
+use definers::{names_a_definer, owns_a_definer};
 pub use flow::WindowFlow;
 
 use reach::{
@@ -238,6 +239,7 @@ struct Scan<'s> {
     frames: Vec<Frame>,
     verdict: Builtins,
     promise_written: bool,
+    owner_written: bool,
     host_member: Option<usize>,
     window_escaped: bool,
     window_writes: Cell<bool>,
@@ -483,6 +485,7 @@ impl<'s> Scan<'s> {
             frames: vec![Frame::of_program(program, module, local_top)],
             verdict: first_verdict(scoping, reliance, local_top),
             promise_written: false,
+            owner_written: false,
             host_member: None,
             window_escaped: false,
             window_writes: Cell::new(false),
@@ -512,6 +515,9 @@ impl<'s> Scan<'s> {
 
     fn finish(mut self, settles: bool, complete: bool) -> Outcome {
         self.visit_program(self.program);
+        if self.owner_written && self.verdict == Builtins::Intact && names_a_definer(self.program) {
+            self.not_allowed();
+        }
         if settles {
             self.settle_window_flows();
         }
@@ -879,7 +885,23 @@ impl Scan<'_> {
         false
     }
 
+    fn judge_key_write(&mut self, object: &Expression<'_>, key: Option<&Expression<'_>>) -> bool {
+        let literal = key.and_then(literal_key);
+        let written = self.judge_write(object, literal);
+        let constant = key
+            .filter(|_| literal.is_none())
+            .and_then(|key| self.known_key(key));
+        if let Some(name) = constant {
+            self.owner_written |= owns_a_definer(&name);
+            if self.writes_reached(object, Some(&name)) {
+                self.aliased();
+            }
+        }
+        written
+    }
+
     fn judge_write(&mut self, object: &Expression<'_>, key: Option<&str>) -> bool {
+        self.owner_written |= key.is_some_and(owns_a_definer);
         if self.writes_member(object, key) {
             return true;
         }
@@ -895,7 +917,7 @@ impl Scan<'_> {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
             Some(MemberExpression::ComputedMemberExpression(member)) => {
-                self.judge_write(&member.object, literal_key(&member.expression))
+                self.judge_key_write(&member.object, Some(&member.expression))
             }
             _ => false,
         }
@@ -1057,8 +1079,7 @@ impl Scan<'_> {
         let Some(Some(target)) = parts.next() else {
             return true;
         };
-        let key = parts.next().flatten().and_then(literal_key);
-        self.judge_write(target, key)
+        self.judge_key_write(target, parts.next().flatten())
     }
 
     fn defines_a_plain_global(&self, call: &CallExpression<'_>) -> bool {
@@ -1112,7 +1133,7 @@ impl Scan<'_> {
         if self.writes_window_key(object, first) {
             self.not_allowed();
         }
-        self.judge_write(object, first.and_then(literal_key))
+        self.judge_key_write(object, first)
     }
 
     fn visit_unless_root(&mut self, expression: &Expression<'_>) {
@@ -1410,11 +1431,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.visit_arguments(&it.arguments);
             return;
         }
-        let definers = match it.arguments.as_slice() {
-            [] => Vec::new(),
-            [only] if !only.is_spread() => Vec::new(),
-            _ => self.definers(&it.callee),
-        };
+        let definers = self.called_definers(it);
         self.judge_named_definitions(it, &definers);
         if definers
             .iter()
@@ -1616,7 +1633,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
-                self.judge_write(&member.object, literal_key(&member.expression))
+                self.judge_key_write(&member.object, Some(&member.expression))
             }
             SimpleAssignmentTarget::PrivateFieldExpression(_) => false,
             SimpleAssignmentTarget::TSAsExpression(_)

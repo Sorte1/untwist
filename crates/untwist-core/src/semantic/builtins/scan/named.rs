@@ -1,10 +1,11 @@
 use oxc_ast::ast::*;
+use oxc_syntax::symbol::SymbolFlags;
 
-use super::definers::{definer_named, each_value, exact_definer, symbol_of};
+use super::definers::{definer_named, each_value, exact_definer, owns_a_definer, symbol_of};
 use super::fresh::is_fresh;
 use super::held::{held_names, Facts, HeldNames, Names};
 use super::reach::{member_of, Key};
-use super::{Scan, DEFINERS};
+use super::Scan;
 
 pub(super) const ASSIGN: &str = "assign";
 
@@ -93,12 +94,36 @@ impl Scan<'_> {
             })
     }
 
+    pub(super) fn exact_definer(&self, callee: &Expression<'_>) -> Option<&'static str> {
+        exact_definer(callee, self.scoping, &self.constants().exact)
+    }
+
+    pub(super) fn called_definers(&self, call: &CallExpression<'_>) -> Vec<&'static str> {
+        let may_write = match call.arguments.as_slice() {
+            [] => false,
+            [Argument::SpreadElement(_)] => true,
+            [_] => false,
+            [target, ..] => !target.as_expression().is_some_and(is_fresh),
+        };
+        match may_write && !self.calls_a_declared_function(&call.callee) {
+            true => self.definers(&call.callee),
+            false => Vec::new(),
+        }
+    }
+
+    fn calls_a_declared_function(&self, callee: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = callee.without_parentheses() else {
+            return false;
+        };
+        symbol_of(self.scoping, id).is_some_and(|symbol| {
+            self.scoping.symbol_flags(symbol) == SymbolFlags::Function
+                && !self.scoping.symbol_is_mutated(symbol)
+        })
+    }
+
     fn writes_only_its_names(&self, call: &CallExpression<'_>) -> bool {
-        let facts = self.facts();
         let direct = definer_named(&call.callee).filter(|_| self.is_definer(&call.callee));
-        let Some(method) =
-            direct.or_else(|| exact_definer(&call.callee, facts.scoping, facts.exact))
-        else {
+        let Some(method) = direct.or_else(|| self.exact_definer(&call.callee)) else {
             return false;
         };
         let mut parts = call.arguments.iter().map(Argument::as_expression);
@@ -144,7 +169,8 @@ impl Scan<'_> {
         let Some(target) = first.as_expression().filter(|target| !is_fresh(target)) else {
             return;
         };
-        let names_only = self.flow && self.writes_only_its_names(call);
+        let names_only =
+            self.flow && self.writes_only_its_names(call) && !self.writes_reached(target, None);
         for source in sources.iter().filter_map(whole_argument) {
             for name in self.source_names(source) {
                 self.judge_named_definition(target, name, names_only);
@@ -153,14 +179,14 @@ impl Scan<'_> {
     }
 
     fn judge_named_definition(&mut self, target: &Expression<'_>, name: String, names_only: bool) {
+        self.owner_written |= owns_a_definer(&name);
         if self.writes_window_name(target, &name) {
             self.not_allowed();
         }
         if !self.writes_reached(target, Some(&name)) {
             return;
         }
-        let owns_a_definer = DEFINERS.iter().any(|(owner, _)| *owner == name);
-        if names_only && !owns_a_definer && !self.writes_reached(target, None) {
+        if names_only && !owns_a_definer(&name) {
             self.names_defined.insert(name);
         } else {
             self.aliased();
