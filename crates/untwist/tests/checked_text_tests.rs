@@ -23,7 +23,7 @@ const CHECKED: [(&str, &str); 5] = [
         include_str!("data/checked_text/dead-ternary.js"),
     ),
 ];
-const GENERATED: [(&str, &str); 2] = [
+const GENERATED: [(&str, &str); 3] = [
     (
         include_str!("data/checked_text/no-eval-0.18.8-flattened-uglify.js"),
         "settings 1 of 2\nlabel 2",
@@ -31,6 +31,10 @@ const GENERATED: [(&str, &str); 2] = [
     (
         include_str!("data/checked_text/no-eval-0.28.5-control-uglify.js"),
         "grades low0 low3 mid6 high9\ncaught TypeError",
+    ),
+    (
+        include_str!("data/checked_text/no-eval-0.20.4-strings-uglify.js"),
+        "line AL-BE-GA-DE-\njoined alpha+beta+gamma+delta 2",
     ),
 ];
 
@@ -54,6 +58,13 @@ fn lanes() -> [(&'static str, Options); 4] {
         ("unsafe", unsafe_transforms),
         ("no-deobfuscate", only_unminified),
     ]
+}
+
+fn lane_options(wanted: &str) -> Options {
+    lanes()
+        .into_iter()
+        .find_map(|(lane, options)| (lane == wanted).then_some(options))
+        .unwrap()
 }
 
 #[test]
@@ -86,6 +97,8 @@ fn a_generated_no_eval_debug_protection_ends_in_every_lane() {
         for (lane, options) in lanes() {
             let out = Pipeline::new(options).run(source);
             assert_eq!(printed(out.code()), expected, "{start} ({lane})");
+            let again = Pipeline::new(lane_options(lane)).run(out.code());
+            assert_eq!(printed(again.code()), expected, "{start} ({lane}), twice");
         }
     }
 }
@@ -94,7 +107,7 @@ const FRAME: &str = include_str!("data/checked_text/dead-branch.js");
 const FRAME_BODY: &str =
     "if (false) {\n        return function () {};\n      }\n      return pick;";
 
-const LAST_MATCHES: [&str; 10] = [
+const LAST_MATCHES: [&str; 11] = [
     r#"if ("ab" !== "cd") { return pick; } else { return function () {}; }"#,
     r#"return ("ab" === "cd" && function () {}) || pick;"#,
     r#"while (false) { pick(function () {}); } return pick;"#,
@@ -104,6 +117,7 @@ const LAST_MATCHES: [&str; 10] = [
     r#"if ("ab" === "cd") { return function () {}; } if ("ab" === "ce") { return function () { return 1; }; } return pick;"#,
     r#"if ("ab" === "cd") { if ("ab" === "ce") { return function () {}; } return 2; } return pick;"#,
     r#"return (function () { return 5; })();"#,
+    r#"if ("ab" === "cd") { return function () {}; } return pick + (function () { return 5; })();"#,
     r#"return pick(function () { var q = arguments.length > 0 && arguments[0] !== undefined ? arguments[0] : 1; return q; });"#,
 ];
 
@@ -129,6 +143,12 @@ fn the_last_match_in_a_checked_text_survives_every_pass() {
                 printed(out.code()).contains("true true\ndone"),
                 "{body} ({lane}): {}",
                 out.code()
+            );
+            let again = Pipeline::new(lane_options(lane)).run(out.code());
+            assert!(
+                printed(again.code()).contains("true true\ndone"),
+                "{body} ({lane}), twice: {}",
+                again.code()
             );
         }
     }
