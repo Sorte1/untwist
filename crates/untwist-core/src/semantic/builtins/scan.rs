@@ -22,6 +22,7 @@ mod escapes;
 mod flow;
 mod fresh;
 mod functions;
+mod held;
 mod keys;
 mod modules;
 mod named;
@@ -218,6 +219,7 @@ struct Scan<'s> {
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
     aliases: OnceCell<aliases::GlobalAliases>,
+    values: OnceCell<held::HeldValues>,
     closed: OnceCell<bool>,
     numeric: OnceCell<numeric::KeyBindings>,
     reached: RefCell<FxHashMap<usize, bool>>,
@@ -462,6 +464,7 @@ impl<'s> Scan<'s> {
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
             aliases: OnceCell::new(),
+            values: OnceCell::new(),
             closed: OnceCell::new(),
             numeric: OnceCell::new(),
             reached: RefCell::new(FxHashMap::default()),
@@ -523,11 +526,13 @@ impl<'s> Scan<'s> {
 }
 
 impl Scan<'_> {
-    pub(super) fn const_key(&self, symbol: SymbolId) -> Option<String> {
+    fn const_table(&self) -> &keys::ConstKeys {
         self.consts
             .get_or_init(|| keys::const_keys(self.program, self.scoping))
-            .get(&symbol)
-            .cloned()
+    }
+
+    pub(super) fn const_key(&self, symbol: SymbolId) -> Option<String> {
+        self.const_table().get(&symbol).cloned()
     }
 
     fn symbol_key(&self, key: &Expression<'_>) -> bool {
@@ -1037,27 +1042,7 @@ impl Scan<'_> {
             .any(|(owner, method)| *method == name && self.global_named(root, &[owner]))
     }
 
-    fn definer_like(&self, callee: &Expression<'_>) -> Option<&'static str> {
-        let (object, Key::Name(name)) = member_of(callee)? else {
-            return None;
-        };
-        let owner = match object.without_parentheses() {
-            Expression::Identifier(id) => id.name.as_str(),
-            other => match member_of(other)? {
-                (_, Key::Name(name)) => name,
-                _ => return None,
-            },
-        };
-        DEFINERS
-            .iter()
-            .find(|(definer, method)| *definer == owner && *method == name)
-            .map(|(_, method)| *method)
-    }
-
-    fn defines_on_window(&self, callee: &Expression<'_>, arguments: &[Argument<'_>]) -> bool {
-        let Some(method) = self.definer_like(callee) else {
-            return false;
-        };
+    fn defines_on_window(&self, method: &str, arguments: &[Argument<'_>]) -> bool {
         let mut parts = arguments.iter().map(Argument::as_expression);
         let Some(Some(target)) = parts.next() else {
             return false;
@@ -1083,9 +1068,7 @@ impl Scan<'_> {
         if !discarded || !self.is_definer(&call.callee) {
             return false;
         }
-        if !self
-            .definer_like(&call.callee)
-            .is_some_and(|method| KEYED_DEFINERS.contains(&method))
+        if !held::definer_named(&call.callee).is_some_and(|method| KEYED_DEFINERS.contains(&method))
         {
             return false;
         }
@@ -1428,15 +1411,24 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.visit_arguments(&it.arguments);
             return;
         }
-        self.judge_named_definitions(it);
-        if self.defines_on_window(&it.callee, &it.arguments) {
+        let definers = self.definers(&it.callee);
+        self.judge_named_definitions(it, &definers);
+        if definers
+            .iter()
+            .any(|method| self.defines_on_window(method, &it.arguments))
+        {
             self.not_allowed();
         }
-        if self.is_definer(&it.callee) && self.defines_on_promise(&it.arguments) {
+        if !definers.is_empty() && self.defines_on_promise(&it.arguments) {
             self.promise_written = true;
         }
-        let defines = self.is_definer(&it.callee) && self.defines_on_builtin(&it.arguments);
-        if (defines || self.legacy_definition(&it.callee, &it.arguments)) && self.stops_at_a_write()
+        let direct = self.is_definer(&it.callee);
+        let defines = (direct || !definers.is_empty()) && self.defines_on_builtin(&it.arguments);
+        if defines && !direct {
+            self.aliased();
+        }
+        if (defines && direct || self.legacy_definition(&it.callee, &it.arguments))
+            && self.stops_at_a_write()
         {
             return;
         }

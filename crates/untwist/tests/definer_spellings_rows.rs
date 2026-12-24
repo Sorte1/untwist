@@ -1,0 +1,105 @@
+#[path = "common/window_page.rs"]
+mod window_page;
+
+use window_page::{assert_none_throws, assert_same, folds, split, written, OUT};
+
+const UNPLACED: &str = "Object.values(event())[0]";
+
+const CALLEES: [&str; 12] = [
+    "(0, Object.assign)(SRC, { JSON: FAKE });",
+    "(1, 0, Object.assign)(SRC, { a: 1 }, { JSON: FAKE });",
+    "(0, Object.defineProperties)(SRC, { JSON: { value: FAKE, configurable: true } });",
+    "(0, Object.defineProperty)(SRC, \"JSON\", { value: FAKE, configurable: true });",
+    "(0, Reflect.set)(SRC, \"JSON\", FAKE);",
+    "const a = Object.assign; a(SRC, { JSON: FAKE });",
+    "let a; a = Object.assign; a(SRC, { JSON: FAKE });",
+    "var a = Object.assign || function () {}; a(SRC, { JSON: FAKE });",
+    "var a = Object.assign ? Object.assign : null; (0, a)(SRC, { JSON: FAKE });",
+    "const a = Object.defineProperties; a(SRC, { JSON: { value: FAKE, configurable: true } });",
+    "const a = Object.defineProperty; a(SRC, \"JSON\", { value: FAKE, configurable: true });",
+    "(Object.assign || null)(SRC, { JSON: FAKE });",
+];
+
+const SOURCES: [&str; 9] = [
+    "const s = { JSON: FAKE }; Object.assign(SRC, s);",
+    "let s; s = { a: 1, JSON: FAKE }; Object.assign(SRC, { b: 1 }, s);",
+    "const s = { JSON: FAKE }; Object.assign(SRC, { b: 1, ...s });",
+    "Object.assign(SRC, ...[{ JSON: FAKE }]);",
+    "Object.assign(SRC, { a: 1 }, ...[{ b: 1 }, { JSON: FAKE }]);",
+    "const s = [{ JSON: FAKE }]; Object.assign(SRC, ...s);",
+    "const s = { JSON: FAKE }; Object.assign(SRC, ...[s]);",
+    "const s = { JSON: { value: FAKE, configurable: true } }; Object.defineProperties(SRC, s);",
+    "const a = Object.assign, s = { JSON: FAKE }; a(SRC, s);",
+];
+
+const SEEN_BEFORE: [&str; 6] = [
+    "const { assign } = Object; assign(SRC, { JSON: FAKE });",
+    "const { assign: a } = Object; a(SRC, { JSON: FAKE });",
+    "Object.assign(...[SRC, { JSON: FAKE }]);",
+    "Object.assign.call(Object, SRC, { JSON: FAKE });",
+    "Object[\"assign\"](SRC, { JSON: FAKE });",
+    "const O = Object; O.assign(SRC, { JSON: FAKE });",
+];
+
+fn rows(writes: &[&str]) -> Vec<Vec<String>> {
+    writes
+        .iter()
+        .flat_map(|write| {
+            [UNPLACED, "document.defaultView", "event().view"]
+                .map(|source| format!("{{ const w = {source}; {} }}", written(write, "w")))
+        })
+        .flat_map(|source| split(&[source]))
+        .collect()
+}
+
+#[test]
+fn a_built_in_named_by_a_definer_under_another_spelling_is_not_folded() {
+    let rows = rows(&CALLEES);
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn a_built_in_named_in_a_source_kept_elsewhere_is_not_folded() {
+    let rows = rows(&SOURCES);
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+#[test]
+fn control_spellings_that_hand_on_object_were_not_folded_before() {
+    let rows = rows(&SEEN_BEFORE);
+    assert_none_throws(&rows);
+    assert_same(&rows);
+}
+
+const TARGETS: [&str; 4] = [
+    "document.createElement(\"div\")",
+    "$(\".x\")[0]",
+    "el.style",
+    "lib.thing",
+];
+
+const PAGE_WRITES: [&str; 10] = [
+    "(0, Object.assign)(SRC, { className: \"x\", [name]: 1 });",
+    "(0, Object.assign)(SRC, props);",
+    "(0, Object.defineProperty)(SRC, \"size\", { value: 1 });",
+    "const a = Object.assign; a(SRC, { title: 1 }, props);",
+    "const s = { left: 0 }; Object.assign(SRC, s);",
+    "const s = { JSON: 1 }; Object.assign({}, s, SRC); Object.assign(SRC, { left: 0 });",
+    "const s = { JSON: 1 }; use(s); Object.assign(SRC, props);",
+    "const s = [{ left: 0 }]; Object.assign(SRC, ...s, ...[props]);",
+    "const a = Object.assign; a({}, { JSON: 1 }, SRC);",
+    "const a = (t, s) => { t.x = s; }; a(SRC, { title: 1 });",
+];
+
+#[test]
+fn control_other_spellings_with_other_names_keep_the_folds() {
+    for target in TARGETS {
+        for write in PAGE_WRITES {
+            let source = write.replace("SRC", target);
+            assert!(folds(&[&format!("{source} {OUT}")]), "{source}");
+            assert!(folds(&[&source, OUT]), "{source}");
+        }
+    }
+}

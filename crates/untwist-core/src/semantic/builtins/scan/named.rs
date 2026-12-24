@@ -1,6 +1,7 @@
 use oxc_ast::ast::*;
 
 use super::fresh::is_fresh;
+use super::held::{definer_named, held_values, Facts, Held};
 use super::reach::{member_of, Key};
 use super::Scan;
 
@@ -9,30 +10,6 @@ const ASSIGN: &str = "assign";
 const DEFINE_PROPERTIES: &str = "defineProperties";
 
 const PROTOTYPE_KEYS: [&str; 3] = ["prototype", "constructor", "__proto__"];
-
-fn object_keys<'e, 'a>(source: &'e Expression<'a>, keys: &mut Vec<&'e PropertyKey<'a>>) {
-    match source.without_parentheses() {
-        Expression::ObjectExpression(object) => {
-            for property in &object.properties {
-                match property {
-                    ObjectPropertyKind::ObjectProperty(property) => keys.push(&property.key),
-                    ObjectPropertyKind::SpreadProperty(spread) => {
-                        object_keys(&spread.argument, keys);
-                    }
-                }
-            }
-        }
-        Expression::ConditionalExpression(choice) => {
-            object_keys(&choice.consequent, keys);
-            object_keys(&choice.alternate, keys);
-        }
-        Expression::LogicalExpression(logical) => {
-            object_keys(&logical.left, keys);
-            object_keys(&logical.right, keys);
-        }
-        _ => {}
-    }
-}
 
 fn is_literal_key(property: &ObjectPropertyKind<'_>) -> bool {
     let ObjectPropertyKind::ObjectProperty(property) = property else {
@@ -82,33 +59,62 @@ fn writes_only_its_names(call: &CallExpression<'_>, method: &str) -> bool {
         })
 }
 
+fn whole_argument<'e, 'a>(argument: &'e Argument<'a>) -> Option<&'e Expression<'a>> {
+    match argument {
+        Argument::SpreadElement(spread) => Some(&spread.argument),
+        other => other.as_expression(),
+    }
+}
+
 impl Scan<'_> {
-    fn key_name(&self, key: &PropertyKey<'_>) -> Option<String> {
-        match key.static_name() {
-            Some(name) => name.as_str().map(str::to_string),
-            None => key.as_expression().and_then(|key| self.known_key(key)),
+    fn held(&self, expression: &Expression<'_>) -> Held {
+        let facts = Facts {
+            scoping: self.scoping,
+            consts: self.const_table(),
+        };
+        let held = Held::of(expression, facts);
+        if !held.has_links() {
+            return held;
+        }
+        let values = self.values.get_or_init(|| {
+            self.record("values");
+            held_values(self.program, facts)
+        });
+        held.follow(values)
+    }
+
+    pub(super) fn definers(&self, callee: &Expression<'_>) -> Vec<&'static str> {
+        match callee.without_parentheses() {
+            Expression::Identifier(_)
+            | Expression::SequenceExpression(_)
+            | Expression::ConditionalExpression(_)
+            | Expression::LogicalExpression(_)
+            | Expression::AssignmentExpression(_) => self.held(callee).definers,
+            other => definer_named(other).into_iter().collect(),
         }
     }
 
-    pub(super) fn judge_named_definitions(&mut self, call: &CallExpression<'_>) {
-        let Some(method) = self
-            .definer_like(&call.callee)
-            .filter(|method| [ASSIGN, DEFINE_PROPERTIES].contains(method))
+    pub(super) fn judge_named_definitions(
+        &mut self,
+        call: &CallExpression<'_>,
+        definers: &[&'static str],
+    ) {
+        let Some(method) = definers
+            .iter()
+            .find(|method| [ASSIGN, DEFINE_PROPERTIES].contains(method))
         else {
             return;
         };
-        let mut parts = call.arguments.iter().map(Argument::as_expression);
-        let Some(target) = parts.next().flatten().filter(|target| !is_fresh(target)) else {
+        let Some((first, sources)) = call.arguments.split_first() else {
             return;
         };
-        let mut keys = Vec::new();
-        for source in parts.flatten() {
-            object_keys(source, &mut keys);
-        }
+        let Some(target) = first.as_expression().filter(|target| !is_fresh(target)) else {
+            return;
+        };
         let names_only =
             self.flow && self.is_definer(&call.callee) && writes_only_its_names(call, method);
-        for key in keys {
-            if let Some(name) = self.key_name(key) {
+        for source in sources.iter().filter_map(whole_argument) {
+            for name in self.held(source).names {
                 self.judge_named_definition(target, name, names_only);
             }
         }
