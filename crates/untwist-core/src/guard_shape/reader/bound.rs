@@ -1,5 +1,4 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::AssignmentOperator;
@@ -14,6 +13,7 @@ use super::super::controller::{
 };
 use super::{names, Printed};
 use crate::semantic::is_foreign_global;
+use crate::visit_js::{walk_js, VisitJs};
 
 const READER_PARAMS: std::ops::RangeInclusive<usize> = 2..=3;
 
@@ -38,7 +38,7 @@ pub(super) fn judge_handed_out(
         seen: false,
         broken: false,
     };
-    crate::visit_js::VisitJs::visit_expression(&mut handed, value);
+    VisitJs::visit_expression(&mut handed, value);
     Verdict {
         guarded: handed.seen && !handed.broken,
         resets_to_undefined: handed.resets_to_undefined,
@@ -122,6 +122,12 @@ impl SwitchedOff {
 }
 
 impl<'a> VisitJs<'a> for SwitchedOff {
+    crate::hooks!(
+        visit_assignment_expression,
+        visit_identifier_name,
+        visit_string_literal
+    );
+
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if it.operator == AssignmentOperator::Assign && is_falsy_constant(&it.right) {
             if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
@@ -151,7 +157,7 @@ struct HandedOut<'a, 't> {
     broken: bool,
 }
 
-impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
+impl<'a> VisitJs<'a> for HandedOut<'a, '_> {
     crate::hooks!(
         visit_function,
         visit_conditional_expression,
@@ -161,7 +167,7 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         self.resets_to_undefined |=
             it.operator == AssignmentOperator::Assign && names(&it.right, UNDEFINED);
-        crate::visit_js::walk_js::walk_assignment_expression(self, it);
+        walk_js::walk_assignment_expression(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
@@ -179,7 +185,7 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
         let around = std::mem::replace(&mut self.confined_flag, confined);
         self.seen |= params.is_some();
         self.open.extend(params);
-        crate::visit_js::walk_js::walk_function(self, it, flags);
+        walk_js::walk_function(self, it, flags);
         self.open.truncate(outer);
         self.confined_flag = around;
     }
@@ -197,7 +203,7 @@ impl<'a> crate::visit_js::VisitJs<'a> for HandedOut<'a, '_> {
                 }));
         self.skipped_free_flag |= free;
         self.broken |= across && !free;
-        crate::visit_js::walk_js::walk_conditional_expression(self, it);
+        walk_js::walk_conditional_expression(self, it);
     }
 }
 
@@ -233,6 +239,12 @@ struct Mentions<'a, 'n> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'a, '_> {
+    crate::hooks!(
+        visit_function,
+        visit_conditional_expression,
+        visit_identifier_reference
+    );
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.span == self.target {
             return;
@@ -341,6 +353,8 @@ struct EvalCalls {
 }
 
 impl<'a> VisitJs<'a> for EvalCalls {
+    crate::hooks!(visit_call_expression);
+
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         self.any |= names(&it.callee, EVAL);
         walk_js::walk_call_expression(self, it);
@@ -435,6 +449,13 @@ impl Targets<'_, '_> {
 }
 
 impl<'a> VisitJs<'a> for Targets<'_, '_> {
+    crate::hooks!(
+        visit_variable_declarator,
+        visit_assignment_expression,
+        visit_call_expression,
+        visit_binding_identifier
+    );
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let BindingPattern::BindingIdentifier(id) = &it.id else {
             walk_js::walk_variable_declarator(self, it);
