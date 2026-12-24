@@ -156,7 +156,8 @@ fixture that then joins the differential.
   is resolved by binding, not by name. It must be a `var`/`let`/`const` binding (no parameter,
   function, class, catch or import binding of it, no destructuring) that gets its values from
   initialisers and plain `c = …` assignments only. Each value must be a controller that passes, or
-  plain data (a literal, `{…}` or `[…]`: minifiers reuse a variable), and at least one a controller; a program with a `with`
+  plain data (a literal, or an object or array that holds only literals all the way down: minifiers
+  reuse a variable), and at least one a controller; a program with a `with`
   statement has no resolved controller, and neither does a `var`/`let` controller when a direct
   `eval` inside its scope takes an argument that is not a string literal without escapes, or
   whose text spells the controller's name (a `const` cannot be rewritten that way). A write through the global
@@ -169,25 +170,40 @@ fixture that then joins the differential.
   joined does not vouch for one that is not. That includes the controller's own choice when
   control-flow flattening has moved it into a `switch`: it is not joined, so such a file is passed
   through when the choice prints across lines, even if joined choices of nested controllers stand
-  beside it. A choice whose `f` the script neither binds nor writes does not count (dead-code
-  injection leaves such copies; evaluating one throws), unless the script holds a direct `eval` or
-  a `with`, or another script given in the same run writes `f`. A choice whose undeclared `f` is
-  only ever set to a constant that counts as false does not count either, when its handed-out
-  function names `fn` only inside a joined target and does not use `arguments` itself, or when it
-  stands outside every handed-out function, unless `f` is also spelled as a property or a string
-  (`window.f = true`). A copy that forwards the real `c` and `fn` counts whatever its
+  beside it. A choice whose undeclared `f` can never be on does not count (dead-code injection leaves
+  such copies). That holds for an `f` the script neither binds nor writes, and for one that is only
+  ever set to a constant that counts as false, when the handed-out function names `fn` only inside a
+  joined target and does not reach its arguments another way, or when the copy stands outside every
+  handed-out function the check recognises. It does not hold when the script could switch `f` on out
+  of sight: `f` is a name the language or a host defines (`escape`, `name`, `status`, `Math`); it is
+  spelled as a property, or as a word in a string or template that untwist can read, joined pieces
+  and constant variables included; the script mentions `eval` in any form or holds a `with`; it
+  writes an unknown key on the global object (`globalThis[k()] = …`); or another script given in the
+  same run writes `f`. A copy that forwards the real `c` and `fn` counts whatever its
   flag. A copy that tests the controller's own `f` does not count when the handed-out function names
-  `fn` only inside the joined target and does not use `arguments` itself: the callback that reads
-  the text runs only through `fn`, so no call that hands out the copy ever reads it. A reset to
-  `undefined` counts only while the script neither binds nor assigns that name and
+  `fn` only inside the joined target and does not reach its arguments another way: the callback that
+  reads the text runs only through `fn`, so no call that hands out the copy ever reads it. "Another
+  way" is `arguments` itself, or the name `arguments` or `caller` spelled anywhere as a property or
+  in readable text (`h.arguments[1]`, `leak.caller`), in this script or another one of the same run.
+  A reset to `undefined` counts only while the script neither binds nor assigns that name and
   holds no direct `eval` or `with`. Other functions in the controller, such as the copies of other
   protections that dead-code injection leaves there, may print across lines. The printer joins only
   the first choice it finds, so a controller that holds a second copy, even one that never runs, is
-  passed through. Known gaps, where the output hangs and the input runs:
-  - A dead copy in the handed-out function whose undeclared `f` this script never writes by name, but
-    that runs after all and calls `fn` through another name. Two routes switch it on: a script that
-    was not given in the same run sets `f` to true, or this script sets it through a computed key
-    (`globalThis[key] = true`).
+  passed through. Known gaps, where the output hangs and the input runs (hand-written; no generated
+  file is known to have one):
+  - A copy that is taken for dead but runs, because `f` is switched on where this run does not show
+    it. The copy then calls `fn` by its own name from a function the check does not recognise as
+    handed out (four parameters, another statement between the choice and the reset, a function
+    called in place), or through another name inside the handed-out one. `f` is switched on by a
+    script that was not given in the same run, by text put together at run time
+    (`new Function(k())`), or by an unknown key written through another name of the global object or
+    a definer (`var g = globalThis; g[k()] = true`, `Object.assign(globalThis, k())`).
+  - A copy behind the controller's own `f` in a function whose callback is read through a key
+    untwist cannot work out (`h[k()][1]` for `h.arguments[1]`), or by a script that was not given in
+    the same run (`leak.caller.arguments[1]`).
+  - A controller in one script whose reader is in another, given together or apart. Each script is
+    judged alone: the reader's script is passed through, but the controller's script holds no reader,
+    so it is reformatted.
   - A hand-written controller that has a joined choice and also hands out a function with another
     body, printed across lines. Only `callee.apply(caller, arguments)` followed by `callee = null` is
     recognised. Not recognised are `callee.call(caller, ...arguments)`, `callee.call(caller)`, a rest

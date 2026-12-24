@@ -255,7 +255,7 @@ fn octal_escape(first: char, chars: &mut std::iter::Peekable<std::str::Chars<'_>
     char::from_u32(value)
 }
 
-fn literal_text(expression: &Expression<'_>) -> Option<String> {
+pub(crate) fn literal_text(expression: &Expression<'_>) -> Option<String> {
     match expression.without_parentheses() {
         Expression::StringLiteral(literal) => literal.value.as_str().map(str::to_string),
         Expression::TemplateLiteral(template) if template.expressions.is_empty() => template

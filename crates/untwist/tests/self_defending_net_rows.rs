@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 
-use untwist::{Options, Pipeline, SOURCE_READER_UNGUARDED, SOURCE_READER_UNGUARDED_MODULE};
+use untwist::{
+    Options, Pipeline, GUARD_ON_ONE_LINE, SOURCE_READER_UNGUARDED, SOURCE_READER_UNGUARDED_MODULE,
+};
 use untwist_core::guard_shape::{source_readers, SourceReaders};
 use untwist_testing::node::{node, run, skip_allowed, SKIP_MESSAGE};
 
@@ -140,4 +142,11 @@ fn a_flag_another_input_writes_passes_the_reader_through() {
         assert!(nets_beside(other), "{other}");
     }
     assert!(!nets_beside("var pick = true;"));
+}
+
+#[test]
+fn the_one_line_note_does_not_claim_to_know_which_function_the_check_reads() {
+    assert!(GUARD_ON_ONE_LINE.contains("a function of the shape such a check reads"));
+    assert!(GUARD_ON_ONE_LINE.contains("can still read another function"));
+    assert!(!GUARD_ON_ONE_LINE.contains("the function it reads"));
 }

@@ -7,14 +7,15 @@ use oxc_syntax::operator::AssignmentOperator;
 use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 use super::super::controller::{
-    chosen_function, handed_out_params, handed_out_target, is_a_target_of, is_falsy_constant,
-    Forwarded,
+    chosen_function, handed_out_params, handed_out_target, is_a_target_of, Forwarded,
 };
+use super::unseen::{is_plain_data, Unseen};
 use super::{names, Printed};
-use crate::semantic::is_foreign_global;
+use crate::host_globals::{is_host_global, is_host_global_property};
+use crate::semantic::{is_foreign_global, keyed_by_another_input};
 use crate::visit_js::{walk_js, VisitJs};
 
 const READER_PARAMS: std::ops::RangeInclusive<usize> = 2..=3;
@@ -52,19 +53,19 @@ pub(super) fn judge_handed_out(
 pub(super) struct Flags<'t> {
     program: &'t Program<'t>,
     scoping: &'t Scoping,
-    switched_off: &'t OnceCell<SwitchedOff>,
+    unseen: &'t OnceCell<Unseen>,
 }
 
 impl<'t> Flags<'t> {
     pub(super) fn new(
         program: &'t Program<'t>,
         scoping: &'t Scoping,
-        switched_off: &'t OnceCell<SwitchedOff>,
+        unseen: &'t OnceCell<Unseen>,
     ) -> Self {
         Flags {
             program,
             scoping,
-            switched_off,
+            unseen,
         }
     }
 }
@@ -92,68 +93,37 @@ impl Flags<'_> {
             .get()
             .is_some_and(|id| self.scoping.get_reference(id).symbol_id().is_none());
         unresolved
-            && !is_foreign_global(flag.name.as_str())
+            && !is_known_or_foreign(flag.name.as_str())
             && self
                 .scoping
                 .root_unresolved_references()
                 .get(flag.name.as_str())
                 .is_some_and(|references| {
                     references.iter().all(|id| {
-                        self.is_read(*id)
-                            || may_be_switched_off && self.switches_off(*id, flag.name.as_str())
+                        self.is_read(*id) || may_be_switched_off && self.unseen().switches_off(*id)
                     })
                 })
+            && !self.unseen().may_write(flag.name.as_str())
     }
 
     fn is_read(&self, reference: ReferenceId) -> bool {
         !self.scoping.get_reference(reference).is_write()
     }
 
-    fn switches_off(&self, reference: ReferenceId, name: &str) -> bool {
-        let found = self
-            .switched_off
-            .get_or_init(|| SwitchedOff::of(self.program));
-        found.references.contains(&reference) && !found.spelled.contains(name)
+    fn unseen(&self) -> &Unseen {
+        self.unseen
+            .get_or_init(|| Unseen::of(self.program, self.scoping))
+    }
+
+    fn hides_arguments(&self) -> bool {
+        [ARGUMENTS, CALLER]
+            .iter()
+            .all(|name| !self.unseen().spells(name) && !keyed_by_another_input(name))
     }
 }
 
-#[derive(Default)]
-pub(super) struct SwitchedOff {
-    references: FxHashSet<ReferenceId>,
-    spelled: FxHashSet<String>,
-}
-
-impl SwitchedOff {
-    fn of(program: &Program<'_>) -> Self {
-        let mut found = SwitchedOff::default();
-        found.visit_program(program);
-        found
-    }
-}
-
-impl<'a> VisitJs<'a> for SwitchedOff {
-    crate::hooks!(
-        visit_assignment_expression,
-        visit_identifier_name,
-        visit_string_literal
-    );
-
-    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-        if it.operator == AssignmentOperator::Assign && is_falsy_constant(&it.right) {
-            if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
-                self.references.extend(id.reference_id.get());
-            }
-        }
-        walk_js::walk_assignment_expression(self, it);
-    }
-
-    fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
-        self.spelled.insert(it.name.to_string());
-    }
-
-    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
-        self.spelled.extend(it.value.as_str().map(str::to_string));
-    }
+fn is_known_or_foreign(name: &str) -> bool {
+    is_foreign_global(name) || is_host_global(name) || is_host_global_property(name)
 }
 
 struct HandedOut<'a, 't> {
@@ -203,14 +173,7 @@ impl<'a> VisitJs<'a> for HandedOut<'a, '_> {
     fn visit_conditional_expression(&mut self, it: &ConditionalExpression<'a>) {
         let across =
             chosen_function(it).is_some_and(|target| !self.printed.on_one_line(target.span));
-        let free = across
-            && (self.shares_the_confined_flag(&it.test)
-                || self.flags.is_some_and(|flags| {
-                    flags.is_never_on(
-                        &it.test,
-                        self.open.is_empty() || self.confined_flag.is_some(),
-                    )
-                }));
+        let free = across && self.flags.is_some_and(|flags| self.is_off(flags, &it.test));
         self.skipped_free_flag |= free;
         self.broken |= across && !free;
         walk_js::walk_conditional_expression(self, it);
@@ -218,6 +181,12 @@ impl<'a> VisitJs<'a> for HandedOut<'a, '_> {
 }
 
 impl<'a> HandedOut<'a, '_> {
+    fn is_off(&self, flags: Flags<'_>, test: &Expression<'_>) -> bool {
+        let confined = self.confined_flag.is_some() && flags.hides_arguments();
+        confined && self.shares_the_confined_flag(test)
+            || flags.is_never_on(test, self.open.is_empty() || confined)
+    }
+
     fn shares_the_confined_flag(&self, test: &Expression<'_>) -> bool {
         self.confined_flag
             .as_ref()
@@ -297,7 +266,8 @@ struct Targets<'s, 't> {
 }
 
 const ARGUMENTS: &str = "arguments";
-const EVAL: &str = "eval";
+const CALLER: &str = "caller";
+pub(super) const EVAL: &str = "eval";
 const UNDEFINED: &str = "undefined";
 
 fn with_scopes(scoping: &Scoping) -> bool {
@@ -430,15 +400,6 @@ pub(super) fn settle_bound(
             && found.values == found.guarded + found.plain
             && writes == found.assigned
     })
-}
-
-fn is_plain_data(value: &Expression<'_>) -> bool {
-    let value = value.without_parentheses();
-    value.is_literal()
-        || matches!(
-            value,
-            Expression::ObjectExpression(_) | Expression::ArrayExpression(_)
-        )
 }
 
 impl Targets<'_, '_> {

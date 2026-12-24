@@ -922,12 +922,13 @@ fn a_choice_assigned_to_something_else_than_the_returned_name_is_not_recognised(
     }
 }
 
+fn reused(controller: &str, other: &str) -> SourceReaders {
+    let controller = controller.replacen("var c = ", "c = ", 1);
+    source_readers(&format!("var c;\n{controller}{READER}{other}\n"))
+}
+
 #[test]
 fn a_controller_whose_variable_also_holds_plain_data_is_resolved() {
-    let reused = |controller: &str, other: &str| {
-        let controller = controller.replacen("var c = ", "c = ", 1);
-        source_readers(&format!("var c;\n{controller}{READER}{other}\n"))
-    };
     for other in ["c = {};", "var c = {};", "c = [];", "c = 1;", "c = \"x\";"] {
         assert_eq!(
             reused(CONTROLLER_ONE_LINE, other),
@@ -1102,4 +1103,160 @@ fn a_choice_named_like_its_own_flag_stays_guarded() {
         ))
     );
     assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+}
+
+const REACHES_THE_ARGUMENTS: [&str; 8] = [
+    "g = h.arguments[1];\n",
+    "g = h[\"arguments\"][1];\n",
+    "g = h[`arguments`][1];\n",
+    "g = Reflect.get(h, \"arg\" + \"uments\")[1];\n",
+    "const part = \"uments\";\ng = h[\"arg\" + part][1];\n",
+    "({ arguments: z } = h);\n",
+    "g = leak();\nfunction leak() {\n  return leak.caller;\n}\n",
+    "g = leak[\"caller\"];\n",
+];
+
+#[test]
+fn a_copy_counts_when_a_functions_arguments_are_read_through_the_function() {
+    let hidden = FOREIGN_COPY
+        .replace("f ? ", "w ? ")
+        .replace("f = false", "w = false");
+    for copy in [FOREIGN_COPY, hidden.as_str()] {
+        for before in REACHES_THE_ARGUMENTS {
+            let code = format!("{}{READER}", beside_a_foreign_copy(copy, before));
+            assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+        }
+        let harmless = format!("{}{READER}", beside_a_foreign_copy(copy, "g = h.length;\n"));
+        assert_eq!(
+            source_readers(&harmless),
+            SourceReaders::Guarded,
+            "{harmless}"
+        );
+    }
+}
+
+#[test]
+fn a_copy_counts_when_another_input_reads_a_functions_arguments() {
+    let code = format!("{}{READER}", beside_a_foreign_copy(FOREIGN_COPY, ""));
+    assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    for name in ["arguments", "caller"] {
+        let shared = SharedGlobals {
+            keyed_elsewhere: [name.to_string()].into_iter().collect(),
+            ..SharedGlobals::default()
+        };
+        let _guard = assume_shared_globals(Some(SharedGlobals {
+            other_scripts: true,
+            ..shared
+        }));
+        assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{name}");
+    }
+}
+
+fn called_in_place(code: &str) -> String {
+    let (controller, reader) = code.split_once("var n = c(").unwrap();
+    let controller = controller.trim_end().trim_start_matches("var c = ");
+    format!("var n = {}({reader}", controller.trim_end_matches(';'))
+}
+
+#[test]
+fn a_copy_whose_flag_a_host_defines_counts() {
+    let copy = |flag: &str, off: &str| {
+        let copy = INJECTED_COPY
+            .replace("FLAG", flag)
+            .replace("z = false", off);
+        beside_a_joined_choice(&copy, "")
+    };
+    for flag in [
+        "escape", "Math", "name", "status", "event", "top", "Temporal",
+    ] {
+        for off in ["z = false".to_string(), format!("{flag} = false")] {
+            let code = copy(flag, &off);
+            for code in [called_in_place(&code), code] {
+                assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+            }
+        }
+    }
+    let own = copy("escapes", "escapes = false");
+    for code in [called_in_place(&own), own] {
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
+}
+
+#[test]
+fn data_that_holds_more_than_literals_is_not_plain() {
+    let good = CONTROLLER_ONE_LINE
+        .trim_end()
+        .trim_start_matches("var c = ")
+        .trim_end_matches(';');
+    let custom = "var c = function (t, fn) {\n  return function () {\n    if (fn) {\n      var z = fn;\n      fn = 0;\n      return z.apply(t, arguments);\n    }\n  };\n};\n";
+    for holder in [format!("c = {{ d: {good} }};"), format!("c = [{good}];")] {
+        assert_eq!(
+            reused(custom, &holder),
+            SourceReaders::Unguarded,
+            "{holder}"
+        );
+    }
+    for other in [
+        "c = { a: k };",
+        "c = { a: function () {} };",
+        "c = { a() {} };",
+        "c = { get a() { return 1; } };",
+        "c = { ...o };",
+        "c = { [k]: 1 };",
+        "c = [() => 1];",
+        "c = [...o];",
+        "c = [[k()]];",
+        "c = { a: { b: k } };",
+    ] {
+        assert_eq!(
+            reused(CONTROLLER_ONE_LINE, other),
+            SourceReaders::Unguarded,
+            "{other}"
+        );
+    }
+    for other in [
+        "c = { a: 1, \"b\": [\"x\", null, , /r/], 3: { d: true } };",
+        "c = [[], {}];",
+    ] {
+        assert_eq!(
+            reused(CONTROLLER_ONE_LINE, other),
+            SourceReaders::Guarded,
+            "{other}"
+        );
+    }
+}
+
+#[test]
+fn a_free_flag_that_text_or_an_unknown_key_may_set_counts() {
+    let copy = INJECTED_COPY
+        .replace("FLAG", "w")
+        .replace("z = false", "w = false");
+    let copy = beside_a_joined_choice(&copy, "");
+    for on in [
+        "globalThis[`w`] = true;",
+        "globalThis[\"\" + \"w\"] = true;",
+        "new Function(\"w = true\")();",
+        "Function(\"w\" + \" = true\")();",
+        "(0, eval)(\"w = true\");",
+        "(0, eval)(k);",
+        "var run = eval;\nrun(k);",
+        "window.eval(k);",
+        "Object.assign(globalThis, JSON.parse('{\"w\":true}'));",
+        "globalThis[String.fromCharCode(119)] = true;",
+        "window[k()] = true;",
+        "this[k()] = true;",
+    ] {
+        for code in [called_in_place(&copy), copy.clone()] {
+            let code = format!("{code}\n{on}");
+            assert_eq!(source_readers(&code), SourceReaders::Unguarded, "{code}");
+        }
+    }
+    for harmless in [
+        "o[k()] = true;",
+        "new Function(\"return this\")();",
+        "k(\"ww\");",
+    ] {
+        let code = format!("{copy}\n{harmless}");
+        assert_eq!(source_readers(&code), SourceReaders::Guarded, "{code}");
+    }
 }

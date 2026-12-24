@@ -14,6 +14,7 @@ use crate::parse::{has_error, parse_program};
 
 mod bound;
 mod pattern;
+mod unseen;
 
 use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, Flags};
 use pattern::pattern_tests;
@@ -77,8 +78,8 @@ pub fn source_readers(code: &str) -> SourceReaders {
 }
 
 fn settled(program: &Program<'_>, scoping: &Scoping, code: &str) -> bool {
-    let switched_off = OnceCell::new();
-    let flags = Flags::new(program, scoping, &switched_off);
+    let unseen = OnceCell::new();
+    let flags = Flags::new(program, scoping, &unseen);
     let mut readers = Readers::new(Some(code));
     readers.flags = Some(flags);
     readers.visit_program(program);
