@@ -6,6 +6,7 @@ use untwist::{Options, Output, Pipeline, Plugins, RenameMode, SnapshotCode, Stag
 use untwist_core::pass::Pass;
 use untwist_testing::node_rows::{mismatches, node_or_skip};
 
+const LAYERED: &str = include_str!("data/dead_use_behaviour/big3-n2.js");
 const MARKER: &str = "untwist_use";
 const SNAPSHOT_ROOM: usize = 1 << 20;
 
@@ -168,6 +169,16 @@ fn uses_in_a_dead_branch_do_not_keep_the_strings_encoded() {
         assert!(is_decoded(&output), "{label}: {output}");
         assert!(!output.contains(MARKER), "{label}: {output}");
     }
+}
+
+#[test]
+fn a_layered_sample_whose_dead_code_uses_its_objects_decodes_and_prints_like_its_input() {
+    let decoded = code(LAYERED);
+    assert!(!decoded.contains(MARKER), "{decoded}");
+    assert!(!decoded.contains("while (true)"), "{decoded}");
+    assert!(decoded.len() < 1_000, "{decoded}");
+    let sample = [("big3-n2".to_string(), LAYERED.to_string())];
+    assert_eq!(wrong(&sample), Vec::<String>::new());
 }
 
 #[test]

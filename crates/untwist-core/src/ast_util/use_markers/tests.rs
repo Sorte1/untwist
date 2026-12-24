@@ -36,7 +36,30 @@ fn statement_of(source: &str, check: impl FnOnce(&Statement<'_>)) {
 #[test]
 fn nothing_placed_is_settled() {
     let _naming = placed(0);
+    assert!(!unsettled(&["other(0)"]));
+    assert!(!shown_in("other(0)"));
+}
+
+#[test]
+fn a_name_that_shows_is_unsettled_whatever_the_ledger_holds() {
+    let _naming = placed(0);
+    assert!(unsettled(&["", "mark(0)"]));
+    assert!(shown_in("mark(0)"));
+}
+
+#[test]
+fn a_ledger_emptied_by_a_second_discard_does_not_hide_a_marker() {
+    let _naming = placed(1);
+    round_discarded();
+    assert!(unsettled(&["mark(0)"]));
+    assert!(shown_in("mark(0)"));
+}
+
+#[test]
+fn without_a_name_nothing_shows() {
+    forget();
     assert!(!unsettled(&["mark(0)"]));
+    assert!(!shown_in("mark(0)"));
 }
 
 #[test]

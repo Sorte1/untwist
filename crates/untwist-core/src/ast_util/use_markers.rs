@@ -83,15 +83,16 @@ pub fn outstanding() -> bool {
     STATE.with(|state| state.borrow().current.placed > 0)
 }
 
+impl State {
+    fn shows_in(&self, text: &str) -> bool {
+        self.name
+            .as_ref()
+            .map_or(self.current.placed > 0, |name| text.contains(name.as_str()))
+    }
+}
+
 pub fn shown_in(text: &str) -> bool {
-    outstanding()
-        && STATE.with(|state| {
-            let state = state.borrow();
-            state
-                .name
-                .as_ref()
-                .is_none_or(|name| text.contains(name.as_str()))
-        })
+    STATE.with(|state| state.borrow().shows_in(text))
 }
 
 pub fn fail() {
@@ -124,11 +125,10 @@ pub fn unsettled(texts: &[&str]) -> bool {
     STATE.with(|state| {
         let state = state.borrow();
         let ledger = &state.current;
-        let named = |name: &String| texts.iter().any(|text| text.contains(name.as_str()));
-        ledger.placed > 0
-            && (ledger.failed
-                || (0..ledger.placed).any(|number| ledger.dropped.get(&number) != Some(&1))
-                || state.name.as_ref().is_none_or(named))
+        let undropped = (0..ledger.placed).any(|number| ledger.dropped.get(&number) != Some(&1));
+        (ledger.placed > 0 && ledger.failed)
+            || undropped
+            || texts.iter().any(|text| state.shows_in(text))
     })
 }
 

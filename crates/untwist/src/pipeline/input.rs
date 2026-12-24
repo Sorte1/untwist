@@ -184,14 +184,10 @@ fn holds_a_use_marker(result: &InputResult) -> bool {
         .decoded_strings
         .iter()
         .map(|site| site.value.as_str());
-    let map = use_markers::outstanding()
-        .then(|| {
-            result
-                .source_map
-                .as_ref()
-                .map(OwnedSourceMap::to_json_string)
-        })
-        .flatten();
+    let map = result
+        .source_map
+        .as_ref()
+        .map(OwnedSourceMap::to_json_string);
     let texts: Vec<&str> = notes
         .chain(decoded)
         .chain(map.as_deref())
