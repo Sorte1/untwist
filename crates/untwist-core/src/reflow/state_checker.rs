@@ -109,6 +109,16 @@ fn only_calls_its_argument(method: &Function<'_>) -> bool {
     reads.loose == 0
 }
 
+fn counts_with(looped: &ForStatement<'_>, name: &str) -> bool {
+    let Some(ForStatementInit::VariableDeclaration(counters)) = &looped.init else {
+        return false;
+    };
+    counters.kind == VariableDeclarationKind::Let
+        && counters.declarations.iter().any(
+            |counter| matches!(&counter.id, BindingPattern::BindingIdentifier(id) if id.name == name),
+        )
+}
+
 struct Reads<'n> {
     value: &'n str,
     slot: Option<&'n str>,
@@ -144,7 +154,8 @@ impl<'a> VisitJs<'a> for Reads<'_> {
         visit_expression,
         visit_call_expression,
         visit_identifier_reference,
-        visit_this_expression
+        visit_this_expression,
+        visit_for_statement
     );
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
@@ -169,6 +180,15 @@ impl<'a> VisitJs<'a> for Reads<'_> {
             return;
         }
         walk_js::walk_call_expression(self, it);
+    }
+
+    fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+        let outer = self.value;
+        if counts_with(it, outer) {
+            self.value = "";
+        }
+        walk_js::walk_for_statement(self, it);
+        self.value = outer;
     }
 
     fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {

@@ -81,6 +81,22 @@ fn the_decoders_line_break_test_is_printed_on_one_line() {
 }
 
 #[test]
+fn a_loop_counter_that_reuses_the_name_of_the_parameter_is_not_the_decoder() {
+    assert!(joins(&changed(
+        "let i = 0, l = this.b[k(\"0x1\")]; i < l; i++",
+        "let v = 0, l = this.b[k(\"0x1\")]; v < l; v++"
+    )));
+    assert!(!joins(&changed(
+        "let i = 0, l = this.b[k(\"0x1\")]; i < l; i++",
+        "var v = 0, l = this.b[k(\"0x1\")]; v < l; v++"
+    )));
+    assert!(!joins(&changed(
+        "let i = 0, l = this.b[k(\"0x1\")]; i < l; i++",
+        "let i = \"\" + v, l = this.b[k(\"0x1\")]; i < l; i++"
+    )));
+}
+
+#[test]
 fn control_a_test_the_input_holds_across_lines_keeps_its_lines() {
     assert!(!joins(&changed("{return 0;}", "{\nreturn 0;\n}")));
 }
