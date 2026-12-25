@@ -1,4 +1,4 @@
-# obfuscator-io option matrix baseline, written by cargo xtask obf-options --baseline
+# obfuscator-relayer option matrix baseline, written by cargo xtask obf-options --baseline
 # safe, unsafe and webcrack count fixtures that are perfect: they run, keep no obfuscator machinery, simplify every expression back and print what the original prints
 # cell	fixtures	safe	unsafe	webcrack	parity-gaps	causes (lane runs)
 cff-n1	5	5/5	5/5	-	0	-
