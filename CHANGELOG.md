@@ -143,6 +143,8 @@ All notable changes to this project are documented in this file. The format is b
   `for...of` source still splits (premise 15), and a constant whose string or array method is called
   still folds (premise 16). In Krunker this keeps a few `??` rewrites whose value is called through
   a member (`(x.s ?? (x.s = [])).push(v)` stays the transpiled conditional).
+- Playground: a dot typed right after pasting now lists the properties of your own objects, not only
+  those of built-ins.
 - The default lane decodes and folds more AfterPack output. The built-ins scan reads a global
   built-in under a constant key, a fresh symbol key and an instance-check key as what they name,
   and the opaque folds use the same proof as the string decoders, so a callee that provably

@@ -1,7 +1,10 @@
 import { analysis_cap_bytes, analyze, initSync, type Analysis } from '../engine/pkg/untwist_wasm.js';
 import type { LangReply, LangRequest, QueryOp } from './client';
+import { DotlessAnalysis } from './dotless';
 
 const LENIENT_OPS: ReadonlySet<QueryOp> = new Set(['completions', 'describe']);
+
+const unfinished = new DotlessAnalysis<Analysis>(analyze);
 
 let memory: WebAssembly.Memory | null = null;
 let current: Analysis | null = null;
@@ -41,6 +44,7 @@ function analyzeText(gen: number, text: string): void {
   const next = analyze(text);
   const problems = next.problems_json();
   keep(next, problems === '[]');
+  unfinished.follow(lastClean === null ? text : null);
   currentGen = gen;
   reply({
     kind: 'analyzed',
@@ -50,6 +54,13 @@ function analyzeText(gen: number, text: string): void {
     ms: performance.now() - started,
     memoryBytes: memory?.buffer.byteLength ?? 0,
   });
+}
+
+function sourceOf(op: QueryOp, pos: number, name: string, dotless: boolean): Analysis | null {
+  if (!LENIENT_OPS.has(op)) {
+    return current;
+  }
+  return lastClean ?? (dotless ? unfinished.at(pos, name) : null) ?? current;
 }
 
 function answer(analysis: Analysis, op: QueryOp, pos: number, name: string): unknown {
@@ -82,7 +93,7 @@ function handle(request: LangRequest): void {
   } else if (request.kind === 'analyze') {
     analyzeText(request.gen, request.text);
   } else if (request.kind === 'query') {
-    const source = LENIENT_OPS.has(request.op) && current !== lastClean ? (lastClean ?? current) : current;
+    const source = sourceOf(request.op, request.pos, request.name, request.dotless);
     const value = source === null ? null : answer(source, request.op, request.pos, request.name);
     reply({ kind: 'answer', id: request.id, gen: currentGen, value });
   } else {
