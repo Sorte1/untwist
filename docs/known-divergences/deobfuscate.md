@@ -1785,6 +1785,10 @@
   failing `o[w(n)]()` says `o[dec(...)] is not a function` where the input said `o[w(...)] is not a function`, and
   `o[w(106)]()` says `o.missing is not a function` when the call decodes to `"missing"`. The error type and the place
   where it is thrown stay the same. No premise covers this. 0.9.0 does it too.
+- **Known gap: under `--unsafe`, injected dead code that calls a control-flow object can keep part of a file encoded.**
+  The calls of the string array behind that object then stay in the output. An example is case `rnd028-n2--classes` of
+  `tools/obfuscated/sweep.mjs --filter '^rnd' --random 40 --seed 72`. Its output runs like the input. 0.10.1 decodes
+  more of this file, but not all of it.
 - **Known gap: arrow functions inside a kept obfuscator.io debug protection can make the program loop forever, in both
   lanes.** The protection looks for `function (` in the source text of its own function. When dead code or another
   layer keeps the protection in the output, `function-to-arrow` can rewrite the only nested function that matched, the
