@@ -10,7 +10,9 @@ use untwist_core::print::pretty_codegen;
 use untwist_core::semantic::{build_scoping, forget_failures, Semantics};
 use untwist_core::source_map::origins::{self, Origins};
 use untwist_deobfuscate::js_confuser;
-use untwist_deobfuscate::notes::{DECODE_BAILED, ROUND_CAP};
+use untwist_deobfuscate::notes::{
+    DECODE_BAILED, NO_STRING_ARRAY_NOTE, ROUND_CAP, STRING_ARRAY_FOUND,
+};
 use untwist_deobfuscate::string_array::match_string_array;
 
 use super::input::Staged;
@@ -460,6 +462,9 @@ fn superseded(
                 .flat_map(|stage| stage.per_pass.iter().map(|(pass, _)| *pass)),
         )
         .collect();
+    let array_found = site.notes[opened.notes..]
+        .iter()
+        .any(|note| note.message.starts_with(STRING_ARRAY_FOUND));
     let wanted: HashSet<Span> = site.notes[round.notes..opened.notes]
         .iter()
         .filter(|note| note.kind == NoteKind::Refusal)
@@ -469,7 +474,7 @@ fn superseded(
     site.notes
         .drain(round.notes..opened.notes)
         .filter(|note| match (note.kind, note.span) {
-            (NoteKind::Progress, _) => true,
+            (NoteKind::Progress, _) => !(array_found && note.message == NO_STRING_ARRAY_NOTE),
             (NoteKind::Refusal, Some(span)) => !present.contains(&span),
             (NoteKind::Refusal, None) => !judged.contains(note.pass),
         })

@@ -24,6 +24,13 @@ console.log(typeof z);
 const TESTED_ARRAY: &str = "console.log(typeof a);
 ";
 
+const CHECKED_BESIDE_A_HELD_ARRAY: [&str; 4] = [
+    include_str!("data/checked_text/held-guessed-branch.js"),
+    include_str!("data/checked_text/held-guessed-nested-branch.js"),
+    include_str!("data/checked_text/held-guessed-conditional-call.js"),
+    include_str!("data/checked_text/held-used-outside.js"),
+];
+
 const LAYERS: usize = 9;
 const MOST_ROUNDS: usize = 6;
 
@@ -151,4 +158,29 @@ fn arrays_that_every_round_uncovers_stop_at_the_round_limit() {
     );
     assert!(out.code().contains("console.log(b5(0)"), "{}", out.code());
     prints_the_same(&source, out.code());
+}
+
+#[test]
+fn a_checked_text_keeps_its_match_when_the_extra_round_decodes_the_test_around_it() {
+    for source in CHECKED_BESIDE_A_HELD_ARRAY {
+        for unsafe_transforms in [false, true] {
+            prints_the_same(source, run(source, unsafe_transforms).code());
+        }
+    }
+}
+
+#[test]
+fn a_round_that_finds_the_array_takes_back_the_note_that_there_is_none() {
+    let out = run(&format!("{HELD_IN_AN_OBJECT}{READER}"), false);
+    let holds = |text: &str| out.notes.iter().any(|note| note.message.contains(text));
+    assert!(holds("string array found: 3 entries"), "{:?}", out.notes);
+    assert!(!holds("no string array found"), "{:?}", out.notes);
+    let none = run("console.log(1);", false);
+    assert!(
+        none.notes
+            .iter()
+            .any(|note| note.message.contains("no string array found")),
+        "{:?}",
+        none.notes
+    );
 }
