@@ -903,7 +903,7 @@ impl Scan<'_> {
         let literal = key.and_then(literal_key);
         let written = self.judge_write(object, literal);
         let constant = key
-            .filter(|_| literal.is_none())
+            .filter(|_| literal.is_none() && self.may_still_drop())
             .and_then(|key| self.known_key(key));
         if let Some(name) = constant {
             self.owner_written |= owns_a_definer(&name);
@@ -978,6 +978,10 @@ impl Scan<'_> {
         }
         self.visit_checked_member(&call.callee);
         self.visit_arguments(&call.arguments);
+    }
+
+    pub(super) fn may_still_drop(&self) -> bool {
+        self.flow || self.verdict == Builtins::Intact
     }
 
     fn stops_at_a_write(&mut self) -> bool {
