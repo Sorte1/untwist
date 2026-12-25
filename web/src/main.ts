@@ -4,7 +4,7 @@ import './styles/site.css';
 import './styles/layout.css';
 import { byId } from './dom';
 import { Cancelled, Engine, REPORT_EXTRAS } from './engine/engine';
-import { initialState, runCancelled, runFailed, runFinished, runStarted, stagesAdded, stagesClosed, ticked, type AppState, type InputState } from './state';
+import { initialState, runCancelled, runFailed, runFinished, runStarted, splitHinted, stagesAdded, stagesClosed, ticked, type AppState, type InputState } from './state';
 import { FOLDS_MARK, MARK, type StageMark } from './progress';
 import type { RunResult } from './engine/types';
 import { hashSetsLibraries, storedLibraryNames, storeLibraryNames } from './settings/library-pref';
@@ -127,8 +127,16 @@ function starter(store: Store<AppState>, engine: Engine): (input: InputState, fl
     store.update((current) => runStarted(current, performance.now(), flags, input));
     const marks = bufferedMarks(store);
     startClock(store, marks);
-    engine.run(input.text, flags, marks.add, REPORT_EXTRAS, store.get().wasm).then(
-      (result) => deliver(store, marks, result),
+    let answerSplit: (assumed: boolean) => void = () => undefined;
+    const split = new Promise<boolean>((resolve) => {
+      answerSplit = resolve;
+    });
+    engine.run(input.text, flags, marks.add, REPORT_EXTRAS, store.get().wasm, answerSplit).then(
+      async (result) => {
+        await deliver(store, marks, result);
+        const assumed = await split;
+        store.update((current) => splitHinted(current, result, assumed));
+      },
       (error: unknown) => {
         if (!(error instanceof Cancelled)) {
           store.update((current) => runFailed(current, message(error), performance.now()));

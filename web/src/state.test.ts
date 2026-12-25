@@ -11,6 +11,7 @@ import {
   runFinished,
   runStarted,
   skippedLabel,
+  splitHinted,
   stagesAdded,
   stagesClosed,
   statusLabel,
@@ -35,6 +36,24 @@ const result = (overrides: Partial<RunResult> = {}): RunResult => ({
 });
 
 const ready = (): AppState => ({ ...initialState('dark'), engine: 'ready' });
+
+describe('the split hint', () => {
+  it('arrives after the result and only marks the run it belongs to', () => {
+    const shown = result();
+    const done = runFinished(runStarted(ready(), 1000), shown, 1100);
+    expect(done.run.assumedSplit).toBe(false);
+    const hinted = splitHinted(done, shown, true);
+    expect(hinted.run.assumedSplit).toBe(true);
+    expect(splitHinted(done, shown, false)).toBe(done);
+    expect(splitHinted(done, result(), true)).toBe(done);
+  });
+
+  it('is dropped when the next result arrives', () => {
+    const shown = result();
+    const hinted = splitHinted(runFinished(runStarted(ready(), 1000), shown, 1100), shown, true);
+    expect(runFinished(runStarted(hinted, 2000), result(), 2100).run.assumedSplit).toBe(false);
+  });
+});
 
 describe('the stages of a run', () => {
   it('keeps each stage the worker announces while the run goes, and starts empty', () => {
