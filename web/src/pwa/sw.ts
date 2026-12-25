@@ -15,6 +15,10 @@ function precacheRequest(path: string): Request {
   return new Request(new URL(path, scope()), { cache: HASHED.test(path) ? 'default' : 'reload' });
 }
 
+function claimLater(): void {
+  worker.clients.claim().catch(() => undefined);
+}
+
 worker.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(__UNTWIST_PRECACHE__.map(precacheRequest))));
 });
@@ -24,7 +28,7 @@ worker.addEventListener('activate', (event) => {
     caches
       .keys()
       .then((keys) => Promise.all(staleCaches(keys, CACHE).map((key) => caches.delete(key))))
-      .then(() => worker.clients.claim()),
+      .then(claimLater),
   );
 });
 

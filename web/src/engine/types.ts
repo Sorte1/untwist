@@ -57,6 +57,7 @@ export type WorkerRequest =
   | { readonly kind: 'shards'; readonly request: number; readonly results: readonly (FetchedShard | null)[] };
 
 export type WorkerReply =
+  | { readonly kind: 'started' }
   | { readonly kind: 'ready' }
   | { readonly kind: 'stage'; readonly name: string; readonly at: number }
   | { readonly kind: 'fetch-shards'; readonly request: number; readonly shards: readonly CollectionShard[] }

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, test } from './fixtures';
+import { expect, openApp, paste, reloadPage, test } from './fixtures';
 
 const INPUT = '#input-editor';
 const OPTIONS = `${INPUT} .cm-tooltip-autocomplete li`;
@@ -198,7 +198,7 @@ test('hints at the end of a large paste come once the parse gets there', async (
 
   const pasteAndJumpToEnd = async (): Promise<void> => {
     await openApp(page);
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled();
     await paste(page, large);
     await page.keyboard.press('ControlOrMeta+End');

@@ -1,5 +1,5 @@
 import wasmUrl from './pkg/untwist_wasm_bg.wasm?url';
-import RunWorker from './run.worker.ts?worker';
+import runWorkerUrl from './run.worker.ts?worker&url';
 import type { LibraryTablesUsed, RunResult, WorkerReply } from './types';
 import type { SuppliedWasm } from '../wasm/wasm';
 import type { CollectionFiles, FetchedShard } from '../libraries/collection';
@@ -212,7 +212,11 @@ export class Engine {
     if (this.#warm !== null) {
       return this.#warm;
     }
-    const warm = warmWorker(() => new RunWorker(), this.#load());
+    const warm = warmWorker(
+      () => new Worker(runWorkerUrl, { type: 'module' }),
+      this.#load(),
+      async () => (await fetch(runWorkerUrl)).arrayBuffer(),
+    );
     warm.ready.catch(() => {
       if (this.#warm === warm) {
         this.#warm = null;

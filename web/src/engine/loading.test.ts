@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModuleLoader } from './module-loader';
 import { RETRY_PAUSES_MS, retried } from './retry';
+import { QUIET_SECONDS } from './silence';
 import { warmWorker } from './warm-worker';
 
 const MODULE = {} as WebAssembly.Module;
+const QUIET_MS = QUIET_SECONDS * 1000;
+const downloaded = () => Promise.resolve();
 const ALL_TRIES = RETRY_PAUSES_MS.length + 1;
 
 function failing<T>(failures: number, value: T): { readonly task: () => Promise<T>; readonly calls: () => number } {
@@ -97,7 +100,7 @@ describe('ModuleLoader', () => {
 describe('warmWorker', () => {
   it('replaces a worker whose script failed', async () => {
     const { workers, spawn } = spawner(1);
-    const { ready } = warmWorker(spawn, Promise.resolve(MODULE));
+    const { ready } = warmWorker(spawn, Promise.resolve(MODULE), downloaded);
     await vi.runAllTimersAsync();
     expect(await ready).toBe(workers[1]);
     expect(workers.map((worker) => worker.terminated)).toEqual([true, false]);
@@ -105,7 +108,7 @@ describe('warmWorker', () => {
 
   it('starts no new worker after it was stopped', async () => {
     const { workers, spawn } = spawner(Number.POSITIVE_INFINITY);
-    const { ready, stop } = warmWorker(spawn, Promise.resolve(MODULE));
+    const { ready, stop } = warmWorker(spawn, Promise.resolve(MODULE), downloaded);
     const failed = expect(ready).rejects.toThrow('its worker script did not load');
     await vi.advanceTimersByTimeAsync(1);
     stop();
@@ -116,9 +119,94 @@ describe('warmWorker', () => {
 
   it('starts no new worker when the module cannot be loaded', async () => {
     const { workers, spawn } = spawner(0);
-    const failed = expect(warmWorker(spawn, Promise.reject(new Error('no module'))).ready).rejects.toThrow('no module');
+    const failed = expect(warmWorker(spawn, Promise.reject(new Error('no module')), downloaded).ready).rejects.toThrow('no module');
     await vi.runAllTimersAsync();
     await failed;
     expect(workers).toHaveLength(1);
+  });
+});
+
+describe('a worker that gives no sign of life', () => {
+  class QuietWorker extends FakeWorker {
+    constructor() {
+      super(false);
+    }
+
+    override postMessage(): void {}
+
+    say(kind: string): void {
+      this.onmessage?.({ data: { kind } });
+    }
+  }
+
+  function quietSpawner() {
+    const workers: QuietWorker[] = [];
+    const spawn = () => {
+      const worker = new QuietWorker();
+      workers.push(worker);
+      return worker as unknown as Worker;
+    };
+    return { workers, spawn };
+  }
+
+  it('is replaced once its script has been downloaded and it still says nothing', async () => {
+    const { workers, spawn } = quietSpawner();
+    const { ready } = warmWorker(spawn, Promise.resolve(MODULE), downloaded);
+    await vi.advanceTimersByTimeAsync(2 * QUIET_MS - 1);
+    expect(workers).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1 + (RETRY_PAUSES_MS[0] ?? 0));
+    expect(workers).toHaveLength(2);
+    expect(workers[0]?.terminated).toBe(true);
+    workers[1]?.say('ready');
+    expect(await ready).toBe(workers[1]);
+  });
+
+  it('is kept while its script is still being downloaded', async () => {
+    const { workers, spawn } = quietSpawner();
+    let finish: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const { ready } = warmWorker(spawn, Promise.resolve(MODULE), () => slow);
+    await vi.advanceTimersByTimeAsync(20 * QUIET_MS);
+    finish();
+    await vi.advanceTimersByTimeAsync(QUIET_MS - 1);
+    workers[0]?.say('started');
+    await vi.advanceTimersByTimeAsync(20 * QUIET_MS);
+    workers[0]?.say('ready');
+    expect(await ready).toBe(workers[0]);
+    expect(workers).toHaveLength(1);
+  });
+
+  it('is kept while its script cannot be downloaded, and checked again', async () => {
+    const { workers, spawn } = quietSpawner();
+    const { task, calls } = failing(3, undefined);
+    const { ready } = warmWorker(spawn, Promise.resolve(MODULE), task);
+    await vi.advanceTimersByTimeAsync(4 * QUIET_MS);
+    expect(calls()).toBe(4);
+    expect(workers).toHaveLength(1);
+    workers[0]?.say('ready');
+    expect(await ready).toBe(workers[0]);
+  });
+
+  it('is kept while the module loads, however long that takes, once it has started', async () => {
+    const { workers, spawn } = quietSpawner();
+    const download = vi.fn(downloaded);
+    const { ready } = warmWorker(spawn, new Promise(() => undefined), download);
+    workers[0]?.say('started');
+    await vi.advanceTimersByTimeAsync(100 * QUIET_MS);
+    expect(workers).toHaveLength(1);
+    expect(download).not.toHaveBeenCalled();
+    workers[0]?.say('ready');
+    expect(await ready).toBe(workers[0]);
+  });
+
+  it('is not checked any more after it was stopped', async () => {
+    const { workers, spawn } = quietSpawner();
+    const download = vi.fn(downloaded);
+    warmWorker(spawn, Promise.resolve(MODULE), download).stop();
+    await vi.advanceTimersByTimeAsync(10 * QUIET_MS);
+    expect(workers).toHaveLength(1);
+    expect(download).not.toHaveBeenCalled();
   });
 });

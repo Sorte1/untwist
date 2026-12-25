@@ -1,6 +1,6 @@
 export const RETRY_PAUSES_MS: readonly number[] = [400, 1200, 3000];
 
-function pause(ms: number): Promise<void> {
+export function pause(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
