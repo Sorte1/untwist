@@ -441,7 +441,7 @@ mod tests {
         let notes = vec![
             "note: inline-decoded-strings: no checksum could be extracted from the rotator; interpreting it directly".to_string(),
             "note: self-defending: a call controller was found but a reference to it survives outside the statements this pass removes".to_string(),
-            "note: pipeline: a self-defending check that reads a function's own source survived; the function it reads was printed on one line".to_string(),
+            "note: pipeline: a self-defending check that reads a function's own source survived; a function of the shape such a check reads was printed on one line".to_string(),
             "note: inline-decoded-strings: a decoder of the unit is used other than as the callee of a call, so".to_string(),
         ];
         assert_eq!(
