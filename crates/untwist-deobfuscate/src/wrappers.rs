@@ -58,6 +58,7 @@ struct AliasSearch<'s> {
     statement: Span,
     units: MachineryDepth,
     machinery: FxHashSet<SymbolId>,
+    foreign: FxHashSet<SymbolId>,
     found: Vec<AliasSite>,
     forms: AliasForms,
 }
@@ -93,6 +94,7 @@ impl<'s> AliasSearch<'s> {
             statement: Span::empty(0),
             units: MachineryDepth::every_unit(),
             machinery: FxHashSet::default(),
+            foreign: FxHashSet::default(),
             found: Vec::new(),
             forms: AliasForms::default(),
         }
@@ -105,13 +107,15 @@ impl<'s> AliasSearch<'s> {
     fn finish_with_forms(self) -> (Vec<AliasSite>, AliasForms) {
         let Self {
             machinery,
+            foreign,
             mut found,
             keeps_machinery,
             mut forms,
             ..
         } = self;
         if !keeps_machinery {
-            found.retain(|site| !machinery.contains(&site.symbol));
+            found
+                .retain(|site| !machinery.contains(&site.symbol) || foreign.contains(&site.symbol));
             forms
                 .objects
                 .retain(|site| !machinery.contains(&site.symbol));
@@ -183,6 +187,9 @@ impl<'a> Member<'a> for AliasSearch<'_> {
             return (false, Span::default());
         };
         if let Some(source) = alias_source(init, self.scoping) {
+            if self.units.foreign(self.scoping.symbol_name(source)) {
+                self.foreign.insert(symbol);
+            }
             self.found.push(AliasSite {
                 symbol,
                 source,
@@ -282,12 +289,14 @@ fn alias_scans(
     program: &Program<'_>,
     cx: &mut Cx<'_, '_>,
     (shares, keeps_machinery): (bool, bool),
+    decoder_units: FxHashMap<usize, usize>,
 ) -> (Vec<AliasSite>, AliasForms, DeclarationSearch, LentOrder) {
     let mark = sharing_mark(shares, program, cx);
     let (order, (sites, forms), declarations) = {
         let scoping = cx.scoping();
         let search = AliasSearch {
             keeps_machinery,
+            units: MachineryDepth::owned_by(decoder_units),
             ..AliasSearch::new(scoping)
         };
         let member = Fused::new(search, DeclarationSearch::default());
@@ -326,6 +335,7 @@ struct DecoderTargets<'a> {
     lazy: FxHashMap<SymbolId, bool>,
     homes: FxHashMap<SymbolId, ScopeId>,
     speculated: Vec<Ident<'a>>,
+    units: FxHashMap<usize, usize>,
 }
 
 fn decoder_targets<'a>(program: &Program<'_>, cx: &Cx<'a, '_>) -> DecoderTargets<'a> {
@@ -374,11 +384,16 @@ fn decoder_targets<'a>(program: &Program<'_>, cx: &Cx<'a, '_>) -> DecoderTargets
         targets.remove(&symbol);
     }
     lazy.retain(|symbol, _| targets.contains_key(symbol));
+    let units = match cx.opts.unsafe_transforms && stamped.arrays.len() > 1 {
+        true => crate::bridge::decoder_units_in(&stamped),
+        false => FxHashMap::default(),
+    };
     DecoderTargets {
         names: targets,
         lazy,
         homes,
         speculated,
+        units,
     }
 }
 
@@ -939,16 +954,16 @@ fn variable_alias_plan<'a>(
     wanted: AliasTargets<'_>,
 ) -> VariablePlan<'a> {
     let mut plan = VariablePlan::default();
-    let (mut targets, lazy, speculated, keeps_machinery) = match wanted {
+    let (mut targets, lazy, speculated, units, keeps_machinery) = match wanted {
         AliasTargets::Decoders => {
             let found = decoder_targets(program, cx);
             let lazy = (found.lazy, found.homes);
-            (found.names, lazy, found.speculated, false)
+            (found.names, lazy, found.speculated, found.units, false)
         }
         AliasTargets::Wrappers(kept) => {
             let targets = wrapper_targets(cx, kept);
             let lazy = (FxHashMap::default(), FxHashMap::default());
-            (targets, lazy, Vec::new(), true)
+            (targets, lazy, Vec::new(), FxHashMap::default(), true)
         }
     };
     if targets.is_empty() {
@@ -958,8 +973,12 @@ fn variable_alias_plan<'a>(
         plan.decoders = targets.keys().copied().collect();
     }
 
-    let (mut sites, forms, declarations, order) =
-        alias_scans(program, cx, (shares && !keeps_machinery, keeps_machinery));
+    let (mut sites, forms, declarations, order) = alias_scans(
+        program,
+        cx,
+        (shares && !keeps_machinery, keeps_machinery),
+        units,
+    );
     if call_checks_apply(cx.opts) {
         let site = |site: &AliasSite| (site.statement, [site.symbol]);
         refuse_annex_b_bindings(&mut sites, site, program, cx);

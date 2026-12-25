@@ -30,6 +30,8 @@ const DECODED_UNDER_UNSAFE: &[&str] = &[
     "round-unlocked-console",
     "braced-controller-lock",
     "wrapper-in-inner-decoder",
+    "alias-in-inner-decoder",
+    "alias-in-inner-rotator",
     "strict-block-wrapper",
     "block-wrapper-dead-write",
     "cfo-escape-in-branch",
@@ -164,6 +166,40 @@ fn dead_code_and_control_flow_cases_print_the_source_output_under_unsafe() {
             expected.is_ok() && expected == actual,
             "{label}: {expected:?} vs {actual:?}"
         );
+    }
+}
+
+#[test]
+fn control_an_inner_rotator_holding_code_that_is_not_the_template_is_kept_under_unsafe() {
+    let source = read("alias-in-inner-rotator.js");
+    let edited = source.replace("[Yp('0x134','PSCo'),'warn'", "[Yp('0x134','PSCo'),'warns'");
+    assert_ne!(edited, source);
+    let output = unsafe_lane(&edited);
+    assert!(output.contains("[\"log\", \"warns\""), "{output}");
+    assert!(output.contains("shift()"), "{output}");
+    prints_the_same(&edited, &output);
+}
+
+#[test]
+fn control_an_inner_rotator_that_runs_before_the_outer_one_keeps_its_outer_calls_under_unsafe() {
+    let source = "(function(m,n){var g=function(){const r=b;console.log(r(0));};g();var f=m();while(true){try{if(parseInt(f[0])===n)break;else f.push(f.shift());}catch(e){f.push(f.shift());}}})(p,7);
+(function(m,n){var f=m();while(true){try{if(parseInt(f[0])===n)break;else f.push(f.shift());}catch(e){f.push(f.shift());}}})(a,9);
+function a(){var h=['s1','s2','9s0'];a=function(){return h;};return a();}
+function b(c,d){var e=a();return e[c];}
+function p(){var h=['u1','7u','u2'];p=function(){return h;};return p();}
+function q(i){var e=p();return e[i];}
+console.log(q(0));console.log(b(0));console.log(b(1));
+";
+    let output = unsafe_lane(source);
+    assert!(!output.contains("console.log(\"9s0\")"), "{output}");
+    prints_the_same(source, &output);
+}
+
+#[test]
+fn control_an_alias_in_an_inner_rotator_or_decoder_prints_like_node_by_default() {
+    for label in ["alias-in-inner-rotator", "alias-in-inner-decoder"] {
+        let source = read(&format!("{label}.js"));
+        prints_the_same(&source, &default_code(&source));
     }
 }
 
