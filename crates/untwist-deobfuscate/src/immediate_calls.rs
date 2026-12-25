@@ -265,13 +265,6 @@ fn replacement<'a>(call: &mut CallExpression<'a>, cx: &Cx<'a, '_>) -> Option<Exp
     inlined_operation(call, operator, cx)
 }
 
-fn entered() -> Interest {
-    Interest::ENTER_PROGRAM
-        | Interest::ENTER_STATEMENT
-        | Interest::ENTER_EXPRESSION
-        | Interest::EXIT_FUNCTION
-}
-
 impl<'a> Pass<'a> for InlineImmediateCalls {
     fn name(&self) -> &'static str {
         PASS
@@ -286,7 +279,11 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         if !self.armed {
             return exit.on_expressions(ACTED_ON_EXPRESSIONS);
         }
-        (entered() | exit)
+        (Interest::ENTER_PROGRAM
+            | Interest::ENTER_STATEMENT
+            | Interest::ENTER_EXPRESSION
+            | Interest::EXIT_FUNCTION
+            | exit)
             .on_expressions(PRINTING_EXPRESSIONS)
             .on_statements(ENTERED_STATEMENTS)
     }
@@ -295,7 +292,10 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         if self.armed {
             Interest::NONE
         } else {
-            entered()
+            Interest::ENTER_PROGRAM
+                | Interest::ENTER_STATEMENT
+                | Interest::ENTER_EXPRESSION
+                | Interest::EXIT_FUNCTION
         }
     }
 
