@@ -135,6 +135,12 @@ fixture that then joins the differential.
   Proving the input text single-line would need a walk on every row and the arena kept alive across
   the reflow; obfuscator.io never emits the template multi-line or spaced. A span-based check that
   rides an existing walk could lift this premise.
+- **Known gap: an input that fails its own state check may finish in the output, in both lanes.** The premise above
+  covers a `newState` function that is only spaced or broken over lines differently. The same happens where a second
+  layer rewrote that function (`function(){return t['c' + 'W'];}`): the G2 regex fails, and the input fills the heap
+  until node stops it or it throws `RangeError: Invalid array length`. Untwist resolves the word and prints the
+  function as the regex expects, or removes the check with the decoder, so the program ends normally
+  (`rnd003-n3--functions` of `tools/obfuscated/sweep.mjs`). 0.9.0 does the same.
 - **A G1 check whose read target would still print across lines passes the input through.**
   The G1 templates above are a recogniser, so a near-miss used to leave the target across lines
   and the output hung (javascript-obfuscator 5.10.1 with dead-code injection, R51-SD). Every input
@@ -161,7 +167,8 @@ fixture that then joins the differential.
   prints across lines (or one it cannot find), so the reformatted output would hang where the
   input runs; it is passed through unchanged". The tree walk that finds readers is unchanged; the
   second parse runs only for programs that hold one. A controller written as an arrow (terser's
-  `unsafe_arrows`) is not a template, so those programs are passed through.
+  `unsafe_arrows`) is not a template, so those programs are passed through. A target can still be
+  missed: see the known gap on deeply nested self-defending checks below.
   Older obfuscator.io lines (0.x) also test, inside the same `c(this, cb)` callback, that a bait
   `function () { return "\x77\x69…"; }` keeps its hex escapes; no reprint keeps a string's
   escapes, so a callback holding a parameterless function returning `"window"` (assigned or called
@@ -195,6 +202,33 @@ fixture that then joins the differential.
   When a stage panics, the tree printed instead is checked too. A source check of another shape
   (another obfuscator's, or a read through a member such as `F.toString()` outside G1) is not
   seen; see the next item.
+- **Known gap: a self-defending check nested deeply in injected dead code can make the default lane's output hang.**
+  The function a G1 check reads is recognised only up to four nested `if` or block levels inside its controller. When
+  injected dead code nests it deeper, it is printed on several lines. The input is not passed through either if
+  another function of that controller was recognised and is on one line, because that counts as enough. The check's
+  regular expression then backtracks, and the output hangs before it prints anything. In
+  `tools/obfuscated/sweep.mjs` with seed 71 this happened in 4 of the 1,112 cases that ran, all with three layers:
+  `rnd019-n3--classes`, `rnd019-n3--console-test`, `rnd019-n3--empty-log` and `rnd028-n3--console-test`. The first
+  three inputs print their lines and exit; the last prints its line and keeps running. In `rnd019-n3--console-test`,
+  putting that one function on one line makes the output print what the input prints. 0.9.0 hangs on the same four.
+  Workaround: `--unsafe`, for input that meets its premises; it decodes all four.
+- **Known gap: a self-defending check minified with uglify-js can make the output loop.** When the minifier folds the
+  check's run-once wrapper into a single `return x = flag ? … : …, flag = !1, x`, the function the check reads is
+  printed on several lines, and its regular expression backtracks. This happens in every lane,
+  `--no-deobfuscate --no-unminify` included, and no note warns about it: the report can still say that other functions
+  were printed on one line (`GUARD_ON_ONE_LINE`). It was found in three generated files (javascript-obfuscator 0.28.5,
+  1.12.1 and 2.9.6, `target: "browser-no-eval"`, with control-flow flattening and dead-code injection). 0.9.0 does the
+  same. No Untwist option avoids it. Workaround: print the output on one line with a minifier such as terser before
+  running it; renaming and compression are not needed. All three files then print what the input prints.
+- **Known gap: obfuscator.io's one-line check around its string decoder changes result.** The decoder's self-defending
+  code runs only if `("" + function () { return 0; }).indexOf("\n") === -1`. The function is on one line in the input
+  and is printed on several lines, so the output skips `new X(decoder).check()`. With one layer that has no visible
+  effect. With two or more layers, an outer layer can put its console disable inside `X`; the output then skips it, and
+  prints lines until another layer's block runs. In a set of 80 files with two or three layers that each disable the
+  console, 10 default-lane outputs print more than the input, and all 10 print what the input prints once the check
+  passes. Under `--unsafe` the same holds for 2 of the 80; the other `--unsafe` outputs that print only part of the
+  source's lines have another cause (see the known gap on console-disabling layers in
+  [deobfuscate.md](deobfuscate.md)). 0.9.0 does the same.
 - **Function source text is not kept (the printer premise).** Untwist's output is a new spelling
   of the program in every mode, `--no-deobfuscate --no-unminify` included, so
   `Function.prototype.toString`, `String(f)`, `"" + f` and template substitutions of a function
@@ -224,3 +258,6 @@ fixture that then joins the differential.
   assignment to `eval` or a duplicate parameter in strict code, a redeclared `let`, an undefined label, ...), a
   `.mjs` input that does not parse as a module, and a `.js` input that redeclares a wrapper name as above and does
   not parse as a module either. Untwist does not deobfuscate such a text, since node never runs any of it.
+- **Known gap: the compact print style writes `c < /r/` as `c</r/`.** That is valid JavaScript, but TypeScript
+  rejects it in a file with JSX syntax. Only a program that prints through `untwist_core::print` with
+  `PrintStyle::Compact` sees it: the CLI, the playground and the `untwist` library print the pretty style.

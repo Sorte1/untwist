@@ -17,15 +17,18 @@
   the two are equal — which is still `0 == 0` for a wrapper nothing calls, so every the reference deobfuscator
   fixture behaves identically — and otherwise keeps the declaration and emits a note naming the
   counts.
-- **Only `dead-code` is `Safety::Unsafe`.** The reference deobfuscator tags `deobfuscate`,
+- **No pass of the deobfuscate crate is `Safety::Unsafe`, `dead-code` included.** The reference deobfuscator tags `deobfuscate`,
   `inline-decoder-wrappers`, `inline-decoded-strings` and `dead-code` as unsafe, but its
   `applyTransform`/`applyTransformAsync` never filter on the tag — there, the tag is
   documentation. Untwist's `PassGroup::new` *does* filter
   (`crates/untwist-core/src/pass/group.rs:18`), so tagging the decoding passes `Unsafe` would
   silently disable deobfuscation in the default configuration. Every pass in the deobfuscate
-  stage is therefore `Safety::Safe`, and `cargo xtask diff-deobfuscate` runs Untwist with
-  `--unsafe` so `dead-code` and `template-literals` participate the way the reference deobfuscator applies them
-  unconditionally.
+  stage is therefore `Safety::Safe`, and so is `dead-code`, which runs in the cleanup stage. Both lanes
+  remove a branch whose test is settled by literals (`if (false)`, `if ("a" === "b")`, `while (false)`, and
+  the `?:`, `&&` and `||` forms), keep the test's side effects and keep a `var` the branch declares. The
+  default lane leaves a dead branch that declares a function (`if ("a" === "b") { function g() {} }`),
+  which `--unsafe` removes. `cargo xtask diff-deobfuscate` runs Untwist with `--unsafe` so that
+  `template-literals` participates the way the reference deobfuscator applies it unconditionally.
 - **An alias declaration is only removed when its shape is unambiguous**. Untwist
   removes a `var alias = decoder` declaration only when the alias symbol has no redeclaration,
   is declared exactly once by a single-declarator variable declaration, and that declaration is
@@ -797,7 +800,10 @@
   `debug-protection: a block registered through a call controller or another debug protection
   may still run, so the default lane keeps it, and this debug protection was kept with it …`: the
   default lane keeps a protection that may still run. A controller that the shape check does not
-  recognise (for example one whose `apply` key is still encoded) counts as kept. A debug
+  recognise (for example one whose `apply` key is still encoded) counts as kept. This rule only covers
+  protections that are removed. A kept console disable can still run later than in the input, or not
+  at all, when a check on a function's line breaks skips the code around it: see the known gap on
+  obfuscator.io's one-line check in [codegen.md](codegen.md). A debug
   protection or call controller declared at the top level of a classic script is kept when code
   that may hold the global object may reach or list its name (`debug-protection: a debug
   protection function is a top-level name of a classic script, and code that may hold the global
@@ -905,9 +911,8 @@
   a call of one of its function properties with literal arguments, the receiver resolved by
   symbol so a same-named binding in another scope decides nothing, inlined and
   folded. A test with no reference to the candidate, a bare `"xx" === "yy"` among them, is
-  never decided by this pass in any mode: removing such a branch is `dead-code`'s job, and
-  `dead-code` is the crate's only `Safety::Unsafe` pass, so a user who withholds `--unsafe`
-  gets no branch removal. A write inside a statement that is not itself wholly
+  never decided by this pass in any mode: removing such a branch is `dead-code`'s job, which
+  runs in both lanes. A write inside a statement that is not itself wholly
   dead is left in place and noted, and a write or escape outside every dead branch refuses
   the candidate with a note of its own. The conservative comparison mode never takes this route.
   Under `--unsafe`, when the program passes a string-array decoder to a member call, or declares
@@ -1757,3 +1762,56 @@
   `fixtures/untranspile/ts/generators.es5.js`) and the stack-trace premise of the README
   (a program that prints `e.stack` sees the output's file name and line numbers, in both
   lanes). On those inputs the default lane kept the protections and printed what the input prints.
+- **Known gap: some obfuscator.io output with three layers does not decode fully.** Seeds 52 and 53 of
+  `tools/obfuscated/sweep.mjs` give four such cases on 0.10.0. Under `--unsafe`, `pw008-n3--greeting` (seed 52) keeps a
+  string array and self-defending code, and `rnd005-n3--greeting` (seed 52) and `pw020-n3--greeting` (seed 53) keep
+  the console protection too. In the default lane, `pw021-n3--objects` (seed 52) keeps machinery that `--unsafe`
+  removes. All four outputs run like the input.
+- **Known gap: some obfuscator.io files with several console-disabling layers stay partly encoded under `--unsafe`.**
+  They keep string-array machinery and the console protection. One cause is a rotator that reads or writes something
+  other than its own bindings, the string array and its decoders: its effect is not proven, so the calls of that
+  string array stay. Repeat it with `tools/obfuscated/sweep.mjs --filter '^rnd' --random 40 --seed 71`, case
+  `rnd004-n3--objects`. This is not a single case: with that case's options (without `renameProperties` and
+  `numbersToExpressions`) on one small program and 40 seeds each,
+  31 of 40 two-layer files and 35 of 40 three-layer files stayed partly encoded, the same number as with 0.9.0.
+  The output of such a file can print only part of the source's lines. `--unsafe` judges each controller on its own,
+  so it can remove one layer's console disable and keep another's, and the program then prints lines until the kept
+  block runs. In 18 of the same 80 files the output prints more than the input but not all of the source, with 0.9.0
+  too. Two of the 18 print what the input prints once obfuscator.io's one-line check passes
+  (see [codegen.md](codegen.md)).
+- **Known gap: an error message can name the string decoder instead of its wrapper, in both lanes.** When a program
+  fails by calling a missing method, the error message may name the string decoder, or show the string it returned,
+  where the input's message names a wrapper or alias of the decoder. With `function w(x) { return dec(x - 5); }`, a
+  failing `o[w(n)]()` says `o[dec(...)] is not a function` where the input said `o[w(...)] is not a function`, and
+  `o[w(106)]()` says `o.missing is not a function` when the call decodes to `"missing"`. The error type and the place
+  where it is thrown stay the same. No premise covers this. 0.9.0 does it too.
+- **Known gap: arrow functions inside a kept obfuscator.io debug protection can make the program loop forever, in both
+  lanes.** The protection looks for `function (` in the source text of its own function. When dead code or another
+  layer keeps the protection in the output, `function-to-arrow` can rewrite the only nested function that matched, the
+  check fails, and the program enters an endless loop before it has printed all its lines. In the generated files of
+  `tools/obfuscated/sweep.mjs` with seeds 71 to 75 this happened in 8 cases, all under `--unsafe`. In three of them (`rnd018-n3--objects`,
+  seed 72; `rnd039-n2--functions` and `rnd039-n2--console-test`, seed 74) the output prints nothing where the input
+  prints its lines, and `--disable function-to-arrow` makes it print what the input prints. The inputs of the other
+  five disable the console and print nothing; there the output prints more of the source's lines with
+  `--disable function-to-arrow` than without it. The default lane can be affected too, because a function bound to a
+  constant that is only ever called becomes an arrow in every lane. We have seen that only in a small hand-written
+  file: a checker that holds `const trap = function () { while (true) {} }; return trap();` and is returned by the
+  function around it. Testing its text against `function *\( *\)` gives `true` in the input and `false` in the output
+  of both lanes, and `true` again with `--disable function-to-arrow`. 0.9.0 does the same in all of these.
+- **Known gap: removing dead code inside a kept obfuscator.io debug protection can make the program loop forever, in both
+  lanes.** The protection tests the text of its own inner function against `function *\( *\)`. The only match can sit
+  in an injected dead branch, for example when uglify-js has named the inner function `f(e)`. The `dead-code` pass
+  removes that branch, the check fails, and the output loops. It does not take a minifier: a small hand-written file
+  whose only match is `if (false) { return function () {}; }` gives `true` in the input, `false` in the output of both
+  lanes, and `true` with `--disable dead-code`. We have seen the loop in generated files of javascript-obfuscator
+  0.18.8, 0.20.4, 0.23.2 and 0.28.5, all minified with uglify-js (`target: "browser-no-eval"`, debug protection and
+  dead-code injection). The inputs run, and the outputs loop in both lanes:
+  - With `--disable dead-code` the default lane's output runs for all four. Under `--unsafe` it is enough for the
+    files from 0.18.8 and 0.23.2 that we tried; those from 0.20.4 and 0.28.5 also need `--disable function-to-arrow`
+    (the gap above).
+  - With self-defending on as well, a file from 0.28.5 also runs into the uglify-js gap in [codegen.md](codegen.md):
+    its output has to be reprinted on one line with terser too, in both lanes. A file from 0.18.8 with self-defending
+    ends with a stack overflow in node, as input and as the default lane's output; its `--unsafe` output loops, and
+    prints the source's lines with `--disable dead-code`.
+
+  0.9.0 does the same in all of these.
