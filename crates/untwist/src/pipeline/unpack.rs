@@ -4,7 +4,7 @@ use untwist_core::ast_util::respan::reset_synthetic_spans;
 use untwist_core::clock::StageInstant as Instant;
 use untwist_core::parse::SourceType;
 use untwist_core::pass::{Note, NoteKind, StopReason};
-use untwist_core::reflow::{GuardRecord, PendingReaders};
+use untwist_core::reflow::{GuardRecord, LineTests, PendingReaders};
 use untwist_core::semantic::assume_shared_globals;
 use untwist_core::source_map::{self, Mapped, Origins, OwnedSourceMap, Recording, Through};
 
@@ -44,6 +44,11 @@ pub(super) struct PendingMap {
     input: Option<usize>,
 }
 
+struct ModuleChecks {
+    readers: PendingReaders,
+    line_tests: LineTests,
+}
+
 type PendingMaps = Vec<Option<PendingMap>>;
 
 impl Pipeline {
@@ -78,10 +83,13 @@ impl Pipeline {
             let (bundle, pending, readers) =
                 self.unpack_in_arena(codes, (guard, prior.goals), stages, notes)?;
             let (mut bundle, tally) = bundle.reflowed(prior.guards);
+            for (module, printed) in readers.iter().zip(&mut bundle.modules) {
+                printed.code = module.line_tests.join(std::mem::take(&mut printed.code));
+            }
             let unguarded = readers
                 .iter()
                 .zip(&bundle.modules)
-                .any(|(module, printed)| module.unguarded(&printed.code));
+                .any(|(module, printed)| module.readers.unguarded(&printed.code));
             if unguarded || readers.len() != bundle.modules.len() {
                 notes.push(Note {
                     pass: "pipeline",
@@ -122,7 +130,7 @@ impl Pipeline {
         ((guard, unbundled), goals): ((FinalTextGuard, bool), &[bool]),
         stages: &mut Vec<StageReport>,
         notes: &mut Vec<Note>,
-    ) -> Option<(BundleOutput, PendingMaps, Vec<PendingReaders>)> {
+    ) -> Option<(BundleOutput, PendingMaps, Vec<ModuleChecks>)> {
         self.options.progress(Progress::StageBegins("unpack"));
         if unbundled {
             return unpack_nothing(codes, guard, stages, notes);
@@ -154,7 +162,11 @@ impl Pipeline {
         let readers = bundle
             .modules
             .values()
-            .map(|module| PendingReaders::of(module.program()))
+            .zip(&unreflowed.modules)
+            .map(|(module, printed)| ModuleChecks {
+                readers: PendingReaders::of(module.program()),
+                line_tests: LineTests::of(module.program(), &printed.code),
+            })
             .collect();
         let pending = match recording {
             Some(recording) => module_maps(&mut bundle, &texts, &recording.finish()),
@@ -265,7 +277,7 @@ fn unpack_nothing<T: AsRef<str>>(
     guard: FinalTextGuard,
     stages: &mut Vec<StageReport>,
     notes: &mut Vec<Note>,
-) -> Option<(BundleOutput, PendingMaps, Vec<PendingReaders>)> {
+) -> Option<(BundleOutput, PendingMaps, Vec<ModuleChecks>)> {
     if !codes.iter().all(|code| guard_admits(guard, code.as_ref())) {
         refuse_final_texts(notes, FinalTextRefusal::TooDeep);
         return None;
