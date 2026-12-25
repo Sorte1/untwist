@@ -1,3 +1,4 @@
+use crate::exact_constant::is_exact_number;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
@@ -533,8 +534,9 @@ impl<'s, 'a> Fresh<'s, 'a> {
             ),
             Expression::BinaryExpression(binary) => match binary.operator {
                 BinaryOperator::Addition => {
-                    self.numeric_at(&binary.left, next, assumed)
-                        && self.numeric_at(&binary.right, next, assumed)
+                    (self.numeric_at(&binary.left, next, assumed)
+                        && self.numeric_at(&binary.right, next, assumed))
+                        || is_exact_number(expr)
                 }
                 operator => operator.is_arithmetic() || operator.is_bitwise(),
             },

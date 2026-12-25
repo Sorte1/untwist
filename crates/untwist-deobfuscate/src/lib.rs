@@ -31,6 +31,7 @@ mod domain_lock;
 pub mod driver;
 mod error_text;
 pub mod evaluate_globals;
+mod exact_constant;
 mod exits;
 mod flag_home;
 pub mod fold_chains;

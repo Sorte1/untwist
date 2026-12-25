@@ -17,6 +17,7 @@ use untwist_core::parse::{parse_with, SourceType};
 use untwist_core::semantic::build_scoping;
 use untwist_eval::value::JsString;
 
+use crate::exact_constant::{exact_constant, Exact};
 use crate::protection_proxies::{Proxies, Proxy};
 
 pub(crate) type Decoded<'k> = Option<&'k FxHashMap<Span, &'k JsString>>;
@@ -253,12 +254,18 @@ impl Shape<'_> {
         }
     }
 
-    fn number(&mut self, literal: &NumericLiteral<'_>) {
+    fn number(&mut self, value: f64) {
         if self.any_number {
             self.text.push_str(" #");
         } else {
-            let _ = write!(self.text, " {:x}", literal.value.to_bits());
+            let _ = write!(self.text, " {:x}", value.to_bits());
         }
+    }
+
+    fn number_literal(&mut self, value: f64) {
+        self.text.push_str("(NumericLiteral");
+        self.number(value);
+        self.text.push(')');
     }
 
     fn declaration_kind(&mut self, kind: VariableDeclarationKind) {
@@ -276,7 +283,7 @@ impl Shape<'_> {
             AstKind::IdentifierReference(it) => self.reference(it),
             AstKind::IdentifierName(it) => self.tag(it.name.as_str()),
             AstKind::StringLiteral(it) => self.tag(js_text(it.value)),
-            AstKind::NumericLiteral(it) => self.number(it),
+            AstKind::NumericLiteral(it) => self.number(it.value),
             AstKind::BooleanLiteral(it) => self.tag(it.value),
             _ => return false,
         }
@@ -404,6 +411,11 @@ impl<'a> VisitJs<'a> for Shape<'_> {
         if let Some(text) = self.decoded_text(it) {
             return self.literal(&text);
         }
+        match exact_constant(it) {
+            Some(Exact::Number(value)) => return self.number_literal(value),
+            Some(Exact::Text(text)) => return self.literal(&text),
+            None => {}
+        }
         walk_js::walk_expression(self, it);
     }
 
@@ -414,7 +426,10 @@ impl<'a> VisitJs<'a> for Shape<'_> {
     }
 
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
-        match self.decoded_text(&it.expression) {
+        let key = self
+            .decoded_text(&it.expression)
+            .or_else(|| joined_name(&it.expression));
+        match key {
             Some(key) => self.static_member(it, &key),
             None => walk_js::walk_computed_member_expression(self, it),
         }
@@ -456,6 +471,13 @@ impl<'a> VisitJs<'a> for Shape<'_> {
             self.visit_expression(expression);
             self.text.push(')');
         }
+    }
+}
+
+fn joined_name(key: &Expression<'_>) -> Option<String> {
+    match exact_constant(key)? {
+        Exact::Text(name) if is_identifier_name(&name) => Some(name),
+        _ => None,
     }
 }
 
