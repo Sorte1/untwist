@@ -147,7 +147,8 @@ type FoldedHandOut<'k, 'a> = (&'k str, &'k ConditionalExpression<'a>, &'k Expres
 
 fn folded_hand_outs<'k, 'a>(statement: &'k Statement<'a>) -> Vec<FoldedHandOut<'k, 'a>> {
     let mut found = Vec::new();
-    let mut pending: Vec<&Expression<'a>> = returned(statement).into_iter().collect();
+    let mut pending: Vec<&Expression<'a>> =
+        returned(statement).filter(may_fold).into_iter().collect();
     while let Some(expr) = pending.pop() {
         match expr.without_parentheses() {
             Expression::ConditionalExpression(branch) => {
@@ -162,6 +163,13 @@ fn folded_hand_outs<'k, 'a>(statement: &'k Statement<'a>) -> Vec<FoldedHandOut<'
         }
     }
     found
+}
+
+fn may_fold(expr: &&Expression<'_>) -> bool {
+    matches!(
+        expr.without_parentheses(),
+        Expression::ConditionalExpression(_) | Expression::SequenceExpression(_)
+    )
 }
 
 fn folded_hand_out<'k, 'a>(steps: &'k [Expression<'a>]) -> Option<FoldedHandOut<'k, 'a>> {
