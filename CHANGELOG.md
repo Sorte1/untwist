@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-25
+
 ### Fixed
 
 - `cargo install untwist-cli` builds again. Without `--locked` it picked a newer `rmcp-macros` than
