@@ -20,6 +20,8 @@ pub struct SharedGlobals {
     pub named_inputs: FxHashMap<String, usize>,
     pub keyed_elsewhere: FxHashSet<String>,
     pub unknown_globals_input: Option<usize>,
+    pub window_escapes_elsewhere: bool,
+    pub window_written_elsewhere: bool,
 }
 
 impl SharedGlobals {
@@ -34,6 +36,8 @@ impl SharedGlobals {
             && !self.names_read_elsewhere
             && !self.every_lexical_elsewhere
             && self.lexical_elsewhere.is_empty()
+            && !self.window_escapes_elsewhere
+            && !self.window_written_elsewhere
     }
 
     pub fn foreign_only(self) -> Self {
@@ -161,6 +165,18 @@ pub fn every_global_foreign() -> bool {
             .as_ref()
             .is_some_and(|shared| shared.every_foreign)
     })
+}
+
+pub fn window_escapes_elsewhere() -> bool {
+    in_shared(|shared| shared.window_escapes_elsewhere)
+}
+
+pub fn window_written_elsewhere() -> bool {
+    in_shared(|shared| shared.window_written_elsewhere)
+}
+
+fn in_shared(holds: impl Fn(&SharedGlobals) -> bool) -> bool {
+    SHARED_GLOBALS.with(|cell| cell.borrow().as_deref().is_some_and(holds))
 }
 
 pub fn other_inputs_given() -> bool {

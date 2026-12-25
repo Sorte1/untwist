@@ -13,7 +13,7 @@ use untwist_eval::stack;
 
 use super::global_keys::reads_unknown_globals;
 use super::global_writes::{global_writes, GlobalWrites, EVERY_ROOT};
-use untwist_core::semantic::builtins::{self, Builtins};
+use untwist_core::semantic::builtins::{self, Builtins, WindowFlow};
 
 struct Seen {
     script: bool,
@@ -22,16 +22,29 @@ struct Seen {
     free: HashSet<String>,
     written: HashSet<String>,
     global_written: GlobalWrites,
+    replaces_any_global: bool,
     keys: HashSet<String>,
     readable: bool,
     names_read: bool,
     reads_unknown_globals: bool,
     builtins: Builtins,
+    window: WindowFlow,
+    joined: Halves,
+}
+
+#[derive(Clone, Copy, Default)]
+struct Halves {
+    escapes: bool,
+    written: bool,
 }
 
 impl Seen {
     fn names(&self, name: &str) -> bool {
         self.free.contains(name) || (self.script && self.bound.contains(name))
+    }
+
+    fn reaches(&self, name: &str) -> bool {
+        self.names(name) || self.global_written.names.contains(name) || self.keys.contains(name)
     }
 
     fn named(&self) -> impl Iterator<Item = &str> {
@@ -57,11 +70,18 @@ fn unreadable() -> Seen {
         free: HashSet::new(),
         written: HashSet::new(),
         global_written: GlobalWrites::default(),
+        replaces_any_global: true,
         keys: HashSet::new(),
         readable: false,
         names_read: true,
         reads_unknown_globals: true,
         builtins: Builtins::Unknown,
+        window: WindowFlow {
+            escapes: true,
+            written: true,
+            ..WindowFlow::default()
+        },
+        joined: Halves::default(),
     }
 }
 
@@ -73,14 +93,15 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
     let parsed = parse_program(&alloc, source);
     let scoping = build_scoping(&parsed.program).scoping;
     let module = parsed.program.source_type.is_module();
-    let builtins = {
+    let (builtins, window) = {
         let beside_scripts = SharedGlobals {
             other_scripts: true,
             ..SharedGlobals::default()
         };
         let _shared = assume_shared_globals((!commonjs).then_some(beside_scripts));
-        builtins::scan_with_unknown_keys_plain(&parsed.program, &scoping, module, &EVERY_ROOT)
+        builtins::scan_beside_scripts(&parsed.program, &scoping, module, &EVERY_ROOT)
     };
+    let written = global_writes(&parsed.program);
     Seen {
         script: !commonjs && !parsed.program.source_type.is_module(),
         bound: scoping
@@ -109,8 +130,9 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
             .filter(|(_, ids)| ids.iter().any(|id| scoping.get_reference(*id).is_write()))
             .map(|(name, _)| name.as_str().to_string())
             .collect(),
+        replaces_any_global: written.every,
         global_written: {
-            let mut written = global_writes(&parsed.program);
+            let mut written = written;
             written.every |= !builtins.allows_safe(unsafe_transforms);
             written.every |= !unsafe_transforms && opens_builtin_chains(&parsed.program, &scoping);
             written
@@ -123,7 +145,81 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
         names_read: reads_names(&parsed.program, &scoping),
         reads_unknown_globals: reads_unknown_globals(&parsed.program, &scoping),
         builtins,
+        window,
+        joined: Halves::default(),
     }
+}
+
+fn another(all: &[Seen], own: usize, holds: impl Fn(&Seen) -> bool) -> bool {
+    all.iter()
+        .enumerate()
+        .any(|(index, other)| index != own && (!other.readable || holds(other)))
+}
+
+fn reads_any_key(seen: &Seen) -> bool {
+    seen.reads_unknown_globals || seen.window.reads_unknown_keys
+}
+
+fn is_read_by_name(all: &[Seen], own: usize, name: &str) -> bool {
+    reads_any_key(&all[own])
+        || all[own].keys.contains(name)
+        || another(all, own, |other| {
+            reads_any_key(other) || other.reaches(name)
+        })
+}
+
+fn is_replaced(all: &[Seen], own: usize, name: &str) -> bool {
+    all[own].replaces_any_global
+        || all[own].global_written.names.contains(name)
+        || all[own].keys.contains(name)
+        || another(all, own, |other| {
+            other.replaces_any_global || other.window.written || other.reaches(name)
+        })
+}
+
+fn joined_halves(all: &[Seen], own: usize) -> Halves {
+    let flow = &all[own].window;
+    let read = |name: &String| is_read_by_name(all, own, name);
+    let replaced = |name: &String| is_replaced(all, own, name);
+    Halves {
+        escapes: flow.escapes || flow.kept.iter().any(read),
+        written: flow.written || flow.stores.iter().any(replaced),
+    }
+}
+
+fn with_joined_halves(all: Vec<Seen>) -> Vec<Seen> {
+    let halves: Vec<Halves> = (0..all.len()).map(|own| joined_halves(&all, own)).collect();
+    all.into_iter()
+        .zip(halves)
+        .map(|(seen, joined)| Seen { joined, ..seen })
+        .collect()
+}
+
+fn unseen_halves(all: &[Seen], own: usize) -> Halves {
+    let any = |holds: fn(&Halves) -> bool| {
+        all.iter()
+            .enumerate()
+            .any(|(index, seen)| index != own && holds(&seen.joined))
+    };
+    let Seen { window, joined, .. } = &all[own];
+    Halves {
+        escapes: any(|halves| halves.escapes) || (joined.escapes && !window.escapes),
+        written: any(|halves| halves.written) || (joined.written && !window.written),
+    }
+}
+
+fn window_met_outside(all: &[Seen], own: usize) -> Option<usize> {
+    let window = &all[own].window;
+    let unseen = unseen_halves(all, own);
+    let meet = (window.escapes || unseen.escapes) && (window.written || unseen.written);
+    if !meet || (window.escapes && window.written) {
+        return None;
+    }
+    let others = || all.iter().enumerate().filter(|(index, _)| *index != own);
+    others()
+        .find(|(_, seen)| seen.joined.escapes || seen.joined.written)
+        .or_else(|| others().next())
+        .map(|(index, _)| index)
 }
 
 fn reaches_others(source: &str, others: &[&str], foreign: SharedGlobals) -> NamesReached {
@@ -173,6 +269,7 @@ pub(super) fn shared_globals(
             seen(source, commonjs, unsafe_transforms)
         })
         .collect();
+    let all = with_joined_halves(all);
     let reached: Vec<NamesReached> = sources
         .iter()
         .enumerate()
@@ -183,7 +280,7 @@ pub(super) fn shared_globals(
                         names: rebound_elsewhere(&all, index, unsafe_transforms)
                             .into_iter()
                             .collect(),
-                        ..foreign_of(&all, index)
+                        ..foreign_of(&all, index, unsafe_transforms)
                     };
                     reaches_others(source, &other_script_names(&all, index), foreign)
                 }
@@ -240,6 +337,13 @@ fn cause_of(
             builtins_cause(seen.builtins)
         ));
     }
+    if let Some(index) = window_met_outside(all, own).filter(|_| !unsafe_transforms) {
+        return Some(format!(
+            "input {}, {}",
+            index + 1,
+            builtins_cause(Builtins::Aliased)
+        ));
+    }
     let (index, found) = reached
         .iter()
         .enumerate()
@@ -281,6 +385,7 @@ fn shared_for(
     let observed_elsewhere = others().any(|(index, _)| reached[index].observed);
     let every_name = !all[own].readable
         || builtins_unclean(all, unsafe_transforms)
+        || (!unsafe_transforms && window_met_outside(all, own).is_some())
         || others().any(|(index, _)| reached[index].reached)
         || (!unsafe_transforms && observed_elsewhere);
     let names = all[own]
@@ -296,12 +401,16 @@ fn shared_for(
         every_foreign_input,
         foreign_inputs,
         ..
-    } = foreign_of(all, own);
+    } = foreign_of(all, own, unsafe_transforms);
     let other_scripts = others().any(|(_, other)| other.script);
     let named_elsewhere = others()
         .flat_map(|(_, other)| other.named())
         .map(str::to_string)
         .collect();
+    let unseen = match unsafe_transforms {
+        true => Halves::default(),
+        false => unseen_halves(all, own),
+    };
     let names_read_elsewhere = others().any(|(_, other)| other.names_read);
     let every_lexical_elsewhere = others().any(|(_, other)| !other.readable);
     let lexical_elsewhere = others()
@@ -311,6 +420,8 @@ fn shared_for(
     SharedGlobals {
         every_lexical_elsewhere,
         lexical_elsewhere,
+        window_escapes_elsewhere: unseen.escapes,
+        window_written_elsewhere: unseen.written,
         names_read_elsewhere,
         every_name,
         names,
@@ -369,7 +480,38 @@ fn others_unknown(all: &[Seen], own: usize) -> bool {
         .any(|(index, other)| index != own && !other.readable)
 }
 
-fn foreign_of(all: &[Seen], own: usize) -> SharedGlobals {
+fn note_foreign(shared: &mut SharedGlobals, name: &str, input: usize) {
+    shared.foreign.insert(name.to_string());
+    shared
+        .foreign_inputs
+        .entry(name.to_string())
+        .or_insert(input);
+}
+
+fn names_written_through_a_window(all: &[Seen], own: usize) -> Vec<(&str, usize)> {
+    let escapes = |index: usize| all[index].joined.escapes;
+    let mut others = (0..all.len()).filter(|index| *index != own);
+    let elsewhere = match unseen_halves(all, own).escapes {
+        true => others
+            .clone()
+            .find(|index| escapes(*index))
+            .or(others.next()),
+        false => None,
+    };
+    all.iter()
+        .enumerate()
+        .filter_map(|(index, seen)| match index == own {
+            true => Some((seen, elsewhere? + 1)),
+            false => (escapes(own) || elsewhere.is_some()).then_some((seen, index + 1)),
+        })
+        .flat_map(|(seen, input)| {
+            let names = seen.window.written_names.iter();
+            names.map(move |name| (name.as_str(), input))
+        })
+        .collect()
+}
+
+fn foreign_of(all: &[Seen], own: usize, unsafe_transforms: bool) -> SharedGlobals {
     let others = all.iter().enumerate().filter(|(index, _)| *index != own);
     let mut shared = SharedGlobals::default();
     for (index, other) in others {
@@ -382,12 +524,17 @@ fn foreign_of(all: &[Seen], own: usize) -> SharedGlobals {
             .chain(other.written.iter())
             .chain(other.global_written.names.iter())
         {
-            shared.foreign.insert(name.clone());
-            shared
-                .foreign_inputs
-                .entry(name.clone())
-                .or_insert(index + 1);
+            note_foreign(&mut shared, name, index + 1);
         }
+    }
+    if !unsafe_transforms {
+        for (name, input) in names_written_through_a_window(all, own) {
+            note_foreign(&mut shared, name, input);
+        }
+    }
+    if let Some(index) = window_met_outside(all, own).filter(|_| !unsafe_transforms) {
+        shared.every_foreign = true;
+        shared.every_foreign_input.get_or_insert(index + 1);
     }
     shared
 }
