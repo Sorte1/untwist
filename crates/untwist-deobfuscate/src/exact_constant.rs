@@ -1,5 +1,9 @@
+use std::cell::RefCell;
+
+use oxc_allocator::{Address, GetAddress};
 use oxc_ast::ast::*;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
+use rustc_hash::FxHashMap;
 use untwist_eval::fold::{fold_literal_chain, Const};
 use untwist_eval::stack;
 
@@ -15,57 +19,71 @@ pub(crate) enum Exact {
     Text(String),
 }
 
-fn kind_of(expr: &Expression<'_>) -> Option<Kind> {
-    match expr.without_parentheses() {
-        Expression::NumericLiteral(_) => Some(Kind::Number),
-        Expression::StringLiteral(text) => text.value.as_str().map(|_| Kind::Text),
-        Expression::UnaryExpression(unary) => match unary.operator {
-            UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus => {
-                stack::maybe_grow(|| kind_of(&unary.argument)).filter(|kind| *kind == Kind::Number)
+#[derive(Default)]
+pub(crate) struct Constants {
+    kinds: RefCell<FxHashMap<Address, Option<Kind>>>,
+}
+
+fn joins(kind: Kind, operator: BinaryOperator) -> bool {
+    match kind {
+        Kind::Text => operator == BinaryOperator::Addition,
+        Kind::Number => matches!(
+            operator,
+            BinaryOperator::Addition | BinaryOperator::Subtraction | BinaryOperator::Multiplication
+        ),
+    }
+}
+
+impl Constants {
+    fn kind_of(&self, expr: &Expression<'_>) -> Option<Kind> {
+        let inner = expr.without_parentheses();
+        match inner {
+            Expression::NumericLiteral(_) => Some(Kind::Number),
+            Expression::StringLiteral(text) => text.value.as_str().map(|_| Kind::Text),
+            Expression::UnaryExpression(unary) => match unary.operator {
+                UnaryOperator::UnaryNegation | UnaryOperator::UnaryPlus => {
+                    stack::maybe_grow(|| self.kind_of(&unary.argument))
+                        .filter(|kind| *kind == Kind::Number)
+                }
+                _ => None,
+            },
+            Expression::BinaryExpression(binary) if joins(Kind::Number, binary.operator) => {
+                self.kind_of_binary(binary, inner.address())
             }
             _ => None,
-        },
-        Expression::BinaryExpression(binary) => stack::maybe_grow(|| kind_of_binary(binary)),
-        _ => None,
-    }
-}
-
-fn kind_of_binary(binary: &BinaryExpression<'_>) -> Option<Kind> {
-    let kind = kind_of(&binary.left)?;
-    if kind_of(&binary.right)? != kind {
-        return None;
-    }
-    let exact = match kind {
-        Kind::Text => binary.operator == BinaryOperator::Addition,
-        Kind::Number => {
-            matches!(
-                binary.operator,
-                BinaryOperator::Addition
-                    | BinaryOperator::Subtraction
-                    | BinaryOperator::Multiplication
-            )
         }
-    };
-    exact.then_some(kind)
-}
-
-pub(crate) fn exact_constant(expr: &Expression<'_>) -> Option<Exact> {
-    let inner = expr.without_parentheses();
-    if !matches!(inner, Expression::BinaryExpression(_)) {
-        return None;
     }
-    kind_of(inner)?;
-    match fold_literal_chain(inner)? {
-        Const::Num(value) if value.is_finite() && value.is_sign_positive() => {
-            Some(Exact::Number(value))
+
+    fn kind_of_binary(&self, binary: &BinaryExpression<'_>, address: Address) -> Option<Kind> {
+        if let Some(&known) = self.kinds.borrow().get(&address) {
+            return known;
         }
-        Const::Str(text) => Some(Exact::Text(text)),
-        _ => None,
+        let kind = stack::maybe_grow(|| self.kind_of(&binary.left)).filter(|kind| {
+            joins(*kind, binary.operator)
+                && stack::maybe_grow(|| self.kind_of(&binary.right)) == Some(*kind)
+        });
+        self.kinds.borrow_mut().insert(address, kind);
+        kind
     }
-}
 
-pub(crate) fn is_exact_number(expr: &Expression<'_>) -> bool {
-    kind_of(expr) == Some(Kind::Number)
+    pub(crate) fn exact(&self, expr: &Expression<'_>) -> Option<Exact> {
+        let inner = expr.without_parentheses();
+        if !matches!(inner, Expression::BinaryExpression(_)) {
+            return None;
+        }
+        self.kind_of(inner)?;
+        match fold_literal_chain(inner)? {
+            Const::Num(value) if value.is_finite() && value.is_sign_positive() => {
+                Some(Exact::Number(value))
+            }
+            Const::Str(text) => Some(Exact::Text(text)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_number(&self, expr: &Expression<'_>) -> bool {
+        self.kind_of(expr) == Some(Kind::Number)
+    }
 }
 
 #[cfg(test)]
@@ -82,7 +100,7 @@ mod tests {
         let [Statement::ExpressionStatement(statement)] = parsed.program.body.as_slice() else {
             panic!("one expression: {text}");
         };
-        exact_constant(&statement.expression)
+        Constants::default().exact(&statement.expression)
     }
 
     #[test]

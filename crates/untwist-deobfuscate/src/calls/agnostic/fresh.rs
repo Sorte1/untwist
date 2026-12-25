@@ -1,4 +1,3 @@
-use crate::exact_constant::is_exact_number;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
@@ -7,6 +6,8 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use untwist_core::ast_util::js_text::js_text;
+
+use crate::exact_constant::Constants;
 
 use super::assembled::literal_fields;
 use super::bind::{
@@ -27,6 +28,7 @@ type AssumedKey = [Option<SymbolId>; ASSUMED_KEY_LEN];
 
 #[derive(Default)]
 pub(super) struct Memo {
+    constants: Constants,
     numeric: std::cell::RefCell<FxHashMap<(SymbolId, u8, AssumedKey), bool>>,
     fresh: std::cell::RefCell<FxHashMap<(SymbolId, u8), bool>>,
 }
@@ -536,7 +538,7 @@ impl<'s, 'a> Fresh<'s, 'a> {
                 BinaryOperator::Addition => {
                     (self.numeric_at(&binary.left, next, assumed)
                         && self.numeric_at(&binary.right, next, assumed))
-                        || is_exact_number(expr)
+                        || self.memo.constants.is_number(expr)
                 }
                 operator => operator.is_arithmetic() || operator.is_bitwise(),
             },

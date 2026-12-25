@@ -17,7 +17,7 @@ use untwist_core::parse::{parse_with, SourceType};
 use untwist_core::semantic::build_scoping;
 use untwist_eval::value::JsString;
 
-use crate::exact_constant::{exact_constant, Exact};
+use crate::exact_constant::{Constants, Exact};
 use crate::protection_proxies::{Proxies, Proxy};
 
 pub(crate) type Decoded<'k> = Option<&'k FxHashMap<Span, &'k JsString>>;
@@ -160,6 +160,7 @@ struct Shape<'k> {
     poisoned: bool,
     named_keys: FxHashSet<Span>,
     skipped_redeclared: FxHashSet<SymbolId>,
+    constants: Constants,
     bound_redeclared: FxHashSet<SymbolId>,
 }
 
@@ -411,7 +412,7 @@ impl<'a> VisitJs<'a> for Shape<'_> {
         if let Some(text) = self.decoded_text(it) {
             return self.literal(&text);
         }
-        match exact_constant(it) {
+        match self.constants.exact(it) {
             Some(Exact::Number(value)) => return self.number_literal(value),
             Some(Exact::Text(text)) => return self.literal(&text),
             None => {}
@@ -428,7 +429,7 @@ impl<'a> VisitJs<'a> for Shape<'_> {
     fn visit_computed_member_expression(&mut self, it: &ComputedMemberExpression<'a>) {
         let key = self
             .decoded_text(&it.expression)
-            .or_else(|| joined_name(&it.expression));
+            .or_else(|| self.joined_name(&it.expression));
         match key {
             Some(key) => self.static_member(it, &key),
             None => walk_js::walk_computed_member_expression(self, it),
@@ -471,13 +472,6 @@ impl<'a> VisitJs<'a> for Shape<'_> {
             self.visit_expression(expression);
             self.text.push(')');
         }
-    }
-}
-
-fn joined_name(key: &Expression<'_>) -> Option<String> {
-    match exact_constant(key)? {
-        Exact::Text(name) if is_identifier_name(&name) => Some(name),
-        _ => None,
     }
 }
 
@@ -557,6 +551,13 @@ impl<'k, 'a> Shape<'k> {
         }
         self.text.push(')');
         true
+    }
+
+    fn joined_name(&self, key: &Expression<'a>) -> Option<String> {
+        match self.constants.exact(key)? {
+            Exact::Text(name) if is_identifier_name(&name) => Some(name),
+            _ => None,
+        }
     }
 
     fn decoded_text(&self, expr: &Expression<'a>) -> Option<String> {
@@ -662,6 +663,7 @@ fn shape_of<'k>(
         poisoned: false,
         named_keys: FxHashSet::default(),
         skipped_redeclared: FxHashSet::default(),
+        constants: Constants::default(),
         bound_redeclared: FxHashSet::default(),
     };
     shape.visit_formal_parameters(params);
@@ -775,6 +777,89 @@ pub(crate) fn is_decoded_interval_function<'k>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CONSOLE_CALLBACK: &str = "function () {
+  const v1 = typeof global === 'object' ? global : this;
+  const v4 = v1[KEY] = v1.console || {};
+  const v5 = [NAME, 'warn', 'info', 'error', 'exception', 'table', 'trace'];
+  for (let v6 = START; v6 < v5.length; v6++) {
+    const v7 = controller.constructor.prototype.bind(controller);
+    const v8 = v5[v6];
+    const v9 = v4[v8] || v7;
+    v7.__proto__ = controller.bind(controller);
+    v7.toString = v9.toString.bind(v9);
+    v4[v8] = v7;
+  }
+}";
+
+    fn console_callback_matches(start: &str, name: &str, key: &str) -> bool {
+        let callback = CONSOLE_CALLBACK
+            .replace("START", start)
+            .replace("NAME", name)
+            .replace("KEY", key);
+        let source = format!("var controller; ({callback});");
+        let alloc = Allocator::default();
+        let parsed = parse_with(&alloc, &source, SourceType::cjs());
+        let scoping = build_scoping(&parsed.program).scoping;
+        let [Statement::VariableDeclaration(declaration), Statement::ExpressionStatement(statement)] =
+            parsed.program.body.as_slice()
+        else {
+            panic!("a declaration and a callback");
+        };
+        let BindingPattern::BindingIdentifier(controller) = &declaration.declarations[0].id else {
+            panic!("a controller name");
+        };
+        let roles = Roles {
+            controller: controller.symbol_id.get(),
+            ..Roles::default()
+        };
+        is_protection_callback(&statement.expression, roles, &scoping)
+    }
+
+    #[test]
+    fn a_console_callback_matches_however_its_constants_are_spelled() {
+        for start in ["0", "1-1", "+2+-2", "- -1+-1", "+0*+5"] {
+            assert!(
+                console_callback_matches(start, "'log'", "'console'"),
+                "{start}"
+            );
+        }
+        for name in ["'log'", "'lo'+'g'", "'l'+('o'+'g')"] {
+            assert!(console_callback_matches("0", name, "'console'"), "{name}");
+        }
+        for key in ["'console'", "'con'+'sole'"] {
+            assert!(console_callback_matches("0", "'log'", key), "{key}");
+        }
+    }
+
+    #[test]
+    fn a_console_callback_with_another_constant_does_not_match() {
+        for start in [
+            "1",
+            "+2+-1",
+            "- -1+0",
+            "+1*+1",
+            "+2+ +1",
+            "+0.5+ +0.5",
+            "0*-1",
+        ] {
+            assert!(
+                !console_callback_matches(start, "'log'", "'console'"),
+                "{start}"
+            );
+        }
+        for name in ["'lo'+'G'", "'lo'+'g '", "' l'+'og'", "'LO'+'G'", "'lo'+9"] {
+            assert!(!console_callback_matches("0", name, "'console'"), "{name}");
+        }
+        for key in [
+            "'con'+'sol'",
+            "'Con'+'sole'",
+            "'con'+'soles'",
+            "'con'+'sole '",
+        ] {
+            assert!(!console_callback_matches("0", "'log'", key), "{key}");
+        }
+    }
 
     #[test]
     fn every_template_in_the_file_has_a_shape() {
