@@ -20,7 +20,8 @@ matrices; write `--baseline` to a scratch file and compare it with the dir's `BA
 three need a release build and node and are not run by CI on pull requests; the nightly
 workflow (`.github/workflows/nightly.yml`) runs `obf-options` on the three matrices with their
 `BASELINE`s, the option sweep against `tools/obfuscated/EXPECT`, the BLA sweep against its
-`EXPECT`, the Svelte and Solid restore harnesses against their `EXPECT`s and the binaries build.
+`EXPECT`, the Svelte and Solid restore harnesses against their `EXPECT`s, the binaries build and
+`fresh-install`, which builds the CLI without `Cargo.lock` the way `cargo install` does.
 Check that its last run on `main` passed before tagging. Each must end with 0 failed and
 0 unexpected-pass, and a `BASELINE` that moved is refreshed in its own PR.
 
