@@ -4,6 +4,8 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use rustc_hash::FxHashMap;
 
+use crate::text;
+
 const BASE: &str = "untwist_use";
 
 #[derive(Clone, Default)]
@@ -28,7 +30,7 @@ thread_local! {
 pub fn unused_name(sources: &[&str]) -> String {
     let mut name = BASE.to_string();
     let mut suffix = 0u32;
-    while sources.iter().any(|source| source.contains(&name)) {
+    while sources.iter().any(|source| text::contains(source, &name)) {
         suffix += 1;
         name = format!("untwist{suffix}_use");
     }
@@ -87,7 +89,7 @@ impl State {
     fn shows_in(&self, text: &str) -> bool {
         self.name
             .as_ref()
-            .map_or(self.current.placed > 0, |name| text.contains(name.as_str()))
+            .map_or(self.current.placed > 0, |name| text::contains(text, name))
     }
 }
 
