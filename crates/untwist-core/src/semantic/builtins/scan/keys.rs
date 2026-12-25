@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::definers::{exact_definer, symbol_of, DefinerHolders, ExactDefiners, FoundDefiners};
 use super::numeric::ARGUMENTS;
+use super::windows::calls_a_path;
 use crate::semantic::{block_function_symbols, AnnexBWrites};
 
 const EXACT_INTEGER: f64 = 9_007_199_254_740_991.0;
@@ -70,6 +71,7 @@ pub(super) struct Constants {
     pub(super) keys: ConstKeys,
     pub(super) definers: DefinerHolders,
     pub(super) exact: ExactDefiners,
+    pub(super) calls_a_path: bool,
 }
 
 pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) -> Constants {
@@ -77,6 +79,7 @@ pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) 
         scoping,
         keys: FxHashMap::default(),
         definers: FoundDefiners::default(),
+        calls_a_path: false,
     };
     found.visit_program(program);
     let (definers, exact) = found.definers.close();
@@ -84,6 +87,7 @@ pub(super) fn constants(program: &Program<'_>, scoping: &oxc_semantic::Scoping) 
         keys: found.keys,
         definers,
         exact,
+        calls_a_path: found.calls_a_path,
     }
 }
 
@@ -91,9 +95,15 @@ struct Consts<'s> {
     scoping: &'s oxc_semantic::Scoping,
     keys: ConstKeys,
     definers: FoundDefiners,
+    calls_a_path: bool,
 }
 
 impl<'a> VisitJs<'a> for Consts<'_> {
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.calls_a_path = self.calls_a_path || calls_a_path(it);
+        walk_js::walk_call_expression(self, it);
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             if let Some(symbol) = id.symbol_id.get() {

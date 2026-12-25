@@ -183,6 +183,10 @@ fn callback_params(argument: &Argument<'_>) -> Vec<Holds> {
         .collect()
 }
 
+pub(super) fn calls_a_path(call: &CallExpression<'_>) -> bool {
+    member_of(&call.callee).is_some_and(|(_, key)| is_key_one_of(key, &[PATH_CALL]))
+}
+
 type IsLocalPath<'l> = &'l mut dyn FnMut(&IdentifierReference<'_>) -> bool;
 
 fn is_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {

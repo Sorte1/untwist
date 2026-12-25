@@ -646,6 +646,9 @@ impl Scan<'_> {
             windows::defer(&mut self.deferred.borrow_mut(), holds);
             return false;
         }
+        if matches!(holds, windows::Holds::Path(_)) && !self.constants().calls_a_path {
+            return false;
+        }
         self.windows
             .get_or_init(|| {
                 self.record("windows");
