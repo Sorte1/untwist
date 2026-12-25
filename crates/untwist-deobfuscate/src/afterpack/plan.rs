@@ -6,10 +6,10 @@ use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::prop::through_chain;
 use untwist_core::print::expression_text;
-use untwist_core::semantic::is_foreign_global;
+use untwist_core::semantic::{is_foreign_global, never_rebound, AnnexBWrites};
 use untwist_eval::fold::Const;
 
 use super::envelope::Envelope;
@@ -41,6 +41,8 @@ struct Uses<'s, 'x> {
     global: SymbolId,
     decoded: Vec<(Span, Const, SymbolId)>,
     keys: FxHashMap<SymbolId, KeyInit>,
+    heads: FxHashSet<SymbolId>,
+    block_functions: AnnexBWrites,
     outer_used: bool,
     globals: Vec<Span>,
     global_unbound: bool,
@@ -169,6 +171,11 @@ impl<'a> Visit<'a> for Uses<'_, '_> {
         self.strict = outer;
     }
 
+    fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+        self.note_head(&it.left);
+        walk::walk_for_in_statement(self, it);
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         walk::walk_variable_declarator(self, it);
         self.note_key(it);
@@ -225,8 +232,25 @@ impl Uses<'_, '_> {
         let (Some(symbol), Some(init)) = (id.symbol_id.get(), it.init.as_ref()) else {
             return;
         };
-        if let Some(key) = key_init(init).filter(|_| every_reference_read(self.scoping, symbol)) {
+        let rebound = self.heads.contains(&symbol)
+            || self.block_functions.may_write(symbol)
+            || !never_rebound(self.scoping, symbol);
+        if rebound {
+            return;
+        }
+        if let Some(key) = key_init(init) {
             self.keys.insert(symbol, key);
+        }
+    }
+
+    fn note_head(&mut self, head: &ForStatementLeft<'_>) {
+        let ForStatementLeft::VariableDeclaration(declaration) = head else {
+            return;
+        };
+        for declarator in &declaration.declarations {
+            if let BindingPattern::BindingIdentifier(id) = &declarator.id {
+                self.heads.extend(id.symbol_id.get());
+            }
         }
     }
 
@@ -283,12 +307,6 @@ impl Uses<'_, '_> {
             .is_some_and(|key| quiet_call(key, self.scoping));
         self.reach.called |= !quiet && self.global_object(member.object());
     }
-}
-
-fn every_reference_read(scoping: &Scoping, symbol: SymbolId) -> bool {
-    scoping
-        .get_resolved_references(symbol)
-        .all(|reference| reference.is_read() && !reference.is_write())
 }
 
 fn global_name_free(scoping: &Scoping) -> bool {
@@ -348,7 +366,7 @@ pub(super) fn plan(
         .decoder_params
         .iter()
         .chain(&envelope.outer_params)
-        .all(|symbol| every_reference_read(scoping, *symbol))
+        .all(|symbol| never_rebound(scoping, *symbol))
     {
         return None;
     }
@@ -365,6 +383,8 @@ pub(super) fn plan(
         global: envelope.global_param,
         decoded: Vec::new(),
         keys: FxHashMap::default(),
+        heads: FxHashSet::default(),
+        block_functions: AnnexBWrites::of(program, scoping),
         outer_used: false,
         globals: Vec::new(),
         global_unbound: false,
@@ -392,7 +412,7 @@ pub(super) fn plan(
         return None;
     }
     let global_free = !global_unbound
-        && every_reference_read(scoping, envelope.global_param)
+        && never_rebound(scoping, envelope.global_param)
         && global_name_free(scoping);
     let globals = if unwrap && global_free {
         globals

@@ -35,7 +35,8 @@ fn is_controller_binding(it: &VariableDeclarator<'_>, scoping: &Scoping) -> bool
     let Some(init) = it.init.as_ref() else {
         return false;
     };
-    !scoping.symbol_is_mutated(symbol) && is_loose_call_controller(init.without_parentheses())
+    untwist_core::semantic::never_rebound(scoping, symbol)
+        && is_loose_call_controller(init.without_parentheses())
 }
 
 pub(super) fn controller_outlives_decoding(program: &Program<'_>, scoping: &Scoping) -> bool {

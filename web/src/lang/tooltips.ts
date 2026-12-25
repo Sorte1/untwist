@@ -7,6 +7,7 @@ import { memberNameAt, stringAt } from './context';
 import { definitionAt, goToDefinition, parsed, referencesAt, showReferences, type DefinitionReply, type LangHooks, type RenameReply } from './extensions';
 import { decodeJsString, hasEscapes } from './js-string';
 import { PREVIEW_LINES, previewLines, previewNote, type PreviewLine } from './rename-preview';
+import { whenParsed } from './when-parsed';
 
 const PREVIEW_MS = 120;
 const DEFAULT_NOTE = 'Enter to rename · Esc to cancel';
@@ -160,7 +161,16 @@ function cardDom(view: EditorView, hooks: LangHooks, pos: number, definition: De
   return dom;
 }
 
-async function builtinAt(view: EditorView, hooks: LangHooks, pos: number, word: { from: number; to: number }): Promise<HTMLElement | null> {
+interface Word {
+  readonly from: number;
+  readonly to: number;
+}
+
+function cardOver(range: Word, dom: HTMLElement): Tooltip {
+  return { pos: range.from, end: range.to, above: false, create: () => ({ dom }) };
+}
+
+async function builtinAt(view: EditorView, hooks: LangHooks, pos: number, word: Word): Promise<HTMLElement | null> {
   const member = memberNameAt(view.state, pos);
   if (member !== null) {
     const described = member.subject.name === null ? null : await describeAt(hooks.client, member.subject.from, member.subject.name);
@@ -172,31 +182,42 @@ async function builtinAt(view: EditorView, hooks: LangHooks, pos: number, word: 
   return builtin === undefined ? null : builtinCard(builtin, '');
 }
 
-function decodedAt(view: EditorView, pos: number): { from: number; to: number; dom: HTMLElement } | null {
+function decodedAt(view: EditorView, pos: number): Tooltip | null {
   const string = stringAt(view.state, pos);
   if (string === null || !hasEscapes(string.literal)) {
     return null;
   }
   const value = decodeJsString(string.literal);
-  return value === null ? null : { from: string.from, to: string.to, dom: stringCard(value) };
+  return value === null ? null : cardOver(string, stringCard(value));
+}
+
+async function parsedCardAt(view: EditorView, hooks: LangHooks, pos: number, word: Word | null, isWanted: () => boolean): Promise<Tooltip | null> {
+  if (!(await whenParsed(view, pos, isWanted))) {
+    return null;
+  }
+  const decoded = decodedAt(view, pos);
+  if (decoded !== null || word === null) {
+    return decoded;
+  }
+  const dom = await builtinAt(view, hooks, pos, word);
+  return dom === null ? null : cardOver(word, dom);
 }
 
 export function hovering(hooks: LangHooks, open: (view: EditorView) => boolean): Extension {
+  let latest = 0;
   return hoverTooltip(async (view, pos) => {
+    latest += 1;
+    const ticket = latest;
     const decoded = decodedAt(view, pos);
     if (decoded !== null) {
-      return { pos: decoded.from, end: decoded.to, above: false, create: () => ({ dom: decoded.dom }) };
+      return decoded;
     }
     const word = view.state.wordAt(pos);
-    if (word === null) {
-      return null;
-    }
-    const definition = await definitionAt(hooks.client, pos);
-    if (definition === null) {
-      const dom = await builtinAt(view, hooks, pos, word);
-      return dom === null ? null : { pos: word.from, end: word.to, above: false, create: () => ({ dom }) };
+    const definition = word === null ? null : await definitionAt(hooks.client, pos);
+    if (word === null || definition === null) {
+      return parsedCardAt(view, hooks, pos, word, () => ticket === latest);
     }
     const count = (await referencesAt(hooks.client, pos)).length;
-    return { pos: word.from, end: word.to, above: false, create: () => ({ dom: cardDom(view, hooks, pos, definition, count, open) }) };
+    return cardOver(word, cardDom(view, hooks, pos, definition, count, open));
   }, { hoverTime: 350 });
 }

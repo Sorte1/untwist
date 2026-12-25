@@ -1,7 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, renameSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+import { assertUnwinds, WASM_OPT_FEATURES, WASM_TARGET, wasmCargoArgs, wasmCargoEnv } from '../../crates/untwist-wasm/unwind.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, '../..');
@@ -24,13 +26,14 @@ function buildId(): string {
 function build(): string {
   const cargoTarget = resolve(process.env.CARGO_TARGET_DIR ?? join(REPO, 'target'));
   const out = join(cargoTarget, 'wasm-pkg');
-  const env = { ...process.env, UNTWIST_BUILD_ID: process.env.UNTWIST_BUILD_ID ?? buildId() };
-  run('cargo', ['build', '--release', '--target', 'wasm32-unknown-unknown', '-p', 'untwist-wasm', '--features', 'types'], env);
-  const wasm = join(cargoTarget, 'wasm32-unknown-unknown/release/untwist_wasm.wasm');
+  const env = wasmCargoEnv({ ...process.env, UNTWIST_BUILD_ID: process.env.UNTWIST_BUILD_ID ?? buildId() });
+  run('cargo', wasmCargoArgs(['--features', 'types']), env);
+  const wasm = join(cargoTarget, WASM_TARGET, 'release/untwist_wasm.wasm');
   run('wasm-bindgen', ['--target', 'web', '--out-dir', out, wasm]);
   const module = join(out, 'untwist_wasm_bg.wasm');
-  run('wasm-opt', ['-O1', module, '-o', `${module}.opt`]);
+  run('wasm-opt', ['-O1', ...WASM_OPT_FEATURES, module, '-o', `${module}.opt`]);
   renameSync(`${module}.opt`, module);
+  assertUnwinds(readFileSync(module), module);
   return out;
 }
 

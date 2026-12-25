@@ -4,6 +4,7 @@ use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass, StatementKind,
     StatementVariants,
 };
+use untwist_core::printed_slot::quoted;
 use untwist_core::semantic::builtins::{Reliance, Unpatched};
 
 const ARRAY_METHODS: [&str; 7] = [
@@ -159,6 +160,7 @@ impl<'a> Pass<'a> for RemoveDoubleNot {
             }
             Expression::UnaryExpression(unary) => {
                 if unary.operator == UnaryOperator::LogicalNot
+                    && !quoted(cx.tcx)
                     && strip_double_not(&mut unary.argument)
                 {
                     cx.changed();

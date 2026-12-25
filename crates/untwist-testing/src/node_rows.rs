@@ -93,6 +93,46 @@ pub fn mismatches(node: &Path, programs: &[(String, String)], modes: &[Mode<'_>]
     wrong
 }
 
+const SCRIPTS_IN_ONE_GLOBAL: &str = r#"
+const vm = require("vm");
+const rows = JSON.parse(require("fs").readFileSync(__dirname + "/rows.json", "utf8"));
+console.log(JSON.stringify(rows.map((scripts) => {
+  const lines = [];
+  const context = vm.createContext({ console: { log: (...values) => lines.push(values.join(" ")) } });
+  for (const script of scripts) {
+    try { vm.runInContext(script, context); } catch (e) { lines.push(e.name + ": " + e.message); }
+  }
+  return lines.join("\n");
+})));
+"#;
+
+fn scripts_printed(node: &Path, rows: &[Vec<String>]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let rows = serde_json::to_string(rows).unwrap();
+    std::fs::write(dir.path().join("rows.json"), rows).unwrap();
+    let main = dir.path().join("run.cjs");
+    std::fs::write(&main, SCRIPTS_IN_ONE_GLOBAL).unwrap();
+    let seen = run(node, &main).unwrap().expect("the rows finish");
+    serde_json::from_str(&seen.stdout).unwrap()
+}
+
+pub fn script_mismatches(
+    node: &Path,
+    rows: &[Vec<String>],
+    transform: &dyn Fn(&[String]) -> Vec<String>,
+) -> Vec<String> {
+    let after: Vec<Vec<String>> = rows.iter().map(|scripts| transform(scripts)).collect();
+    scripts_printed(node, rows)
+        .into_iter()
+        .zip(scripts_printed(node, &after))
+        .zip(rows.iter().zip(&after))
+        .filter(|((want, got), _)| want != got)
+        .map(|((want, got), (scripts, after))| {
+            format!("{scripts:?}: want {want:?} got {got:?} from {after:?}")
+        })
+        .collect()
+}
+
 const QUOTED_MESSAGES: [&str; 4] = [
     " is not a function",
     " is not iterable",

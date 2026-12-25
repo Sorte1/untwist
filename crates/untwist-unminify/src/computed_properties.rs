@@ -4,6 +4,7 @@ use oxc_span::GetSpan;
 use oxc_str::Ident;
 use oxc_syntax::identifier::is_identifier_name;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::keys_an_iterated_object;
 
 #[derive(Default)]
 pub struct ComputedProperties;
@@ -222,6 +223,12 @@ impl<'a> Pass<'a> for ComputedProperties {
     }
 
     fn exit_object_property(&mut self, property: &mut ObjectProperty<'a>, cx: &mut Cx<'a, '_>) {
+        if property.computed
+            && key_identifier_name(&property.key).is_some()
+            && keys_an_iterated_object(cx.tcx)
+        {
+            return;
+        }
         if property.kind == PropertyKind::Init
             && !property.method
             && keeps_computed_key(&property.key, KeyContext::ObjectProperty)

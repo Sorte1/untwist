@@ -46,6 +46,9 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
+  as an object, callee, template tag or parent class, and a comma expression inside JSX braces
+  were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.
 - More layered obfuscator.io output decodes fully under `--unsafe` (found with sweep seeds 52 and 53): an
   object literal of plain strings and numbers that names a key twice is read with its last value, an
   object alias that is only ever called no longer keeps its object, and another round runs when
@@ -53,26 +56,75 @@ All notable changes to this project are documented in this file. The format is b
 - A write that reaches a built-in through an optional chain counts as a write: `delete
   String.prototype?.concat`, `(String?.prototype).concat = f` and
   `(Object?.defineProperty)(String.prototype, "concat", ...)` no longer let `"a".concat("b")` fold.
+- Default lane: a method replaced on a prototype that the program reaches with `getPrototypeOf` through
+  an `Object` or `Reflect` read off any value is no longer ignored:
+  `document.defaultView.Object.getPrototypeOf("").concat = f;` no longer lets `"a".concat("b")` fold.
+  The value can also be a parameter, a property or a function's result. In return, calls stay in a
+  program that writes under an unknown key (`o[k] = v`) and also hands on such an `Object` or the
+  result of a call on it (`return w.Object.keys(w);`). None of the test files lose anything by this.
 - An arrow constructed with `new` keeps its expression body: `new ((a) => (a, 5))(1)` no longer
   prints one more `(intermediate value)` in its error message.
 - The obfuscator.io sweep no longer fails when a slow obfuscated file is cut off by the time limit.
   A run that stopped in the middle of the right output is repeated with a CPU-time budget, and a
   file that needs more than that is reported as `obfuscated-too-slow`, not as broken.
+- Playground: completions after a dot, parameter hints and hover cards near the end of a large file
+  now wait for the editor to finish parsing up to the cursor instead of staying empty.
 - An AfterPack module key read inside a function that is called on the spot but can run again
   (through its own name or `arguments`) is no longer folded to its early value, and a settled
   opaque test or key under `typeof` or `delete` no longer becomes a bare name.
+- AfterPack counter steps are dropped only when nothing can see the count. While a step call returns
+  the count, or the step function or its counter is used in any other way, every step stays; before,
+  the other steps were dropped and the kept calls returned a smaller number. A counter at the top of
+  a module stays when the module imports from anything but a `node:` built-in, because an import
+  cycle can call an export before the counter exists.
+- An AfterPack string key or wrapper parameter that is bound again without an assignment (a second
+  `var`, a `for...in` or `for...of` head, a destructuring `var`, a function in a block) is no longer
+  read as its first value. For the wrapper parameter that stands for the global object this also
+  went wrong in the default lane, and in 0.9.0.
+- A variable that changes without an assignment no longer counts as constant. Under `--unsafe` a
+  string decoder call was decoded with the initial value of a `for (var k = 1 in ...)` head (also in
+  0.9.0). The built-in proofs and decoder passes share one check for this, which also covers a
+  second `var`, loop heads and destructuring.
+- The text an engine message quotes stays in more places: an object property read in a statement
+  that another pass built (a braceless `if` or loop body, `u || v.a()`, `u ? 0 : v.a()`, a default
+  parameter), an array literal spread into a quoted array, a conditional in the else branch of a
+  quoted conditional, and a computed key of an object literal that `for...of` loops over.
 - Closure Compiler `ADVANCED` output: helpers that only a removed polyfill registration read (the
   `Iterator Helper` code left in for-of and async generator output) go with it under `--unsafe`,
   and a literal `var` before the runtime no longer keeps the default lane's polyfill
   registrations. The default lane's built-in scan skips the parts of the runtime that cannot run
   or are recognised, so more array destructuring and loops are restored.
+- Playground: text typed while an editor scrolls, for example at the end of a long line, keeps its
+  order in Chromium browsers.
 - Closure Compiler output: after polyfill registrations were removed, the search for runtime
   definitions still used the old statement count and could reach past the first user statement.
+- Minifier cleanups, constant folds and object inlining keep the source text that an engine error
+  message quotes (`(1 == u)()`, `[...v.a]`, `new (u == null ? void 0 : u.a)()`), and a
+  constant under `delete` is no longer turned into a name (`delete void 0`). A program that
+  replaces the global `RegExp` keeps the receiver text of `split(new RegExp(...))`.
+- Closure Compiler output, default lane: a script that declares a built-in's name (`function Map() {}`,
+  `var Map = function () {}`) keeps the polyfill registrations it needs. 0.9.0 removed them.
+- Closure Compiler output: a second declaration of `$jscomp` is no longer taken for the compiler's
+  runtime. 0.9.0 removed polyfill calls after `var $jscomp = {...}` under `--unsafe`, and in both
+  lanes when a first `var $jscomp` before the runtime had a `polyfill` that cannot be overwritten.
+- Closure Compiler output, default lane: polyfill calls stay after a script may have replaced the
+  runtime through the global object (`globalThis.$jscomp = ...`, or `this.l = ...` for an
+  `ADVANCED` helper `l`). 0.9.0 removed them in `ADVANCED` output.
+- Closure Compiler output, both lanes, several scripts in one run: polyfills and helpers stay when
+  another script declares, writes or may patch a built-in they stand for (`var Promise = undefined;`)
+  or names the runtime anywhere (`$jscomp.global = {}`, `w["$jscomp"]`). 0.9.0 removed them, so the
+  output could throw where the input ran.
+- Closure Compiler output, default lane: `$jscomp.global` stays when the program may have replaced
+  the runtime or `globalThis` (`var g = globalThis; g.$jscomp = ...`, `this.globalThis = ...`). 0.9.0
+  printed `globalThis` there.
 - The wasm build now unwinds panics. wasm32 defaults to `panic=abort`, so a panic that the CLI
   catches and reports as `PANICKED` (with the rest of the run kept) trapped the whole wasm run.
   `crates/untwist-wasm/unwind.mjs` builds std with `panic_unwind` and wasm exception handling
   (legacy encoding, Node 18+), and the npm package build uses it and checks the module has an
   exception tag. Building the wasm now needs the `rust-src` component.
+- The playground's wasm is built the same way, so a panic in one pass gives the same output and
+  `PANICKED` warning as the CLI instead of a trap and a refused rerun. The playground now needs
+  Chrome 95, Firefox 100 or Safari 16.4 or later.
 - AfterPack strings decode in more envelope shapes: a global-object argument, wrapper callee or
   text behind a literal test or a one-element array pick, an envelope whose decoders are unused or
   missing, a counter declared after the opaque key's numeric prelude, and a sorting decoder whose
@@ -87,6 +139,10 @@ All notable changes to this project are documented in this file. The format is b
   calls go through `true ? step : n` or a `(0, helper)` call site are recognised. AfterPack option
   matrix: default lane 30 -> 35 of 190, `--unsafe` 59 -> 79; `fixtures/afterpack` `--unsafe`
   23 -> 24 of 32.
+- Playground: the header buttons no longer move left when the GitHub star count arrives, which could
+  make a click on Settings miss and a click on the theme button start a run.
+- Playground: "Turn on and run again" in the libraries panel no longer loses a click made while the
+  library list is still loading.
 - In both lanes, `sequence`, `merge-strings`, `number-expressions`, `void-to-undefined`,
   `nullish-coalescing`, `inline-object-props` and `fold-literal-chains` no longer rewrite an
   expression whose source an engine `TypeError` message quotes (a callee, `new` target, tag, spread
@@ -97,6 +153,8 @@ All notable changes to this project are documented in this file. The format is b
   `for...of` source still splits (premise 15), and a constant whose string or array method is called
   still folds (premise 16). In Krunker this keeps a few `??` rewrites whose value is called through
   a member (`(x.s ?? (x.s = [])).push(v)` stays the transpiled conditional).
+- Playground: a dot typed right after pasting now lists the properties of your own objects, not only
+  those of built-ins.
 - The default lane decodes and folds more AfterPack output. The built-ins scan reads a global
   built-in under a constant key, a fresh symbol key and an instance-check key as what they name,
   and the opaque folds use the same proof as the string decoders, so a callee that provably
@@ -108,13 +166,55 @@ All notable changes to this project are documented in this file. The format is b
   before the edits when no library collection was read on demand, so the playground and the CLI
   could print different code for the same input. Output with `--modern` can be up to 2% larger (see
   Known gaps).
+- With several scripts in one run, the default lane counts a top-level `let`, `const` or `class` as
+  reachable from the other scripts, as `var` and `function` already were. Before, a script that
+  borrowed such a strict function to replace a built-in (`var f = put; this.f("JSON", ...)`) could
+  leave folded calls to the old built-in in the output. `fold-literal-chains` also keeps its calls
+  when the input hands a built-in to another script (`const p = String.prototype;`). v0.9.0 has both
+  bugs. Runs with one input are unchanged.
+- With several scripts in one run, the default lane counts a top-level `const` that names the global
+  object (`const H = globalThis;`, also behind a `typeof window` test) as handed to the other
+  scripts, as `let` and `var` already were. Before, `Object.assign(H, { JSON: ... })` in another
+  script left folded calls to the old built-in in the output. v0.9.0 has the bug. Runs with one
+  input are unchanged.
+- In a run with one input, a script that never hands out the global object keeps its built-ins in the
+  built-ins scan even when its methods write through `this`, and `remove-afterpack-steps` collapses a
+  copy chain in a spread whose value is proven iterable. Default lane: AfterPack option matrix 85 ->
+  103 of 190, `fixtures/afterpack` 21 -> 22 of 32, js-confuser 562 -> 587 of 759.
 
 ### Known gaps
 
+- `--unsafe`: a string decoder alias that a function in a block replaces (`var d = decoder; { function
+  d() {} }`) is still read as the decoder, so its calls can decode to the wrong string. The default
+  lane is not affected. 0.9.0 does the same.
+- WebAssembly: code inside an `eval` or `Function` string that nests very deeply (in
+  Chromium arrays from about 970 levels, a sum from about 4,100 terms) runs out of stack. The
+  playground then shows the program unchanged with a warning. 0.9.0 does the same, at a smaller depth.
 - `--modern` no longer drops calls whose result became unused by its own rewrites when the called
   core-js helper was itself rewritten, for example `const wellKnownSymbol = requireWellKnownSymbol();`
   after its uses became `Symbol.iterator`, and in some bundles it keeps that helper module too. The
   code behaves the same.
+- `--unsafe`: a hand-written program that replaces methods of Closure Compiler's generator context
+  through its own context argument (`context.constructor.prototype.yield = ...`) keeps its state
+  machine, but the other generators become `function*` and no longer see the replaced method. The
+  default lane is not affected. 0.9.0 does the same.
+- Two Closure Compiler files in one run keep their polyfills and helpers, in both lanes, because the
+  polyfill code of one counts as something that may write a built-in the other relies on. Run the
+  files one at a time to get the cleanup. Separate `--unsafe` outputs are for reading the code, not
+  for loading together. A new note, `UNTRANSPILE_CLOSURE_SHARED`, says which input is the reason.
+- A Closure Compiler `ADVANCED` file next to an ordinary minified script often keeps its polyfills and
+  helpers too, in both lanes, because the two share short names. Run it alone to get the cleanup.
+- Default lane: `$jscomp.global` can stay in Closure Compiler output with inherited classes, where 0.9.0
+  printed `globalThis`. A `super` call or `new this(...)` is enough, because the built-in scan
+  cannot follow them.
+- In both lanes, `new (P || (P = Promise))(...)` becomes `new (P ||= Promise)(...)`, so when
+  `Promise` is missing the `TypeError` message says `P is not a constructor` instead of
+  `(P || P) is not a constructor`. The error type and where it is thrown are unchanged. This was
+  already the case in 0.9.
+- Default lane, several scripts in one run: the output can be wrong when one script keeps a value that
+  may be the window (`const w = document.defaultView;`, `e.view`) and another replaces a built-in
+  through it (`w.JSON = ...`). Put such scripts into one file, in page order, and the calls are
+  kept. 0.9.0 does the same.
 
 ## [0.9.0] - 2026-12-12
 

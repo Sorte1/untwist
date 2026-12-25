@@ -7,17 +7,19 @@ use oxc_ast_visit::{walk, Visit};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
-use untwist_core::semantic::build_scoping;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::builtins::{unpatched_in_every_input, Members, Reliance};
+use untwist_core::semantic::{build_scoping, other_inputs_given};
 use untwist_eval::fold::Const;
 
 use super::envelope::chosen;
 use super::helpers;
 use super::plan::Plan;
 use super::rewrite::{apply_edits, edits, unwrap};
+use crate::afterpack_opaque::known_reads;
 use crate::bindings::resolved_symbol;
 use crate::callable::trusted_globals;
+use crate::iterable_spreads::{self, spreads_a_copy_chain};
 
 const GLOBAL: &str = "globalThis";
 const GLOBAL_KEYS: [&str; 8] = [
@@ -48,12 +50,46 @@ fn global_keys() -> &'static [&'static str] {
     })
 }
 
-pub(crate) fn built_ins_unpatched(program: &Program<'_>) -> bool {
+pub(super) fn simplify<'a>(
+    view: &mut Program<'a>,
+    allocator: &'a Allocator,
+    known: &FxHashMap<Span, Const>,
+) {
+    if !known.is_empty() {
+        helpers::pin(view, allocator, known);
+    }
+    helpers::simplify(view, allocator);
+}
+
+fn simplified<'a>(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    allocator: &'a Allocator,
+) -> Program<'a> {
+    let mut view = program.clone_in(allocator);
+    simplify(&mut view, allocator, &known_reads(program, scoping));
+    view
+}
+
+pub(crate) fn built_ins_unpatched(program: &Program<'_>, scoping: &Scoping) -> bool {
     let allocator = Allocator::default();
-    let mut view = program.clone_in(&allocator);
-    helpers::simplify(&mut view, &allocator);
+    let view = simplified(program, scoping, &allocator);
     let view_scoping = build_scoping(&view).scoping;
     unpatched_in_every_input(&view, &view_scoping, every_builtin())
+}
+
+pub(crate) fn iterable_spreads(
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> Option<FxHashSet<Span>> {
+    if other_inputs_given() || !spreads_a_copy_chain(program) {
+        return None;
+    }
+    let allocator = Allocator::default();
+    let view = simplified(program, scoping, &allocator);
+    let view_scoping = build_scoping(&view).scoping;
+    unpatched_in_every_input(&view, &view_scoping, every_builtin())
+        .then(|| iterable_spreads::iterable_spreads(&view, &view_scoping))
 }
 
 pub(super) fn every_builtin() -> &'static Reliance {
@@ -138,7 +174,7 @@ pub(super) fn intact_once_decoded(program: &Program<'_>, scoping: &Scoping, plan
     if !unwrap(plan, &mut view, &builder) {
         return false;
     }
-    helpers::simplify(&mut view, &allocator);
+    simplify(&mut view, &allocator, &known_reads(program, scoping));
     let view_scoping = build_scoping(&view).scoping;
     unpatched_in_every_input(&view, &view_scoping, every_builtin())
 }

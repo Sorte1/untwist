@@ -831,10 +831,7 @@ pub(super) fn builtin_aliases_in_chunks<'s>(
 }
 
 pub(super) fn written_after_init(scoping: &Scoping, symbol: SymbolId) -> bool {
-    scoping
-        .get_resolved_reference_ids(symbol)
-        .iter()
-        .any(|reference| scoping.get_reference(*reference).is_write())
+    !untwist_core::semantic::never_rebound(scoping, symbol)
 }
 
 pub(super) fn string_array(

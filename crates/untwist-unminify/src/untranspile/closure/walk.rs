@@ -232,10 +232,17 @@ pub(crate) fn assignment(printer: &mut Printer<'_, '_, '_>, it: &AssignmentExpre
 }
 
 fn deletes_in_path(argument: &Expression<'_>, walk: &Walk<'_, '_>) -> bool {
-    let target = through_chain(argument);
-    let within = |expr: &Expression<'_>| path_of(expr, walk.root(), walk.scoping).is_some();
-    within(target)
-        || matches!(target, Expression::StaticMemberExpression(member) if within(&member.object))
+    let mut current = through_chain(argument);
+    loop {
+        if path_of(current, walk.root(), walk.scoping).is_some() {
+            return true;
+        }
+        current = match current {
+            Expression::StaticMemberExpression(member) => through_chain(&member.object),
+            Expression::ComputedMemberExpression(member) => through_chain(&member.object),
+            _ => return false,
+        };
+    }
 }
 
 pub(crate) fn unary(printer: &mut Printer<'_, '_, '_>, it: &UnaryExpression<'_>) {

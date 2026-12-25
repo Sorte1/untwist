@@ -11,6 +11,7 @@ use untwist_core::pass::{
 };
 
 use crate::printed_chain::links;
+use untwist_core::printed_slot::quotes_constant;
 
 pub const PASS: &str = "inline-immediate-calls";
 
@@ -309,6 +310,11 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
     }
 
     fn exit_expression(&mut self, expr: &mut Expression<'a>, cx: &mut Cx<'a, '_>) {
+        if matches!(expr, Expression::CallExpression(call) if foldable(call))
+            && quotes_constant(cx.tcx, expr)
+        {
+            return;
+        }
         let Expression::CallExpression(call) = expr else {
             return;
         };

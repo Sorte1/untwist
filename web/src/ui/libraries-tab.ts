@@ -53,7 +53,8 @@ export function mountLibrariesTab(store: Store<AppState>, output: EditorView, co
     if (!open || render === null) {
       return;
     }
-    const next: Painted = { result: state.run.result, libs: state.settings.libs, index };
+    const showsList = state.settings.libs || rows.length > 0;
+    const next: Painted = { result: state.run.result, libs: state.settings.libs, index: showsList ? index : null };
     if (painted !== null && painted.result === next.result && painted.libs === next.libs && painted.index === next.index) {
       return;
     }

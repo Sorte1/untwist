@@ -15,6 +15,7 @@ mod unnamed;
 mod wrapper_names;
 pub use early::{early_errors, parse_failure, Early, ParseFailure};
 use oxc_syntax::scope::ScopeFlags;
+pub(crate) use unnamed::skip_trivia;
 
 pub struct Parsed<'a> {
     pub program: Program<'a>,
@@ -183,6 +184,9 @@ fn unnamed_kept<'a>(
     early: Option<Early>,
 ) -> Parsed<'a> {
     unnamed::keep_unnamed(alloc, source, &mut program);
+    if early.is_none() {
+        crate::semantic::loop_heads::note_text(source);
+    }
     Parsed {
         program,
         diagnostics,

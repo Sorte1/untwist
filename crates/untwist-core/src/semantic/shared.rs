@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SharedGlobals {
@@ -15,6 +15,11 @@ pub struct SharedGlobals {
     pub names_read_elsewhere: bool,
     pub every_lexical_elsewhere: bool,
     pub lexical_elsewhere: FxHashSet<String>,
+    pub every_foreign_input: Option<usize>,
+    pub foreign_inputs: FxHashMap<String, usize>,
+    pub named_inputs: FxHashMap<String, usize>,
+    pub keyed_elsewhere: FxHashSet<String>,
+    pub unknown_globals_input: Option<usize>,
 }
 
 impl SharedGlobals {
@@ -82,6 +87,39 @@ pub fn is_foreign_global(name: &str) -> bool {
         cell.borrow()
             .as_ref()
             .is_some_and(|shared| shared.is_foreign(name))
+    })
+}
+
+pub fn first_input_writing<'n>(names: impl IntoIterator<Item = &'n str>) -> Option<usize> {
+    SHARED_GLOBALS.with(|cell| {
+        let shared = cell.borrow();
+        let shared = shared.as_ref()?;
+        names
+            .into_iter()
+            .filter_map(|name| shared.foreign_inputs.get(name).copied())
+            .chain(shared.every_foreign_input)
+            .min()
+    })
+}
+
+pub fn first_input_naming<'n>(names: impl IntoIterator<Item = &'n str>) -> Option<usize> {
+    SHARED_GLOBALS.with(|cell| {
+        let shared = cell.borrow();
+        let shared = shared.as_ref()?;
+        names
+            .into_iter()
+            .filter_map(|name| shared.named_inputs.get(name).copied())
+            .chain(shared.every_foreign_input)
+            .chain(shared.unknown_globals_input)
+            .min()
+    })
+}
+
+pub fn keyed_by_another_input(name: &str) -> bool {
+    SHARED_GLOBALS.with(|cell| {
+        cell.borrow()
+            .as_ref()
+            .is_some_and(|shared| shared.keyed_elsewhere.contains(name))
     })
 }
 

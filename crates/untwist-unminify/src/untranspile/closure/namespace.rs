@@ -97,6 +97,9 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         .body
         .iter()
         .find_map(|statement| namespace_symbol(statement, scoping))?;
+    if !scoping.symbol_redeclarations(root).is_empty() {
+        return None;
+    }
     let gathered = gather(program, root, scoping);
     let total = scoping.get_resolved_reference_ids(root).len();
     if gathered.dirty || gathered.counted + 1 != total {
@@ -107,6 +110,7 @@ pub fn identify(program: &Program<'_>, scoping: &Scoping) -> Option<Runtime> {
         definitions: gathered.definitions,
         opaque_at: 0,
         known_end: 0,
+        partly_known: rustc_hash::FxHashSet::default(),
         user: rustc_hash::FxHashSet::default(),
     };
     refuse_rewritten(&mut runtime, &gathered.writes);
