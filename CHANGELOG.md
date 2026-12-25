@@ -61,11 +61,14 @@ All notable changes to this project are documented in this file. The format is b
 - In the default lane, `Object.assign(w, { Object: v })` in one script stops all folds of the other
   scripts. Before, a later `Object.assign` in another script was taken for the real one, and folds of
   the built-ins that the replacement writes were wrong. The same for `Reflect`.
-  Within one script, a program that replaces `Object` or `Reflect` on such an object and also uses
-  `Object.assign` or another function that defines properties stops its own folds too.
+  Within one script, a program that writes `Object` or `Reflect`, as `Object = v` or as a member of any
+  object other than a new local one (also `exports.Object = v`), and also names `Object.assign` or
+  another function that defines properties, keeps its own calls to built-ins such as `JSON.parse` and
+  `atob`. Calls on literals such as `"a".concat("b")` can still fold.
 - In the default lane, a built-in replaced on such an object under a key held in a constant
   (`const k = "JSON"; w[k] = v`, `Object.defineProperty(w, k, d)`, `Reflect.set(w, k, v)`) is no longer
-  folded, as with the written-out name.
+  folded, as with the written-out name. This holds for a `const` of the same script that is a string
+  literal, a template without holes or a concatenation of literals.
 - JSX keeps the parentheses its place needs, so the printed program parses again. JSX before `<`,
   as an object, callee, template tag or parent class, and a comma expression inside JSX braces
   were printed without them (`<b /> < c`, `<b a={a, d} />`), also for JSX that `--unsafe` rebuilds.
