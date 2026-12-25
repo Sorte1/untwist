@@ -16,6 +16,14 @@ const HIT: &str = ";function hit(){globalThis.seen=1;return 0}";
 
 const SILENT: &str = "exit 0\n--\nexit 0\n--\n";
 
+const LOOP_OVER_A_GLOBAL_LIST: &str =
+    "function a(){var h=['s1','log','9s0','done'];a=function(){return h;};return a();}
+function b(c,d){c=c-0;var e=a();return e[c];}
+names=['x','y'];
+for(var i=START;i<names.length;i++){console[b(1)](names[i]);}
+console[b(1)](b(3));
+";
+
 const GAINED: [(&str, &str); 5] = [
     ("one block", ONE_BLOCK),
     (
@@ -44,7 +52,9 @@ const PROTECTION_LEFT: [&str; 5] = [
     "return (function() ",
 ];
 
-const MATCHING_STARTS: [&str; 8] = [
+const MATCHING_STARTS: [&str; 10] = [
+    "+2+-2",
+    "- -1+-1",
     START,
     "0",
     "1-1",
@@ -55,7 +65,12 @@ const MATCHING_STARTS: [&str; 8] = [
     "(0,0)+0",
 ];
 
-const REFUSED_STARTS: [&str; 31] = [
+const REFUSED_STARTS: [&str; 36] = [
+    "+2+-1",
+    "- -1+0",
+    "+1*+1",
+    "+2+ +1",
+    "+0.5+ +0.5",
     "-0",
     "0*-1",
     "0x3*0x2-0x5",
@@ -164,6 +179,10 @@ fn changed_blocks() -> Vec<(&'static str, String)> {
             once(ONE_BLOCK, CONSOLE, "L=M['con'+'sol']=M['con'+'sol']||{}"),
         ),
         (
+            "another joined name",
+            once(ONE_BLOCK, NAMES, "var Q=['lo'+'G'"),
+        ),
+        (
             "text joined with a number",
             once(ONE_BLOCK, NAMES, "var Q=['lo'+9"),
         ),
@@ -264,4 +283,32 @@ fn an_unchanged_block_decodes_beside_other_code() {
 fn changed_and_unchanged_blocks_print_the_same() {
     prints_the_same(&labelled(changed_blocks()));
     prints_the_same(&labelled(unchanged_blocks()));
+}
+
+fn loop_from(start: &str) -> String {
+    once(LOOP_OVER_A_GLOBAL_LIST, "START", start)
+}
+
+#[test]
+fn a_counter_starting_at_a_long_sum_of_number_literals_is_a_number() {
+    for start in [
+        "1+1+1+1+1+1+-6",
+        "1+1+1+1+1+1+1+1+1+-9",
+        "0xaf7*-0x1+-0x646+0x22d5+-6829*-1+-11333",
+    ] {
+        let source = loop_from(start);
+        let code = output(&source, false);
+        assert!(code.contains("console.log(\"done\")"), "{start}:\n{code}");
+        prints_the_same(&[(start.to_string(), source)]);
+    }
+}
+
+#[test]
+fn a_counter_starting_at_a_long_sum_with_text_in_it_is_not_a_number() {
+    for start in ["1+1+1+1+1+1+1+-7+''", "''+1+1+1+1+1+1+1+-7"] {
+        let source = loop_from(start);
+        let code = output(&source, false);
+        assert!(!code.contains("\"done\")"), "{start}:\n{code}");
+        prints_the_same(&[(start.to_string(), source)]);
+    }
 }
