@@ -131,6 +131,10 @@ All notable changes to this project are documented in this file. The format is b
   comparator reads through literal tests. The `afterpack-strings-kept` cause is gone; its
   fixtures now stop at the default lane's built-in proof or at error text, and `--unsafe` passes
   59 of 190.
+- The playground survives a failed request while it starts. The engine worker and the wasm are
+  asked for up to four times with a growing pause; if that fails too, the page says so and offers
+  "Try again", which works without a reload and keeps the code in the editor. The service worker
+  goes to the network when its cache cannot be read.
 - AfterPack loop helpers whose markers, sentinels or step arguments are wrapped as literals
   (`[v][0]`, `([v] || [n])[0]`, `((p) => ({}))(0)`, `true ? x : n`) become loops again: the
   wrappers unwrap wherever no error message can print them, no `this` or `typeof`/`delete` sees

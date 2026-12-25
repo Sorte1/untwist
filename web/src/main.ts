@@ -21,6 +21,7 @@ import { mountDiagnostics } from './ui/diagnostics';
 import { mountDiagnosticsPanel } from './ui/diagnostics-panel';
 import { mountDropOverlay } from './ui/drop-overlay';
 import { mountEditorTheme } from './ui/editor-theme';
+import { mountEngineBanner } from './ui/engine-banner';
 import { mountExamplesMenu } from './ui/examples-menu';
 import { mountFocusMode } from './ui/focus-mode';
 import { mountLoader } from './ui/load-input';
@@ -169,7 +170,7 @@ function whenIdle(task: () => void): void {
   }
 }
 
-function showStarsLater(engineReady: Promise<unknown>): void {
+function showStarsLater(engineSettled: Promise<void>): void {
   const show = () =>
     whenIdle(() => {
       import('./github/stars').then(
@@ -177,7 +178,19 @@ function showStarsLater(engineReady: Promise<unknown>): void {
         () => undefined,
       );
     });
-  engineReady.then(show, show);
+  engineSettled.then(show);
+}
+
+function loadEngine(store: Store<AppState>, engine: Engine): Promise<void> {
+  store.update((state) => ({ ...state, engine: 'loading', engineError: null }));
+  return engine.ready().then(
+    () => {
+      performance.mark('untwist:engine-ready');
+      store.update((state) => ({ ...state, engine: 'ready' }));
+      registerServiceWorker();
+    },
+    (error: unknown) => store.update((state) => ({ ...state, engine: 'failed', engineError: message(error) })),
+  );
 }
 
 function main(): void {
@@ -253,16 +266,8 @@ function main(): void {
       run();
     }
   });
-  store.update((state) => ({ ...state }));
-  engine.ready().then(
-    () => {
-      performance.mark('untwist:engine-ready');
-      store.update((state) => ({ ...state, engine: 'ready' }));
-    },
-    (error: unknown) => store.update((state) => ({ ...state, engine: 'failed', engineError: message(error) })),
-  );
-  registerServiceWorker(engine.ready());
-  showStarsLater(engine.ready());
+  mountEngineBanner(store, () => loadEngine(store, engine));
+  showStarsLater(loadEngine(store, engine));
 }
 
 main();

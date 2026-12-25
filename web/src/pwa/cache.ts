@@ -18,3 +18,8 @@ export function shellKey(url: URL, scope: URL): string | null {
 export function isCachedFirst(request: { readonly method: string; readonly url: string }, scope: URL): boolean {
   return request.method === 'GET' && new URL(request.url).origin === scope.origin;
 }
+
+export async function cacheFirst<T>(cached: () => Promise<T | undefined>, network: () => Promise<T>): Promise<T> {
+  const hit = await cached().catch(() => undefined);
+  return hit ?? network();
+}

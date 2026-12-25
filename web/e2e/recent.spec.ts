@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, runAndWait, test } from './fixtures';
+import { expect, openApp, paste, reloadPage, runAndWait, test } from './fixtures';
 
 const ITEMS = '#recent-menu [role=menuitem].recent-option';
 
@@ -24,7 +24,7 @@ test('a run is kept across a reload and reopens with its input and settings', as
   await openApp(page, '#rename=unique');
   await paste(page, 'var a = !0;');
   await runAndWait(page);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await page.locator('#rename-group [data-mode="none"]').evaluate((button: HTMLButtonElement) => button.click());
   await page.locator('#mode-group [data-mode="unsafe"]').click();
@@ -53,7 +53,7 @@ test('the list keeps the last ten inputs, newest first, and Clear empties it', a
   await page.locator('#recent-clear').click();
   await expect(page.locator(ITEMS)).toHaveCount(0);
   await expect(page.locator('#recent-menu')).toContainText('No runs yet');
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await openRecent(page);
   await expect(page.locator(ITEMS)).toHaveCount(0);

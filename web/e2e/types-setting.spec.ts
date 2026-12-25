@@ -1,4 +1,4 @@
-import { expect, openApp, openSettings, paste, runAndWait, saved, test } from './fixtures';
+import { expect, openApp, openSettings, paste, reloadPage, runAndWait, saved, test } from './fixtures';
 
 test.use({ acceptDownloads: true });
 
@@ -35,7 +35,7 @@ test('TypeScript writes the proven types, is kept in the link and downloads as .
   await expect(group(page).locator('[data-types="ts"]')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#types-hint')).toContainText('TypeScript');
   await expect(page).toHaveURL(/types=ts/);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await openSettings(page);
   await expect(group(page).locator('[data-types="ts"]')).toHaveAttribute('aria-pressed', 'true');

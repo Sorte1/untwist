@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import type { Page } from '@playwright/test';
-import { expect, GITHUB_API, openApp, openSettings, repoPath, runAndWait, STUB_STARS, test } from './fixtures';
+import { expect, GITHUB_API, openApp, openSettings, reloadPage, repoPath, runAndWait, STUB_STARS, test } from './fixtures';
 
 const DIST = resolve(repoPath('web'), 'dist');
 const CANONICAL = 'https://untwist.dev/';
@@ -113,7 +113,7 @@ test('the star count is cached, so a reload asks the API nothing', async ({ page
   });
   await openApp(page);
   await expect(page.locator('#github-stars')).toHaveText('12k');
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator('#github-stars')).toHaveText('12k');
   expect(asked).toBe(1);
@@ -129,7 +129,7 @@ test('a rate-limited API leaves the link without a count and is not asked again 
   await expect.poll(() => page.evaluate(() => localStorage.getItem('untwist.githubStars'))).toMatch(/"count":null/);
   await expect(page.locator('#github-stars')).toBeHidden();
   await expect(page.locator('#github-link')).toHaveAttribute('aria-label', 'untwist on GitHub');
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
   expect(asked).toBe(1);
@@ -212,7 +212,7 @@ test.describe('editor themes in dark mode', () => {
     await page.locator('#editor-theme-dark [data-pick="one-dark"]').click();
     await expect(page.locator('html')).toHaveAttribute('data-editor', 'one-dark');
     expect(await codeBackground(page)).toBe('rgb(40, 44, 52)');
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
     await expect(page.locator('html')).toHaveAttribute('data-editor', 'one-dark');
     await expect(page.locator('#editor-theme-dark [data-pick="one-dark"]')).toHaveAttribute('aria-pressed', 'true');

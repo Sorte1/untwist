@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, readRepo, runAndWait, test, skipWithoutGame } from './fixtures';
+import { expect, openApp, paste, readRepo, reloadPage, runAndWait, test, skipWithoutGame } from './fixtures';
 
 async function sideText(page: Page, side: 'a' | 'b'): Promise<string> {
   return page.evaluate((which) => {
@@ -28,7 +28,7 @@ test('with no bundle the diff sets the input against the output, and the view is
   expect(await changedLines(page)).toBeGreaterThan(0);
   await expect(page.locator('#input-pane')).toBeHidden();
   expect(page.url()).toContain('view=diff');
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#view-diff')).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -110,6 +110,6 @@ test('long diff lines scroll each side on its own by default, and wrap when Wrap
   expect(page.url()).toContain('wrap=1');
   await expect.poll(async () => (await sideBoxes(page)).every((side) => side.scrollWidth <= side.clientWidth + 1)).toBe(true);
   expect(await sideText(page, 'b')).toContain('x'.repeat(400));
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#diff-wrap')).toHaveAttribute('aria-pressed', 'true');
 });

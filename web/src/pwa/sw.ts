@@ -1,4 +1,4 @@
-import { cacheName, isCachedFirst, shellKey, staleCaches } from './cache';
+import { cacheFirst, cacheName, isCachedFirst, shellKey, staleCaches } from './cache';
 
 declare const __UNTWIST_PRECACHE__: readonly string[];
 declare const __UNTWIST_VERSION__: string;
@@ -41,9 +41,9 @@ worker.addEventListener('fetch', (event) => {
   }
   const shell = request.mode === 'navigate' ? shellKey(new URL(request.url), scope()) : null;
   event.respondWith(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.match(shell ?? request))
-      .then((hit) => hit ?? fetch(request)),
+    cacheFirst(
+      async () => (await caches.open(CACHE)).match(shell ?? request),
+      () => fetch(request),
+    ),
   );
 });

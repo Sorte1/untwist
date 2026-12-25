@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cacheName, isCachedFirst, shellKey, staleCaches } from './cache';
+import { cacheFirst, cacheName, isCachedFirst, shellKey, staleCaches } from './cache';
 
 const SCOPE = new URL('https://untwist.dev/');
 
@@ -28,5 +28,18 @@ describe('isCachedFirst', () => {
     expect(isCachedFirst({ method: 'GET', url: 'https://untwist.dev/assets/a.js' }, SCOPE)).toBe(true);
     expect(isCachedFirst({ method: 'POST', url: 'https://untwist.dev/assets/a.js' }, SCOPE)).toBe(false);
     expect(isCachedFirst({ method: 'GET', url: 'https://cdn.example/a.js' }, SCOPE)).toBe(false);
+  });
+});
+
+describe('cacheFirst', () => {
+  const network = () => Promise.resolve('network');
+
+  it('answers from the cache when it has the request and from the network when it does not', async () => {
+    expect(await cacheFirst(() => Promise.resolve('cache'), network)).toBe('cache');
+    expect(await cacheFirst(() => Promise.resolve(undefined), network)).toBe('network');
+  });
+
+  it('answers from the network when the cache fails', async () => {
+    expect(await cacheFirst(() => Promise.reject(new Error('cache read failed')), network)).toBe('network');
   });
 });
