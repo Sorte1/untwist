@@ -88,10 +88,10 @@ export async function fetchContent(url: string, ref: ContentRef, fetcher: Fetche
   return { bytes, source: 'network' };
 }
 
-export async function fetchFresh<T>(url: string, parse: (text: string) => T | null, fetcher: Fetcher = defaultFetcher): Promise<{ readonly text: string; readonly value: T } | null> {
+export async function fetchFresh<T>(url: string, parse: (text: string) => T | null, fetcher: Fetcher = defaultFetcher, signal?: AbortSignal): Promise<{ readonly text: string; readonly value: T } | null> {
   const cache = await openContentCache();
   try {
-    const response = await fetcher(url, { cache: 'no-cache' });
+    const response = await fetcher(url, { cache: 'no-cache', ...(signal === undefined ? {} : { signal }) });
     const text = response.ok ? await response.text() : '';
     const value = parse(text);
     if (value !== null) {

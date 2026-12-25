@@ -12,8 +12,9 @@ describe('the editor basics', () => {
   });
 
   it('fold a function body from the line that opens it', () => {
-    const state = EditorState.create({ doc: 'function f() {\n  a();\n  b();\n}\nf();', extensions: [new LanguageSupport(javascriptLanguage)] });
-    ensureSyntaxTree(state, state.doc.length, 1000);
+    const opened = EditorState.create({ doc: 'function f() {\n  a();\n  b();\n}\nf();', extensions: [new LanguageSupport(javascriptLanguage)] });
+    ensureSyntaxTree(opened, opened.doc.length, 1000);
+    const state = opened.update({}).state;
     const first = state.doc.line(1);
     expect(foldable(state, first.from, first.to)).toEqual({ from: first.to, to: state.doc.line(4).from });
     const last = state.doc.line(5);

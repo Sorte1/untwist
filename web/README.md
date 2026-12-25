@@ -13,12 +13,13 @@ report and folded under their `// <library> <range>: <path>` comment; Show libra
 them, and copy and download always keep the full text. The Libraries tab under Diagnostics lists each library with its range and modules (click a module to show it in the output or its unpacked file) and every name table with its state, size and load time. The engine has the small library
 tables built in; larger ones such as core-js are served from `libraries/` and fetched only when
 their strings appear in the input or the output, then kept in the browser's cache. For the same flags the output is
-byte for byte the `untwist` CLI's.
+byte for byte the `untwist` CLI's. It needs Chrome 95, Firefox 100 or Safari 16.4 or later (wasm SIMD and
+exception handling).
 
 ## Build
 
 Requirements: the Rust toolchain from `rust-toolchain.toml` with the `wasm32-unknown-unknown`
-target, `wasm-bindgen` 0.2.129 (`cargo install wasm-bindgen-cli --version 0.2.129 --locked`),
+target and the `rust-src` component (std is rebuilt with unwinding panics), `wasm-bindgen` 0.2.129 (`cargo install wasm-bindgen-cli --version 0.2.129 --locked`),
 `wasm-opt` from binaryen 116, and Node 22.
 
 ```sh

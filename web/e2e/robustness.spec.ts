@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, readRepo, runAndWait, test, skipWithoutGame } from './fixtures';
+import { expect, openApp, paste, readRepo, reloadPage, runAndWait, test, skipWithoutGame } from './fixtures';
 
 async function outputText(page: Page): Promise<string> {
   await page.locator('#copy-output').click();
@@ -60,7 +60,7 @@ test('a reload during a run starts clean', async ({ page }) => {
   await paste(page, readRepo('fixtures/real-world/game.js'));
   await page.locator('#run').click();
   await expect(page.locator('#status-label')).toHaveText('Running');
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await expect(page.locator('#status-label')).toHaveText('Ready');
   await expect(page.locator('#exit-code')).toHaveText('—');

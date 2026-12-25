@@ -1,7 +1,8 @@
 import type { CollectionFiles, FetchedShard } from '../libraries/collection';
-import { shardOwner, type CollectionPackage, type CollectionShard } from '../libraries/collection-format';
+import { shardOwner, type CollectionShard } from '../libraries/collection-format';
 import { sizeLabel } from '../dom';
 import { MARK, tablesMark } from '../progress';
+import { timingAfter, type OwnedShard } from './table-timing';
 import type { LibraryTablesUsed, TableTiming } from './types';
 
 export interface LibraryApi {
@@ -10,15 +11,10 @@ export interface LibraryApi {
   readonly load: (bytes: Uint8Array) => string;
 }
 
-interface Wanted {
-  readonly pkg: CollectionPackage;
-  readonly shard: CollectionShard;
-}
-
 export type ShardFetcher = (shards: readonly CollectionShard[]) => Promise<readonly (FetchedShard | null)[]>;
 
 interface Outcome {
-  readonly wanted: Wanted;
+  readonly wanted: OwnedShard;
   readonly content: FetchedShard | null;
 }
 
@@ -52,15 +48,23 @@ export class LibraryStage {
     this.#error = api.attach(files.text, files.filters ?? new Uint8Array());
   }
 
-  async take(texts: readonly string[], mark: string): Promise<number> {
+  take(texts: readonly string[], mark: string): Promise<number> {
+    return this.#takeShas(() => texts.filter((text) => text !== '').flatMap((text) => shasOf(this.#api.wanted(text))), mark);
+  }
+
+  takeWanted(wanted: () => string, mark: string): Promise<number> {
+    return this.#takeShas(() => shasOf(wanted()), mark);
+  }
+
+  async #takeShas(scan: () => readonly string[], mark: string): Promise<number> {
     this.#stage(mark);
     const scanStarted = performance.now();
-    const shas = new Set(texts.filter((text) => text !== '').flatMap((text) => shasOf(this.#api.wanted(text))));
+    const shas = new Set(scan());
     this.#scanMs += performance.now() - scanStarted;
     const wanted = [...shas]
       .filter((sha) => !this.#tried.has(sha))
       .map((sha) => shardOwner(this.#files.index, sha))
-      .filter((owner): owner is Wanted => owner !== null);
+      .filter((owner): owner is OwnedShard => owner !== null);
     if (wanted.length === 0) {
       return 0;
     }
@@ -76,15 +80,9 @@ export class LibraryStage {
   }
 
   #loadOne(outcome: Outcome): boolean {
-    const { pkg, shard } = outcome.wanted;
+    const { pkg } = outcome.wanted;
     const id = outcome.content === null ? '' : this.#api.load(outcome.content.bytes);
-    const previous = this.#timings.get(pkg.id);
-    this.#timings.set(pkg.id, {
-      id: pkg.id,
-      bytes: (previous?.bytes ?? 0) + shard.bytes,
-      ms: (previous?.ms ?? 0) + (outcome.content?.ms ?? 0),
-      source: previous?.source ?? outcome.content?.source ?? null,
-    });
+    this.#timings.set(pkg.id, timingAfter(this.#timings.get(pkg.id), outcome.wanted, outcome.content));
     if (id === '') {
       this.#failed.add(pkg.id);
       return false;

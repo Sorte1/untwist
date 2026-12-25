@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { resolve } from 'node:path';
-import { expect, repoPath, test } from './fixtures';
+import { expect, reloadPage, repoPath, test, workersLoaded } from './fixtures';
 import { serveDist, type DistServer } from './serve-dist';
 
 const DIST = resolve(repoPath('web'), 'dist');
@@ -66,7 +66,7 @@ test('offline, a reload comes from the cache, stays isolated and runs an example
   await openControlled(page);
   await context.setOffline(true);
   try {
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
     expect(await page.evaluate(() => self.crossOriginIsolated)).toBe(true);
     await page.locator('#examples').click();
@@ -78,6 +78,16 @@ test('offline, a reload comes from the cache, stays isolated and runs an example
   }
 });
 
+test('a failing cache does not stop the page: the service worker asks the network instead', async ({ page }) => {
+  server.patchWorker = (code) => `Cache.prototype.match = () => Promise.reject(new Error('cache read failed'));${code}`;
+  await openControlled(page);
+  await reloadPage(page);
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+  await page.locator('#examples').click();
+  await page.locator('#examples-menu [role=option]', { hasText: 'webpack 5 bundle' }).click();
+  await expect(page.locator('#status-label')).toHaveText(/Done|Stopped by limit/, { timeout: 60_000 });
+});
+
 test('a new version waits for the prompt, Later hides it, and Reload switches to it', async ({ page }) => {
   await openControlled(page);
   const first = (await cacheState(page)).names[0];
@@ -87,13 +97,36 @@ test('a new version waits for the prompt, Later hides it, and Reload switches to
   await expect(page.locator('#update-prompt')).toHaveText(/A new version of Untwist is ready/);
   await page.locator('#update-dismiss').click();
   await expect(page.locator('#update-prompt')).toHaveCount(0);
-  await page.reload();
+  await reloadPage(page);
   await expect(page.locator('#update-prompt')).toBeVisible({ timeout: 60_000 });
   expect((await cacheState(page)).names).toContain(first);
+  await workersLoaded(page);
   const reloaded = page.waitForEvent('load');
   await page.locator('#update-reload').click();
   await reloaded;
   await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
   await expect.poll(async () => (await cacheState(page)).names).toEqual([`untwist-${NEXT_VERSION}`]);
   await expect(page.locator('#update-prompt')).toHaveCount(0);
+});
+
+test('activation does not wait for the claim: the page loads its workers and an update reaches every open page', async ({ page, context }) => {
+  const claimNeverAnswers = (code: string): string => `Clients.prototype.claim = () => new Promise(() => undefined);${code}`;
+  server.patchWorker = claimNeverAnswers;
+  await page.goto(`${server.url}#unsafe=0`);
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration())?.active?.state), { timeout: 60_000 }).toBe('activated');
+  await reloadPage(page);
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+  const other = await context.newPage();
+  await openControlled(other);
+  const switched = other.evaluate(() => new Promise((resolve) => navigator.serviceWorker.addEventListener('controllerchange', () => resolve(true), { once: true })));
+
+  server.patchWorker = (code) => claimNeverAnswers(code.replace(/"[0-9a-f]{16}"/, `"${NEXT_VERSION}"`));
+  await page.evaluate(() => navigator.serviceWorker.getRegistration().then((registration) => registration?.update()));
+  await expect(page.locator('#update-prompt')).toBeVisible({ timeout: 60_000 });
+  const reloaded = page.waitForEvent('load');
+  await page.locator('#update-reload').click();
+  await reloaded;
+  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+  expect(await switched).toBe(true);
+  await expect.poll(async () => (await cacheState(other)).names).toEqual([`untwist-${NEXT_VERSION}`]);
 });

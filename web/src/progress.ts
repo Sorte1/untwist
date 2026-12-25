@@ -224,7 +224,7 @@ export function progressOf(flags: string, marks: readonly StageMark[], now: numb
   return {
     steps: stepsOf(flags, options, scope, current),
     stage,
-    round: stage === null ? 0 : spans.filter((span, at) => at > boundary && span.mark.name === stage).length || 1,
+    round: stage === null ? 0 : spans.filter((span, at) => at > boundary && span.mark.name === stage && spans[at - 1]?.mark.name.startsWith(MARK.tables) !== true).length || 1,
     stageMs: ended || last === undefined ? 0 : last.ms,
     attempt: attemptOf(spans, boundary),
     earlierMs: earlierMs(spans, boundary),

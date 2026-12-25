@@ -71,6 +71,36 @@ export async function runAndWait(page: Page): Promise<void> {
   await expect(page.locator('#status-label')).toHaveText(/Done|Stopped by limit/, { timeout: 120_000 });
 }
 
+type WorkerWindow = Window & { untwistLoadingWorkers: Set<Worker> };
+
+function trackWorkerLoads(): void {
+  const loading = new Set<Worker>();
+  (window as unknown as WorkerWindow).untwistLoadingWorkers = loading;
+  window.Worker = class extends Worker {
+    constructor(url: string | URL, options?: WorkerOptions) {
+      super(url, options);
+      loading.add(this);
+      for (const type of ['message', 'error']) {
+        this.addEventListener(type, () => loading.delete(this), { once: true });
+      }
+    }
+
+    override terminate(): void {
+      loading.delete(this);
+      super.terminate();
+    }
+  };
+}
+
+export async function workersLoaded(page: Page): Promise<void> {
+  await page.waitForFunction(() => (window as unknown as WorkerWindow).untwistLoadingWorkers.size === 0, null, { timeout: 30_000 });
+}
+
+export async function reloadPage(page: Page): Promise<void> {
+  await workersLoaded(page);
+  await page.reload();
+}
+
 const ABORTED_WORKER_LOAD = /\/assets\/lang\.worker-[\w-]+\.js due to access control checks/;
 const ABORTED_DRIVER_WORKER = /NS_BINDING_ABORTED: .*chrome:\/\/juggler\/content\/content\/WorkerMain\.js/;
 
@@ -78,7 +108,7 @@ function isAbortedWorkerLoad(text: string): boolean {
   return ABORTED_WORKER_LOAD.test(text) || ABORTED_DRIVER_WORKER.test(text);
 }
 
-type Fixtures = { pageErrors: string[]; githubApi: void };
+type Fixtures = { pageErrors: string[]; githubApi: void; workerLoads: void };
 type Options = { routeGithub: boolean };
 
 export const GITHUB_API = 'https://api.github.com/**';
@@ -94,6 +124,13 @@ export const test = base.extend<Fixtures & Options>({
       } else {
         await context.addInitScript(([key, count]) => localStorage.setItem(key, JSON.stringify({ count, at: Date.now() })), [STARS_KEY, STUB_STARS] as const);
       }
+      await use();
+    },
+    { auto: true },
+  ],
+  workerLoads: [
+    async ({ page }, use) => {
+      await page.addInitScript(trackWorkerLoads);
       await use();
     },
     { auto: true },

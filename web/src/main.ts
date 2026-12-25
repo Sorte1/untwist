@@ -4,7 +4,7 @@ import './styles/site.css';
 import './styles/layout.css';
 import { byId } from './dom';
 import { Cancelled, Engine, REPORT_EXTRAS } from './engine/engine';
-import { initialState, runCancelled, runFailed, runFinished, runStarted, stagesAdded, stagesClosed, ticked, type AppState, type InputState } from './state';
+import { initialState, runCancelled, runFailed, runFinished, runStarted, splitHinted, stagesAdded, stagesClosed, ticked, type AppState, type InputState } from './state';
 import { FOLDS_MARK, MARK, type StageMark } from './progress';
 import type { RunResult } from './engine/types';
 import { hashSetsLibraries, storedLibraryNames, storeLibraryNames } from './settings/library-pref';
@@ -21,6 +21,7 @@ import { mountDiagnostics } from './ui/diagnostics';
 import { mountDiagnosticsPanel } from './ui/diagnostics-panel';
 import { mountDropOverlay } from './ui/drop-overlay';
 import { mountEditorTheme } from './ui/editor-theme';
+import { mountEngineBanner } from './ui/engine-banner';
 import { mountExamplesMenu } from './ui/examples-menu';
 import { mountFocusMode } from './ui/focus-mode';
 import { mountLoader } from './ui/load-input';
@@ -28,6 +29,7 @@ import { mountInputPane } from './ui/input-pane';
 import { mountIntro } from './ui/intro';
 import { mountModeSwitch } from './ui/mode-switch';
 import { mountStringsBanner } from './ui/strings-banner';
+import { mountLibrariesBanner } from './ui/libraries-banner';
 import { mountSplitBanner } from './ui/split-banner';
 import { mountModuleTree } from './ui/module-tree';
 import { mountModuleSearch } from './ui/module-search';
@@ -127,8 +129,16 @@ function starter(store: Store<AppState>, engine: Engine): (input: InputState, fl
     store.update((current) => runStarted(current, performance.now(), flags, input));
     const marks = bufferedMarks(store);
     startClock(store, marks);
-    engine.run(input.text, flags, marks.add, REPORT_EXTRAS, store.get().wasm).then(
-      (result) => deliver(store, marks, result),
+    let answerSplit: (assumed: boolean) => void = () => undefined;
+    const split = new Promise<boolean>((resolve) => {
+      answerSplit = resolve;
+    });
+    engine.run(input.text, flags, marks.add, REPORT_EXTRAS, store.get().wasm, answerSplit).then(
+      async (result) => {
+        await deliver(store, marks, result);
+        const assumed = await split;
+        store.update((current) => splitHinted(current, result, assumed));
+      },
       (error: unknown) => {
         if (!(error instanceof Cancelled)) {
           store.update((current) => runFailed(current, message(error), performance.now()));
@@ -160,7 +170,7 @@ function whenIdle(task: () => void): void {
   }
 }
 
-function showStarsLater(engineReady: Promise<unknown>): void {
+function showStarsLater(engineSettled: Promise<void>): void {
   const show = () =>
     whenIdle(() => {
       import('./github/stars').then(
@@ -168,7 +178,19 @@ function showStarsLater(engineReady: Promise<unknown>): void {
         () => undefined,
       );
     });
-  engineReady.then(show, show);
+  engineSettled.then(show);
+}
+
+function loadEngine(store: Store<AppState>, engine: Engine): Promise<void> {
+  store.update((state) => ({ ...state, engine: 'loading', engineError: null }));
+  return engine.ready().then(
+    () => {
+      performance.mark('untwist:engine-ready');
+      store.update((state) => ({ ...state, engine: 'ready' }));
+      registerServiceWorker();
+    },
+    (error: unknown) => store.update((state) => ({ ...state, engine: 'failed', engineError: message(error) })),
+  );
 }
 
 function main(): void {
@@ -230,6 +252,7 @@ function main(): void {
   mountModeSwitch(store);
   mountStringsBanner(store, start, inputView);
   mountSplitBanner(store, start);
+  mountLibrariesBanner(store, start);
   mountStringsTab(store, inputView);
   mountLibrariesWhenUsed(store, outputView, libraries, run);
   mountComponentsWhenRestored(store, run);
@@ -243,16 +266,8 @@ function main(): void {
       run();
     }
   });
-  store.update((state) => ({ ...state }));
-  engine.ready().then(
-    () => {
-      performance.mark('untwist:engine-ready');
-      store.update((state) => ({ ...state, engine: 'ready' }));
-    },
-    (error: unknown) => store.update((state) => ({ ...state, engine: 'failed', engineError: message(error) })),
-  );
-  registerServiceWorker(engine.ready());
-  showStarsLater(engine.ready());
+  mountEngineBanner(store, () => loadEngine(store, engine));
+  showStarsLater(loadEngine(store, engine));
 }
 
 main();

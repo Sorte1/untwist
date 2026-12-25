@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, readRepo, repoPath, runAndWait, sha256, test, skipWithoutGame, LIBRARY_ARGS } from './fixtures';
+import { expect, openApp, paste, readRepo, reloadPage, repoPath, runAndWait, sha256, test, skipWithoutGame, LIBRARY_ARGS } from './fixtures';
 
 interface Case {
   readonly file: string;
@@ -65,7 +65,7 @@ test('20 corpus cases give the CLI stdout in Chromium', async ({ page }) => {
   test.setTimeout(300_000);
   for (const item of CASES) {
     await openApp(page, item.hash);
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
     await paste(page, readRepo(item.file));
     await runAndWait(page);

@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { expect, openApp, paste, test } from './fixtures';
+import { expect, openApp, paste, reloadPage, test } from './fixtures';
 
 const INPUT = '#input-editor';
 const OPTIONS = `${INPUT} .cm-tooltip-autocomplete li`;
@@ -72,6 +72,32 @@ test('a dot lists the properties seen on the object first', async ({ page }) => 
   const shown = await labels.allTextContents();
   expect(shown.slice(0, 3).sort()).toEqual(['depth', 'height', 'width']);
   expect(shown).toContain('hasOwnProperty');
+});
+
+test('a dot typed right after a paste lists the properties, and so does Ctrl+Space', async ({ page }) => {
+  await openApp(page);
+  await paste(page, SOURCE);
+  await typeAtEnd(page, 'box.');
+  const depth = page.locator(`${OPTIONS} .cm-completionLabel`).filter({ hasText: 'depth' });
+  await expect.soft(depth).toBeVisible();
+  await expect(page.locator('#input-problems')).toHaveText('1 problem');
+  await page.keyboard.press('Escape');
+  await expect(depth).toHaveCount(0);
+  await page.keyboard.press('Control+Space');
+  await expect(depth).toBeVisible();
+});
+
+test('a dot typed after a paste with another syntax error lists nothing', async ({ page }) => {
+  await openApp(page);
+  await paste(page, `let = ;\n${SOURCE}`);
+  await typeAtEnd(page, 'box.');
+  await expect(page.locator('#input-lang')).toHaveText('Language features · ready');
+  await expect(page.locator('#input-problems')).toHaveText(/^[1-9]\d* problems?$/);
+  await page.waitForTimeout(1_000);
+  await expect(page.locator(OPTIONS)).toHaveCount(0);
+  await page.keyboard.press('Control+Space');
+  await page.waitForTimeout(1_000);
+  await expect(page.locator(OPTIONS)).toHaveCount(0);
 });
 
 test('a string constant offers the string methods with their signature and doc', async ({ page }) => {
@@ -163,4 +189,30 @@ test('problems show in the input as you type, and F8 jumps to the next one', asy
   const selected = await page.evaluate(() => navigator.clipboard.readText());
   expect(selected.length).toBeGreaterThan(0);
   expect('let = ;').toContain(selected);
+});
+
+test('hints at the end of a large paste come once the parse gets there', async ({ page }) => {
+  const filler = Array.from({ length: 6000 }, (_, i) => `function handler${i}(event, box) {\n  const value${i} = box.items[${i}] + event.detail;\n  return [value${i}, { key: 'text', other: value${i} * 2 }];\n}\n`).join('');
+  const large = `${filler}${SOURCE}`;
+  expect(large.length).toBeGreaterThan(850_000);
+
+  const pasteAndJumpToEnd = async (): Promise<void> => {
+    await openApp(page);
+    await reloadPage(page);
+    await expect(page.locator('#run')).toBeEnabled();
+    await paste(page, large);
+    await page.keyboard.press('ControlOrMeta+End');
+  };
+
+  await pasteAndJumpToEnd();
+  await page.keyboard.type('Math.');
+  await expect.soft(page.locator(`${OPTIONS} .cm-completionLabel`).filter({ hasText: 'floor' })).toBeVisible({ timeout: 20_000 });
+
+  await pasteAndJumpToEnd();
+  await page.keyboard.type('Math.max(');
+  await expect.soft(page.locator(SIGNATURE)).toContainText('Math.max(...values): number', { timeout: 20_000 });
+
+  await pasteAndJumpToEnd();
+  await hover(page, '\\x68', 2);
+  await expect.soft(page.locator(`${HOVER} .cm-lang-literal`)).toHaveText('"hi"', { timeout: 20_000 });
 });

@@ -32,12 +32,11 @@ function watch(registration: ServiceWorkerRegistration): void {
   });
 }
 
-export function registerServiceWorker(ready: Promise<void>): void {
+export function registerServiceWorker(): void {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) {
     return;
   }
-  ready
-    .then(idle)
+  idle()
     .then(() => navigator.serviceWorker.register(SCRIPT, { scope: './', updateViaCache: 'none' }))
     .then(watch, () => undefined);
 }

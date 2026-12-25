@@ -21,7 +21,7 @@ export interface Analyzed {
 export type LangRequest =
   | { readonly kind: 'init'; readonly module: WebAssembly.Module }
   | { readonly kind: 'analyze'; readonly gen: number; readonly text: string }
-  | { readonly kind: 'query'; readonly id: number; readonly op: QueryOp; readonly pos: number; readonly name: string }
+  | { readonly kind: 'query'; readonly id: number; readonly op: QueryOp; readonly pos: number; readonly name: string; readonly dotless: boolean }
   | { readonly kind: 'export'; readonly id: number; readonly text: string; readonly name: string };
 
 export type LangReply =
@@ -148,12 +148,12 @@ export class LangClient {
     }
   }
 
-  async query(op: QueryOp, pos: number, name = ''): Promise<unknown> {
+  async query(op: QueryOp, pos: number, name = '', dotless = false): Promise<unknown> {
     this.flush();
     if (!(await this.#start())) {
       return null;
     }
-    return this.#ask(this.#gen, (id) => ({ kind: 'query', id, op, pos, name }));
+    return this.#ask(this.#gen, (id) => ({ kind: 'query', id, op, pos, name, dotless }));
   }
 
   async exportSpan(text: string, name: string): Promise<readonly number[]> {

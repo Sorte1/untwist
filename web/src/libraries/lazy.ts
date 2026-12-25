@@ -1,6 +1,10 @@
+import type { ShardDelivery } from '../engine/shard-delivery';
 import type { LibraryCollection } from './collection';
+import type { CollectionIndex } from './collection-format';
 
-export type LibraryClient = Pick<LibraryCollection, 'files' | 'index' | 'shards'>;
+export type LibraryClient = Pick<LibraryCollection, 'files' | 'index' | 'shards'> & {
+  readonly deliveries: (index: CollectionIndex) => Promise<() => ShardDelivery>;
+};
 
 export function lazyLibraryCollection(): LibraryClient {
   let loading: Promise<LibraryCollection> | null = null;
@@ -18,5 +22,6 @@ export function lazyLibraryCollection(): LibraryClient {
     files: () => collection().then((client) => client.files()),
     index: () => collection().then((client) => client.index()),
     shards: (shards) => collection().then((client) => client.shards(shards)),
+    deliveries: (index) => collection().then((client) => () => client.delivery(index)),
   };
 }

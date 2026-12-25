@@ -1,6 +1,8 @@
-import { initSync, library_tables, library_wanted, load_library_collection, load_library_shard, run_report_with_wasm, WasmFiles } from './pkg/untwist_wasm.js';
+import { initSync, library_failures, library_tables, library_wanted, load_library_collection, load_library_collection_on_demand, load_library_shard, run_report_with_wasm, WasmFiles } from './pkg/untwist_wasm.js';
 import type { CollectionFiles, FetchedShard } from '../libraries/collection';
 import type { CollectionShard } from '../libraries/collection-format';
+import { mailboxSupported } from './shard-mailbox';
+import { ShardDemand, type ShardHooks } from './shard-demand';
 import { LibraryStage, type LibraryApi } from './library-stage';
 import type { SuppliedWasm } from '../wasm/wasm';
 import { MARK } from '../progress';
@@ -20,7 +22,12 @@ function stage(name: string): void {
   reply({ kind: 'stage', name, at: performance.timeOrigin + performance.now() });
 }
 
-(globalThis as { untwistStage?: (name: string) => void }).untwistStage = stage;
+let engineStage: string = MARK.start;
+
+(globalThis as { untwistStage?: (name: string) => void }).untwistStage = (name) => {
+  engineStage = name;
+  stage(name);
+};
 
 function fetchShards(shards: readonly CollectionShard[]): Promise<readonly (FetchedShard | null)[]> {
   requests += 1;
@@ -96,23 +103,49 @@ function engineRun(source: string, flags: string, refused: boolean, extras: stri
   return output;
 }
 
-async function withLibraries(libraryStage: LibraryStage, source: string, once: () => Output): Promise<{ readonly output: Output; readonly reran: boolean }> {
+const LIBRARY_KEYS = 'libraries';
+
+async function withLibraries(libraryStage: LibraryStage, source: string, once: (extra: string) => Output): Promise<{ readonly output: Output; readonly reran: boolean }> {
   await libraryStage.take([source], MARK.scan);
-  const output = once();
-  const found = await libraryStage.take([output.stdout, ...modulesOf(output)], MARK.scanOutput);
+  const output = once(LIBRARY_KEYS);
+  const found = await libraryStage.takeWanted(() => output.library_wanted(), MARK.scanOutput);
   if (found === 0) {
     return { output, reran: false };
   }
   output.free();
   stage(MARK.rerun);
-  return { output: once(), reran: true };
+  return { output: once(''), reran: true };
+}
+
+function demanded(files: CollectionFiles): { readonly demand: ShardDemand; readonly error: string } {
+  const demand = new ShardDemand({
+    files,
+    hooks: globalThis as ShardHooks,
+    send: (mailbox) => reply({ kind: 'read-shards', mailbox }),
+    fetching: stage,
+    fetched: () => stage(engineStage),
+  });
+  return { demand, error: load_library_collection_on_demand(files.text, files.filters ?? new Uint8Array()) };
+}
+
+let finished: Output | null = null;
+
+function splitHint(): boolean {
+  const output = finished;
+  finished = null;
+  try {
+    return output?.assumed_split() ?? false;
+  } catch {
+    return false;
+  }
 }
 
 async function run(source: string, flags: string, refused: boolean, extras: string, wasm: readonly SuppliedWasm[], libraries: CollectionFiles | null): Promise<void> {
   const started = performance.now();
   try {
-    const once = () => engineRun(source, flags, refused, extras, wasm);
-    const libraryStage = libraries === null ? null : new LibraryStage(LIBRARY_API, libraries, stage, fetchShards);
+    const once = (extra = '') => engineRun(source, flags, refused, extra === '' ? extras : `${extras} ${extra}`, wasm);
+    const onDemand = libraries !== null && mailboxSupported() ? demanded(libraries) : null;
+    const libraryStage = libraries === null || onDemand !== null ? null : new LibraryStage(LIBRARY_API, libraries, stage, fetchShards);
     const { output, reran } = libraryStage === null ? { output: once(), reran: false } : await withLibraries(libraryStage, source, once);
     stage(MARK.transfer);
     const wasmJson = output.wasm_json();
@@ -134,9 +167,10 @@ async function run(source: string, flags: string, refused: boolean, extras: stri
       engineMs: performance.now() - started,
       memoryBytes: memory?.buffer.byteLength ?? 0,
       tablesLoaded: library_tables(),
+      ...(onDemand === null ? {} : { libraryTables: onDemand.demand.used(onDemand.error, library_failures()) }),
       ...(libraryStage === null ? {} : { libraryTables: libraryStage.used(reran) }),
     };
-    output.free();
+    finished = output;
     reply({ kind: 'done', result });
   } catch (error) {
     const trap = trapKind(error);
@@ -148,10 +182,14 @@ async function run(source: string, flags: string, refused: boolean, extras: stri
   }
 }
 
+reply({ kind: 'started' });
+
 self.onmessage = (event: MessageEvent<WorkerRequest>) => {
   const request = event.data;
   if (request.kind === 'init') {
     init(request.module);
+  } else if (request.kind === 'split') {
+    reply({ kind: 'split', assumed: splitHint() });
   } else if (request.kind === 'shards') {
     pending.get(request.request)?.(request.results);
     pending.delete(request.request);

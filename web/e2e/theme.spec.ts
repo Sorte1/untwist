@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test';
 import { palettes, type Palette } from '../scripts/contrast';
-import { expect, openApp, openSettings, test } from './fixtures';
+import { expect, openApp, openSettings, reloadPage, test } from './fixtures';
 
 const SURFACES: ReadonlyArray<readonly [string, string, 'backgroundColor' | 'color']> = [
   ['body', 'bg', 'backgroundColor'],
@@ -98,7 +98,7 @@ test.describe('no flash of the default theme', () => {
       };
       requestAnimationFrame(sample);
     });
-    await page.reload();
+    await reloadPage(page);
     await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
     const result = await page.evaluate(() => {
       const scope = window as unknown as { untwistFrames: string[][]; untwistAtBody: string[] };
