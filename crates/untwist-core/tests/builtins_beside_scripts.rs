@@ -213,3 +213,30 @@ fn an_unknown_key_read_off_a_possible_window_is_reported() {
         assert!(!flow(source).reads_unknown_keys, "{source}");
     }
 }
+
+#[test]
+fn a_name_in_an_object_given_to_a_definer_counts_as_a_write_by_that_name() {
+    let by_name = "f().JSON = v;";
+    for source in [
+        "Object.assign(f(), { JSON: v });",
+        "Object.assign(f(), a, { b: 1, 'JSON': v });",
+        "Object.assign(f(), c ? { JSON: v } : a);",
+        "Object.defineProperties(f(), { JSON: d });",
+        "Object.defineProperties(f(), { ['JSON']: d });",
+    ] {
+        assert_eq!(verdict(source, None), verdict(by_name, None), "{source}");
+        assert_eq!(flow(source).written_names, ["JSON"], "{source}");
+    }
+}
+
+#[test]
+fn a_name_given_to_a_new_object_or_no_built_in_is_no_write_of_a_built_in() {
+    for source in [
+        "Object.assign({}, { JSON: v });",
+        "Object.assign(f(), { json: v });",
+        "Object.defineProperties(f(), { size: { value: 1 } });",
+    ] {
+        assert_eq!(verdict(source, None), Builtins::Intact, "{source}");
+        assert!(flow(source).written_names.is_empty(), "{source}");
+    }
+}
