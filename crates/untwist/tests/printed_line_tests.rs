@@ -10,7 +10,9 @@ const LAYERED: [&str; 10] = [
     "n3-s119", "n3-s129",
 ];
 
-const RIGHT_UNDER_UNSAFE: [&str; 3] = ["n3-s112", "n3-s119", "n3-s122"];
+const DECODED_UNDER_UNSAFE: [&str; 3] = ["n3-s112", "n3-s119", "n3-s122"];
+
+const SOURCE_LINES: &str = "settings 1 of 2\nlabel 2\nexit 0\n";
 
 const TERSER: &str = include_str!("data/printed_line_tests/terser.js");
 
@@ -88,23 +90,37 @@ fn layered(name: &str) -> String {
     std::fs::read_to_string(path).unwrap()
 }
 
-fn unsafe_lane_only() -> Vec<Lane> {
-    let lanes = lanes().into_iter();
-    lanes.filter(|(name, _)| *name == "unsafe").collect()
+fn under_unsafe(source: &str) -> String {
+    lane(Options {
+        unsafe_transforms: true,
+        ..Options::default()
+    })(source)
 }
 
 #[test]
 fn a_layered_program_whose_checker_tests_for_a_line_break_prints_like_its_input() {
     let Some(node) = node_or_skip() else { return };
-    let default = LAYERED.iter().flat_map(|name| {
-        let lanes = without_the_unsafe_lane();
-        wrong_in(&node, name, &layered(name), lanes)
-    });
-    let under_unsafe = RIGHT_UNDER_UNSAFE
+    let wrong: Vec<String> = LAYERED
         .iter()
-        .flat_map(|name| wrong_in(&node, name, &layered(name), unsafe_lane_only()));
-    let wrong: Vec<String> = default.chain(under_unsafe).collect();
+        .flat_map(|name| {
+            let lanes = without_the_unsafe_lane();
+            wrong_in(&node, name, &layered(name), lanes)
+        })
+        .collect();
     assert_eq!(wrong, Vec::<String>::new());
+}
+
+#[test]
+fn a_layered_program_with_silenced_consoles_prints_its_source_lines_under_unsafe() {
+    let Some(node) = node_or_skip() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    for name in DECODED_UNDER_UNSAFE {
+        let output = under_unsafe(&layered(name));
+        assert!(!output.contains("while (true)"), "{name}: {output}");
+        assert!(!output.contains("newState"), "{name}: {output}");
+        let printed = printed_as_commonjs(&node, dir.path(), &output);
+        assert_eq!(printed.as_deref(), Ok(SOURCE_LINES), "{name}");
+    }
 }
 
 #[test]
