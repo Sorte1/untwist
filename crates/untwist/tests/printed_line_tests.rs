@@ -12,8 +12,6 @@ const LAYERED: [&str; 10] = [
 
 const DECODED_UNDER_UNSAFE: [&str; 3] = ["n3-s112", "n3-s119", "n3-s122"];
 
-const SOURCE_LINES: &str = "settings 1 of 2\nlabel 2\nexit 0\n";
-
 const TERSER: &str = include_str!("data/printed_line_tests/terser.js");
 
 const CHECKED: &str = r#"var D=function(n){if(D['done']===undefined){const X=function(v){console.log('made');this['a']=v;this['b']=[0x1,0x0,0x0];this['c']=function(){return'newState'};this['d']='\x5cw+\x20*\x5c(\x5c)\x20*{\x5cw+\x20*';this['e']='[\x27|\x22].+[\x27|\x22]\x3b?\x20*}';};X['prototype']['m']=function(){const r=new RegExp(this['d']+this['e']);const s=r['test'](this['c']['toString']())?--this['b'][0x1]:--this['b'][0x0];return this['n'](s);};X['prototype']['n']=function(v){if(!Boolean(~v)){return v;}return this['o'](this['a']);};X['prototype']['o']=function(v){for(let i=0x0,l=this['b']['length'];i<l;i++){this['b']['push'](Math['round'](Math['random']()));l=this['b']['length'];}return v(this['b'][0x0]);};if((''+function(){return 0x0;})['indexOf']('\x0a')===-0x1){new X(D)['m']();}D['done']=!![];}return n;};console.log(D(0x5));"#;
@@ -114,12 +112,14 @@ fn a_layered_program_whose_checker_tests_for_a_line_break_prints_like_its_input(
 fn a_layered_program_with_silenced_consoles_prints_its_source_lines_under_unsafe() {
     let Some(node) = node_or_skip() else { return };
     let dir = tempfile::tempdir().unwrap();
+    let wanted = printed_as_commonjs(&node, dir.path(), &layered("source")).unwrap();
+    assert!(wanted.contains("settings 1 of 2"), "{wanted}");
     for name in DECODED_UNDER_UNSAFE {
         let output = under_unsafe(&layered(name));
         assert!(!output.contains("while (true)"), "{name}: {output}");
         assert!(!output.contains("newState"), "{name}: {output}");
         let printed = printed_as_commonjs(&node, dir.path(), &output);
-        assert_eq!(printed.as_deref(), Ok(SOURCE_LINES), "{name}");
+        assert_eq!(printed.as_deref(), Ok(wanted.as_str()), "{name}");
     }
 }
 
