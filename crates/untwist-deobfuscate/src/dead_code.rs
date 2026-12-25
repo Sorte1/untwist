@@ -10,6 +10,7 @@ use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::rename::{is_name_taken, taken_names, Renames, UNIQUE_NAME_SUFFIX_CAP};
+use untwist_core::ast_util::use_markers::{self, Held};
 use untwist_core::pass::{
     Cx, ExpressionKind, ExpressionVariants, Interest, Pass, StatementKind, StatementVariants,
 };
@@ -512,6 +513,24 @@ pub struct DeadCode<'a> {
     known_bits: crate::known_bits::KnownBits,
 }
 
+fn marks_dropped_by(statement: &Statement<'_>, value: bool) -> Held {
+    match statement {
+        Statement::WhileStatement(node) => Held::in_statement(Some(&node.body)),
+        Statement::IfStatement(node) if value => Held::in_statement(node.alternate.as_ref()),
+        Statement::IfStatement(node) => Held::in_statement(Some(&node.consequent)),
+        _ => Held::default(),
+    }
+}
+
+fn marks_dropped_from(expr: &Expression<'_>, keeps_first: bool) -> Held {
+    match (expr, keeps_first) {
+        (Expression::ConditionalExpression(node), true) => Held::in_expression(&node.alternate),
+        (Expression::ConditionalExpression(node), false) => Held::in_expression(&node.consequent),
+        (Expression::LogicalExpression(node), true) => Held::in_expression(&node.right),
+        _ => Held::default(),
+    }
+}
+
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(DeadCode::default())
 }
@@ -963,6 +982,7 @@ impl<'a> DeadCode<'a> {
                     break;
                 };
                 let before = stmts.len();
+                let held = marks_dropped_by(&statement, decision.value);
                 let folded = match statement {
                     Statement::WhileStatement(node) => self.fold_dead_loop(node, stmts, cx),
                     Statement::IfStatement(node) => {
@@ -974,6 +994,7 @@ impl<'a> DeadCode<'a> {
                     }
                 };
                 if folded {
+                    held.dropped_as_dead();
                     changes += 1;
                     unreachable |= stmts.len() > before
                         && stmts.last().is_some_and(crate::exits::always_exits);
@@ -1083,6 +1104,7 @@ impl<'a> DeadCode<'a> {
         if !hoists_nothing(dropped) {
             return false;
         }
+        let held = Held::in_statement(Some(dropped));
         let span = stmt.span();
         let test = match stmt {
             Statement::IfStatement(node) => &mut node.test,
@@ -1094,6 +1116,7 @@ impl<'a> DeadCode<'a> {
         };
         let left = logical.left.take_in(cx);
         *stmt = Statement::new_expression_statement(span, left, cx);
+        held.dropped_as_dead();
         true
     }
 
@@ -1281,6 +1304,7 @@ impl<'a> Pass<'a> for DeadCode<'a> {
         let Some(keep_consequent) = self.expression_choice(expr, cx) else {
             return;
         };
+        marks_dropped_from(expr, keep_consequent).dropped_as_dead();
         let placeholder = Expression::new_null_literal(SPAN, cx);
         let chosen = match std::mem::replace(expr, placeholder) {
             Expression::ConditionalExpression(conditional) => {
@@ -1321,6 +1345,9 @@ impl<'a> Pass<'a> for DeadCode<'a> {
         self.unsafe_lane = cx.opts.unsafe_transforms;
         self.armed = 0;
         self.dropped.clear();
+        if use_markers::outstanding() {
+            use_markers::check_copies(node);
+        }
         let with = &mut self.with;
         self.known_bits.learn(node, cx, || {
             *with.get_or_insert_with(|| has_with(cx.scoping()))
@@ -1332,5 +1359,8 @@ impl<'a> Pass<'a> for DeadCode<'a> {
     fn exit_program(&mut self, node: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
         let renames = std::mem::take(&mut self.renames);
         renames.apply(node, cx.scoping(), &*cx);
+        if use_markers::outstanding() {
+            use_markers::check_copies(node);
+        }
     }
 }

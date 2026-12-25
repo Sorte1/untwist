@@ -17,6 +17,7 @@ use untwist_core::ast_util::respan::{follow_spans, take_followed_spans};
 use untwist_core::ast_util::shorthand::{
     walk_object_property_keeping_key, walk_target_keeping_key,
 };
+use untwist_core::ast_util::use_markers;
 use untwist_core::semantic::scope_hazard;
 use untwist_core::semantic::unbound::is_unbound_name;
 
@@ -526,6 +527,7 @@ impl Drop for StripsForbidden {
 }
 
 pub fn round_opened() {
+    use_markers::round_opened();
     DEFERRAL.with(|deferral| {
         let mut deferral = edit(deferral);
         deferral.escape_names_opened = deferral.escape_names.clone();
@@ -536,6 +538,7 @@ pub fn round_opened() {
 }
 
 pub fn round_discarded() {
+    use_markers::round_discarded();
     DEFERRAL.with(|deferral| {
         let mut deferral = edit(deferral);
         deferral.escape_names = std::mem::take(&mut deferral.escape_names_opened);

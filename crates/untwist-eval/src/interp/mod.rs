@@ -27,6 +27,7 @@ use crate::value::{
     js_string_from_literal, Abrupt, Closure, Eval, FnCode, IntrinsicProto, JsObject, JsString,
     ObjKind, ObjRef, PropKey, PropMap, Value,
 };
+use untwist_core::ast_util::use_markers;
 
 pub fn refuse_arguments_miss(key: &PropKey, inherited: Option<&Value<'_>>) -> EvalResult<()> {
     if object::arguments_miss_differs(key, inherited) {
@@ -290,9 +291,11 @@ impl<'a> Interp<'a> {
                 if let Some(shared) = self.sources.get(node) {
                     return Ok(shared);
                 }
-                let units: Vec<u16> = function_source(self.source_text, code)
-                    .encode_utf16()
-                    .collect();
+                let source = function_source(self.source_text, code);
+                if use_markers::shown_in(&source) {
+                    return Err(Bail::Unsupported(&REPRINTED_SOURCE).into());
+                }
+                let units: Vec<u16> = source.encode_utf16().collect();
                 let charge = self.reserve(text_bytes(units.len()))?;
                 let text = JsString::charged(units, charge);
                 self.sources.keep(node, &text);

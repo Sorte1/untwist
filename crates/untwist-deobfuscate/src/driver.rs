@@ -6,6 +6,7 @@ use oxc_allocator::{Allocator, CloneIn};
 use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;
 use untwist_core::ast_util::respan::{synthetic_spans_exhausted, synthetic_spans_used};
+use untwist_core::ast_util::use_markers;
 use untwist_core::pass::{
     edited, edits, replay_allowed, replayed_report, run_once, run_to_fixpoint,
     run_to_fixpoint_noting_last, skip, IterationTiming, Note, NoteKind, PassCtor, PassGroup,
@@ -919,7 +920,9 @@ fn fold_external_key_objects<'a>(
     opts: &PassOptions,
     aggregate: &Aggregate,
 ) -> (Semantics, bool) {
-    if !opts.unsafe_transforms || !aggregate.notes.holds_message(notes::NO_LITERAL_INITIALISER) {
+    let has_constant_left = aggregate.notes.holds_message(notes::NO_LITERAL_INITIALISER)
+        || aggregate.stamped && unstamp::has_survivor(program.source_text, &sem.scoping);
+    if !opts.unsafe_transforms || !has_constant_left {
         return (sem, false);
     }
     let ctors: [PassCtor<'a>; 2] = [
@@ -929,6 +932,25 @@ fn fold_external_key_objects<'a>(
     let mut group = group_of(&ctors, opts.clone());
     let (sem, report) = run_to_fixpoint(alloc, program, sem, &mut group);
     (sem, report.total_changes > 0)
+}
+
+fn guess_dead_uses<'a>(
+    alloc: &'a Allocator,
+    program: &mut Program<'a>,
+    sem: Semantics,
+    opts: &PassOptions,
+    aggregate: &Aggregate,
+) -> (Semantics, bool) {
+    let may_guess = opts.unsafe_transforms
+        && !opts.nested_root
+        && crate::legacy_reach::speculates_escapes()
+        && aggregate.stamped
+        && unstamp::has_survivor(program.source_text, &sem.scoping);
+    if !may_guess || !object_props::mark_uncertain_uses(alloc, program, &sem.scoping) {
+        return (sem, false);
+    }
+    edited();
+    (rebuild_scoping(program, sem.stats), true)
 }
 
 fn run_rounds<'a>(
@@ -948,6 +970,9 @@ fn run_rounds<'a>(
     loop {
         let (next, changes) = run_round(alloc, program, sem, opts, &mut finder, shared, aggregate);
         sem = next;
+        if !opts.nested_root && use_markers::outstanding() {
+            use_markers::check_copies(program);
+        }
         aggregate.rounds += 1;
         let retry = changes == 0 && aggregate.deferred && !opts.defer_disabled.get();
         let (next, unguarded) = match changes == 0 && !retry {
@@ -960,7 +985,12 @@ fn run_rounds<'a>(
             false => (sem, false),
         };
         sem = next;
-        let unguarded = unguarded || folded;
+        let (next, guessed) = match changes == 0 && !retry && !unguarded && !folded {
+            true => guess_dead_uses(alloc, program, sem, opts, aggregate),
+            false => (sem, false),
+        };
+        sem = next;
+        let unguarded = unguarded || folded || guessed;
         if changes == 0 && !retry && !unguarded {
             opts.defer_disabled.set(disabled);
             return sem;

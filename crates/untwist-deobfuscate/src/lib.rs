@@ -129,6 +129,7 @@ pub fn reset_run_state() {
     proof::forget_text_facts();
     string_array::legacy::forget_lifts();
     legacy_reach::forget();
+    untwist_core::ast_util::use_markers::forget();
     init_order::clear_kept_order();
     self_defending::forget_partial_removals();
     js_confuser::forget_kept_integrity();
