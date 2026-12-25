@@ -1,6 +1,7 @@
 import type { CollectionFiles, FetchedShard } from '../libraries/collection';
 import type { CollectionShard } from '../libraries/collection-format';
 import type { ContentSource } from '../libraries/content';
+import type { Mailbox } from './shard-mailbox';
 import type { SuppliedWasm } from '../wasm/wasm';
 
 export type TrapKind = 'stack' | 'other';
@@ -59,6 +60,7 @@ export type WorkerReply =
   | { readonly kind: 'ready' }
   | { readonly kind: 'stage'; readonly name: string; readonly at: number }
   | { readonly kind: 'fetch-shards'; readonly request: number; readonly shards: readonly CollectionShard[] }
+  | { readonly kind: 'read-shards'; readonly mailbox: Mailbox }
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'split'; readonly assumed: boolean }
   | { readonly kind: 'trap'; readonly trap: TrapKind; readonly message: string }

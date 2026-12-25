@@ -9,10 +9,12 @@ vi.mock('./collection', () => ({
     }
     files = () => Promise.resolve(null);
     index = () => Promise.resolve(null);
+    delivery = (index: unknown) => ({ index });
     shards = (shards: readonly unknown[]) => Promise.resolve(shards.map(() => null));
   },
 }));
 
+import type { CollectionIndex } from './collection-format';
 import { lazyLibraryCollection } from './lazy';
 
 describe('the lazy library collection', () => {
@@ -23,5 +25,12 @@ describe('the lazy library collection', () => {
     expect(await client.files()).toBeNull();
     expect(await client.shards([])).toEqual([]);
     expect(created.count).toBe(1);
+  });
+
+  it('starts a new shard delivery for every attempt', async () => {
+    const index = { version: 'v', packages: [] } as unknown as CollectionIndex;
+    const start = await lazyLibraryCollection().deliveries(index);
+    expect(start()).toEqual({ index });
+    expect(start()).not.toBe(start());
   });
 });

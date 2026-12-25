@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { COLLECTION_SCHEMA, parseCollection, safeFile, shardOwner } from './collection-format';
 import { LibraryCollection, collectionUrls } from './collection';
 import { fetchContent } from './content';
@@ -70,6 +70,26 @@ describe('the library collection', () => {
     expect(await collection.files()).toBeNull();
     expect(await collection.index()).toBeNull();
     expect(seen.filter((path) => path.endsWith('collection.json'))).toHaveLength(2);
+  });
+});
+
+describe('a shard request that stalls', () => {
+  it('is asked for again by a later run, past the browser cache', async () => {
+    const shard = parseCollection(index())!.packages[0]!.shards[0]!;
+    const caches: Array<RequestCache | undefined> = [];
+    const collection = new LibraryCollection(BASE, (_input, init) => {
+      caches.push(init?.cache);
+      return caches.length === 1 ? new Promise<Response>(() => undefined) : Promise.resolve(new Response(SHARD as BodyInit));
+    });
+    const now = vi.spyOn(performance, 'now').mockReturnValue(0);
+    void collection.shards([shard]);
+    now.mockReturnValue(5_000);
+    const [content] = await collection.shards([shard]);
+    now.mockRestore();
+    expect(content?.bytes).toEqual(SHARD);
+    expect(caches).toEqual([undefined, 'no-store']);
+    expect((await collection.shards([shard]))[0]?.source).toBe('memory');
+    expect(caches).toHaveLength(2);
   });
 });
 

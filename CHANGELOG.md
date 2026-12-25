@@ -39,6 +39,10 @@ All notable changes to this project are documented in this file. The format is b
   expanded walk of the program instead of shaping every such unit on its own, and shapes only the
   units whose loose key is in the table (Krunker 10.0.7 about 3% fewer instructions, byte-identical
   output). `UNTWIST_SHAPES_AUDIT` checks every walked key against the unit's own shape.
+- The playground reads library data while it runs instead of scanning the input, running, scanning
+  the output and often running again. This needs a cross-origin isolated page; other pages keep the
+  old way. Every wait for library data now has a time limit, and when some of it is missing the page
+  says so and offers to run again.
 
 ### Fixed
 

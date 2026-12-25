@@ -1,10 +1,12 @@
 import wasmUrl from './pkg/untwist_wasm_bg.wasm?url';
 import RunWorker from './run.worker.ts?worker';
-import type { RunResult, WorkerReply } from './types';
+import type { LibraryTablesUsed, RunResult, WorkerReply } from './types';
 import type { SuppliedWasm } from '../wasm/wasm';
 import type { CollectionFiles, FetchedShard } from '../libraries/collection';
 import type { LibraryClient } from '../libraries/lazy';
 import type { CollectionShard } from '../libraries/collection-format';
+import type { ShardDelivery } from './shard-delivery';
+import { LIBRARY_WAIT_MS, withinLimit } from './time-limit';
 import { MARK, tablesOn, type StageMark } from '../progress';
 
 export const SPLIT_LATER = 'split-later';
@@ -15,6 +17,8 @@ export class Cancelled extends Error {
     super('cancelled');
   }
 }
+
+type RunFinished = Extract<WorkerReply, { kind: 'done' }>['result'];
 
 type Finished = Extract<WorkerReply, { kind: 'done' | 'trap' }> & { readonly wallMs: number };
 
@@ -29,17 +33,42 @@ export type OnSplit = (assumed: boolean) => void;
 
 const NO_PROGRESS: OnProgress = () => undefined;
 
+interface OpenedLibraries {
+  readonly files: CollectionFiles;
+  readonly delivery: () => ShardDelivery;
+}
+
+async function opened(client: LibraryClient): Promise<OpenedLibraries | null> {
+  const files = await client.files();
+  return files === null ? null : { files, delivery: await client.deliveries(files.index) };
+}
+
 interface Attempt {
   readonly flags: string;
   readonly extras: string;
   readonly wasm: readonly SuppliedWasm[];
   readonly onProgress: OnProgress;
-  readonly libraries: CollectionFiles | null;
+  readonly libraries: OpenedLibraries | null;
   readonly onSplit: OnSplit | null;
 }
 
 function marker(onProgress: OnProgress): (name: string) => void {
   return (name) => onProgress({ name, at: performance.now() });
+}
+
+export const NO_COLLECTION: LibraryTablesUsed = {
+  collection: '',
+  error: 'the library collection could not be read',
+  fetched: [],
+  failed: [],
+  reran: false,
+  scanMs: 0,
+  loadMs: 0,
+};
+
+function withTimings(result: RunFinished, delivery: ShardDelivery | null): RunFinished {
+  const used = result.libraryTables;
+  return used === undefined || used.timings !== undefined || delivery === null ? result : { ...result, libraryTables: { ...used, timings: delivery.timings() } };
 }
 
 interface Current {
@@ -101,9 +130,10 @@ export class Engine {
     this.#dropHint();
     const generation = this.#generation;
     const collection = tablesOn(flags) ? this.#libraries : null;
-    const libraries = collection === null ? null : await collection.files().catch(() => null);
+    const libraries = collection === null ? null : await withinLimit(opened(collection), LIBRARY_WAIT_MS, null).catch(() => null);
     this.#stillCurrent(generation);
-    return this.#runTrapped(source, { flags, extras, wasm, onProgress, libraries, onSplit });
+    const result = await this.#runTrapped(source, { flags, extras, wasm, onProgress, libraries, onSplit });
+    return collection !== null && libraries === null ? { ...result, libraryTables: NO_COLLECTION } : result;
   }
 
   #sendShards(worker: Worker, request: number, shards: readonly CollectionShard[]): void {
@@ -117,7 +147,13 @@ export class Engine {
       answer(shards.map(() => null));
       return;
     }
-    collection.shards(shards).then(answer, () => answer(shards.map(() => null)));
+    const one = (shard: CollectionShard) =>
+      withinLimit(
+        collection.shards([shard]).then(([content]) => content ?? null),
+        LIBRARY_WAIT_MS,
+        null,
+      ).catch(() => null);
+    Promise.all(shards.map(one)).then(answer, () => answer(shards.map(() => null)));
   }
 
   #stillCurrent(generation: number): void {
@@ -193,6 +229,7 @@ export class Engine {
   async #runOnce(source: string, attempt: Attempt, refused: boolean): Promise<Finished> {
     const { flags, extras, wasm, onProgress, libraries, onSplit } = attempt;
     let hinting = false;
+    const delivery = libraries?.delivery() ?? null;
     marker(onProgress)(MARK.start);
     const { worker, ready } = this.#prewarm();
     this.#warm = null;
@@ -210,7 +247,12 @@ export class Engine {
               onProgress({ name: reply.name, at: reply.at - performance.timeOrigin });
             } else if (reply.kind === 'fetch-shards') {
               this.#sendShards(worker, reply.request, reply.shards);
-            } else if (reply.kind === 'done' || reply.kind === 'trap') {
+            } else if (reply.kind === 'read-shards') {
+              delivery?.fill(reply.mailbox, () => this.#current?.worker === worker);
+            } else if (reply.kind === 'done') {
+              performance.mark('untwist:result-received');
+              resolve({ ...reply, result: withTimings(reply.result, delivery), wallMs: performance.now() - posted });
+            } else if (reply.kind === 'trap') {
               performance.mark('untwist:result-received');
               resolve({ ...reply, wallMs: performance.now() - posted });
             } else if (reply.kind === 'failed') {
@@ -218,7 +260,7 @@ export class Engine {
             }
           };
           worker.onerror = (event) => reject(new Error(event.message));
-          worker.postMessage({ kind: 'run', source, flags, refused, extras, wasm, libraries });
+          worker.postMessage({ kind: 'run', source, flags, refused, extras, wasm, libraries: libraries?.files ?? null });
         };
         ready.then(start, reject);
       });
