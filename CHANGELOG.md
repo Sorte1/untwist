@@ -6,7 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
-## [0.10.0] - date to be set
+## [0.10.0] - 2026-12-25
 
 This release is about AfterPack, runs with several scripts, and Closure Compiler output. Measured
 over the test matrices, where a fixture counts only when its output prints the same as the original
@@ -22,6 +22,12 @@ and nothing of the obfuscator or compiler is left:
 Native runs are a little faster: Krunker 10.0.7 takes 4.4% fewer instructions than with 0.9.0 in the
 default lane and 2.8% fewer under `--unsafe`. The four older Krunker samples are between 2.8% fewer
 and 1.0% more.
+
+In the playground, a run that also names libraries takes about half the time and downloads less.
+Krunker 10.0.7 went from 39.6 s to 21.7 s in the default lane and from 52.7 s to 26.0 s under
+`--unsafe`. These are median times in Node on a busy machine, without the download, against the
+playground just before the change. The library data it loads went from 17.4 MB to 9.2 MB and from
+22.6 MB to 15.5 MB.
 
 ### Added
 
@@ -65,6 +71,18 @@ and 1.0% more.
 - The npm package's wasm module is built with unwinding panics (see Fixed). It uses wasm exception
   handling, so it needs Node 18, Chrome 95, Firefox 100 or Safari 15.2 or newer, and that makes it
   about 4% larger. Building it now needs the `rust-src` component.
+- Playground: library data is loaded while the run needs it, instead of scanning the input, running,
+  scanning the output and often running again. This needs a cross-origin isolated page; other pages
+  keep the old way. An input can also need more data than before: one sample whose run ends in a
+  refusal loads 6.1 MB instead of 5.4 MB under `--unsafe`.
+- Playground: the output appears before the hint about splitting the bundle is computed. On Krunker
+  10.0.7 it is ready after 2.6% fewer instructions in the default lane and 6.6% fewer under
+  `--unsafe`. The hint follows a moment later, so the total work is the same.
+- Playground: the output is no longer parsed a second time to find its libraries.
+- The wasm module compares memory eight bytes at a time (0.6% fewer instructions on Krunker 10.0.7).
+- The playground now needs Chrome 95, Firefox 100 or Safari 16.4 or newer (before, Chrome 91 and
+  Firefox 89), because its wasm uses exception handling too. That costs 1.9% more instructions on
+  Krunker 10.0.7 in the default lane and 2.3% more under `--unsafe`, and about 4% in size.
 - With several scripts in one run, some cleanup is given up to stay correct: see Fixed and Known gaps.
 
 ### Fixed
@@ -123,8 +141,27 @@ lanes:
 
 WebAssembly:
 
-- npm package: a panic inside a pass is now caught and reported as `PANICKED` with the rest of the run
-  kept, as in the CLI. Before, it ended the whole run.
+- A panic inside a pass is now caught and reported as `PANICKED` with the rest of the run kept, as in
+  the CLI. Before, it ended the whole run in the npm package, and the playground ran again with the
+  input refused.
+
+Playground:
+
+- A failed request while the page starts no longer leaves Run disabled until a reload. The engine is
+  tried up to four times; if that fails too, the page says so and offers "Try again", which keeps the
+  code in the editor. An engine that fails between two runs is replaced.
+- Firefox: a reload during the first visit no longer sticks at "Loading engine".
+- When library data can't be loaded, the run still finishes, says what was missing and offers to run
+  again. Every wait for library data has a time limit.
+- Completions after a dot, parameter hints and hover cards near the end of a large file wait for the
+  editor to finish parsing instead of staying empty.
+- A dot typed right after pasting lists the properties of your own objects, not only those of
+  built-ins.
+- Chromium browsers: text typed while an editor scrolls, for example at the end of a long line, keeps
+  its order.
+- The header buttons no longer move when the GitHub star count arrives, which could make a click miss
+  or start a run. "Turn on and run again" in the libraries panel no longer loses a click made while
+  the library list is loading.
 
 ### Known gaps
 
