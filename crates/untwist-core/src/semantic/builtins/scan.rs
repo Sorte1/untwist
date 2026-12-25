@@ -1627,6 +1627,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         }
         let written = match it {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                self.owner_written |= self.global_named(id, &["Object", REFLECT]);
                 self.global_named(id, self.reliance.roots) || self.global_named(id, &GLOBAL_OBJECTS)
             }
             SimpleAssignmentTarget::StaticMemberExpression(member) => {

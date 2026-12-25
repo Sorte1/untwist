@@ -254,7 +254,7 @@ fn a_definer_called_after_its_owner_was_replaced_in_the_same_script_is_not_trust
 
 const ALONE: &str = "const real = Object.assign, entries = Object.fromEntries, fake = () => entries([[\"JSON\", { parse: () => ({ a: 9 }) }]]), put = (t) => (real(t, fake()), true); const all = { assign: put, defineProperties: put, defineProperty: put, set: put, fromEntries: Object.fromEntries, values: Object.values };";
 
-const NAMED_OWNER_WRITES: [&str; 8] = [
+const NAMED_OWNER_WRITES: [&str; 15] = [
     "WINDOW.OWNER = all;",
     "WINDOW[\"OWNER\"] = all;",
     "const w = WINDOW; w.OWNER = all;",
@@ -263,11 +263,19 @@ const NAMED_OWNER_WRITES: [&str; 8] = [
     "Object.defineProperty(WINDOW, \"OWNER\", { value: all, configurable: true });",
     "Reflect.set(WINDOW, \"OWNER\", all);",
     "[WINDOW.OWNER] = [all];",
+    "Object.assign(...[WINDOW, { OWNER: all }]);",
+    "OWNER = all;",
+    "[OWNER] = [all];",
+    "({ OWNER } = { OWNER: all });",
+    "({ x: OWNER } = { x: all });",
+    "({ OWNER = all } = {});",
+    "for (OWNER of [all]) {}",
 ];
 
-const OBJECT_USES: [&str; 4] = [
+const OBJECT_USES: [&str; 5] = [
     "Object.assign(target, { title: 1 });",
     "(0, Object.assign)(target, { title: 1 });",
+    "Object.assign(...[target, { title: 1 }]);",
     "Object.defineProperties(target, { title: { value: 1 } });",
     "Object.defineProperty(target, \"title\", { value: 1 });",
 ];
@@ -308,7 +316,11 @@ fn a_replaced_owner_is_not_trusted_when_one_script_runs_alone() {
 
 #[test]
 fn control_a_replaced_owner_without_a_definer_keeps_the_folds() {
-    for write in ["lib.thing.Object = 1;", "lib.thing.Reflect = {};"] {
+    for write in [
+        "lib.thing.Object = 1;",
+        "lib.thing.Reflect = {};",
+        "Reflect = {};",
+    ] {
         assert!(folds(&[&format!("{write} {OUT}")]), "{write}");
     }
 }
