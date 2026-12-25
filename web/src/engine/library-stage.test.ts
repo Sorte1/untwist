@@ -94,4 +94,20 @@ describe('the library stage of a run', () => {
     expect(second.used(false).timings?.[0]?.source).toBe('memory');
     expect(seen).toHaveLength(1);
   });
+
+  it('takes the shards a run already named for its output without scanning the output again', async () => {
+    const seen: string[] = [];
+    const loaded: string[] = [];
+    const stages: string[] = [];
+    const scanned: string[] = [];
+    const api = fakeApi({ IE_PROTO: [CORE], lodash: [LODASH] }, loaded);
+    const counted: LibraryApi = { ...api, wanted: (text) => (scanned.push(text), api.wanted(text)) };
+    const stage = new LibraryStage(counted, FILES, (name) => stages.push(name), server(SERVED, seen));
+    expect(await stage.take(['IE_PROTO'], 'scan')).toBe(1);
+    expect(await stage.takeWanted(() => JSON.stringify([sha(CORE), sha(LODASH)]), 'scan-output')).toBe(1);
+    expect(await stage.takeWanted(() => 'not json', 'scan-output')).toBe(0);
+    expect(scanned).toEqual(['IE_PROTO']);
+    expect(loaded).toEqual(['core-js', 'lodash']);
+    expect(stages).toEqual(['scan', 'tables:core-js (3 B)', 'load-tables', 'scan-output', 'tables:lodash (2 B)', 'load-tables', 'scan-output']);
+  });
 });

@@ -52,10 +52,18 @@ export class LibraryStage {
     this.#error = api.attach(files.text, files.filters ?? new Uint8Array());
   }
 
-  async take(texts: readonly string[], mark: string): Promise<number> {
+  take(texts: readonly string[], mark: string): Promise<number> {
+    return this.#takeShas(() => texts.filter((text) => text !== '').flatMap((text) => shasOf(this.#api.wanted(text))), mark);
+  }
+
+  takeWanted(wanted: () => string, mark: string): Promise<number> {
+    return this.#takeShas(() => shasOf(wanted()), mark);
+  }
+
+  async #takeShas(scan: () => readonly string[], mark: string): Promise<number> {
     this.#stage(mark);
     const scanStarted = performance.now();
-    const shas = new Set(texts.filter((text) => text !== '').flatMap((text) => shasOf(this.#api.wanted(text))));
+    const shas = new Set(scan());
     this.#scanMs += performance.now() - scanStarted;
     const wanted = [...shas]
       .filter((sha) => !this.#tried.has(sha))
