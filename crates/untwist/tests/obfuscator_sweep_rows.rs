@@ -1694,3 +1694,23 @@ fn a_decoder_argument_constant_named_proto_inlined_into_a_shorthand_keeps_the_ke
 fn an_assign_over_a_literal_with_a_proto_key_is_not_spread_in_either_lane() {
     prints_like_node_in(&["rn3-assign-literal-proto"], &[default_code, unsafe_lane]);
 }
+
+fn decodes_to_about_the_source_under_unsafe(label: &str) {
+    let source = read(&format!("{label}.source.js"));
+    let output = unsafe_lane(&read(&format!("{label}.js")));
+    assert!(
+        output.len() <= source.len() * 2,
+        "{label} is not decoded:\n{output}"
+    );
+    prints_the_same(&source, &output);
+}
+
+#[test]
+fn an_array_that_merging_the_objects_of_a_round_uncovers_is_decoded_under_unsafe() {
+    decodes_to_about_the_source_under_unsafe("round-after-merged-objects");
+}
+
+#[test]
+fn a_round_that_only_unflattens_a_switch_is_kept_under_unsafe() {
+    decodes_to_about_the_source_under_unsafe("round-after-unflattening");
+}
