@@ -52,6 +52,18 @@ const MINIFIED = ["dead-code", "cff-dead-code", "heavy"];
 const ARROWS = ["alone", "strings-off"];
 const TERSER_ARROWS = { ecma: 2020, compress: { passes: 2, unsafe_arrows: true }, mangle: true };
 const terser = require("terser-5");
+const uglify = require("uglify-js");
+
+const OLD = ["javascript-obfuscator-0.28.5", "javascript-obfuscator-1.12.1", "javascript-obfuscator-2.9.6", "javascript-obfuscator-2.19.1"];
+const OLD_PROGRAMS = ["control", "functions", "mixed", "strings"];
+const OLD_COMBOS = {
+  "no-eval-heavy": {
+    ...STRINGS, stringArrayEncoding: ["rc4"], controlFlowFlattening: true, controlFlowFlatteningThreshold: 1,
+    deadCodeInjection: true, deadCodeInjectionThreshold: 1, debugProtection: true, debugProtectionInterval: false,
+    transformObjectKeys: true, splitStrings: true, splitStringsChunkLength: 3,
+  },
+  "no-eval-dead-code": { ...STRINGS, deadCodeInjection: true, deadCodeInjectionThreshold: 1 },
+};
 
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 const run = (file) => execFileSync(process.execPath, [file], { encoding: "utf8", timeout: 10000 });
@@ -92,6 +104,30 @@ for (const alias of OBFUSCATORS) {
         writeFileSync(join(OUT, "expected", `${file}.stdout`), want);
         rows.push([file, name, `tools/obfuscated/sources/${program}.js`, SEED, tool, JSON.stringify(extra), sha256(text)].join("\t"));
       }
+    }
+  }
+}
+for (const alias of OLD) {
+  const obfuscator = require(alias);
+  for (const [combo, extra] of Object.entries(OLD_COMBOS)) {
+    for (const program of OLD_PROGRAMS) {
+      const sourcePath = join(SOURCES, `${program}.js`);
+      const encoding = /-[01]\./.test(alias) && extra.stringArrayEncoding ? { stringArrayEncoding: "rc4" } : {};
+      const options = { seed: SEED, target: "browser-no-eval", selfDefending: true, ...extra, ...encoding };
+      const code = obfuscator.obfuscate(readFileSync(sourcePath, "utf8"), options).getObfuscatedCode();
+      const minified = uglify.minify(code, { compress: true, mangle: true });
+      const file = `${version(alias)}--${combo}-uglify--${program}.js`;
+      if (minified.error) {
+        console.error(`${file}: skipped, uglify-js cannot parse the obfuscated program (${minified.error.message})`);
+        continue;
+      }
+      const path = join(OUT, file);
+      writeFileSync(path, minified.code);
+      const want = run(sourcePath);
+      if (run(path) !== want) throw new Error(`${file}: the obfuscated program prints something else`);
+      writeFileSync(join(OUT, "expected", `${file}.stdout`), want);
+      const tool = `javascript-obfuscator@${version(alias)}+uglify-js@${version("uglify-js")}`;
+      rows.push([file, `${combo}-uglify`, `tools/obfuscated/sources/${program}.js`, SEED, tool, JSON.stringify({ target: options.target, ...extra, ...encoding }), sha256(minified.code)].join("\t"));
     }
   }
 }

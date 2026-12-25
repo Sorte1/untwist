@@ -164,3 +164,20 @@ fn every_self_defending_combination_runs_like_its_input_in_every_lane() {
     let wrong = in_parallel(&rows, |file| check(&node, dir.path(), file));
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+const FOLDED_BY_A_MINIFIER: [&str; 3] = ["0.28.5.js", "1.12.1.js", "2.9.6.js"];
+
+#[test]
+fn a_check_whose_controller_a_minifier_folded_runs_like_its_input_in_every_lane() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/self_defending_folded");
+    let expected = "settings 1 of 2\nlabel 2\n";
+    let wrong: Vec<String> = FOLDED_BY_A_MINIFIER
+        .iter()
+        .flat_map(|file| compare(&node, dir.path(), &data.join(file), expected, false))
+        .collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

@@ -404,8 +404,20 @@ fn a_statement_after_the_guarded_call_is_matched() {
 }
 
 #[test]
-fn a_guarded_function_reset_to_undefined_is_left_as_printed() {
-    assert_unchanged(&LITERAL_APPLY_GUARD.replace("fn = null;", "fn = undefined;"));
+fn a_guarded_function_reset_to_undefined_prints_on_one_line() {
+    for empty in ["undefined", "void 0"] {
+        let reset = |text: &str| text.replace("fn = null;", &format!("fn = {empty};"));
+        assert_compacted(
+            &reset(LITERAL_APPLY_GUARD),
+            &reset(LITERAL_APPLY_GUARD_TARGET),
+            &reset("function () {if (fn) {var x = fn.apply(c, arguments);fn = null;return x;}}"),
+        );
+    }
+}
+
+#[test]
+fn a_guarded_function_reset_to_a_value_is_left_as_printed() {
+    assert_unchanged(&LITERAL_APPLY_GUARD.replace("fn = null;", "fn = 1;"));
 }
 
 #[test]
@@ -908,4 +920,36 @@ fn a_guard_beside_text_spelled_like_its_marker_is_reflowed_through_the_reparse()
     let (placed, code, record) = placed(&source);
     assert!(!placed);
     assert_eq!((code, record), recorded(&source));
+}
+
+fn handed_out_at_once(choice: &str) -> String {
+    format!(
+        "var c = (() => {{ let f = !0; return function (t, fn) {{ var q; if (z(1)) return {choice}; z(2); }}; }})();"
+    )
+}
+
+#[test]
+fn a_target_handed_out_in_one_return_is_put_on_one_line() {
+    let target = "function () { if (fn) { var x = fn.apply(t, arguments); fn = null; return x; } }";
+    let wanted = "function () {if (fn) {var x = fn.apply(t, arguments);fn = null;return x;}}";
+    let (out, tally) = tallied(&handed_out_at_once(&format!(
+        "q = f ? {target} : function () {{}}, f = !1, q"
+    )));
+    assert!(out.contains(wanted), "{out}");
+    assert_eq!(tally, guard_tally(1, 0));
+}
+
+#[test]
+fn a_return_that_hands_out_something_else_is_left_alone() {
+    let target = "function () { if (fn) { var x = fn.apply(t, arguments); fn = null; return x; } }";
+    for choice in [
+        format!("q = f ? {target} : function () {{}}, f = !0, q"),
+        format!("q = f ? {target} : function () {{}}, f = !1, t"),
+        format!("q = f ? {target} : function () {{}}, h = !1, q"),
+        format!("q += f ? {target} : function () {{}}, f = !1, q"),
+        format!("q = f ? {target} : function () {{ z(3); }}, f = !1, q"),
+    ] {
+        let (_, tally) = tallied(&handed_out_at_once(&choice));
+        assert_eq!(tally, guard_tally(0, 0), "{choice}");
+    }
 }

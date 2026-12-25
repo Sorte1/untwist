@@ -197,6 +197,14 @@ fn holds_a_use_marker(result: &InputResult) -> bool {
     use_markers::unsettled(&texts)
 }
 
+fn unguarded_beside(readers: &PendingReaders, code: &str, shared: Option<&SharedGlobals>) -> bool {
+    if matches!(readers, PendingReaders::Absent) {
+        return false;
+    }
+    let _foreign = assume_shared_globals(shared.cloned().map(SharedGlobals::foreign_only));
+    readers.unguarded(code)
+}
+
 impl Pipeline {
     fn named(&self, index: usize, extension: &str) -> bool {
         self.options
@@ -353,6 +361,7 @@ impl Pipeline {
         (room, reserved): (Option<InputRoom>, u64),
     ) -> InputResult {
         let shared_cause = reservation.shared_cause;
+        let shared = reservation.shared;
         let mut result = InputResult {
             snapshots: Snapshots::new(self.options.stage_snapshots),
             ..InputResult::default()
@@ -368,7 +377,7 @@ impl Pipeline {
                 .library_keys
                 .take()
                 .map(|keys| keys.printed_as(&code));
-            if result.readers.unguarded(&code) {
+            if unguarded_beside(&result.readers, &code, shared) {
                 return Some(Err(SOURCE_READER_UNGUARDED));
             }
             if let Some(recheck) = result.own_file_unsure {

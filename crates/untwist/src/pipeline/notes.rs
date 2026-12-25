@@ -45,7 +45,9 @@ pub const ANONYMOUS_SHELL_KEPT: &str = "a function anonymous(...) shell around t
      was recognised but left in place because";
 
 pub const GUARD_ON_ONE_LINE: &str = "a self-defending check that reads a function's own source \
-     survived; the function it reads was printed on one line, as the obfuscator emitted it:";
+     survived; a function of the shape such a check reads was printed on one line, as the \
+     obfuscator emitted it (the check can still read another function, which was reformatted, \
+     and fail):";
 
 pub const GUARD_KEPT_ACROSS_LINES: &str = "a self-defending check that reads a function's own \
      source survived, but that function holds a line break no one-line print can remove, so the \

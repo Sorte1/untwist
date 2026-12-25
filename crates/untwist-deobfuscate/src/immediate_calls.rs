@@ -12,6 +12,7 @@ use untwist_core::pass::{
 
 use crate::printed_chain::links;
 use untwist_core::printed_slot::quotes_constant;
+use untwist_unminify::checked_text::{CheckedTexts, Matches};
 
 pub const PASS: &str = "inline-immediate-calls";
 
@@ -26,12 +27,14 @@ const PRINTING_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
     ExpressionKind::ArrayExpression,
     ExpressionKind::YieldExpression,
     ExpressionKind::AssignmentExpression,
+    ExpressionKind::FunctionExpression,
 ]);
 
 const ENTERED_STATEMENTS: StatementVariants = StatementVariants::of(&[
     StatementKind::ForOfStatement,
     StatementKind::ForStatement,
     StatementKind::VariableDeclaration,
+    StatementKind::FunctionDeclaration,
 ]);
 
 #[derive(Default)]
@@ -39,6 +42,7 @@ pub struct InlineImmediateCalls {
     printed: FxHashSet<Span>,
     armed: bool,
     active: bool,
+    checked: CheckedTexts,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -275,7 +279,11 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         if !self.armed {
             return exit.on_expressions(ACTED_ON_EXPRESSIONS);
         }
-        (Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION | exit)
+        (Interest::ENTER_PROGRAM
+            | Interest::ENTER_STATEMENT
+            | Interest::ENTER_EXPRESSION
+            | Interest::EXIT_FUNCTION
+            | exit)
             .on_expressions(PRINTING_EXPRESSIONS)
             .on_statements(ENTERED_STATEMENTS)
     }
@@ -284,16 +292,27 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
         if self.armed {
             Interest::NONE
         } else {
-            Interest::ENTER_STATEMENT | Interest::ENTER_EXPRESSION
+            Interest::ENTER_PROGRAM
+                | Interest::ENTER_STATEMENT
+                | Interest::ENTER_EXPRESSION
+                | Interest::EXIT_FUNCTION
         }
     }
 
     fn reset(&mut self) {
         self.printed = FxHashSet::default();
         self.active = self.armed;
+        self.checked.clear();
+    }
+
+    fn enter_program(&mut self, _program: &mut Program<'a>, _cx: &mut Cx<'a, '_>) {
+        self.checked.clear();
     }
 
     fn enter_statement(&mut self, statement: &mut Statement<'a>, _cx: &mut Cx<'a, '_>) {
+        if let Statement::FunctionDeclaration(function) = statement {
+            self.checked.enter(function);
+        }
         let printed = &mut self.printed;
         printed_statement_positions(statement, |position| {
             immediate_call_spans(position, printed);
@@ -301,8 +320,15 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
     }
 
     fn enter_expression(&mut self, expr: &mut Expression<'a>, _cx: &mut Cx<'a, '_>) {
+        if let Expression::FunctionExpression(function) = expr {
+            self.checked.enter(function);
+        }
         let printed = &mut self.printed;
         printed_positions(expr, |position| immediate_call_spans(position, printed));
+    }
+
+    fn exit_function(&mut self, node: &mut Function<'a>, _cx: &mut Cx<'a, '_>) {
+        self.checked.exit(node);
     }
 
     fn requires_extended(&self) -> bool {
@@ -325,6 +351,13 @@ impl<'a> Pass<'a> for InlineImmediateCalls {
             self.armed = true;
             cx.request_round();
             cx.walk_whole_round();
+            return;
+        }
+        if self.checked.is_open()
+            && !self
+                .checked
+                .give_up(Matches::default().expression(&call.callee))
+        {
             return;
         }
         let Some(inlined) = replacement(call, cx) else {

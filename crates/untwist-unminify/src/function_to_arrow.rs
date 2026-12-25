@@ -12,6 +12,7 @@ use untwist_core::semantic::{is_constant_binding, scope_hazard};
 use untwist_core::visit_js::VisitJs;
 
 use crate::callee_params::{callee_of, first_spread, parameter_at, Callee, CalleeParams};
+use crate::checked_text::checks_its_own_text;
 use crate::var_to_let::{is_text_read, Frozen};
 
 pub const PASS: &str = "function-to-arrow";
@@ -144,97 +145,6 @@ fn is_convertible(function: &Function<'_>, scoping: &Scoping) -> bool {
         && parameters_are_distinct(&function.params)
         && !uses_own_frame(function)
         && !is_text_read(function)
-}
-
-fn sole_param<'k>(function: &'k Function<'_>) -> Option<&'k str> {
-    let [param] = function.params.items.as_slice() else {
-        return None;
-    };
-    match (&param.pattern, &param.initializer, &function.params.rest) {
-        (BindingPattern::BindingIdentifier(id), None, None) => Some(id.name.as_str()),
-        _ => None,
-    }
-}
-
-struct HandedOut<'n> {
-    checkers: &'n [&'n str],
-    found: bool,
-}
-
-impl<'a> VisitJs<'a> for HandedOut<'_> {
-    untwist_core::hooks!(
-        visit_function,
-        visit_arrow_function_expression,
-        visit_class,
-        visit_return_statement
-    );
-
-    fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
-
-    fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
-
-    fn visit_class(&mut self, _it: &Class<'a>) {}
-
-    fn visit_return_statement(&mut self, it: &ReturnStatement<'a>) {
-        self.found |= it
-            .argument
-            .as_ref()
-            .is_some_and(|value| may_be_one_of(value, self.checkers));
-    }
-}
-
-fn may_be_one_of(value: &Expression<'_>, names: &[&str]) -> bool {
-    match value.without_parentheses() {
-        Expression::Identifier(id) => names.contains(&id.name.as_str()),
-        Expression::ConditionalExpression(choice) => {
-            may_be_one_of(&choice.consequent, names) || may_be_one_of(&choice.alternate, names)
-        }
-        Expression::SequenceExpression(steps) => steps
-            .expressions
-            .last()
-            .is_some_and(|last| may_be_one_of(last, names)),
-        _ => false,
-    }
-}
-
-fn checker_name<'k>(statement: &'k Statement<'_>) -> Option<&'k str> {
-    let Statement::FunctionDeclaration(checker) = statement else {
-        return None;
-    };
-    sole_param(checker)?;
-    checker.id.as_ref().map(|id| id.name.as_str())
-}
-
-fn guarded_block<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k BlockStatement<'a>> {
-    match statement {
-        Statement::TryStatement(guarded) if guarded.handler.is_some() => Some(&guarded.block),
-        _ => None,
-    }
-}
-
-fn checks_its_own_text(function: &Function<'_>) -> bool {
-    if sole_param(function).is_none() {
-        return false;
-    }
-    let Some(body) = &function.body else {
-        return false;
-    };
-    let mut attempts = body.statements.iter().filter_map(guarded_block).peekable();
-    if attempts.peek().is_none() {
-        return false;
-    }
-    let checkers: Vec<&str> = body.statements.iter().filter_map(checker_name).collect();
-    if checkers.is_empty() {
-        return false;
-    }
-    let mut handed = HandedOut {
-        checkers: &checkers,
-        found: false,
-    };
-    for block in attempts {
-        handed.visit_block_statement(block);
-    }
-    handed.found
 }
 
 fn freezes(function: &Function<'_>) -> bool {
