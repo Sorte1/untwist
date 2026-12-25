@@ -163,9 +163,7 @@ fn names_a_declared_function(scoping: &Scoping, id: &IdentifierReference<'_>) ->
         let flags = scoping.symbol_flags(symbol);
         flags.is_function()
             && !flags.intersects(SymbolFlags::Variable)
-            && !scoping
-                .get_resolved_references(symbol)
-                .any(|reference| reference.is_write())
+            && crate::semantic::never_rebound(scoping, symbol)
     })
 }
 

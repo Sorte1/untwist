@@ -245,7 +245,9 @@ pub(super) fn scan_storage_objects(program: &Program<'_>, scoping: &Scoping) -> 
         rejected,
         ..
     } = scan;
-    objects.retain(|symbol, _| !rejected.contains(symbol) && !scoping.symbol_is_mutated(*symbol));
+    objects.retain(|symbol, _| {
+        !rejected.contains(symbol) && untwist_core::semantic::never_rebound(scoping, *symbol)
+    });
     objects
 }
 

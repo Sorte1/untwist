@@ -73,6 +73,8 @@ export function baseExtensions(editable: boolean, gate: Extension = access(edita
   ];
 }
 
+const takeTextBeforeNextScroll = (): void => undefined;
+
 export function makeEditor(parent: HTMLElement, label: string, extensions: Extension[]): EditorView {
   const host = document.createElement('div');
   host.className = 'editor-host';
@@ -80,6 +82,7 @@ export function makeEditor(parent: HTMLElement, label: string, extensions: Exten
   const root = host.attachShadow({ mode: 'open' });
   const view = new EditorView({ parent: root, root, state: EditorState.create({ doc: '', extensions }) });
   view.contentDOM.setAttribute('aria-label', label);
+  view.contentDOM.addEventListener('input', takeTextBeforeNextScroll);
   return view;
 }
 

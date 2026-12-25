@@ -3,16 +3,19 @@ mod common;
 use common::{measured, Work};
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
+use untwist_testing::work::{at_scale, repeats};
 use untwist_unpack::unpack;
 
 const DIRECT: &str = "var __commonJS = (cb, mod) => () => (mod || cb((mod = { exports: {} }).exports, mod), mod.exports);
 ";
 
 const RUNS: usize = 3;
+const MODULES: usize = 100_000;
+const MODULES_IN_VALGRIND_ADDRESS_SPACE: usize = 50_000;
 
 fn fastest<T>(mut work: impl FnMut() -> T) -> (T, Work) {
     let (mut kept, mut best) = measured(&mut work);
-    for _ in 1..RUNS {
+    for _ in 1..repeats(RUNS, 1) {
         let (done, spent) = measured(&mut work);
         if spent < best {
             (kept, best) = (done, spent);
@@ -54,9 +57,9 @@ fn hostile_bundle(modules: usize) -> String {
 
 #[test]
 fn a_hostile_hundred_thousand_module_bundle_splits_in_linear_time() {
-    const MODULES: usize = 100_000;
+    let count = at_scale(MODULES, MODULES_IN_VALGRIND_ADDRESS_SPACE);
     const LINEAR_FACTOR: u64 = 8;
-    let source = hostile_bundle(MODULES);
+    let source = hostile_bundle(count);
     let alloc = Allocator::default();
     let parsed = parse_program(&alloc, &source);
     let (_, parse) = fastest(|| {
@@ -66,10 +69,10 @@ fn a_hostile_hundred_thousand_module_bundle_splits_in_linear_time() {
     let (_, scope) = fastest(|| untwist_core::semantic::build_scoping(&parsed.program));
     let (modules, spent) =
         fastest(|| unpack(&alloc, &parsed.program, &[]).map(|result| result.bundle.modules.len()));
-    assert_eq!(modules, Some(MODULES + 2));
+    assert_eq!(modules, Some(count + 2));
     let bound = (parse + scope) * LINEAR_FACTOR;
     assert!(
         spent < bound,
-        "{MODULES} modules took {spent}, over {LINEAR_FACTOR} x parse {parse} + scoping {scope}"
+        "{count} modules took {spent}, over {LINEAR_FACTOR} x parse {parse} + scoping {scope}"
     );
 }

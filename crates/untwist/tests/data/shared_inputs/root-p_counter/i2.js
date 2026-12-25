@@ -1,0 +1,1 @@
+out(); console.log(n);

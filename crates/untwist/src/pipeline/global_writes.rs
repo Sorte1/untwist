@@ -11,7 +11,7 @@ use untwist_core::parse::{has_error, parse_program};
 use untwist_core::semantic::build_scoping;
 use untwist_core::semantic::builtins::Reliance;
 
-const GLOBAL_OBJECTS: [&str; 7] = [
+pub(super) const GLOBAL_OBJECTS: [&str; 7] = [
     "globalThis",
     "window",
     "self",

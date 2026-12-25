@@ -10,7 +10,7 @@ use untwist_core::ast_util::prop::{literal_member_parts, prop_name};
 use untwist_core::ast_util::readonly::{is_readonly_object, readonly_uses, ObjectUses, PropRead};
 use untwist_core::ast_util::respan::fresh_spans_expression;
 use untwist_core::pass::{Carried, Cx, ExpressionKind, ExpressionVariants, Interest, Pass, Watch};
-use untwist_core::printed_slot::prints;
+use untwist_core::printed_slot::{prints, quoted_reads};
 use untwist_core::semantic::scope_hazard;
 
 use crate::bindings::unexposed_globals;
@@ -168,8 +168,23 @@ fn value_span(candidate: &Declared, name: &str) -> Option<Span> {
 
 type Values<'p> = FxHashMap<Span, &'p Expression<'p>>;
 
+fn text_reads<'r>(
+    values: &'r Values<'_>,
+    admitted: &'r [(&'r Declared, Reads<'r>)],
+) -> impl Iterator<Item = (Span, bool)> + 'r {
+    admitted.iter().flat_map(move |(candidate, reads)| {
+        reads.reads.iter().filter_map(move |read| {
+            let value = values.get(&value_span(candidate, &read.name)?)?;
+            Some((
+                read.member_span,
+                matches!(value, Expression::StringLiteral(_)),
+            ))
+        })
+    })
+}
+
 fn substitute_reads<'a>(
-    values: &Values<'_>,
+    (values, quoted): (&Values<'_>, &FxHashSet<Span>),
     candidate: &Declared,
     reads: &[PropRead],
     cx: &mut Cx<'a, '_>,
@@ -177,6 +192,9 @@ fn substitute_reads<'a>(
 ) -> usize {
     let mut substituted = 0usize;
     for read in reads {
+        if quoted.contains(&read.member_span) {
+            continue;
+        }
         let value = value_span(candidate, &read.name).and_then(|span| values.get(&span));
         let Some(value) = value else {
             cx.note(
@@ -224,18 +242,21 @@ fn admits(
 }
 
 fn inline_declared_object<'a>(
-    values: &Values<'_>,
+    (values, quoted): (&Values<'_>, &FxHashSet<Span>),
     (candidate, kept): (&Declared, bool),
     Reads { reads, unknown }: Reads<'_>,
     cx: &mut Cx<'a, '_>,
     edits: &mut spans::Edits<'a>,
     removals: &mut StmtEdits<'a>,
 ) {
-    let substituted = substitute_reads(values, candidate, reads, cx, edits);
+    let substituted = substitute_reads((values, quoted), candidate, reads, cx, edits);
     if substituted == reads.len() {
         if unknown == 0 && !kept {
             removals.remove(candidate.statement);
         }
+        return;
+    }
+    if reads.iter().any(|read| quoted.contains(&read.member_span)) {
         return;
     }
     cx.note(
@@ -443,6 +464,8 @@ impl<'a> Pass<'a> for InlineObjectProps {
                     .filter_map(|read| value_span(candidate, &read.name))
             }),
         );
+        let texts = text_reads(&values, &admitted).collect();
+        let quoted = quoted_reads(program, cx.scoping(), texts);
         let mut edits = spans::Edits::default();
         let mut removals = StmtEdits::new();
         for statement in unreferenced {
@@ -453,7 +476,14 @@ impl<'a> Pass<'a> for InlineObjectProps {
             let is_root = scoping.symbol_scope_id(candidate.symbol) == scoping.root_scope_id();
             let kept = keeps_root && is_root || aliased.contains(&candidate.symbol);
             let candidate = (candidate, kept);
-            inline_declared_object(&values, candidate, reads, cx, &mut edits, &mut removals);
+            inline_declared_object(
+                (&values, &quoted),
+                candidate,
+                reads,
+                cx,
+                &mut edits,
+                &mut removals,
+            );
         }
         if !self.superset_only {
             order.give_back_any(program, cx);

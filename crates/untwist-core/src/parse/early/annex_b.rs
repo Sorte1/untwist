@@ -1,8 +1,9 @@
 use std::cell::Cell;
 
 use oxc_ast::ast::{
-    ArrowFunctionExpression, BlockStatement, CatchClause, Class, Function, IfStatement,
-    ImportDeclaration, Program, Statement, StaticBlock, SwitchStatement, VariableDeclaration,
+    ArrowFunctionExpression, BlockStatement, CatchClause, Class, ForInStatement, Function,
+    IfStatement, ImportDeclaration, Program, Statement, StaticBlock, SwitchStatement,
+    VariableDeclaration,
 };
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_diagnostics::OxcDiagnostic;
@@ -114,6 +115,11 @@ impl<'a> VisitJs<'a> for Walk<'_> {
     fn visit_variable_declaration(&mut self, it: &VariableDeclaration<'a>) {
         self.hoisting.variable_declaration(it);
         walk_js::walk_variable_declaration(self, it);
+    }
+
+    fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+        crate::semantic::loop_heads::note_head(it);
+        walk_js::walk_for_in_statement(self, it);
     }
 
     fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {

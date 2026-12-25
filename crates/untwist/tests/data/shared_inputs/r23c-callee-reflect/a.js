@@ -1,0 +1,1 @@
+let out, o2, o3; (() => { var k = +globalThis.NaN & 7; const H = (0, () => (k ^ 0 || globalThis.RegExp)("a")); o2 = function (key, v) { "use strict"; const t = Reflect.get({ me: this }, "me"); t[key] = v; }; out = () => { try { console.log(H().source); } catch (e) { console.log(e.message); } }; })();

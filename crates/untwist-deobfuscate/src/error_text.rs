@@ -15,7 +15,7 @@ pub(crate) struct ErrorText {
 
 impl ErrorText {
     pub(crate) fn of(program: &Program<'_>, callee: &Callee<'_>) -> Self {
-        Self::scan(program, callee, false)
+        Self::scan(program, callee, false, &FxHashSet::default())
     }
 
     pub(crate) fn of_machinery(
@@ -23,12 +23,27 @@ impl ErrorText {
         callee: &Callee<'_>,
         unsafe_lane: bool,
     ) -> Self {
-        Self::scan(program, callee, unsafe_lane)
+        Self::scan(program, callee, unsafe_lane, &FxHashSet::default())
     }
 
-    fn scan(program: &Program<'_>, callee: &Callee<'_>, quoted_machinery: bool) -> Self {
+    pub(crate) fn of_iterables(
+        program: &Program<'_>,
+        callee: &Callee<'_>,
+        unsafe_lane: bool,
+        iterables: &FxHashSet<Span>,
+    ) -> Self {
+        Self::scan(program, callee, unsafe_lane, iterables)
+    }
+
+    fn scan(
+        program: &Program<'_>,
+        callee: &Callee<'_>,
+        quoted_machinery: bool,
+        iterables: &FxHashSet<Span>,
+    ) -> Self {
         let mut scan = Scan {
             callee,
+            iterables,
             quoted_machinery,
             printed: 0,
             guarded: FxHashSet::default(),
@@ -53,6 +68,7 @@ impl ErrorText {
 
 struct Scan<'c, 's> {
     callee: &'c Callee<'s>,
+    iterables: &'c FxHashSet<Span>,
     quoted_machinery: bool,
     printed: usize,
     guarded: FxHashSet<Span>,
@@ -193,12 +209,15 @@ impl<'a> Visit<'a> for Scan<'_, '_> {
     }
 
     fn visit_spread_element(&mut self, it: &SpreadElement<'a>) {
-        self.visit_site(&it.argument, true);
+        self.visit_site(&it.argument, !self.iterables.contains(&it.span));
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
         self.visit_for_statement_left(&it.left);
-        self.visit_site(&it.right, true);
+        match it.r#await {
+            true => self.visit_printed(&it.right),
+            false => self.visit_site(&it.right, true),
+        }
         if let Expression::ConditionalExpression(conditional) = it.right.without_parentheses() {
             self.visit_site(&conditional.test, true);
         }

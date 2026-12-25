@@ -20,6 +20,8 @@ Every report carries `schema_version`, an integer, now `1`.
   checked against the schema of the release that wrote it.
 - Optional fields are left out rather than written as `null` or empty; `budget.max_memory` and
   `budget.timeout` are `null` when there is no limit.
+- `budget.memory_peak` can differ by a few kilobytes when the same inputs are given in another
+  order (1,600 bytes with three core-js files). The number of threads does not change it.
 - Times (`*_ms`, `budget.timeout` in seconds) and `stats` vary from run to run. Pass and stage
   names, note texts and `stop` reasons are not part of the schema and may change in any release.
 

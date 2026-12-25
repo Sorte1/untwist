@@ -142,7 +142,8 @@ fn kept_reads(
     };
     let mut symbols = Walk::symbols(scoping).skipping(removed);
     for statement in &program.body {
-        if index.trusted_span(statement.span()) || own_helper(statement, scoping) {
+        let dropped = runtime.namespace.is_some() && own_helper(statement, scoping);
+        if index.trusted_span(statement.span()) || dropped {
             continue;
         }
         if let Some(root) = runtime.namespace {
@@ -161,7 +162,6 @@ fn kept_reads(
                     .filter_map(|write| write.rsplit_once('.'))
                     .map(|(parent, _)| runtime.resolve_path(parent)),
             );
-            continue;
         }
         visit_kept(statement, index, &mut symbols);
     }

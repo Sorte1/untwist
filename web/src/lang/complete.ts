@@ -1,9 +1,10 @@
 import type { Completion, CompletionContext, CompletionResult } from '@codemirror/autocomplete';
 import { globals, membersOf, signatureOf, type Builtin, type Owner } from './builtins';
 import type { LangClient } from './client';
-import { typedAt, type Subject } from './context';
+import { typedAt, type Subject, type Typed } from './context';
 import { parsed } from './parsed';
 import { jsSnippets } from './snippets';
+import { whenParsed } from './when-parsed';
 
 export interface EngineItem {
   readonly label: string;
@@ -21,6 +22,7 @@ export interface Described {
 }
 
 const IDENTIFIER = /^[\w$]*$/;
+const AFTER_DOT = /\.\s*[\w$]*$/;
 const BUILTIN_BOOST = -10;
 const TOP_BOOST = 99;
 
@@ -114,19 +116,30 @@ export function memberOptions(subject: Subject, described: Described | null, typ
   ];
 }
 
-export async function describeAt(client: LangClient, pos: number, name: string): Promise<Described | null> {
-  return parsed<Described>(await client.query('describe', pos, name));
+export async function describeAt(client: LangClient, pos: number, name: string, dotless = false): Promise<Described | null> {
+  return parsed<Described>(await client.query('describe', pos, name, dotless));
+}
+
+async function typedOnceParsed(context: CompletionContext): Promise<Typed | null> {
+  const { state, pos, view } = context;
+  const typed = typedAt(state, pos);
+  if (view === undefined || typed.kind !== 'word' || !AFTER_DOT.test(state.sliceDoc(state.doc.lineAt(pos).from, pos))) {
+    return typed;
+  }
+  context.addEventListener('abort', () => undefined, { onDocChange: true });
+  const isParsed = await whenParsed(view, pos, () => !context.aborted && view.state.selection.main.head === pos);
+  return isParsed ? typedAt(view.state, pos) : null;
 }
 
 export function completionSource(client: LangClient) {
   return async (context: CompletionContext): Promise<CompletionResult | null> => {
-    const typed = typedAt(context.state, context.pos);
-    if (typed.kind === 'quiet') {
+    const typed = await typedOnceParsed(context);
+    if (typed === null || typed.kind === 'quiet') {
       return null;
     }
     if (typed.kind === 'member') {
       const { subject } = typed;
-      const described = subject.name === null ? null : await describeAt(client, subject.from, subject.name);
+      const described = subject.name === null ? null : await describeAt(client, subject.from, subject.name, true);
       const options = memberOptions(subject, described, context.state.sliceDoc(typed.from, context.pos));
       return context.aborted || options.length === 0 ? null : { from: typed.from, options, validFor: IDENTIFIER };
     }
