@@ -170,7 +170,7 @@ pub fn print_placing<'a>(
     let commented = !program.comments.is_empty();
     let mut placer = Placer::new(alloc);
     placer.visit_program(program);
-    let code = pretty_codegen_with(program, placer.numbers);
+    let code = pretty_codegen_with(program, placer.seen);
     let printed = Printed {
         code,
         plan: None,

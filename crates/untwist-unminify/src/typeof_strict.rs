@@ -1,5 +1,6 @@
 use oxc_ast::ast::*;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 
 #[derive(Default)]
 pub struct TypeofStrict;
@@ -60,7 +61,7 @@ impl<'a> Pass<'a> for TypeofStrict {
         let Some(operator) = strict(binary.operator) else {
             return;
         };
-        if compares_strings(binary) {
+        if compares_strings(binary) && !quoted(cx.tcx) {
             binary.operator = operator;
             cx.changed();
         }

@@ -2,7 +2,16 @@
 default-filter = "not binary(stack_main_thread)"
 
 [profile.ci]
-default-filter = "not (binary(stack_main_thread) | (package(untwist) & binary(/^scaling/) & not binary(scaling_control_flow)) | (package(untwist-unpack) & binary(/^scaling/)))"
+default-filter = '''
+not (binary(stack_main_thread) | binary(/^(scaling|unary_chain_cost$|link_scale$|runtime_scale$)/) | (package(untwist-testing) & binary(work)) | test(/^(many_prototype_aliases_scale_linearly_under_unsafe|moving_many_literal_arrays_takes_time_in_proportion_to_their_number|many_flag_sets_beside_many_returners_scale_linearly|many_returner_calls_among_many_statements_scale_linearly|removing_many_empty_shells_scales_linearly|a_crowded_base_name_scans_the_symbols_once_per_lookup|refusing_many_distinct_logical_forwarders_takes_time_in_proportion_to_their_number|one_lookup_per_unit_does_not_walk_every_top_level_statement|matching_grows_linearly_with_the_number_of_matched_copies|a_file_of_refused_bundles_is_checked_in_linear_time|a_hostile_file_of_container_shaped_declarations_is_not_a_bundle|a_hundred_thousand_container_shaped_declarations_are_scanned_in_linear_time|containers_among_require_functions_for_other_containers_are_scanned_in_linear_time|detection_time_grows_linearly_with_prefixes_and_prelude_vars)$/))
+'''
+fail-fast = false
+failure-output = "immediate-final"
+
+[profile.work]
+default-filter = '''
+not binary(stack_main_thread) & (binary(/^(scaling|unary_chain_cost$|link_scale$|runtime_scale$)/) | (package(untwist-testing) & binary(work)) | test(/^(many_prototype_aliases_scale_linearly_under_unsafe|moving_many_literal_arrays_takes_time_in_proportion_to_their_number|many_flag_sets_beside_many_returners_scale_linearly|many_returner_calls_among_many_statements_scale_linearly|removing_many_empty_shells_scales_linearly|a_crowded_base_name_scans_the_symbols_once_per_lookup|refusing_many_distinct_logical_forwarders_takes_time_in_proportion_to_their_number|one_lookup_per_unit_does_not_walk_every_top_level_statement|matching_grows_linearly_with_the_number_of_matched_copies|a_file_of_refused_bundles_is_checked_in_linear_time|a_hostile_file_of_container_shaped_declarations_is_not_a_bundle|a_hundred_thousand_container_shaped_declarations_are_scanned_in_linear_time|containers_among_require_functions_for_other_containers_are_scanned_in_linear_time|detection_time_grows_linearly_with_prefixes_and_prelude_vars)$/))
+'''
 fail-fast = false
 failure-output = "immediate-final"
 

@@ -62,6 +62,7 @@ pub struct Runtime {
     pub definitions: Vec<Definition>,
     pub opaque_at: usize,
     pub known_end: usize,
+    pub partly_known: rustc_hash::FxHashSet<usize>,
     pub user: rustc_hash::FxHashSet<Span>,
 }
 
@@ -201,6 +202,7 @@ impl Runtime {
     pub fn trusted_spans(&self) -> Vec<Span> {
         self.definitions
             .iter()
+            .filter(|definition| !self.partly_known.contains(&definition.at))
             .filter(|definition| {
                 self.definitions
                     .iter()

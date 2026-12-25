@@ -4,6 +4,7 @@ use untwist_core::ast_util::global::program_rebinds_global;
 use untwist_core::ast_util::matcher::call_parts;
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Pass};
+use untwist_core::printed_slot::quotes_constant;
 use untwist_core::semantic::builtins::{Reliance, Unpatched};
 use untwist_eval::fold::{const_to_expression, fold_to_const, Const, FoldOptions};
 
@@ -123,6 +124,9 @@ impl<'a> Pass<'a> for EvaluateGlobals {
         let Some(replacement) = const_to_expression(&value, span, &*cx) else {
             return;
         };
+        if quotes_constant(cx.tcx, &replacement) {
+            return;
+        }
         *expr = replacement;
         cx.changed();
     }

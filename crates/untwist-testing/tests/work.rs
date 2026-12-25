@@ -69,3 +69,13 @@ fn work_round_trips_through_its_text() {
     let work = Work::new(1_234, unit());
     assert_eq!(Work::parse(&work.encode()), Some(work));
 }
+
+#[test]
+fn a_callgrind_dump_yields_its_total() {
+    let dump = "version: 1\nevents: Ir\nsummary: 7\n\nfn=main\n1 5\ntotals: 12\n";
+    assert_eq!(untwist_testing::work::callgrind::total_of(dump), Some(12));
+    assert_eq!(
+        untwist_testing::work::callgrind::total_of("events: Ir\n"),
+        None
+    );
+}

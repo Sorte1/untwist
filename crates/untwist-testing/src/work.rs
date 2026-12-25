@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 const METER_VAR: &str = "UNTWIST_WORK_METER";
 const NOMINAL_INSTRUCTIONS_PER_SECOND: u128 = 3_000_000_000;
+const RUNS_WITH_WARM_UP: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Unit {
@@ -121,8 +122,19 @@ pub fn spent<T>(body: impl FnOnce() -> T) -> (T, Work) {
     (done, Work::new(after.saturating_sub(before), unit))
 }
 
+pub fn repeats(clocked: usize, counted: usize) -> usize {
+    at_scale(clocked, counted).max(1)
+}
+
+pub fn at_scale(native: usize, in_valgrind: usize) -> usize {
+    match unit() == Unit::Instructions && callgrind::is_running() {
+        true => in_valgrind,
+        false => native,
+    }
+}
+
 pub fn fewest(runs: usize, mut body: impl FnMut()) -> Work {
-    (0..runs.max(1))
+    (0..repeats(runs, runs.min(RUNS_WITH_WARM_UP)))
         .map(|_| spent(&mut body).1)
         .min()
         .expect("at least one run")
@@ -133,15 +145,22 @@ fn choose_unit() -> Unit {
         Ok("instructions") => Unit::Instructions,
         Ok("cpu") => Unit::CpuNanos,
         Ok("wall") => Unit::WallNanos,
-        _ if counter::instructions().is_some() => Unit::Instructions,
+        Ok("none") => panic!(
+            "this test measures work, so it belongs in the work profile of .config/nextest.toml"
+        ),
+        _ if instructions().is_some() => Unit::Instructions,
         _ if thread_cpu_nanos().is_some() => Unit::CpuNanos,
         _ => Unit::WallNanos,
     }
 }
 
+fn instructions() -> Option<u64> {
+    callgrind::instructions().or_else(counter::instructions)
+}
+
 fn reading(unit: Unit) -> u64 {
     match unit {
-        Unit::Instructions => counter::instructions().unwrap_or_else(|| {
+        Unit::Instructions => instructions().unwrap_or_else(|| {
             panic!("the instruction counter does not open on this thread; set {METER_VAR}=cpu")
         }),
         Unit::CpuNanos => thread_cpu_nanos()
@@ -174,6 +193,110 @@ fn thread_cpu_nanos() -> Option<u64> {
 #[cfg(not(unix))]
 fn thread_cpu_nanos() -> Option<u64> {
     None
+}
+
+pub mod callgrind {
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    const DUMPS_VAR: &str = "UNTWIST_CALLGRIND_DUMPS";
+
+    #[derive(Default)]
+    struct Dumped {
+        parts: u32,
+        total: u64,
+    }
+
+    static DUMPED: Mutex<Dumped> = Mutex::new(Dumped { parts: 0, total: 0 });
+
+    pub fn is_running() -> bool {
+        std::env::var_os(DUMPS_VAR).is_some() && request::runs_on_valgrind()
+    }
+
+    pub fn instructions() -> Option<u64> {
+        if !is_running() {
+            return None;
+        }
+        let dir = PathBuf::from(std::env::var_os(DUMPS_VAR)?);
+        let mut dumped = DUMPED.lock().unwrap_or_else(|held| held.into_inner());
+        request::dump();
+        let part = dumped.parts + 1;
+        let amount = total_in(&dump_path(&dir, part));
+        *dumped = Dumped {
+            parts: part,
+            total: dumped.total + amount,
+        };
+        let total = dumped.total;
+        request::zero();
+        Some(total)
+    }
+
+    fn dump_path(dir: &Path, part: u32) -> PathBuf {
+        dir.join(format!("work.{}.{part}", std::process::id()))
+    }
+
+    fn total_in(path: &Path) -> u64 {
+        let text = std::fs::read_to_string(path)
+            .unwrap_or_else(|error| panic!("no callgrind dump at {}: {error}", path.display()));
+        let total = total_of(&text)
+            .unwrap_or_else(|| panic!("no instruction total in the dump {}", path.display()));
+        std::fs::remove_file(path).expect("remove the read dump");
+        total
+    }
+
+    pub fn total_of(dump: &str) -> Option<u64> {
+        dump.lines()
+            .find_map(|line| line.strip_prefix("totals:"))
+            .and_then(|total| total.trim().parse().ok())
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    mod request {
+        const RUNNING_ON_VALGRIND: u64 = 0x1001;
+        const DUMP_STATS: u64 = 0x4354_0000;
+        const ZERO_STATS: u64 = 0x4354_0001;
+
+        fn send(request: u64) -> u64 {
+            let words = [request, 0, 0, 0, 0, 0];
+            let mut answer = 0u64;
+            unsafe {
+                std::arch::asm!(
+                    "rol rdi, 3",
+                    "rol rdi, 13",
+                    "rol rdi, 61",
+                    "rol rdi, 51",
+                    "xchg rbx, rbx",
+                    in("rax") words.as_ptr(),
+                    inout("rdx") answer,
+                    options(nostack),
+                );
+            }
+            answer
+        }
+
+        pub fn runs_on_valgrind() -> bool {
+            send(RUNNING_ON_VALGRIND) > 0
+        }
+
+        pub fn dump() {
+            send(DUMP_STATS);
+        }
+
+        pub fn zero() {
+            send(ZERO_STATS);
+        }
+    }
+
+    #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+    mod request {
+        pub fn runs_on_valgrind() -> bool {
+            false
+        }
+
+        pub fn dump() {}
+
+        pub fn zero() {}
+    }
 }
 
 #[cfg(target_os = "linux")]

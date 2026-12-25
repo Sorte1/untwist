@@ -1,5 +1,6 @@
 use oxc_ast::ast::*;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
+use untwist_core::printed_slot::quoted;
 use untwist_eval::coerce::to_int32;
 
 #[derive(Default)]
@@ -64,7 +65,7 @@ impl<'a> Pass<'a> for TruncateNumberLiteral {
         } else {
             f64::from(to_int32(value))
         };
-        if truncated == value {
+        if truncated == value || quoted(cx.tcx) {
             return;
         }
         literal.value = truncated;

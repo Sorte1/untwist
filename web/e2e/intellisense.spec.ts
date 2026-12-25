@@ -74,6 +74,32 @@ test('a dot lists the properties seen on the object first', async ({ page }) => 
   expect(shown).toContain('hasOwnProperty');
 });
 
+test('a dot typed right after a paste lists the properties, and so does Ctrl+Space', async ({ page }) => {
+  await openApp(page);
+  await paste(page, SOURCE);
+  await typeAtEnd(page, 'box.');
+  const depth = page.locator(`${OPTIONS} .cm-completionLabel`).filter({ hasText: 'depth' });
+  await expect.soft(depth).toBeVisible();
+  await expect(page.locator('#input-problems')).toHaveText('1 problem');
+  await page.keyboard.press('Escape');
+  await expect(depth).toHaveCount(0);
+  await page.keyboard.press('Control+Space');
+  await expect(depth).toBeVisible();
+});
+
+test('a dot typed after a paste with another syntax error lists nothing', async ({ page }) => {
+  await openApp(page);
+  await paste(page, `let = ;\n${SOURCE}`);
+  await typeAtEnd(page, 'box.');
+  await expect(page.locator('#input-lang')).toHaveText('Language features · ready');
+  await expect(page.locator('#input-problems')).toHaveText(/^[1-9]\d* problems?$/);
+  await page.waitForTimeout(1_000);
+  await expect(page.locator(OPTIONS)).toHaveCount(0);
+  await page.keyboard.press('Control+Space');
+  await page.waitForTimeout(1_000);
+  await expect(page.locator(OPTIONS)).toHaveCount(0);
+});
+
 test('a string constant offers the string methods with their signature and doc', async ({ page }) => {
   await ready(page);
   await typeAtEnd(page, 'text.sli');

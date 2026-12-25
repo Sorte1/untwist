@@ -8,7 +8,7 @@ compact	8	0/8	8/8	-	0	lite-string-array (1), lite-zombie (7)
 control-flow	8	8/8	8/8	-	0	-
 defaults	8	0/8	8/8	-	0	lite-string-array (1), lite-zombie (7)
 defaults+eval	8	0/8	8/8	-	0	lite-string-array (1), lite-zombie (7)
-eval	8	7/8	8/8	-	0	lite-eval (1)
+eval	8	8/8	8/8	-	0	-
 member-expression	8	8/8	8/8	-	0	-
 numeric-literal	8	8/8	8/8	-	0	-
 rename-globals	8	8/8	8/8	-	0	-
@@ -20,4 +20,3 @@ zombie-code	8	0/8	8/8	-	0	lite-zombie (8)
 # cause	cells	fixtures	lane-runs	parity-gap-cells	reason
 lite-zombie	4	29	29	0	safe lane: zombieCode's write-only top-level var _N = ...; _N = ...; pairs stay, a classic script's top-level var is a global property other scripts may read (removed under --unsafe and in functions)
 lite-string-array	3	3	3	0	safe lane: the top-level string array names a module as require(_0[i].split("").reverse().join("")); reading that text assumes String.prototype.split and Array.prototype.reverse and join unpatched, which only --unsafe assumes, so the array is not inlined
-lite-eval	1	1	1	0	safe lane: a class method returns this, which the built-in scan takes as a value that may be the global object (a host may call the method with it as the receiver), so eval and String.fromCharCode cannot be shown unpatched and the eval(String.fromCharCode(...)) layer is kept
