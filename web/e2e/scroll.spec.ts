@@ -1,5 +1,5 @@
 import type { Locator, Page } from '@playwright/test';
-import { expect, openApp, runAndWait, test } from './fixtures';
+import { expect, openApp, paste, runAndWait, test } from './fixtures';
 
 const FUNCTIONS = 3000;
 const WIDE_EVERY = 40;
@@ -7,6 +7,8 @@ const WIDE_ITEMS = 3000;
 const SWEEP_STEPS = 60;
 const DRAG_STEPS = 60;
 const DRAG_TOLERANCE = 0.02;
+const TYPED_ALPHABETS = 16;
+const KEY_PAUSE_MS = 20;
 
 test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
 
@@ -101,4 +103,25 @@ test('dragging the output scrollbar thumb follows the pointer to the end', async
   await page.mouse.up();
   expect(lags).toEqual([]);
   expect(scrolled(await box(scroller))).toBeGreaterThan(0.99);
+});
+
+test('text typed while the editor scrolls keeps its order', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'seen with real key presses only in Chromium');
+  await openApp(page);
+  await paste(page, Array.from({ length: 200 }, (_, index) => `const value${index} = ${index};`).join('\n'));
+  await page.keyboard.press('ControlOrMeta+Home');
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('ArrowUp');
+  await page.locator('#input-editor .cm-scroller').evaluate((scroller) => {
+    let frame = 0;
+    const scroll = () => {
+      frame += 1;
+      scroller.scrollTop = frame % 2;
+      requestAnimationFrame(scroll);
+    };
+    scroll();
+  });
+  const typed = `// ${'abcdefghijklmnopqrstuvwxyz'.repeat(TYPED_ALPHABETS)}`;
+  await page.keyboard.type(typed, { delay: KEY_PAUSE_MS });
+  await expect.poll(() => page.locator('#input-editor .cm-line').first().textContent()).toBe(typed);
 });
