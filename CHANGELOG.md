@@ -6,6 +6,12 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+- `cargo install untwist-cli` builds again. Without `--locked` it picked a newer `rmcp-macros` than
+  the pinned `rmcp` works with and stopped with "cannot find function `reject_cursor`". A nightly job
+  now builds the CLI with the newest allowed dependencies.
+
 ## [0.10.0] - 2026-12-25
 
 This release is about AfterPack, runs with several scripts, and Closure Compiler output. Measured
