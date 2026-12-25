@@ -50,6 +50,8 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      UNTWIST_REQUIRE_NODE: "1"
     strategy:
       fail-fast: false
       matrix:
