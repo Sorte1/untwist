@@ -133,6 +133,10 @@ All notable changes to this project are documented in this file. The format is b
   calls go through `true ? step : n` or a `(0, helper)` call site are recognised. AfterPack option
   matrix: default lane 30 -> 35 of 190, `--unsafe` 59 -> 79; `fixtures/afterpack` `--unsafe`
   23 -> 24 of 32.
+- Playground: the header buttons no longer move left when the GitHub star count arrives, which could
+  make a click on Settings miss and a click on the theme button start a run.
+- Playground: "Turn on and run again" in the libraries panel no longer loses a click made while the
+  library list is still loading.
 - In both lanes, `sequence`, `merge-strings`, `number-expressions`, `void-to-undefined`,
   `nullish-coalescing`, `inline-object-props` and `fold-literal-chains` no longer rewrite an
   expression whose source an engine `TypeError` message quotes (a callee, `new` target, tag, spread

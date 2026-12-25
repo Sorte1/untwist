@@ -49,6 +49,28 @@ test('with library names off the panel explains the setting and turns it on', as
   await expect(panel.locator('.lib-item[data-library="core-js"]')).toBeVisible();
 });
 
+test('a click on Turn on and run again counts even if the library list arrives while the button is held down', async ({ page, context }) => {
+  await page.addInitScript(() => Reflect.deleteProperty(Navigator.prototype, 'serviceWorker'));
+  let answerNow = () => {};
+  const held = new Promise<void>((resolve) => (answerNow = resolve));
+  await context.route(/\/libraries\/collection\.json/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await openApp(page);
+  await load(page, CORE_JS);
+  await runAndWait(page);
+  await openPanel(page);
+  await page.locator('#libraries-turn-on').hover();
+  await page.mouse.down();
+  const arrived = page.waitForResponse(/\/libraries\/collection\.json/);
+  answerNow();
+  await (await arrived).finished();
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 500)));
+  await page.mouse.up();
+  await expect(page).toHaveURL(/libs=1/);
+});
+
 test('the panel lists each library as the CLI reports it, jumps to a module and shows the tables', async ({ page }) => {
   await openApp(page, '#libs=1');
   await load(page, CORE_JS);
