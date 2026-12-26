@@ -99,20 +99,28 @@ impl GuardRecord {
     }
 }
 
-fn reprints_the_same(target: &Function<'_>, compact: &str) -> bool {
+fn reprinted(text: &str) -> Option<String> {
     let alloc = Allocator::default();
-    let wrapped = format!("({compact})");
+    let wrapped = format!("({text})");
     let parsed = parse_program(&alloc, &wrapped);
     if has_error(&parsed.diagnostics) {
-        return false;
+        return None;
     }
     let [Statement::ExpressionStatement(only)] = parsed.program.body.as_slice() else {
-        return false;
+        return None;
     };
     let Expression::FunctionExpression(reparsed) = only.expression.without_parentheses() else {
+        return None;
+    };
+    Some(function_text(reparsed, true))
+}
+
+fn reprints_the_same(target: &Function<'_>, compact: &str) -> bool {
+    let Some(compacted) = reprinted(compact) else {
         return false;
     };
-    function_text(reparsed, true) == function_text(target, true)
+    compacted == function_text(target, true)
+        || reprinted(&function_text(target, false)).is_some_and(|printed| printed == compacted)
 }
 
 pub(super) fn fixed_point_text(
