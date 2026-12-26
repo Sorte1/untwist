@@ -4,6 +4,7 @@ use oxc_ast::builder::AstBuilder;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::text;
 
 use super::outer::assigned_names;
 use super::plan::Plan;
@@ -22,9 +23,9 @@ pub const SHELL_ID: &str = "shell";
 const SETTER_PREFIX: &str = "set_";
 const SETTER_PARAMETER: &str = "value";
 
-fn fresh(text: &str, base: String, taken: &FxHashSet<String>) -> String {
+fn fresh(source: &str, base: String, taken: &FxHashSet<String>) -> String {
     let mut name = base;
-    while text.contains(name.as_str()) || taken.contains(&name) {
+    while text::contains(source, &name) || taken.contains(&name) {
         name.push('_');
     }
     name
