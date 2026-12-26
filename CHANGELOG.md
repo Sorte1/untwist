@@ -6,6 +6,8 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-27
+
 This release makes output more reliable. More layered obfuscator.io files decode fully, several kinds
 of output no longer hang, and the default lane sees more ways to replace a built-in. There are no new
 options and no changes to the API.
