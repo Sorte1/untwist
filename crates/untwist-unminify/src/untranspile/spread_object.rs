@@ -4,13 +4,16 @@ use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use untwist_core::pass::{Cx, Safety};
 
+use crate::key_order::{
+    add_brackets, brackets_v8_needs_for_the_helper_order, sets_prototype, Source,
+};
+
 use super::define_chain;
 use super::identify::Table;
 use super::shapes::Kind;
 use super::spread::{shape, Gate};
 use super::values::{
-    into_inner, is_inert, is_skipped_source, is_string_like, sets_prototype, take_arguments,
-    uses_super,
+    into_inner, is_inert, is_skipped_source, is_string_like, take_arguments, uses_super,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,6 +39,7 @@ enum Action {
 struct Plan {
     actions: Vec<Action>,
     safety: Safety,
+    brackets: Vec<usize>,
 }
 
 fn semantics(kind: Kind) -> Semantics {
@@ -185,6 +189,27 @@ fn define_action(source: &Expression<'_>, table: &Table, scoping: &Scoping) -> O
     }
 }
 
+fn chain_keys<'k, 'a>(expression: &'k Expression<'a>) -> Vec<&'k Expression<'a>> {
+    let Expression::CallExpression(call) = expression.without_parentheses() else {
+        return Vec::new();
+    };
+    let mut parts = call.arguments.iter().filter_map(Argument::as_expression);
+    let mut keys = parts.next().map(chain_keys).unwrap_or_default();
+    keys.extend(parts.next());
+    keys
+}
+
+fn source_of<'k, 'a>(action: Action, source: &'k Expression<'a>) -> Option<Source<'k, 'a>> {
+    match (action, source.without_parentheses()) {
+        (Action::Skip, _) => None,
+        (Action::Inline, Expression::ObjectExpression(object)) => {
+            Some(Source::Members(&object.properties))
+        }
+        (Action::Chain, chain) => Some(Source::Definitions(chain_keys(chain))),
+        _ => Some(Source::Copied),
+    }
+}
+
 fn plan(call: &CallExpression<'_>, kind: Kind, table: &Table, scoping: &Scoping) -> Option<Plan> {
     let semantics = semantics(kind);
     let arguments: Vec<&Expression<'_>> = call
@@ -220,7 +245,20 @@ fn plan(call: &CallExpression<'_>, kind: Kind, table: &Table, scoping: &Scoping)
         };
         actions.push(action);
     }
-    Some(Plan { actions, safety })
+    let written: Vec<Source<'_, '_>> = std::iter::once(Source::Members(&target.properties))
+        .chain(
+            actions
+                .iter()
+                .zip(sources)
+                .filter_map(|(action, source)| source_of(*action, source)),
+        )
+        .collect();
+    let brackets = brackets_v8_needs_for_the_helper_order(&written)?;
+    Some(Plan {
+        actions,
+        safety,
+        brackets,
+    })
 }
 
 fn members_of<'a>(expression: Expression<'a>, cx: &Cx<'a, '_>) -> AVec<'a, ObjectPropertyKind<'a>> {
@@ -303,6 +341,7 @@ pub fn spread<'a>(
             }
         }
     }
+    add_brackets(&mut members, &plan.brackets, cx);
     *node = Expression::new_object_expression(span, members, cx);
     Some(shape(label(kind), plan.safety))
 }

@@ -64,6 +64,13 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   when `k` is a literal or `v` cannot run code. A literal member `__proto__: v`, a member that
   uses `super`, or (for `__assign`) an accessor or a possibly-`__proto__` key refuses. In one call
   with several sources, a source after one whose copy can run code must itself be inert.
+- **An object spread keeps the helper's key order in V8.** V8 lists the keys of a literal that
+  starts with a spread in another order than the spec when a plain key is repeated or is an accessor
+  (see `computed-properties` in `unminify.md`). When the written literal would list its keys in
+  another order than the helper did, the earlier key gets brackets: `__assign(__assign({}, s), { a: 1,
+  d: 1, a: 2 })` becomes `{...s, ["a"]: 1, d: 1, a: 2}`. When no brackets give the helper's order
+  (`__assign({ x: 1 }, { ...s, a: 1, d: 1, a: 2 })`), the call stays. This holds for both lanes and
+  for `$jscomp.assign`.
 - **`--unsafe` rewrites**, one assumption each:
   - Babel and SWC `_toConsumableArray(x)` → `[...x]`: **the value is iterable or an array read
     in index order** — no array has its own or a non-default `Symbol.iterator`, is a proxy or

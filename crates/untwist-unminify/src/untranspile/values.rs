@@ -145,14 +145,6 @@ pub fn uses_super(expression: &Expression<'_>) -> bool {
     scan.found
 }
 
-pub fn sets_prototype(property: &ObjectProperty<'_>) -> bool {
-    property.kind == PropertyKind::Init
-        && !property.computed
-        && !property.shorthand
-        && !property.method
-        && property.key.is_specific_static_name("__proto__")
-}
-
 pub fn into_inner(expression: Expression<'_>) -> Expression<'_> {
     match expression {
         Expression::ParenthesizedExpression(parenthesized) => {

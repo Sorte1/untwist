@@ -495,3 +495,16 @@ fn shared_helpers_ahead_of_a_var_helper_keep_it_settled_under_unsafe() {
     assert!(!code.contains("__spreadArray(["), "{code}");
     untwist_testing::node::assert_node_agrees(&source, &code);
 }
+
+#[test]
+fn later_rounds_keep_the_brackets_that_hold_the_helpers_key_order() {
+    let source = format!(
+        "{TSLIB_ASSIGN}export function run(S) {{ return __assign(__assign({{}}, S), {{ a: 1, [\"d\"]: 1, a: 2 }}); }}\n"
+    );
+    let first = run(&source, true);
+    assert!(
+        first.contains("...S,\n    [\"a\"]: 1,\n    d: 1,\n    a: 2\n"),
+        "{first}"
+    );
+    assert_eq!(run(&first, true), first);
+}
