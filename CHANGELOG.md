@@ -76,7 +76,9 @@ with the original built-in although the program had replaced it:
   runs with several scripts. If it can tell which built-ins are replaced, only folds that need those
   stop. If it cannot, all folds of built-ins in the affected scripts stop. `--unsafe` assumes unpatched
   built-ins, as before. `docs/known-divergences/layers.md` has the exact rules.
-- The playground's wasm is about 1% larger.
+- Speed is about the same as in 0.10.1. On five Krunker versions, native runs take between 0.6% fewer and
+  0.2% more instructions, and the playground's wasm at most 0.6% more. Krunker 10.0.7 takes 1.6% fewer
+  in wasm under `--unsafe`. The wasm file is about 1% larger.
 - The nightly tests cover more obfuscator options and the generated 5 MB bundles, and fail when a tool
   they need is missing.
 
