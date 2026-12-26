@@ -8,6 +8,16 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+- obfuscator.io, `--unsafe`: more files with two or more layers decode fully: when an inner layer's
+  rotator or decoder calls an alias of an outer layer's decoder, and when a control-flow object is
+  written or used in a branch that never runs. Before, such output stayed partly encoded and could
+  print only part of the source's lines.
+- obfuscator.io, both lanes: the check that the string decoder makes on its own line breaks now gives the
+  same result as in the input, so the output no longer prints lines that the input does not print.
+- obfuscator.io, both lanes: the output no longer hangs when a self-defending check is nested deeply in
+  injected dead code, or was minified with uglify-js.
+- obfuscator.io, both lanes: a debug protection that stays in the output no longer loops because a
+  function inside it became an arrow function or because dead code inside it was removed.
 - In the default lane, a built-in replaced under a computed key through a window taken from an event's
   `composedPath()` (`e.composedPath().pop()`, a `forEach` callback) is no longer folded, in one
   script or several. The same holds for a window that a destructuring pattern hands to an undeclared

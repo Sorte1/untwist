@@ -65,10 +65,12 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      UNTWIST_REQUIRE_NODE: "1"
     strategy:
       fail-fast: false
       matrix:
-        dir: [fixtures/obfuscator-io, fixtures/obfuscator-versions, fixtures/js-confuser, fixtures/obfuscator-plugins, fixtures/javascript-obfuscator-lite, fixtures/afterpack, fixtures/afterpack-options]
+        dir: [fixtures/obfuscator-io, fixtures/obfuscator-versions, fixtures/js-confuser, fixtures/obfuscator-plugins, fixtures/javascript-obfuscator-lite, fixtures/afterpack, fixtures/afterpack-options, fixtures/closure, fixtures/encoders, fixtures/obfuscator-relayer]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -233,6 +235,8 @@ jobs:
     needs: release-only-list
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ matrix.group == 'depth' && 330 || 150 }}
+    env:
+      UNTWIST_REQUIRE_NODE: "1"
     strategy:
       fail-fast: false
       matrix:
