@@ -255,9 +255,57 @@ jobs:
         with:
           shared-key: release-only-${{ matrix.group }}
 
+      - name: Generate the 5 MB bundle
+        if: matrix.group == 'untwist'
+        run: cargo run --locked -p xtask -- corpus-bundle
+
       - name: Release-only tests
         env:
           GROUP: ${{ matrix.group }}
+          UNTWIST_REQUIRE_BIG_BUNDLE: ${{ matrix.group == 'untwist' && '1' || '' }}
           RUST_TEST_THREADS: "4"
           CARGO_BUILD_JOBS: "2"
         run: .github/scripts/release-only.sh run "$GROUP"
+
+      - name: Install valgrind
+        if: matrix.group == 'untwist'
+        run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
+
+      - name: Instruction limit for the 5 MB bundle
+        if: matrix.group == 'untwist'
+        env:
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/work-meter/callgrind.sh
+          CARGO_BUILD_JOBS: "2"
+          UNTWIST_WORK_METER: instructions
+        run: cargo test --release --locked -p untwist --test big_bundle -- --ignored --nocapture
+
+  generated-bundles:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      UNTWIST_REQUIRE_BIG_BUNDLE: "1"
+      UNTWIST_REQUIRE_NODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Rust toolchain from rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: nightly-generated-bundles
+
+      - name: Generate the 5 MB bundles
+        run: |
+          cargo run --locked --profile ci -p xtask -- corpus-bundle
+          cargo run --locked --profile ci -p xtask -- corpus-bundle --kind esbuild
+
+      - name: Tests that read the generated bundles
+        run: >-
+          cargo test --locked --profile ci --no-fail-fast
+          -p untwist -p untwist-unpack -p untwist-testing -p untwist-core
+          --test lent_unpack --test one_parse_reflow --test taking --test esbuild --test depth_diff --test depth_scan

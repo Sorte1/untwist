@@ -3,7 +3,7 @@ mod common;
 use oxc_allocator::Allocator;
 use untwist_core::parse::parse_program;
 use untwist_core::print::pretty_codegen;
-use untwist_testing::{generated_bundle_present, js_files_in};
+use untwist_testing::{generated_esbuild_bundle_present, js_files_in};
 use untwist_unpack::{holds_a_bundle, unpack, unpack_taking, BundleKind, UnpackResult};
 
 const HELPERS: &str = "var __getOwnPropNames = Object.getOwnPropertyNames;
@@ -596,7 +596,7 @@ fn the_fixtures_extract_alike_taken_and_cloned_and_lose_their_factory_bodies() {
 
 #[test]
 fn the_generated_bundle_takes_every_factory_body() {
-    if !generated_bundle_present() {
+    if !generated_esbuild_bundle_present() {
         return;
     }
     let (label, source) = js_files_in("fixtures/generated/kinds")

@@ -160,14 +160,22 @@ pub fn big_bundle_required() -> bool {
 }
 
 pub fn generated_bundle_present() -> bool {
-    let present = workspace_path("fixtures/generated", "webpack-5mb.js").is_file();
+    generated_present("webpack-5mb.js", "corpus-bundle")
+}
+
+pub fn generated_esbuild_bundle_present() -> bool {
+    generated_present("kinds/esbuild-5mb.js", "corpus-bundle --kind esbuild")
+}
+
+fn generated_present(name: &str, task: &str) -> bool {
+    let present = workspace_path("fixtures/generated", name).is_file();
     assert!(
         present || !big_bundle_required(),
-        "UNTWIST_REQUIRE_BIG_BUNDLE is set but fixtures/generated/webpack-5mb.js is missing; \
-         run cargo run -p xtask -- corpus-bundle"
+        "UNTWIST_REQUIRE_BIG_BUNDLE is set but fixtures/generated/{name} is missing; \
+         run cargo run -p xtask -- {task}"
     );
     if !present {
-        eprintln!("skipping fixtures/generated: run `cargo run -p xtask -- corpus-bundle` first");
+        eprintln!("skipping fixtures/generated/{name}: run `cargo run -p xtask -- {task}` first");
     }
     present
 }

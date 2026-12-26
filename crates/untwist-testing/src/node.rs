@@ -91,6 +91,15 @@ pub fn run_with(
     args: &[&std::ffi::OsStr],
     file: &Path,
 ) -> std::io::Result<Option<Observed>> {
+    run_within(node, args, file, TIMEOUT)
+}
+
+fn run_within(
+    node: &Path,
+    args: &[&std::ffi::OsStr],
+    file: &Path,
+    limit: Duration,
+) -> std::io::Result<Option<Observed>> {
     let started = Instant::now();
     let mut child = Command::new(node)
         .args(args)
@@ -110,7 +119,7 @@ pub fn run_with(
                 stderr: String::from_utf8_lossy(&err).into_owned(),
             }));
         }
-        if started.elapsed() > TIMEOUT {
+        if started.elapsed() > limit {
             let _ = child.kill();
             return Ok(None);
         }
@@ -127,6 +136,10 @@ pub fn syntax_check(node: &Path, file: &Path) -> std::io::Result<Result<(), Stri
 }
 
 pub fn printed_by_node(text: &str) -> Option<String> {
+    printed_within(text, TIMEOUT)
+}
+
+fn printed_within(text: &str, limit: Duration) -> Option<String> {
     let Some(node) = node() else {
         let required = std::env::var("UNTWIST_REQUIRE_NODE").ok();
         assert!(
@@ -136,13 +149,13 @@ pub fn printed_by_node(text: &str) -> Option<String> {
         eprintln!("{SKIP_MESSAGE}");
         return None;
     };
-    let dir = tempfile::tempdir().ok()?;
+    let dir = tempfile::tempdir().expect("a temp dir");
     let path = dir.path().join("program.js");
-    std::fs::write(&path, text).ok()?;
-    run(&node, &path)
-        .ok()
-        .flatten()
-        .map(|observed| observed.stdout)
+    std::fs::write(&path, text).expect("write the program");
+    let observed = run_within(&node, &[], &path, limit)
+        .expect("run node")
+        .unwrap_or_else(|| panic!("node did not finish in {limit:?}: {text}"));
+    Some(observed.stdout)
 }
 
 pub fn assert_node_agrees(input: &str, output: &str) {
@@ -154,4 +167,23 @@ pub fn assert_node_agrees(input: &str, output: &str) {
         Some(expected),
         "node on the output: {output}"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_program_that_does_not_finish_fails_the_comparison() {
+        if printed_by_node("console.log(1);").is_none() {
+            return;
+        }
+        let ran =
+            std::panic::catch_unwind(|| printed_within("for (;;) {}", Duration::from_millis(200)));
+        let message = *ran
+            .expect_err("an endless program is not a skip")
+            .downcast::<String>()
+            .expect("a message");
+        assert!(message.contains("did not finish"), "{message}");
+    }
 }

@@ -59,7 +59,7 @@ check() {
 }
 
 run() {
-  local group="$1" entry package target
+  local group="$1" entry package target status=0
   local -A args=()
   for entry in ${TARGETS[$group]:?unknown group $group}; do
     package="${entry%%:*}"
@@ -72,8 +72,9 @@ run() {
   done
   for package in "${!args[@]}"; do
     echo "== cargo test --release -p $package${args[$package]}"
-    cargo test --release --locked -p "$package" ${args[$package]}
+    cargo test --release --locked --no-fail-fast -p "$package" ${args[$package]} || status=1
   done
+  return "$status"
 }
 
 case "${1:-}" in

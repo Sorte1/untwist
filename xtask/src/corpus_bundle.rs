@@ -7,7 +7,7 @@ pub const DEFAULT_MODULES: usize = 1150;
 pub const DEFAULT_SEED: u64 = 0x5eed_4b12;
 pub const KINDS: [&str; 5] = ["webpack", "esbuild", "metro", "systemjs", "amd"];
 
-const HEADER: &str = "(function (modules) {\n  var cache = {};\n  function __webpack_require__(id) {\n    if (cache[id]) return cache[id].exports;\n    var module = cache[id] = { exports: {} };\n    modules[id].call(module.exports, module, module.exports, __webpack_require__);\n    return module.exports;\n  }\n  return __webpack_require__(0);\n})([\n";
+const HEADER: &str = "(function (modules) {\n  \"use strict\";\n  var cache = {};\n  function __webpack_require__(id) {\n    if (cache[id]) return cache[id].exports;\n    var module = cache[id] = { exports: {} };\n    modules[id].call(module.exports, module, module.exports, __webpack_require__);\n    return module.exports;\n  }\n  return __webpack_require__(0);\n})([\n";
 
 const ESBUILD_HEADER: &str = "var __getOwnPropNames = Object.getOwnPropertyNames;\nvar __commonJS = (cb, mod) => function __require() {\n  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;\n};\n";
 
