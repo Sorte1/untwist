@@ -346,6 +346,11 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
         walk_js_mut::walk_jsx_fragment(self, it);
     }
 
+    fn visit_property_key(&mut self, it: &mut PropertyKey<'a>) {
+        self.seen.numbers.key(it);
+        walk_js_mut::walk_property_key(self, it);
+    }
+
     fn visit_with_statement(&mut self, it: &mut WithStatement<'a>) {
         self.seen.numbers.with_statement();
         walk_js_mut::walk_with_statement(self, it);
