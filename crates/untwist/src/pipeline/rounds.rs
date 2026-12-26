@@ -10,7 +10,10 @@ use untwist_core::print::pretty_codegen;
 use untwist_core::semantic::{build_scoping, forget_failures, Semantics};
 use untwist_core::source_map::origins::{self, Origins};
 use untwist_deobfuscate::js_confuser;
-use untwist_deobfuscate::notes::{DECODE_BAILED, ROUND_CAP};
+use untwist_deobfuscate::notes::{
+    DECODE_BAILED, NO_STRING_ARRAY_NOTE, ROUND_CAP, STRING_ARRAY_FOUND,
+};
+use untwist_deobfuscate::string_array::match_string_array;
 
 use super::input::Staged;
 use super::layer::Layering;
@@ -44,6 +47,14 @@ const REMOVING_PASSES: [&str; 5] = [
 ];
 
 const UNBLOCKED_PASSES: [&str; 2] = ["control-flow-object", "dead-code"];
+
+const UNFLATTENING_PASSES: [&str; 1] = ["control-flow-switch"];
+
+const UNCOVERING_PASSES: [&str; 3] = [
+    "inline-object-props",
+    "merge-object-assignments",
+    "fold-literal-chains",
+];
 
 const RESHAPING_PASSES: [&str; 3] = [
     js_confuser::CFF_PASS,
@@ -109,7 +120,8 @@ impl Pipeline {
                 || cleanup_due(site, round)
                 || controller_due(site, round)
                 || bail_due(site, round)
-                || reshaped_due(site, round);
+                || reshaped_due(site, round)
+                || uncovered_due(site, round);
             if !due || untwist_core::budget::check().is_err() {
                 break;
             }
@@ -245,7 +257,7 @@ impl Pipeline {
             return (sem, true);
         }
         let stages = &site.stages[opened..];
-        if !reshaped && removals(stages, &REMOVING_PASSES) == 0 && settled_rewrites(stages) == 0 {
+        if !reshaped && !progressed(stages) {
             return (self.plugin_stage(Stage::AfterDeobfuscate, site, sem), false);
         }
         let (sem, _) = self.machinery_settled(site, sem, false);
@@ -301,14 +313,24 @@ fn removals(stages: &[StageReport], passes: &[&str]) -> u32 {
         .fold(0, u32::saturating_add)
 }
 
-fn settled_rewrites(stages: &[StageReport]) -> u32 {
+fn rewrites(stages: &[StageReport], within: &[&str], passes: &[&str]) -> u32 {
     stages
         .iter()
-        .filter(|stage| MACHINERY_STAGES.contains(&stage.stage))
+        .filter(|stage| within.contains(&stage.stage))
         .flat_map(|stage| stage.per_pass.iter().chain(&stage.fixpoint_per_pass))
-        .filter(|(pass, _)| UNBLOCKED_PASSES.contains(pass))
+        .filter(|(pass, _)| passes.contains(pass))
         .map(|(_, count)| *count)
         .fold(0, u32::saturating_add)
+}
+
+fn settled_rewrites(stages: &[StageReport]) -> u32 {
+    rewrites(stages, &MACHINERY_STAGES, &UNBLOCKED_PASSES)
+}
+
+fn progressed(stages: &[StageReport]) -> bool {
+    removals(stages, &REMOVING_PASSES) > 0
+        || settled_rewrites(stages) > 0
+        || rewrites(stages, &["deobfuscate"], &UNFLATTENING_PASSES) > 0
 }
 
 struct EmptiedDispatch {
@@ -403,10 +425,27 @@ fn reshaped_due(site: &StageCx<'_, '_>, round: Round) -> bool {
 }
 
 fn worth_another(site: &StageCx<'_, '_>, round: Round) -> bool {
-    removals(&site.stages[round.stages..], &LAYER_PASSES) > 0
-        && site.notes[round.notes..]
+    removals(&site.stages[round.stages..], &LAYER_PASSES) > 0 && machinery_refused(site, round)
+}
+
+fn machinery_refused(site: &StageCx<'_, '_>, round: Round) -> bool {
+    site.notes[round.notes..]
+        .iter()
+        .any(|note| note.kind == NoteKind::Refusal && MACHINERY_PASSES.contains(&note.pass))
+}
+
+fn uncovered_due(site: &StageCx<'_, '_>, round: Round) -> bool {
+    rewrites(
+        &site.stages[round.stages..],
+        &["cleanup"],
+        &UNCOVERING_PASSES,
+    ) > 0
+        && !machinery_refused(site, round)
+        && site
+            .program
+            .body
             .iter()
-            .any(|note| note.kind == NoteKind::Refusal && MACHINERY_PASSES.contains(&note.pass))
+            .any(|statement| match_string_array(statement).is_some())
 }
 
 fn superseded(
@@ -423,6 +462,9 @@ fn superseded(
                 .flat_map(|stage| stage.per_pass.iter().map(|(pass, _)| *pass)),
         )
         .collect();
+    let array_found = site.notes[opened.notes..]
+        .iter()
+        .any(|note| note.message.starts_with(STRING_ARRAY_FOUND));
     let wanted: HashSet<Span> = site.notes[round.notes..opened.notes]
         .iter()
         .filter(|note| note.kind == NoteKind::Refusal)
@@ -432,7 +474,7 @@ fn superseded(
     site.notes
         .drain(round.notes..opened.notes)
         .filter(|note| match (note.kind, note.span) {
-            (NoteKind::Progress, _) => true,
+            (NoteKind::Progress, _) => !(array_found && note.message == NO_STRING_ARRAY_NOTE),
             (NoteKind::Refusal, Some(span)) => !present.contains(&span),
             (NoteKind::Refusal, None) => !judged.contains(note.pass),
         })
