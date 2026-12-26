@@ -110,3 +110,5 @@ fixtures/unpack-bundlers/parcel/min-parcel-hoist.js	default	protections	49255
 fixtures/unpack-bundlers/parcel/min-parcel-hoist.js	default	setup	149960
 fixtures/unpack-bundlers/parcel/min-parcel-hoist.js	default	unminify	833701
 fixtures/unpack-bundlers/parcel/min-parcel-hoist.js	default	unpack	924200
+waive	print	+24%	#776	the second parse that finds the string decoder's line-break test (preset-high--functions-1.js), needed for correct output
+waive	print	+2%	#778	from reading the code: the wider check for self-defending code that reads its own source also runs on the printed output; part of the fix for outputs that hang
