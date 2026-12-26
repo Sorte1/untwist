@@ -445,3 +445,30 @@ impl<'a> VisitJsMut<'a> for Restorer {
 pub(super) fn restore(program: &mut Program<'_>) {
     Restorer.visit_program(program);
 }
+
+#[cfg(test)]
+mod unit_tests {
+    use super::{Settled, Test, Tests};
+
+    const SPELLED: &str = "(\"\\n\") === -1";
+
+    fn tests<'a>(waiting: usize, placed: usize) -> Tests<'a> {
+        let waiting = (0..waiting).map(|_| Test {
+            target: std::ptr::null(),
+            joined: String::new(),
+        });
+        Tests {
+            seen: 1,
+            waiting: waiting.collect(),
+            placed,
+            uncertain: false,
+        }
+    }
+
+    #[test]
+    fn a_test_whose_function_was_never_visited_is_not_settled() {
+        assert!(tests(0, 2).settled(SPELLED) == Settled::Yes);
+        assert!(tests(2, 0).settled(SPELLED) == Settled::No);
+        assert!(tests(1, 1).settled(SPELLED) == Settled::Contradicted);
+    }
+}

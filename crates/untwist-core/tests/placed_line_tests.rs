@@ -214,6 +214,59 @@ fn an_earlier_checker_only_the_text_shows_is_parsed_again() {
     assert!(outcome.code.contains(ACROSS));
 }
 
+const GUARD: &str = r#"var guard = function () {
+  var first = true;
+  return function (c, fn) {
+    var r = first ? function () {
+      DECODER
+      if (fn) {
+        var x = fn.apply(c, arguments);
+        fn = null;
+        return x;
+      }
+    } : function () {};
+    first = false;
+    return r;
+  };
+}();
+"#;
+
+#[test]
+fn an_infinite_number_in_the_word_is_parsed_again_and_printed_as_today() {
+    let source = changed(WORD, "function () {return k(\"0x2\", 1e999);}");
+    for (shadow, number) in [("", "Infinity"), ("var Infinity = 1;\n", "1 / 0")] {
+        let outcome = assert_parsed_again(&format!("{shadow}{source}"));
+        assert!(outcome.code.contains(&format!("k(\"0x2\", {number})")));
+        assert!(!outcome.code.contains(ONE_LINE));
+    }
+}
+
+#[test]
+fn jsx_beside_the_word_or_in_it_is_printed_as_today() {
+    let element = "<a b={c}>{k} text</a>";
+    for argument in [element.to_string(), format!("a < {element}, 1e999")] {
+        let beside = outcome(&changed("before();", &format!("before({argument});")));
+        assert!(beside.settled && beside.placed);
+        assert!(beside.code.contains(ONE_LINE));
+    }
+    for value in [element.to_string(), format!("k({element}, 1e999)")] {
+        let word = format!("function () {{return {value};}}");
+        assert!(!outcome(&changed(WORD, &word)).code.contains(ONE_LINE));
+    }
+}
+
+#[test]
+fn a_test_inside_a_compacted_guard_is_counted_and_needs_nothing_else() {
+    let named = changed(ONE_LINE, "function tested() {return 0;}");
+    for decoder in [DECODER, &named] {
+        let outcome = outcome(&GUARD.replace("DECODER", decoder));
+        assert!(outcome.settled && outcome.placed);
+        assert!(outcome
+            .code
+            .contains("var r = first ? function () {var D = "));
+    }
+}
+
 #[test]
 fn control_the_unjoined_text_really_differs() {
     assert!(DECODER.contains(ONE_LINE) && !DECODER.contains(ACROSS));

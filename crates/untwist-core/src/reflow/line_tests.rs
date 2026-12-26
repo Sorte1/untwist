@@ -296,3 +296,78 @@ fn returns_only_a_number(function: &Function<'_>) -> bool {
                 if matches!(only.argument, Some(Expression::NumericLiteral(_))))
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use oxc_allocator::Allocator;
+    use oxc_ast::ast::*;
+
+    use super::{tests_in, Joined};
+    use crate::parse::parse_program;
+    use crate::print::statements_text;
+    use crate::visit_js::{walk_js, VisitJs};
+
+    const DECODER: &str = include_str!("../../tests/data/line_test_decoder.js");
+
+    struct ReadBack<'r> {
+        change: &'r dyn Fn(String) -> String,
+        read: Vec<Option<Joined>>,
+    }
+
+    impl<'a> VisitJs<'a> for ReadBack<'_> {
+        crate::hooks!(visit_block_statement);
+
+        fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+            for found in tests_in(&it.body) {
+                let printed = (self.change)(statements_text(found.region));
+                self.read.push(found.read_back(&printed, [true, true]));
+            }
+            walk_js::walk_block_statement(self, it);
+        }
+    }
+
+    fn read_back(change: &dyn Fn(String) -> String) -> Option<Joined> {
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, DECODER);
+        let mut visitor = ReadBack {
+            change,
+            read: Vec::new(),
+        };
+        visitor.visit_program(&parsed.program);
+        let [read] = visitor.read.as_slice() else {
+            panic!("the decoder holds one test");
+        };
+        read.clone()
+    }
+
+    fn wrapped(body: &str) -> String {
+        format!("(function () {{\n{body}}});")
+    }
+
+    #[test]
+    fn one_test_is_read_back_from_its_own_statements() {
+        let joined = read_back(&|text| wrapped(&text));
+        let expected = [
+            "function () {return \"newState\";}",
+            "function () {return 0;}",
+        ];
+        assert_eq!(joined, Some(expected.map(|text| Some(text.to_string()))));
+    }
+
+    #[test]
+    fn statements_that_read_back_as_two_tests_or_none_are_refused() {
+        assert_eq!(
+            read_back(&|text| wrapped(&format!("{text}{}", text.replace('X', "Y")))),
+            None
+        );
+        assert_eq!(read_back(&|_| wrapped("other();")), None);
+    }
+
+    #[test]
+    fn statements_that_do_not_parse_are_refused() {
+        for broken in ["(", "var class;", "var [b];", "try {}"] {
+            let read = read_back(&|text| wrapped(&text.replace("before();", broken)));
+            assert_eq!(read, None, "{broken}");
+        }
+    }
+}
