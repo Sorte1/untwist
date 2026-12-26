@@ -255,9 +255,14 @@ jobs:
         with:
           shared-key: release-only-${{ matrix.group }}
 
+      - name: Generate the 5 MB bundle
+        if: matrix.group == 'untwist'
+        run: cargo run --locked -p xtask -- corpus-bundle
+
       - name: Release-only tests
         env:
           GROUP: ${{ matrix.group }}
+          UNTWIST_REQUIRE_BIG_BUNDLE: ${{ matrix.group == 'untwist' && '1' || '' }}
           RUST_TEST_THREADS: "4"
           CARGO_BUILD_JOBS: "2"
         run: .github/scripts/release-only.sh run "$GROUP"
