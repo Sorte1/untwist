@@ -6,7 +6,7 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolFlags;
 use untwist_core::pass::Cx;
 
-use crate::key_order::{add_brackets, brackets_v8_needs_for_the_helper_order, Source};
+use crate::key_order::{add_brackets, brackets_v8_needs_for_the_helper_order, Comparisons, Source};
 
 use super::global::is_site;
 use super::iterate::unsequenced;
@@ -132,6 +132,7 @@ fn source_of<'k, 'a>(operand: &'k Expression<'a>) -> Source<'k, 'a> {
 pub fn rewrite<'a>(
     expression: &mut Expression<'a>,
     gate: &SpreadGate<'_>,
+    comparisons: &mut Comparisons,
     cx: &Cx<'a, '_>,
 ) -> Option<()> {
     let sources: Vec<Source<'_, 'a>> = operands(expression, gate, cx.scoping())?
@@ -139,7 +140,7 @@ pub fn rewrite<'a>(
         .filter_map(Argument::as_expression)
         .map(source_of)
         .collect();
-    let brackets = brackets_v8_needs_for_the_helper_order(&sources)?;
+    let brackets = brackets_v8_needs_for_the_helper_order(&sources, comparisons)?;
     let Expression::CallExpression(call) = expression.take_in(cx) else {
         return None;
     };

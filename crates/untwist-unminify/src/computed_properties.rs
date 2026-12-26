@@ -6,13 +6,15 @@ use oxc_syntax::identifier::is_identifier_name;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
 use untwist_core::printed_slot::is_iterated;
 
-use crate::key_order::brackets_v8_lists_alike_without;
+use crate::key_order::{brackets_v8_lists_alike_without, Comparisons};
 
 #[derive(Default)]
-pub struct ComputedProperties;
+pub struct ComputedProperties {
+    comparisons: Comparisons,
+}
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
-    Box::new(ComputedProperties)
+    Box::new(ComputedProperties::default())
 }
 
 fn identifier_name<'a>(expr: &Expression<'a>) -> Option<&'a str> {
@@ -190,7 +192,11 @@ fn takes_plain_key(property: &ObjectProperty<'_>) -> bool {
             && keeps_computed_key(&property.key, KeyContext::ObjectProperty))
 }
 
-fn removable_brackets(object: &ObjectExpression<'_>, cx: &Cx<'_, '_>) -> Vec<usize> {
+fn removable_brackets(
+    object: &ObjectExpression<'_>,
+    comparisons: &mut Comparisons,
+    cx: &Cx<'_, '_>,
+) -> Vec<usize> {
     let computed: Vec<usize> = object
         .properties
         .iter()
@@ -205,11 +211,17 @@ fn removable_brackets(object: &ObjectExpression<'_>, cx: &Cx<'_, '_>) -> Vec<usi
     if computed.is_empty() || is_iterated(cx.tcx) {
         return Vec::new();
     }
-    brackets_v8_lists_alike_without(object, computed)
+    brackets_v8_lists_alike_without(object, computed, comparisons)
 }
 
-fn rewrite_object_keys<'a>(object: &mut ObjectExpression<'a>, cx: &mut Cx<'a, '_>) {
-    let mut removable = removable_brackets(object, cx).into_iter().peekable();
+fn rewrite_object_keys<'a>(
+    object: &mut ObjectExpression<'a>,
+    comparisons: &mut Comparisons,
+    cx: &mut Cx<'a, '_>,
+) {
+    let mut removable = removable_brackets(object, comparisons, cx)
+        .into_iter()
+        .peekable();
     for (index, member) in object.properties.iter_mut().enumerate() {
         let ObjectPropertyKind::ObjectProperty(property) = member else {
             continue;
@@ -255,7 +267,9 @@ impl<'a> Pass<'a> for ComputedProperties {
             return;
         }
         let rewritten = match expr {
-            Expression::ObjectExpression(object) => return rewrite_object_keys(object, cx),
+            Expression::ObjectExpression(object) => {
+                return rewrite_object_keys(object, &mut self.comparisons, cx)
+            }
             Expression::ChainExpression(chain) => rewrite_computed_chain_member(chain, cx),
             Expression::UpdateExpression(update) => {
                 rewrite_computed_update_target(&mut update.argument, cx)

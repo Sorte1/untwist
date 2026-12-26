@@ -508,3 +508,15 @@ fn later_rounds_keep_the_brackets_that_hold_the_helpers_key_order() {
     );
     assert_eq!(run(&first, true), first);
 }
+
+#[test]
+fn a_helper_call_past_the_step_limit_stays() {
+    let members: String = (0..600).map(|n| format!("k{n}: {n}, ")).collect();
+    let call = |members: &str| {
+        format!("{TSLIB_ASSIGN}export function run(S) {{ return __assign(__assign({{}}, S), {{ {members}k0: 1 }}); }}\n")
+    };
+    let large = run(&call(&members), true);
+    assert!(large.contains("return __assign({ ...S }, {"), "{large}");
+    let small = run(&call("k0: 0, k1: 1, "), true);
+    assert!(!small.contains("return __assign("), "{small}");
+}

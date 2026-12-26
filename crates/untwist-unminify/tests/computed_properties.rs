@@ -166,7 +166,15 @@ const KEPT: [(&str, &str); 9] = [
     ),
 ];
 
-const REMOVED: [(&str, &str); 10] = [
+const REMOVED: [(&str, &str); 12] = [
+    (
+        r#"({...s,get ["a"](){},get k(){},set a(v){}})"#,
+        "({...s,get a(){},get k(){},set a(v){}});",
+    ),
+    (
+        r#"({...s,get ["a"](){},__proto__:p})"#,
+        "({...s,get a(){},__proto__:p});",
+    ),
     (r#"({["a"]:1,d:1,["a"]:2})"#, "({a:1,d:1,a:2});"),
     (
         r#"({c:1,...s,["a"]:1,d:1,["a"]:2})"#,
@@ -211,4 +219,35 @@ fn a_large_literal_v8_clones_is_plain_without_a_repeat_and_kept_with_one() {
     assert!(!single.contains("[\""));
     let repeated = plain(&format!("({{...s,{members}[\"k0\"]:1}})"));
     assert!(repeated.contains("[\"k0\"]: 1"));
+}
+
+fn repeated_literal(keys: usize) -> String {
+    let members: String = (0..keys).map(|n| format!("[\"k{n}\"]:{n},")).collect();
+    format!("{{...s,{members}[\"k0\"]:1}}")
+}
+
+#[test]
+fn a_literal_within_the_step_limit_keeps_only_the_brackets_v8_needs() {
+    let code = plain(&format!("({})", repeated_literal(500)));
+    assert_eq!(code.matches("[\"").count(), 1);
+}
+
+#[test]
+fn a_literal_past_the_step_limit_keeps_every_bracket() {
+    let code = plain(&format!("({})", repeated_literal(600)));
+    assert_eq!(code.matches("[\"").count(), 601);
+}
+
+#[test]
+fn a_file_past_the_step_limit_keeps_the_brackets_of_its_later_literals() {
+    let literals = vec![repeated_literal(500); 40].join(",\n");
+    let code = plain(&format!("f({literals});"));
+    let brackets: Vec<usize> = code
+        .split("...s")
+        .skip(1)
+        .map(|literal| literal.matches("[\"").count())
+        .collect();
+    assert_eq!(brackets.len(), 40);
+    assert_eq!(brackets.first(), Some(&1));
+    assert_eq!(brackets.last(), Some(&501));
 }
