@@ -65,11 +65,15 @@ console method lists, the domain list, call controllers, the global-object gette
 - When a silenced file and its default output end differently (one runs out of heap or time), both
   are compared again in the same way. The output passes only when both then print
   what the source prints and end as they should, and its own normal run ends too.
-- A default lane is `not-judged`, which is neither a pass nor a failure, as `neither-ends` when
-  neither normal run ends, as `input-differs` when the input does not print the source's text with
-  the console methods read-only, and as `output-too-slow` when the output uses up the CPU budget in
-  the middle of the right text and the input needed more than a third of that budget itself.
-  `summary.json` counts these as `notJudged`, with the count of each reason, and `--expect` names them.
+- A default lane is `not-judged`, which is neither a pass nor a failure, as `neither-ends` when one
+  normal run ends out of time and the other out of heap, and as `output-too-slow` when the output
+  uses up the CPU budget in the middle of the right text and the input needed more than a third of
+  that budget itself. When the output's read-only run prints everything within half the budget, a
+  normal run that is cut fails instead. Both kinds are run once more with larger limits (three times
+  the CPU budget) before they count. `input-differs`, an input that does not print the source's text
+  with the console methods read-only, is only a guard for stored inputs: a fresh input like that is
+  skipped earlier as `obfuscated-differs`. `summary.json` counts all of these as `notJudged`, with
+  the count of each reason.
 
 Build Untwist and run the whole sweep inside one run slot:
 
@@ -86,13 +90,15 @@ runs the cases whose id matches, `--limit N` the first N, `--random N` sets the 
 combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) and
 `--layer-stride N` runs the layered chains for one source in N, `--expect FILE` fails the run when
 a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
+lane is not judged that `FILE` does not list as `<case-id> <lane> not-judged:<reason>`, when a
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
 harness error, and when a listed case did not run (a case listed as `obfuscated-too-slow` needs more
 than a third of the CPU budget, so either outcome is fine, but when it runs both lanes are judged); `--write-expect FILE` writes the allowed
-failures and skips from the run. `--inputs DIR` keeps the node runs of the obfuscated files
-in `DIR` and uses them again, so two binaries are compared against the same input result; an entry
-counts only for the same file, expected output, node version, preloads, heap, time limits and sweep
-code. `--obfuscator NAME` runs the sweep on another pinned package
+failures and skips from the run. `--inputs DIR` with `--batch NAME` keeps the node runs of the
+obfuscated files in `DIR` and uses them again, so two binaries are compared against the same input
+result; an entry counts only for the same batch, file, expected output, node version, preloads, heap,
+time limits and sweep code. Use a new batch name for every comparison: the runs carry the timing of
+the day they were made. `--obfuscator NAME` runs the sweep on another pinned package
 (`javascript-obfuscator-5.11` for 5.11.0; the default and the EXPECT list are
 `javascript-obfuscator-5`, 5.9.1). `tools/obfuscated/EXPECT` is the list the
 nightly workflow checks against. Node runs get a 96 MB heap and

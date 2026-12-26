@@ -1,4 +1,4 @@
-# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. A skip listed as obfuscated-too-slow needs more than a third of the CPU budget, so it may run or not. Rewrite with --write-expect.
+# case lane reason: the sweep cases allowed to fail, the lanes allowed to be not judged (reason `not-judged:...`), and (lane `skip`) the cases allowed to be skipped; any other failure, unjudged lane or skip, a harness error, or a listed case that did not run fails the sweep. A skip listed as obfuscated-too-slow needs more than a third of the CPU budget, so it may run or not, and a lane listed as not-judged:output-too-slow may pass or not be judged. Rewrite with --write-expect.
 preset-default-m3--classes skip obfuscated-too-slow
 preset-default-m3--console-test skip obfuscated-too-slow
 preset-default-m3--control skip obfuscated-too-slow

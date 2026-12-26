@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { HOST_PRELOAD, PINNED_CONSOLE } from "../hosts.mjs";
-import { compareSilenced, judge, laneFacts, tally } from "../judge.mjs";
+import { assessPatiently, compareSilenced, judge, laneFacts, stderrDiffers, tally } from "../judge.mjs";
 
 const SOURCE = { stdout: "right\n", stderr: "", status: 0, timedOut: false };
 const SILENT = { ...SOURCE, stdout: "" };
@@ -19,7 +19,7 @@ const silenced = (change) => compareSilenced({ source: SOURCE, hangs: false, inp
 
 function verdictOf(lane, { source = SOURCE, hangs = false, input = SOURCE, pinnedInput = null, inputCpu, output, pinnedOutput = SOURCE, leftover = false, notes = [] }) {
   const expect = { source, hangs, obf: input, pinned: pinnedInput, silences: pinnedInput !== null, inputCpu };
-  const facts = laneFacts({ lane, printed: output, expect, slowCpu: BUDGET, runPinned: () => pinnedOutput });
+  const facts = laneFacts({ lane, printed: output, expect, slowCpu: BUDGET, runBudget: BUDGET, runPinned: () => pinnedOutput });
   const { verdict, reason } = judge({ lane, notes, leftover, timedOut: output.timedOut, ...facts });
   return [verdict, reason];
 }
@@ -73,7 +73,7 @@ test("an output cut off by the CPU budget is not judged only when its input need
   assert.deepEqual(verdictOf("default", { inputCpu: 57, output: cut }), ["not-judged", "output-too-slow"]);
   assert.deepEqual(verdictOf("default", { inputCpu: 2, output: cut }), ["fail", "output-hangs"]);
   assert.deepEqual(verdictOf("default", { output: cut }), ["fail", "output-hangs"]);
-  assert.deepEqual(verdictOf("default", { inputCpu: 57, output: { ...cut, stdout: "wro" } }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("default", { inputCpu: 57, output: { ...cut, stdout: "wro" } }), ["fail", "output-differs"]);
   assert.deepEqual(verdictOf("default", { inputCpu: 57, output: { ...cut, slow: false } }), ["fail", "output-hangs"]);
   assert.deepEqual(verdictOf("unsafe", { inputCpu: 57, output: cut }), ["fail", "output-hangs"]);
 });
@@ -108,8 +108,54 @@ test("a silent output whose read-only run is cut off is not judged only near the
 
 test("an output that prints the source text needs no read-only run", () => {
   const expect = { source: SOURCE, hangs: false, obf: SILENT, pinned: SOURCE, silences: true };
-  const facts = laneFacts({ lane: "default", printed: SOURCE, expect, slowCpu: BUDGET, runPinned: () => assert.fail("ran") });
+  const facts = laneFacts({ lane: "default", printed: SOURCE, expect, slowCpu: BUDGET, runBudget: BUDGET, runPinned: () => assert.fail("ran") });
   assert.equal(facts.sameAsSource, true);
+});
+
+test("a cut normal run fails when the read-only run of the same output is complete", () => {
+  const cut = { input: SILENT, pinnedInput: SOURCE, inputCpu: 57, output: { ...CUT, slow: true } };
+  assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: SOURCE }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...SOURCE, slow: true, printedAt: 20 } }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...SOURCE, slow: true, printedAt: 50 } }), ["not-judged", "output-too-slow"]);
+  assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...CUT, stdout: "ri", slow: true } }), ["not-judged", "output-too-slow"]);
+});
+
+test("a cut normal run fails when the read-only run is complete but wrong", () => {
+  const cut = { input: SILENT, pinnedInput: SOURCE, inputCpu: 57, output: { ...CUT, slow: true } };
+  assert.equal(verdictOf("default", { ...cut, pinnedOutput: { ...WRONG, slow: true, printedAt: 50 } })[0], "fail");
+  assert.equal(verdictOf("default", { ...cut, pinnedOutput: WRONG })[0], "fail");
+});
+
+test("an output stopped for printing wrong text is not called hanging", () => {
+  assert.deepEqual(verdictOf("default", { output: { ...CUT, stdout: "wrong\n" } }), ["fail", "output-differs"]);
+  assert.deepEqual(verdictOf("unsafe", { output: { ...CUT, stdout: "right\nmore\n" } }), ["fail", "output-differs"]);
+  assert.deepEqual(verdictOf("default", { output: { ...CUT, stdout: "ri" } }), ["fail", "output-hangs"]);
+});
+
+test("a lane near a limit is run once more with larger limits before it is not judged", () => {
+  const config = { slowCpu: 60, timeout: 30, hangTimeout: 8 };
+  const seen = [];
+  const assess = (answers) => (limits, reason) => {
+    seen.push([limits, reason]);
+    return { facts: answers[seen.length - 1] };
+  };
+  const settled = assessPatiently(assess([{ tooSlow: true }, { tooSlow: false, sameAsSource: true }]), config);
+  assert.deepEqual(settled, { facts: { tooSlow: false, sameAsSource: true }, retried: "output-too-slow" });
+  assert.equal(seen.length, 2);
+  assert.deepEqual(seen[0], [config, undefined]);
+  assert.ok(["slowCpu", "timeout", "hangTimeout"].every((name) => seen[1][0][name] > config[name]));
+  seen.length = 0;
+  assert.equal(assessPatiently(assess([{ silenced: "neither-ends" }, { silenced: "neither-ends" }]), config).retried, "neither-ends");
+  seen.length = 0;
+  assert.deepEqual(assessPatiently(assess([{ silenced: "output-differs" }]), config), { facts: { silenced: "output-differs" } });
+  assert.equal(seen.length, 1);
+});
+
+test("text on stderr is compared only between programs that exit", () => {
+  assert.equal(stderrDiffers(SOURCE, { ...SOURCE, stderr: "\n" }), false);
+  assert.equal(stderrDiffers(SOURCE, { ...SOURCE, stderr: "warned" }), true);
+  assert.equal(stderrDiffers(HEAP, SOURCE), null);
+  assert.equal(stderrDiffers(null, SOURCE), null);
 });
 
 test("a silenced unsafe output that exits is named after the console protection it kept", () => {
@@ -128,6 +174,12 @@ test("an unsafe output that hangs like its input is named after the machinery it
 
 test("machinery left without a premise note still fails", () => {
   assert.deepEqual(verdictOf("default", { output: SOURCE, leftover: true, notes: ["remove-decoder-machinery: decoder machinery kept: 1 reference(s)"] }), ["fail", "machinery-left-without-premise"]);
+});
+
+test("machinery left without a premise note fails even when the run cannot be judged", () => {
+  const cut = { inputCpu: 57, output: { ...CUT, slow: true }, leftover: true };
+  assert.deepEqual(verdictOf("default", cut), ["fail", "machinery-left-without-premise"]);
+  assert.deepEqual(verdictOf("default", { ...cut, notes: ["pipeline: kept, code from text"] }), ["not-judged", "output-too-slow"]);
 });
 
 test("lanes that were not judged are counted apart from passes and failures", () => {

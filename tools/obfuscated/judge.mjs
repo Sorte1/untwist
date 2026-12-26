@@ -3,6 +3,9 @@ import { isTooSlow } from "./hanging.mjs";
 const PREMISE_NOTE = /^(inline-decoded-strings|remove-decoder-machinery|inline-decoder-wrappers|self-defending|debug-protection|console|domain-lock|pipeline): .*(global object|code from text|standard built-in|replace a built-in|patched|outside-code premise|would hang where the input runs|may still run)/;
 const NEVER_ENDS = ["timeout", "heap-limit"];
 
+const MOST_OF_BUDGET = 1 / 2;
+const PATIENT_FACTOR = 3;
+
 export const LISTED_BUDGET_SHARE = 1 / 3;
 
 export function ending(run) {
@@ -36,49 +39,75 @@ export function compareSilenced({ source, hangs, input, pinnedInput, output, pin
   return neverEnds(output) ? "neither-ends" : "output-differs";
 }
 
-function pinnedFacts({ printed, expect, isNearBudget, isCut, runPinned }) {
+function pinnedFacts({ printed, expect, isNearBudget, isCut, runBudget, runPinned }) {
   const { source, hangs, obf, pinned } = expect;
   const pinnedOutput = runPinned();
   const compareWith = (run) => compareSilenced({ source, hangs, input: obf, pinnedInput: pinned, output: printed, pinnedOutput: run });
   const isPinnedCut = isNearBudget && isTooSlow(pinnedOutput, source.stdout, hangs);
   const isNormalRunFine = isCut || compareWith(source) !== "output-differs";
-  const isPinnedRight = printsAndEnds(pinnedOutput, source, hangs);
-  return { silenced: compareWith(pinnedOutput), tooSlow: isPinnedCut ? isNormalRunFine : isCut && isPinnedRight };
+  const isPinnedSlow = printsAndEnds(pinnedOutput, source, hangs) && pinnedOutput.printedAt > runBudget * MOST_OF_BUDGET;
+  return { silenced: compareWith(pinnedOutput), tooSlow: isPinnedCut ? isNormalRunFine : isCut && isPinnedSlow };
 }
 
-function defaultFacts({ printed, expect, slowCpu, runPinned, printsSource, sameAsObf }) {
+function defaultFacts({ printed, expect, slowCpu, runBudget, runPinned, printsSource, sameAsObf }) {
   if (printsSource || (sameAsObf && expect.pinned === null)) return { silenced: null, tooSlow: false };
   const isNearBudget = expect.inputCpu > slowCpu * LISTED_BUDGET_SHARE;
   const isCut = !sameAsObf && isNearBudget && isTooSlow(printed, expect.obf.stdout, expect.hangs);
   if (expect.pinned === null) return { silenced: null, tooSlow: isCut };
-  return pinnedFacts({ printed, expect, isNearBudget, isCut, runPinned });
+  return pinnedFacts({ printed, expect, isNearBudget, isCut, runBudget, runPinned });
 }
 
-export function laneFacts({ lane, printed, expect, slowCpu, runPinned }) {
+export function laneFacts({ lane, printed, expect, slowCpu, runBudget, runPinned }) {
   const { source, obf, hangs, silences } = expect;
   const sameAsSource = printed.stdout === source.stdout && endsLike(printed, source);
   const hangsLikeInput = hangs && printed.timedOut && printed.stdout === source.stdout;
   const sameAsObf = hangsLikeInput || (printed.stdout === obf.stdout && ending(printed) === ending(obf));
-  const facts = { sameAsSource, sameAsObf, hangsLikeInput, consoleSilenced: false, silenced: null, tooSlow: false };
+  const isRightSoFar = [source, obf].some((run) => run.stdout.startsWith(printed.stdout));
+  const facts = { sameAsSource, sameAsObf, hangsLikeInput, isRightSoFar, consoleSilenced: false, silenced: null, tooSlow: false };
   if (lane === "unsafe") return { ...facts, consoleSilenced: !sameAsSource && silences && printsAndEnds(runPinned(), source, hangs) };
-  return { ...facts, ...defaultFacts({ printed, expect, slowCpu, runPinned, printsSource: sameAsSource || hangsLikeInput, sameAsObf }) };
+  return { ...facts, ...defaultFacts({ printed, expect, slowCpu, runBudget, runPinned, printsSource: sameAsSource || hangsLikeInput, sameAsObf }) };
+}
+
+function undecidedReason({ tooSlow, silenced }) {
+  if (tooSlow) return "output-too-slow";
+  return silenced === "neither-ends" ? silenced : undefined;
+}
+
+function patientLimits(config) {
+  const slowCpu = config.slowCpu * PATIENT_FACTOR;
+  return { ...config, slowCpu, timeout: config.slowCpu, hangTimeout: config.slowCpu };
+}
+
+export function assessPatiently(assess, config) {
+  const first = assess(config);
+  const reason = undecidedReason(first.facts);
+  return reason ? { ...assess(patientLimits(config), reason), retried: reason } : first;
+}
+
+export function stderrDiffers(input, output) {
+  if (!input || !output || [input, output].some((run) => run.timedOut || run.status !== 0)) return null;
+  return input.stderr.trim() !== output.stderr.trim();
+}
+
+function differs(out) {
+  return out.timedOut && out.isRightSoFar !== false ? "output-hangs" : "output-differs";
 }
 
 function unsafeVerdict(out) {
-  const differs = out.timedOut ? "output-hangs" : "output-differs";
   if (out.consoleSilenced) return ["fail", "console-disable-left"];
   if (out.hangsLikeInput && out.leftover) return ["fail", "machinery-left"];
-  if (!out.sameAsSource) return ["fail", differs];
+  if (!out.sameAsSource) return ["fail", differs(out)];
   return out.leftover ? ["fail", "machinery-left"] : ["pass"];
 }
 
 function defaultVerdict(out, refusals) {
-  if (out.tooSlow) return ["not-judged", "output-too-slow"];
-  if (["neither-ends", "input-differs"].includes(out.silenced)) return ["not-judged", out.silenced];
+  const isUnexplained = out.leftover && refusals.length === 0;
+  const unjudged = undecidedReason(out) ?? (out.silenced === "input-differs" ? out.silenced : undefined);
+  if (unjudged) return isUnexplained ? ["fail", "machinery-left-without-premise"] : ["not-judged", unjudged];
   if (out.silenced === "output-differs" && out.sameAsObf) return ["fail", "silenced-output-differs"];
-  if (!out.sameAsSource && !out.sameAsObf && out.silenced !== "same") return ["fail", out.timedOut ? "output-hangs" : "output-differs"];
-  if (!out.leftover) return ["pass"];
-  return refusals.length > 0 ? ["pass-kept"] : ["fail", "machinery-left-without-premise"];
+  if (!out.sameAsSource && !out.sameAsObf && out.silenced !== "same") return ["fail", differs(out)];
+  if (isUnexplained) return ["fail", "machinery-left-without-premise"];
+  return out.leftover ? ["pass-kept"] : ["pass"];
 }
 
 export function judge(out) {

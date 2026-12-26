@@ -7,9 +7,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort, workerData } from "node:worker_threads";
 import { isTooSlow, runUntilSettled, runWithCpuBudget } from "./hanging.mjs";
+import { compareExpect, expectText } from "./expect.mjs";
 import { CONSOLE_MARK, HOST_PRELOAD, PINNED_CONSOLE, WATCHED_CONSOLE } from "./hosts.mjs";
 import { storedInput } from "./input-store.mjs";
-import { LISTED_BUDGET_SHARE, ending, judge, laneFacts, printsLike, tally } from "./judge.mjs";
+import { assessPatiently, ending, judge, laneFacts, printsLike, stderrDiffers, tally } from "./judge.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -39,7 +40,7 @@ const SLOW_WALL_FACTOR = 10;
 const SILENT_WALL_FACTOR = 2;
 const TOO_SLOW = "obfuscated-too-slow";
 const LANE_NAMES = ["default", "unsafe"];
-const TOOL_FILES = ["hanging.mjs", "hosts.mjs", "judge.mjs", "sweep.mjs"];
+const TOOL_FILES = ["expect.mjs", "hanging.mjs", "hosts.mjs", "judge.mjs", "sweep.mjs"];
 const DICTIONARY_TOKEN = "@syllable-words";
 const NUMBER_DOMAINS = {
   debugProtectionInterval: [0, 4000],
@@ -502,21 +503,35 @@ function laneRun(lane, obfFile, dir, config, expect) {
   const outFile = join(dir, `${lane}.js`);
   writeFileSync(outFile, report.code.endsWith("\n") ? report.code : `${report.code}\n`);
   const notes = report.notes ?? [];
-  const printed = runLane(lane, outFile, dir, config, expect);
+  const assess = (limits, reason) => assessRun({ lane, outFile, obfFile, dir, config, limits, expect, reason });
+  const { printed, facts, pinned, stderrDiffers: differs, retried } = assessPatiently(assess, config);
   const second = untwist(outFile, "unsafe", dir, config);
   const residue = { ...fingerprints(report.code), rerun: machineryCounts(second.report) };
   const leftover = residue.hits.length > 0 || Object.keys(residue.rerun).length > 0;
   const panicked = (report.panicked ?? []).length > 0 || report.unpack_panicked === true;
   const budget = (report.budget?.hits ?? []).map((hit) => hit.kind ?? hit.hit ?? JSON.stringify(hit));
   const out = { ...base, budget, nodeMs: printed.ms, outBytes: Buffer.byteLength(report.code), notes, residue, leftover, panicked, stderr: printed.stderr, printed: printed.stdout.slice(0, 2000), timedOut: printed.timedOut, exit: printed.status };
+  return judge({ ...out, ...facts, pinned, retried, stderrDiffers: differs });
+}
+
+function patientInput(obfFile, dir, limits, expect) {
+  if (!expect.obf.timedOut) return expect;
+  return { ...expect, obf: { ...runNode(obfFile, dir, limits, limitOf(expect.hangs, limits)), slow: false } };
+}
+
+function assessRun({ lane, outFile, obfFile, dir, config, limits, expect, reason }) {
+  const wanted = reason === "neither-ends" ? patientInput(obfFile, dir, limits, expect) : expect;
+  const wallFactor = limits.slowCpu / config.slowCpu;
+  const printed = runLane(lane, outFile, dir, limits, wanted, "host.cjs", wallFactor);
   const pinnedRuns = [];
   const runPinned = () => {
-    pinnedRuns.push(runLane(lane, outFile, dir, config, expect, "host-pinned.cjs"));
+    pinnedRuns.push(runLane(lane, outFile, dir, limits, wanted, "host-pinned.cjs", wallFactor));
     return pinnedRuns[0];
   };
-  const facts = laneFacts({ lane, printed, expect, slowCpu: config.slowCpu, runPinned });
-  const pinned = pinnedRuns.map((run) => ({ ms: run.ms, printed: run.stdout.slice(0, 2000), timedOut: run.timedOut, exit: run.status }))[0];
-  return judge({ ...out, ...facts, pinned });
+  const facts = laneFacts({ lane, printed, expect: wanted, slowCpu: config.slowCpu, runBudget: limits.slowCpu, runPinned });
+  const [pinnedRun] = pinnedRuns;
+  const pinned = pinnedRun && { ms: pinnedRun.ms, printed: pinnedRun.stdout.slice(0, 2000), timedOut: pinnedRun.timedOut, exit: pinnedRun.status };
+  return { printed, facts, pinned, stderrDiffers: { normal: stderrDiffers(wanted.obf, printed), pinned: stderrDiffers(wanted.pinned, pinnedRun) } };
 }
 
 function limitOf(hang, config) {
@@ -551,11 +566,11 @@ function runObfuscated(file, dir, config, source, hang, silencing) {
   return { obf: { ...runSlow(file, dir, config, source.stdout, hang, "host.cjs", wallSeconds), wallSeconds }, pinned };
 }
 
-function runLane(lane, file, dir, config, expect, preload = "host.cjs") {
+function runLane(lane, file, dir, config, expect, preload, wallFactor) {
   const isPinned = preload === "host-pinned.cjs";
   const reference = isPinned ? expect.pinned : expect.obf;
   if (lane === "unsafe") return runNode(file, dir, config, limitOf(expect.hangs, config), preload);
-  if (reference.slow) return runSlow(file, dir, config, expect.source.stdout, expect.hangs, preload, reference.wallSeconds);
+  if (reference.slow) return runSlow(file, dir, config, expect.source.stdout, expect.hangs, preload, reference.wallSeconds && reference.wallSeconds * wallFactor);
   return settle(file, dir, config, isPinned ? expect.source.stdout : reference.stdout, expect.hangs, preload);
 }
 
@@ -571,6 +586,7 @@ function inputKeyParts(code, source, layers, config) {
     slowCpu: config.slowCpu,
     hangs: hangs(layers),
     silences: silences(layers),
+    batch: config.batch,
     tool: sha(TOOL_FILES.map((name) => readFileSync(join(HERE, name), "utf8")).join("\n")),
   };
 }
@@ -677,6 +693,7 @@ function parseArgs(argv) {
     planOnly: false,
     rejudge: null,
     inputs: null,
+    batch: null,
     expect: null,
     writeExpect: null,
     obfuscator: PACKAGE,
@@ -703,11 +720,13 @@ function parseArgs(argv) {
     else if (flag === "--plan") config.planOnly = true;
     else if (flag === "--rejudge") config.rejudge = resolve(value());
     else if (flag === "--inputs") config.inputs = resolve(value());
+    else if (flag === "--batch") config.batch = value();
     else if (flag === "--expect") config.expect = resolve(value());
     else if (flag === "--write-expect") config.writeExpect = resolve(value());
     else if (flag === "--obfuscator") config.obfuscator = value();
     else throw new Error(`unknown flag ${flag}`);
   }
+  if (config.inputs && !config.batch) throw new Error("--inputs needs --batch NAME, a new name for every comparison");
   return config;
 }
 
@@ -722,77 +741,6 @@ function summarise(rows) {
   const skips = {};
   for (const row of rows.filter((row) => row.verdict === "skip")) skips[row.reason] = (skips[row.reason] ?? 0) + 1;
   return { total: rows.length, ran: ran.length, skips, table };
-}
-
-function lanesWith(rows, verdict) {
-  return rows
-    .filter((row) => row.verdict === "ran")
-    .flatMap((row) => LANE_NAMES.filter((lane) => row.lanes[lane].verdict === verdict).map((lane) => ({ key: `${row.id} ${lane}`, reason: row.lanes[lane].reason })));
-}
-
-function failures(rows) {
-  return lanesWith(rows, "fail");
-}
-
-function notJudged(rows) {
-  return lanesWith(rows, "not-judged");
-}
-
-function readExpect(file) {
-  return new Map(
-    readFileSync(file, "utf8")
-      .split("\n")
-      .map((line) => line.replace(/#.*/, "").trim())
-      .filter(Boolean)
-      .map((line) => line.split(/\s+/))
-      .map(([id, lane, reason]) => [`${id} ${lane}`, reason]),
-  );
-}
-
-function skipped(rows) {
-  return rows.filter((row) => row.verdict === "skip").map((row) => ({ key: `${row.id} skip`, reason: row.reason }));
-}
-
-function nearBudget(rows, slowCpu) {
-  return rows.filter((row) => row.verdict === "ran" && row.obfCpu > slowCpu * LISTED_BUDGET_SHARE).map((row) => ({ key: `${row.id} skip`, reason: TOO_SLOW }));
-}
-
-function writeExpect(file, rows, slowCpu) {
-  const lines = [...failures(rows), ...nearBudget(rows, slowCpu), ...skipped(rows).filter(({ reason }) => reason !== "harness-error")].map(({ key, reason }) => `${key} ${reason ?? ""}`.trim()).sort();
-  const header = "# case lane reason: the sweep cases allowed to fail, and (lane `skip`) the cases allowed to be skipped; any other failure or skip, a harness error, or a listed case that did not run fails the sweep. A skip listed as obfuscated-too-slow needs more than a third of the CPU budget, so it may run or not. Rewrite with --write-expect.\n";
-  writeFileSync(file, header + lines.map((line) => `${line}\n`).join(""));
-}
-
-function checkExpect(file, rows, planned, complete) {
-  const allowed = readExpect(file);
-  const failing = failures(rows);
-  const failingKeys = new Set(failing.map(({ key }) => key));
-  const ran = new Set(rows.filter((row) => row.verdict === "ran").flatMap((row) => LANE_NAMES.map((lane) => `${row.id} ${lane}`)));
-  const ranIds = new Set(rows.filter((row) => row.verdict === "ran").map((row) => row.id));
-  const unexpected = failing.filter(({ key }) => !allowed.has(key));
-  const unjudged = notJudged(rows);
-  const unjudgedKeys = new Set(unjudged.map(({ key }) => key));
-  const fixed = [...allowed.keys()].filter((key) => ran.has(key) && !failingKeys.has(key) && !unjudgedKeys.has(key));
-  const renamed = failing.filter(({ key, reason }) => allowed.has(key) && allowed.get(key) !== reason);
-  const skips = skipped(rows);
-  const harness = skips.filter(({ reason }) => reason === "harness-error");
-  const newSkips = skips.filter(({ key, reason }) => reason !== "harness-error" && !allowed.has(key));
-  const nowRuns = [...allowed.keys()].filter((key) => key.endsWith(" skip") && allowed.get(key) !== TOO_SLOW && ranIds.has(key.slice(0, -" skip".length)));
-  const missing = [...allowed.keys()].filter((key) => {
-    const [id, lane] = key.split(" ");
-    if (!planned.has(id)) return complete;
-    return lane !== "skip" && !ranIds.has(id);
-  });
-  for (const key of fixed) process.stderr.write(`now passes (remove from EXPECT): ${key}\n`);
-  for (const key of nowRuns) process.stderr.write(`now runs (remove from EXPECT): ${key}\n`);
-  for (const { key, reason } of unexpected) process.stderr.write(`REGRESSION: ${key} ${reason ?? ""}\n`);
-  for (const { key, reason } of renamed) process.stderr.write(`other reason than listed: ${key} ${reason}\n`);
-  for (const { key, reason } of unjudged) process.stderr.write(`NOT JUDGED: ${key} ${reason}\n`);
-  for (const { key, reason } of newSkips) process.stderr.write(`NEW SKIP: ${key} ${reason ?? ""}\n`);
-  for (const { key } of harness) process.stderr.write(`HARNESS ERROR: ${key}\n`);
-  for (const key of missing) process.stderr.write(`DID NOT RUN: ${key}\n`);
-  process.stderr.write(`expect: ${failing.length} failing, ${unexpected.length} not in ${file}, ${fixed.length} listed now pass; ${unjudged.length} not judged; ${skips.length} skipped, ${newSkips.length} not in ${file}, ${harness.length} harness errors, ${nowRuns.length} listed now run; ${missing.length} listed did not run\n`);
-  return unexpected.length === 0 && newSkips.length === 0 && harness.length === 0 && missing.length === 0;
 }
 
 function rejudge(dir) {
@@ -863,9 +811,12 @@ async function main() {
   const summary = { ...summarise(rows), seconds: Math.round((performance.now() - started) / 1000), jobs: config.jobs, untwist: config.untwist, node: process.version };
   writeFileSync(join(config.out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  if (config.writeExpect) writeExpect(config.writeExpect, rows, config.slowCpu);
+  if (config.writeExpect) writeFileSync(config.writeExpect, expectText(rows, config.slowCpu));
   const complete = !config.filter && config.limit === Infinity;
-  if (config.expect && !checkExpect(config.expect, rows, new Set(cases.map((item) => item.id)), complete)) process.exitCode = 1;
+  if (!config.expect) return;
+  const { ok, lines } = compareExpect({ text: readFileSync(config.expect, "utf8"), rows, planned: new Set(cases.map((item) => item.id)), complete });
+  process.stderr.write(lines.map((line) => `${line}\n`).join(""));
+  if (!ok) process.exitCode = 1;
 }
 
 if (isMainThread && process.argv[2] === "--obfuscate") {
