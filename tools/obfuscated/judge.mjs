@@ -46,10 +46,10 @@ function pinnedFacts({ printed, expect, isNearBudget, isCut, runPinned }) {
   return { silenced: compareWith(pinnedOutput), tooSlow: isPinnedCut ? isNormalRunFine : isCut && isPinnedRight };
 }
 
-function defaultFacts({ printed, expect, slowCpu, runPinned, isSame }) {
-  if (isSame) return { silenced: null, tooSlow: false };
+function defaultFacts({ printed, expect, slowCpu, runPinned, printsSource, sameAsObf }) {
+  if (printsSource || (sameAsObf && expect.pinned === null)) return { silenced: null, tooSlow: false };
   const isNearBudget = expect.inputCpu > slowCpu * LISTED_BUDGET_SHARE;
-  const isCut = isNearBudget && isTooSlow(printed, expect.obf.stdout, expect.hangs);
+  const isCut = !sameAsObf && isNearBudget && isTooSlow(printed, expect.obf.stdout, expect.hangs);
   if (expect.pinned === null) return { silenced: null, tooSlow: isCut };
   return pinnedFacts({ printed, expect, isNearBudget, isCut, runPinned });
 }
@@ -61,7 +61,7 @@ export function laneFacts({ lane, printed, expect, slowCpu, runPinned }) {
   const sameAsObf = hangsLikeInput || (printed.stdout === obf.stdout && ending(printed) === ending(obf));
   const facts = { sameAsSource, sameAsObf, hangsLikeInput, consoleSilenced: false, silenced: null, tooSlow: false };
   if (lane === "unsafe") return { ...facts, consoleSilenced: !sameAsSource && silences && printsAndEnds(runPinned(), source, hangs) };
-  return { ...facts, ...defaultFacts({ printed, expect, slowCpu, runPinned, isSame: sameAsSource || sameAsObf }) };
+  return { ...facts, ...defaultFacts({ printed, expect, slowCpu, runPinned, printsSource: sameAsSource || hangsLikeInput, sameAsObf }) };
 }
 
 function unsafeVerdict(out) {
@@ -75,6 +75,7 @@ function unsafeVerdict(out) {
 function defaultVerdict(out, refusals) {
   if (out.tooSlow) return ["not-judged", "output-too-slow"];
   if (["neither-ends", "input-differs"].includes(out.silenced)) return ["not-judged", out.silenced];
+  if (out.silenced === "output-differs" && out.sameAsObf) return ["fail", "silenced-output-differs"];
   if (!out.sameAsSource && !out.sameAsObf && out.silenced !== "same") return ["fail", out.timedOut ? "output-hangs" : "output-differs"];
   if (!out.leftover) return ["pass"];
   return refusals.length > 0 ? ["pass-kept"] : ["fail", "machinery-left-without-premise"];

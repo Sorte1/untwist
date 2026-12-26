@@ -85,6 +85,33 @@ test("a read-only run cut off by the CPU budget does not hide a wrong normal run
   assert.deepEqual(verdictOf("default", { ...cut, output: { ...SILENT, status: 1 } }), ["fail", "output-differs"]);
 });
 
+test("an output as silent as its input fails when it prints something else with the console read-only", () => {
+  const silent = { input: SILENT, pinnedInput: SOURCE, output: SILENT };
+  assert.deepEqual(verdictOf("default", silent), ["pass", undefined]);
+  assert.deepEqual(verdictOf("default", { ...silent, pinnedOutput: WRONG }), ["fail", "silenced-output-differs"]);
+  assert.deepEqual(verdictOf("default", { ...silent, pinnedOutput: SILENT }), ["fail", "silenced-output-differs"]);
+  assert.deepEqual(verdictOf("default", { ...silent, pinnedOutput: { ...SOURCE, status: 1 } }), ["fail", "silenced-output-differs"]);
+  assert.deepEqual(verdictOf("default", { ...silent, pinnedInput: WRONG, pinnedOutput: WRONG }), ["not-judged", "input-differs"]);
+});
+
+test("a silent output that hangs like its input is checked with the console read-only", () => {
+  const hanging = { hangs: true, input: CUT, pinnedInput: PRINTED_THEN_CUT, output: CUT, pinnedOutput: PRINTED_THEN_CUT };
+  assert.deepEqual(verdictOf("default", hanging), ["pass", undefined]);
+  assert.deepEqual(verdictOf("default", { ...hanging, pinnedOutput: { ...CUT, stdout: "wrong\n" } }), ["fail", "silenced-output-differs"]);
+});
+
+test("a silent output whose read-only run is cut off is not judged only near the CPU budget", () => {
+  const cut = { input: SILENT, pinnedInput: SOURCE, output: SILENT, pinnedOutput: { ...CUT, stdout: "ri", slow: true } };
+  assert.deepEqual(verdictOf("default", { ...cut, inputCpu: 57 }), ["not-judged", "output-too-slow"]);
+  assert.deepEqual(verdictOf("default", { ...cut, inputCpu: 2 }), ["fail", "silenced-output-differs"]);
+});
+
+test("an output that prints the source text needs no read-only run", () => {
+  const expect = { source: SOURCE, hangs: false, obf: SILENT, pinned: SOURCE, silences: true };
+  const facts = laneFacts({ lane: "default", printed: SOURCE, expect, slowCpu: BUDGET, runPinned: () => assert.fail("ran") });
+  assert.equal(facts.sameAsSource, true);
+});
+
 test("a silenced unsafe output that exits is named after the console protection it kept", () => {
   const kept = { hangs: true, input: CUT, pinnedInput: PRINTED_THEN_CUT, output: SILENT, leftover: true };
   assert.deepEqual(verdictOf("unsafe", kept), ["fail", "console-disable-left"]);

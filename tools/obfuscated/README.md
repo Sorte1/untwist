@@ -60,8 +60,10 @@ console method lists, the domain list, call controllers, the global-object gette
   outside-code premise, a self-defending check that would hang the reformatted output).
   `summary.json` counts those as `kept`. A bare "decoder machinery kept" or "a reference survives"
   note does not count.
+- A default output that is as silent as its silenced input is run again with the console methods
+  read-only, and fails as `silenced-output-differs` when it does not print what the source prints.
 - When a silenced file and its default output end differently (one runs out of heap or time), both
-  are compared again with the console methods read-only. The output passes only when both then print
+  are compared again in the same way. The output passes only when both then print
   what the source prints and end as they should, and its own normal run ends too.
 - A default lane is `not-judged`, which is neither a pass nor a failure, as `neither-ends` when
   neither normal run ends, as `input-differs` when the input does not print the source's text with

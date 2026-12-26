@@ -509,8 +509,14 @@ function laneRun(lane, obfFile, dir, config, expect) {
   const panicked = (report.panicked ?? []).length > 0 || report.unpack_panicked === true;
   const budget = (report.budget?.hits ?? []).map((hit) => hit.kind ?? hit.hit ?? JSON.stringify(hit));
   const out = { ...base, budget, nodeMs: printed.ms, outBytes: Buffer.byteLength(report.code), notes, residue, leftover, panicked, stderr: printed.stderr, printed: printed.stdout.slice(0, 2000), timedOut: printed.timedOut, exit: printed.status };
-  const runPinned = () => runLane(lane, outFile, dir, config, expect, "host-pinned.cjs");
-  return judge({ ...out, ...laneFacts({ lane, printed, expect, slowCpu: config.slowCpu, runPinned }) });
+  const pinnedRuns = [];
+  const runPinned = () => {
+    pinnedRuns.push(runLane(lane, outFile, dir, config, expect, "host-pinned.cjs"));
+    return pinnedRuns[0];
+  };
+  const facts = laneFacts({ lane, printed, expect, slowCpu: config.slowCpu, runPinned });
+  const pinned = pinnedRuns.map((run) => ({ ms: run.ms, printed: run.stdout.slice(0, 2000), timedOut: run.timedOut, exit: run.status }))[0];
+  return judge({ ...out, ...facts, pinned });
 }
 
 function limitOf(hang, config) {
