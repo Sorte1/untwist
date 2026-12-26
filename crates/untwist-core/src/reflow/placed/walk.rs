@@ -8,12 +8,13 @@ use oxc_syntax::scope::ScopeFlags;
 
 use super::super::guard_key::guard_key;
 use super::super::guards::{
-    fixed_point_text, guard_candidate, handed_out, holds_a_line_terminator, may_hold_a_guard,
-    statement_guard, GuardRecord,
+    fixed_point_text, guard_candidate, handed_out, may_hold_a_guard, statement_guard, GuardRecord,
 };
+use super::super::line_tests::{spelled_tests, tests_in, Joined};
 use crate::guard_shape::{holder_read_target, may_be_a_guard, read_target};
 use crate::print::Seen;
 use crate::print::{function_text, pretty_function_text};
+use crate::text::holds_a_line_terminator;
 
 pub(super) const MARKER: &str = "\u{E000}";
 pub(crate) const PLACED: Span = Span::new(u32::MAX, u32::MAX);
@@ -43,6 +44,55 @@ pub(super) struct Doubt {
     pub(super) unbroken: bool,
 }
 
+struct Test<'a> {
+    target: *const Function<'a>,
+    joined: String,
+}
+
+#[derive(Default)]
+struct Tests<'a> {
+    seen: usize,
+    waiting: Vec<Test<'a>>,
+    placed: usize,
+    uncertain: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settled {
+    Yes,
+    No,
+    Contradicted,
+}
+
+impl<'a> Tests<'a> {
+    fn wait(&mut self, functions: [&Function<'a>; 2], joined: Joined) {
+        let texts = functions.into_iter().zip(joined);
+        self.waiting.extend(texts.filter_map(|(target, joined)| {
+            joined.map(|joined| Test {
+                target: std::ptr::from_ref(target),
+                joined,
+            })
+        }));
+    }
+
+    fn take(&mut self, function: &Function<'a>) -> Option<String> {
+        let at = self
+            .waiting
+            .iter()
+            .position(|test| std::ptr::eq(test.target, function))?;
+        Some(self.waiting.swap_remove(at).joined)
+    }
+
+    fn settled(&self, printed: &str) -> Settled {
+        let alike = !self.uncertain && self.waiting.is_empty();
+        match alike && spelled_tests(printed) == self.seen {
+            true => Settled::Yes,
+            false if self.placed == 0 => Settled::No,
+            false => Settled::Contradicted,
+        }
+    }
+}
+
 struct Pending<'a> {
     target: *const Function<'a>,
     compacted: Option<String>,
@@ -58,6 +108,9 @@ pub(super) struct Placer<'a> {
     candidate: bool,
     method: bool,
     pending: Option<Pending<'a>>,
+    source: &'a str,
+    arrays: usize,
+    tests: Tests<'a>,
     pub(super) seen: Seen,
 }
 
@@ -104,12 +157,21 @@ fn is_an_object(element: &ArrayExpressionElement<'_>) -> bool {
     })
 }
 
+fn holds_a_branch(statements: &[Statement<'_>]) -> bool {
+    for statement in statements {
+        if matches!(statement, Statement::IfStatement(_)) {
+            return true;
+        }
+    }
+    false
+}
+
 fn printed_by_its_keyword(function: &Function<'_>) -> bool {
     function.id.is_none() && !function.generator && !function.declare
 }
 
 impl<'a> Placer<'a> {
-    pub(super) fn new(alloc: &'a Allocator) -> Self {
+    pub(super) fn new(alloc: &'a Allocator, source: &'a str) -> Self {
         Placer {
             alloc,
             shapes: Vec::new(),
@@ -120,12 +182,15 @@ impl<'a> Placer<'a> {
             candidate: false,
             method: false,
             pending: None,
+            source,
+            arrays: 0,
+            tests: Tests::default(),
             seen: Seen::default(),
         }
     }
 
-    fn note_candidate(&mut self, function: &Function<'a>) {
-        if !self.candidate && may_be_a_guard(function) && read_target(function).is_some() {
+    fn note_candidate(&mut self) {
+        if !self.candidate {
             self.candidate = true;
             self.events.push(Event::Candidate);
         }
@@ -147,12 +212,16 @@ impl<'a> Placer<'a> {
     }
 
     fn settle_handed_out(&mut self, function: &Function<'a>) {
-        if self.pending.is_some() {
+        if self.pending.is_some() && self.candidate {
             return;
         }
-        if let Some(target) = handed_out(function) {
+        let Some(target) = handed_out(function) else {
+            return;
+        };
+        if self.pending.is_none() {
             self.hold(target);
         }
+        self.note_candidate();
     }
 
     fn hold(&mut self, target: &Function<'a>) {
@@ -185,13 +254,44 @@ impl<'a> Placer<'a> {
             .is_some_and(|pending| std::ptr::eq(pending.target, function))
     }
 
-    fn name(&mut self, function: &mut Function<'a>, target: bool) {
+    pub(super) fn tests_settled(&self, printed: &str) -> Settled {
+        self.tests.settled(printed)
+    }
+
+    fn in_a_compacted_guard(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.compacted.is_some())
+    }
+
+    fn note_tests(&mut self, statements: &[Statement<'a>]) {
+        if !holds_a_branch(statements) {
+            return;
+        }
+        for found in tests_in(statements) {
+            self.tests.seen += 1;
+            if self.in_a_compacted_guard() {
+                continue;
+            }
+            match found.joined(self.source) {
+                Some(joined) if self.arrays == 0 || joined == Joined::default() => {
+                    self.tests.wait(found.functions, joined);
+                }
+                _ => self.tests.uncertain = true,
+            }
+        }
+    }
+
+    fn joined_test(&mut self, function: &Function<'a>) -> Option<String> {
+        if self.tests.waiting.is_empty() {
+            return None;
+        }
+        let joined = self.tests.take(function)?;
+        (!self.in_a_compacted_guard()).then_some(joined)
+    }
+
+    fn name(&mut self, function: &mut Function<'a>, compacted: bool) {
         let method = std::mem::take(&mut self.method);
-        let compacted = target
-            && self
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.compacted.is_some());
         if method || !printed_by_its_keyword(function) {
             self.doubt.target |= compacted;
             return;
@@ -204,17 +304,21 @@ impl<'a> Placer<'a> {
             return;
         };
         if let Some(text) = pending.compacted {
-            let prefix = if function.r#async {
-                "async function "
-            } else {
-                "function "
-            };
-            self.targets.push(Target {
-                text,
-                prefix,
-                printed: pretty_function_text(function),
-            });
+            self.push_target(function, text);
         }
+    }
+
+    fn push_target(&mut self, function: &Function<'a>, text: String) {
+        let prefix = if function.r#async {
+            "async function "
+        } else {
+            "function "
+        };
+        self.targets.push(Target {
+            text,
+            prefix,
+            printed: pretty_function_text(function),
+        });
     }
 }
 
@@ -245,12 +349,27 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         self.settle_handed_out(it);
         let target = self.pending_target(it);
-        self.note_candidate(it);
-        self.name(it, target);
+        let test = self.joined_test(it);
+        let compacted = target && self.in_a_compacted_guard();
+        self.name(it, compacted || test.is_some());
         walk_js_mut::walk_function(self, it, flags);
         if target {
             self.finish_target(it);
         }
+        if let Some(joined) = test {
+            self.tests.placed += 1;
+            self.push_target(it, joined);
+        }
+    }
+
+    fn visit_function_body(&mut self, it: &mut FunctionBody<'a>) {
+        self.note_tests(&it.statements);
+        walk_js_mut::walk_function_body(self, it);
+    }
+
+    fn visit_block_statement(&mut self, it: &mut BlockStatement<'a>) {
+        self.note_tests(&it.body);
+        walk_js_mut::walk_block_statement(self, it);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
@@ -275,7 +394,9 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
         let index = self.shapes.len();
         self.shapes.push(shape(it));
         self.events.push(Event::Enter);
+        self.arrays += 1;
         walk_js_mut::walk_array_expression(self, it);
+        self.arrays -= 1;
         self.events.push(Event::Exit(index));
     }
 
@@ -298,10 +419,7 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
     fn visit_object_expression(&mut self, it: &mut ObjectExpression<'a>) {
         if self.pending.is_none() {
             if let Some(target) = holder_read_target(it) {
-                if !self.candidate {
-                    self.candidate = true;
-                    self.events.push(Event::Candidate);
-                }
+                self.note_candidate();
                 let compacted = self.compacts(target);
                 self.pending = Some(Pending {
                     target: std::ptr::from_ref(target),
@@ -326,4 +444,31 @@ impl<'a> VisitJsMut<'a> for Restorer {
 
 pub(super) fn restore(program: &mut Program<'_>) {
     Restorer.visit_program(program);
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::{Settled, Test, Tests};
+
+    const SPELLED: &str = "(\"\\n\") === -1";
+
+    fn tests<'a>(waiting: usize, placed: usize) -> Tests<'a> {
+        let waiting = (0..waiting).map(|_| Test {
+            target: std::ptr::null(),
+            joined: String::new(),
+        });
+        Tests {
+            seen: 1,
+            waiting: waiting.collect(),
+            placed,
+            uncertain: false,
+        }
+    }
+
+    #[test]
+    fn a_test_whose_function_was_never_visited_is_not_settled() {
+        assert!(tests(0, 2).settled(SPELLED) == Settled::Yes);
+        assert!(tests(2, 0).settled(SPELLED) == Settled::No);
+        assert!(tests(1, 1).settled(SPELLED) == Settled::Contradicted);
+    }
 }

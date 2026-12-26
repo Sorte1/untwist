@@ -1,5 +1,6 @@
-use super::super::guards::{holds_a_line_terminator, Guard};
+use super::super::guards::Guard;
 use super::walk::{Target, MARKER};
+use crate::text::holds_a_line_terminator;
 
 fn offset(at: usize) -> Option<u32> {
     u32::try_from(at).ok()

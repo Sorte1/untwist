@@ -49,6 +49,10 @@ fn holds_hidden(text: &str) -> bool {
     Hits::new(text, false, is_hidden).next().is_some()
 }
 
+pub(crate) fn holds_a_respelled_character(text: &str) -> bool {
+    hits(text, Spelling::String).next().is_some()
+}
+
 pub fn visible_literals(code: String) -> String {
     if hits(&code, Spelling::String).next().is_none() {
         return code;

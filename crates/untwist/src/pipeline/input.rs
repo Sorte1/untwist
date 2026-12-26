@@ -655,7 +655,7 @@ impl Pipeline {
                 result.readers = PendingReaders::of(&parsed.program);
                 self.options.progress(Progress::StageBegins("print"));
                 let printed = self.printed(&alloc, &mut parsed.program, errors == 0);
-                result.line_tests = LineTests::of(&parsed.program, printed.text());
+                result.line_tests = printed.line_tests(&parsed.program);
                 if let Some(origins) = origins {
                     result.mapped = (layering.peeled() == 0)
                         .then(|| source_map::mapped(&mut parsed.program, &origins.finish()))
@@ -673,7 +673,7 @@ impl Pipeline {
                 result.untidied = untidied.map(|mut program| {
                     let printed = self.printed(&alloc, &mut program, errors == 0);
                     let how = respelling(&program, printed.text());
-                    let line_tests = LineTests::of(&program, printed.text());
+                    let line_tests = printed.line_tests(&program);
                     (printed, how, line_tests)
                 });
                 let alike = crate::printed_keys::respelled_alike(respelled, raws);
@@ -687,7 +687,7 @@ impl Pipeline {
                 result.library_keys = None;
                 result.readers = readers_after_a_panic(&parsed.program);
                 let printed = Printed::unplaced(pretty_codegen(&parsed.program));
-                result.line_tests = LineTests::of(&parsed.program, printed.text());
+                result.line_tests = printed.line_tests(&parsed.program);
                 result.respelling = respelling(&parsed.program, printed.text());
                 Step::Done(Some(printed))
             }

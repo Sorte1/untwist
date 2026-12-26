@@ -12,6 +12,7 @@ mod walk;
 pub use mutants::{flip_bundle_answer_for_tests, misplace_an_edit_for_tests};
 
 use super::guards::{splice_guards, Guard, GuardRecord};
+use super::line_tests::LineTests;
 #[cfg(debug_assertions)]
 use super::rounds;
 use super::{apply, reflow_recorded_in, Edit, Scan};
@@ -19,7 +20,7 @@ use crate::print::{pretty_codegen, pretty_codegen_with};
 use lines::{bracketed, site, Placed};
 use targets::located;
 pub(crate) use walk::PLACED;
-use walk::{restore, Event, Placer};
+use walk::{restore, Event, Placer, Settled};
 
 pub type Check<'c> = &'c mut dyn FnMut(&Program<'_>) -> bool;
 
@@ -35,8 +36,26 @@ pub struct Printed {
     code: String,
     plan: Option<Plan>,
     held: Option<bool>,
+    tests_settled: bool,
     #[cfg(debug_assertions)]
-    expected: Option<Box<Finished>>,
+    expected: Option<Box<Expected>>,
+}
+
+#[cfg(debug_assertions)]
+struct Expected {
+    finished: Finished,
+    tests: LineTests,
+}
+
+#[cfg(debug_assertions)]
+impl Expected {
+    fn joined(self, tests_settled: bool) -> Finished {
+        let (code, record, held) = self.finished;
+        match tests_settled {
+            true => (self.tests.join(code), record, held),
+            false => (code, record, held),
+        }
+    }
 }
 
 #[cfg(feature = "test-hooks")]
@@ -151,8 +170,14 @@ fn reborrowed<'s>(check: &'s mut Option<Check<'_>>) -> Option<Check<'s>> {
 }
 
 #[cfg(debug_assertions)]
-fn expected(program: &Program<'_>, check: Option<Check<'_>>) -> Option<Box<Finished>> {
-    rounds::is_recording().then(|| Box::new(reparsed(pretty_codegen(program), check)))
+fn expected(program: &Program<'_>, check: Option<Check<'_>>) -> Option<Box<Expected>> {
+    rounds::is_recording().then(|| {
+        let code = pretty_codegen(program);
+        Box::new(Expected {
+            tests: LineTests::of(program, &code),
+            finished: reparsed(code, check),
+        })
+    })
 }
 
 pub fn unplace_names(program: &mut Program<'_>) {
@@ -168,17 +193,23 @@ pub fn print_placing<'a>(
     let expected = expected(program, reborrowed(&mut check));
     let held = reborrowed(&mut check).map(|check| check(program));
     let commented = !program.comments.is_empty();
-    let mut placer = Placer::new(alloc);
+    let mut placer = Placer::new(alloc, program.source_text);
     placer.visit_program(program);
     let code = pretty_codegen_with(program, placer.seen);
+    let tests = placer.tests_settled(&code);
     let printed = Printed {
         code,
         plan: None,
         held,
+        tests_settled: tests == Settled::Yes,
         #[cfg(debug_assertions)]
         expected,
     };
-    match plan(&printed.code, placer, commented) {
+    let plan = match tests {
+        Settled::Contradicted => None,
+        Settled::Yes | Settled::No => plan(&printed.code, placer, commented),
+    };
+    match plan {
         Some(plan) => Printed {
             plan: Some(plan),
             ..printed
@@ -193,6 +224,7 @@ impl Printed {
             code,
             plan: None,
             held: None,
+            tests_settled: false,
             #[cfg(debug_assertions)]
             expected: None,
         }
@@ -200,6 +232,13 @@ impl Printed {
 
     pub fn text(&self) -> &str {
         &self.code
+    }
+
+    pub fn line_tests(&self, program: &Program<'_>) -> LineTests {
+        match self.tests_settled {
+            true => LineTests::default(),
+            false => LineTests::of(program, &self.code),
+        }
     }
 
     pub fn is_placed(&self) -> bool {
@@ -212,6 +251,7 @@ impl Printed {
             code: pretty_codegen(program),
             plan: None,
             held: None,
+            tests_settled: false,
             #[cfg(debug_assertions)]
             expected: self.expected,
         }
@@ -237,7 +277,12 @@ impl Printed {
         };
         #[cfg(debug_assertions)]
         if let Some(expected) = self.expected {
-            rounds::witness_placed(placed, lending, &expected, &finished);
+            rounds::witness_placed(
+                placed,
+                lending,
+                &expected.joined(self.tests_settled),
+                &finished,
+            );
         }
         finished
     }

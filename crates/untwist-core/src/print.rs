@@ -1,5 +1,5 @@
 use oxc_allocator::{Allocator, CloneIn};
-use oxc_ast::ast::{Expression, Function, Program};
+use oxc_ast::ast::{Expression, Function, Program, Statement};
 use oxc_codegen::{
     Codegen, CodegenOptions, CodegenReturn, CommentOptions, Context, Gen, IndentChar,
 };
@@ -165,6 +165,14 @@ pub fn expression_text(expr: &Expression<'_>) -> String {
 
 pub fn pretty_function_text(function: &Function<'_>) -> String {
     printed_alone(function, options(PrintStyle::Pretty))
+}
+
+pub(crate) fn statements_text(statements: &[Statement<'_>]) -> String {
+    let mut codegen = Codegen::new().with_options(options(PrintStyle::Pretty));
+    for statement in statements {
+        statement.print(&mut codegen, Context::empty());
+    }
+    codegen.into_source_text()
 }
 
 pub fn compact_function_text(function: &Function<'_>) -> String {

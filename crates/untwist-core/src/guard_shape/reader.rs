@@ -20,7 +20,6 @@ mod unseen;
 use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, BoundReader, Flags};
 use pattern::pattern_tests;
 
-const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
 const ESCAPE_BREAK: char = '\n';
 const CHAIN_CALLS: usize = 3;
 const ESCAPED_BAIT: &str = "window";
@@ -109,7 +108,7 @@ impl Printed<'_> {
             None => true,
             Some(_) => self
                 .spelled(span)
-                .is_some_and(|printed| !printed.contains(LINE_TERMINATORS)),
+                .is_some_and(|printed| !crate::text::holds_a_line_terminator(printed)),
         }
     }
 
