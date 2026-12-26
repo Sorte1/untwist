@@ -1,6 +1,7 @@
 mod common;
 
 use common::eval;
+use untwist_core::ast_util::use_markers;
 
 #[test]
 fn call_and_apply_set_this_and_spread_arguments() {
@@ -72,4 +73,16 @@ fn a_function_source_read_twice_is_the_same_text_for_each_function() {
         eval("function f(){return 1;} function g(){return 22;} var a = f['toString'](), b = f['toString'](), c = g['toString'](); (a === b) + ':' + (a === c) + ':' + c['length']"),
         Ok("string:true:false:24".to_string())
     );
+}
+
+#[test]
+fn a_function_whose_source_holds_a_use_marker_does_not_give_it_out() {
+    let read = "function f(){ mark(0); return 1; } f['toString']()['length']";
+    assert_eq!(eval(read), Ok("number:34".to_string()));
+    use_markers::forget();
+    let _naming = use_markers::Naming::enter("mark");
+    use_markers::place();
+    assert!(eval(read).is_err_and(|refused| refused.starts_with("unsupported construct")));
+    let other = "function f(){ mark(0); return 1; } function g(){} g['toString']()['length']";
+    assert_eq!(eval(other), Ok("number:14".to_string()));
 }

@@ -150,6 +150,7 @@ struct Reservation<'r> {
     stack: &'r StackReserve<'static>,
     stats: &'r std::sync::Mutex<crate::stats::RunStats>,
     limits: Limits,
+    marker: &'r str,
     shared: Option<&'r untwist_core::semantic::SharedGlobals>,
     shared_cause: Option<&'r str>,
     module_named: bool,
@@ -165,6 +166,7 @@ struct Batch<'s> {
     stats: std::sync::Mutex<crate::stats::RunStats>,
     limits: Limits,
     shared: shared_scan::Shared,
+    marker: String,
 }
 
 impl<'s> Batch<'s> {
@@ -186,6 +188,7 @@ impl<'s> Batch<'s> {
             stats: std::sync::Mutex::default(),
             limits,
             shared: shared_scan::shared_globals(sources, commonjs, unsafe_transforms),
+            marker: untwist_core::ast_util::use_markers::unused_name(sources),
         }
     }
 
@@ -196,6 +199,7 @@ impl<'s> Batch<'s> {
             stack: &self.stack,
             stats: &self.stats,
             limits: self.limits,
+            marker: &self.marker,
             shared: self.shared.globals.get(index).and_then(Option::as_ref),
             shared_cause: self.shared.causes.get(index).and_then(Option::as_deref),
             module_named: false,

@@ -248,3 +248,265 @@ fn an_object_whose_alias_is_also_read_is_kept() {
     "
     );
 }
+
+#[test]
+fn an_object_that_is_also_called_or_constructed_keeps_its_values() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  if (dead()) {\n    o(2);\n    new o(3);\n  }\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      if (dead()) {
+        o(2);
+        new o(3);
+      }
+      return 1;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_alias_is_read_past_a_constructed_object() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  const p = o;\n  if (dead()) {\n    new o(3);\n  }\n  return p.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      if (dead()) {
+        new o(3);
+      }
+      return 1;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_alias_that_is_read_and_called_keeps_its_values() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1, j: 2 };\n  const p = o;\n  if (dead()) {\n    p(3);\n  }\n  return p.k + o.j;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = {
+        k: 1,
+        j: 2
+      };
+      const p = o;
+      if (dead()) {
+        p(3);
+      }
+      return 1 + 2;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_write_in_the_arguments_of_the_call_counts_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  try {\n    o(o.k = 2);\n  } catch {}\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      try {
+        o(o.k = 2);
+      } catch {}
+      return o.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_escape_in_the_arguments_of_the_call_counts_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  try {\n    new o(g(o));\n  } catch {}\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      try {
+        new o(g(o));
+      } catch {}
+      return o.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_method_call_passes_the_object_on_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  const p = o;\n  o.toString();\n  return p.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      const p = o;
+      o.toString();
+      return p.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_tagged_template_is_not_a_plain_call_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  try {\n    o`x`;\n  } catch {}\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      try {
+        o`x`;
+      } catch {}
+      return o.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_optional_call_is_not_a_plain_call_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  try {\n    o?.();\n  } catch {}\n  return o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      try {
+        o?.();
+      } catch {}
+      return o.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_write_through_the_alias_counts_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  const p = o;\n  p.k = 2;\n  return p.k + o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      const p = o;
+      p.k = 2;
+      return p.k + o.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_reassigned_object_is_kept_control() {
+    assert_transform!(
+        "function f() {\n  let o = { k: 1 };\n  const p = o;\n  o = g;\n  new o(3);\n  return p.k + o.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      let o = { k: 1 };
+      const p = o;
+      o = g;
+      new o(3);
+      return p.k + o.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_reassigned_alias_is_kept_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  let p = o;\n  p = g();\n  new o();\n  return p.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      let p = o;
+      p = g();
+      new o();
+      return p.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn a_key_the_object_does_not_have_keeps_the_alias_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  const p = o;\n  if (dead()) {\n    new o();\n  }\n  return p.k + p.length;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      const p = o;
+      if (dead()) {
+        new o();
+      }
+      return p.k + p.length;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_alias_read_before_it_is_set_is_kept_control() {
+    assert_transform!(
+        "function f() {\n  if (dead()) {\n    new o();\n  }\n  const a = p.k;\n  var o = { k: 1 };\n  var p = o;\n  return a;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      if (dead()) {
+        new o();
+      }
+      const a = p.k;
+      var o = { k: 1 };
+      var p = o;
+      return a;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_alias_set_before_its_object_is_kept_control() {
+    assert_transform!(
+        "function f() {\n  var p = o;\n  var o = { k: 1 };\n  if (dead()) {\n    new o();\n  }\n  return p.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      var p = o;
+      var o = { k: 1 };
+      if (dead()) {
+        new o();
+      }
+      return p.k;
+    }
+    "
+    );
+}
+
+#[test]
+fn an_alias_passed_on_is_kept_control() {
+    assert_transform!(
+        "function f() {\n  const o = { k: 1 };\n  const p = o;\n  new o(3);\n  g(p);\n  return p.k;\n}",
+        [untwist_deobfuscate::object_props::boxed_past_called_aliases],
+        @"
+    function f() {
+      const o = { k: 1 };
+      const p = o;
+      new o(3);
+      g(p);
+      return p.k;
+    }
+    "
+    );
+}
