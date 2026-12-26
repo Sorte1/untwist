@@ -10,7 +10,7 @@ import { isTooSlow, runUntilSettled, runWithCpuBudget } from "./hanging.mjs";
 import { compareExpect, expectText } from "./expect.mjs";
 import { CONSOLE_MARK, HOST_PRELOAD, PINNED_CONSOLE, WATCHED_CONSOLE } from "./hosts.mjs";
 import { storedInput } from "./input-store.mjs";
-import { assessPatiently, ending, judge, laneFacts, printsLike, stderrDiffers, tally } from "./judge.mjs";
+import { assessPatiently, ending, judge, laneFacts, needsSlowLimit, printsLike, stderrDiffers, tally } from "./judge.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO = resolve(HERE, "../..");
@@ -569,8 +569,8 @@ function runObfuscated(file, dir, config, source, hang, silencing) {
 function runLane(lane, file, dir, config, expect, preload, wallFactor) {
   const isPinned = preload === "host-pinned.cjs";
   const reference = isPinned ? expect.pinned : expect.obf;
+  if (needsSlowLimit({ lane, hangs: expect.hangs, reference })) return runSlow(file, dir, config, expect.source.stdout, expect.hangs, preload, reference.wallSeconds && reference.wallSeconds * wallFactor);
   if (lane === "unsafe") return runNode(file, dir, config, limitOf(expect.hangs, config), preload);
-  if (reference.slow) return runSlow(file, dir, config, expect.source.stdout, expect.hangs, preload, reference.wallSeconds && reference.wallSeconds * wallFactor);
   return settle(file, dir, config, isPinned ? expect.source.stdout : reference.stdout, expect.hangs, preload);
 }
 

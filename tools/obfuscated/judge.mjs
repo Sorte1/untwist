@@ -68,6 +68,10 @@ export function laneFacts({ lane, printed, expect, slowCpu, runBudget, runPinned
   return { ...facts, ...defaultFacts({ printed, expect, slowCpu, runBudget, runPinned, printsSource: sameAsSource || hangsLikeInput, sameAsObf }) };
 }
 
+export function needsSlowLimit({ lane, hangs, reference }) {
+  return reference?.slow === true && (lane === "default" || hangs);
+}
+
 function undecidedReason({ tooSlow, silenced }) {
   if (tooSlow) return "output-too-slow";
   return silenced === "neither-ends" ? silenced : undefined;

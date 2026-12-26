@@ -54,6 +54,7 @@ console method lists, the domain list, call controllers, the global-object gette
   that does not print what the source prints, but does with the console methods made read-only,
   fails as `console-disable-left`: the console-disable protection it kept still silences it. An
   output that prints it but never exits, like its input, fails as `machinery-left`.
+  Where a file that never exits needed the `--slow-cpu` budget, its output gets the same budget.
 - The default lane passes when the output prints what the source or the obfuscated file prints and
   nothing is left, or when something is left and a note from a machinery pass names the premise it
   was kept for (code that may hold the global object, code from text, a replaced built-in, the

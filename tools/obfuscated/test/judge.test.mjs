@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { HOST_PRELOAD, PINNED_CONSOLE } from "../hosts.mjs";
-import { assessPatiently, compareSilenced, judge, laneFacts, stderrDiffers, tally } from "../judge.mjs";
+import { assessPatiently, compareSilenced, judge, laneFacts, needsSlowLimit, stderrDiffers, tally } from "../judge.mjs";
 
 const SOURCE = { stdout: "right\n", stderr: "", status: 0, timedOut: false };
 const SILENT = { ...SOURCE, stdout: "" };
@@ -185,6 +185,33 @@ test("machinery left without a premise note fails even when the run cannot be ju
 test("lanes that were not judged are counted apart from passes and failures", () => {
   const lanes = [{ verdict: "pass" }, { verdict: "pass-kept" }, { verdict: "fail", reason: "output-differs" }, { verdict: "not-judged", reason: "neither-ends" }];
   assert.deepEqual(tally(lanes), { cases: 4, pass: 1, kept: 1, fail: 1, notJudged: 1, notJudgedReasons: { "neither-ends": 1 }, rate: "50.0%" });
+});
+
+test("an unsafe lane gets the slow limit only where a hanging input needed it", () => {
+  const needs = (lane, hangs, reference) => needsSlowLimit({ lane, hangs, reference });
+  assert.equal(needs("unsafe", true, { slow: true }), true);
+  assert.equal(needs("unsafe", true, { slow: false }), false);
+  assert.equal(needs("unsafe", false, { slow: true }), false);
+  assert.equal(needs("unsafe", true, null), false);
+  assert.equal(needs("default", true, { slow: true }), true);
+  assert.equal(needs("default", false, { slow: true }), true);
+  assert.equal(needs("default", true, { slow: false }), false);
+});
+
+test("an undecoded unsafe output of a hanging input fails under either limit", () => {
+  const lane = { hangs: true, input: { ...CUT, slow: true }, pinnedInput: PRINTED_THEN_CUT, output: CUT, leftover: true };
+  assert.deepEqual(verdictOf("unsafe", { ...lane, pinnedOutput: CUT }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("unsafe", { ...lane, pinnedOutput: PRINTED_THEN_CUT }), ["fail", "console-disable-left"]);
+  assert.deepEqual(verdictOf("unsafe", { ...lane, pinnedInput: null, output: PRINTED_THEN_CUT }), ["fail", "machinery-left"]);
+});
+
+test("an unsafe output that prints less than its hanging input keeps its own failure", () => {
+  const source = { ...SOURCE, stdout: "one\ntwo\n" };
+  const whole = { ...CUT, stdout: source.stdout, slow: true };
+  const part = { ...CUT, stdout: "one\n", slow: true };
+  const hidden = { source, hangs: true, input: { ...CUT, slow: true }, pinnedInput: whole, output: CUT, leftover: true };
+  assert.deepEqual(verdictOf("unsafe", { ...hidden, pinnedOutput: part }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("unsafe", { source, hangs: true, input: whole, output: part, leftover: true }), ["fail", "output-hangs"]);
 });
 
 const SILENCE = "console.log = () => {};";
