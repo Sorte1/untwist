@@ -4,7 +4,9 @@ use oxc_span::GetSpan;
 use oxc_str::Ident;
 use oxc_syntax::identifier::is_identifier_name;
 use untwist_core::pass::{Cx, ExpressionKind, ExpressionVariants, Interest, Locality, Pass};
-use untwist_core::printed_slot::keys_an_iterated_object;
+use untwist_core::printed_slot::is_iterated;
+
+use crate::key_order::brackets_v8_lists_alike_without;
 
 #[derive(Default)]
 pub struct ComputedProperties;
@@ -181,9 +183,52 @@ fn rewrite_computed_chain_member<'a>(chain: &mut ChainExpression<'a>, cx: &mut C
     rewritten
 }
 
+fn takes_plain_key(property: &ObjectProperty<'_>) -> bool {
+    key_identifier_name(&property.key).is_some()
+        && !(property.kind == PropertyKind::Init
+            && !property.method
+            && keeps_computed_key(&property.key, KeyContext::ObjectProperty))
+}
+
+fn removable_brackets(object: &ObjectExpression<'_>, cx: &Cx<'_, '_>) -> Vec<usize> {
+    let computed: Vec<usize> = object
+        .properties
+        .iter()
+        .enumerate()
+        .filter_map(|(index, member)| match member {
+            ObjectPropertyKind::ObjectProperty(property) => {
+                (property.computed && takes_plain_key(property)).then_some(index)
+            }
+            ObjectPropertyKind::SpreadProperty(_) => None,
+        })
+        .collect();
+    if computed.is_empty() || is_iterated(cx.tcx) {
+        return Vec::new();
+    }
+    brackets_v8_lists_alike_without(object, computed)
+}
+
+fn rewrite_object_keys<'a>(object: &mut ObjectExpression<'a>, cx: &mut Cx<'a, '_>) {
+    let mut removable = removable_brackets(object, cx).into_iter().peekable();
+    for (index, member) in object.properties.iter_mut().enumerate() {
+        let ObjectPropertyKind::ObjectProperty(property) = member else {
+            continue;
+        };
+        let property = &mut **property;
+        let bare = !property.computed || removable.next_if_eq(&index).is_some();
+        if bare
+            && takes_plain_key(property)
+            && uncompute_key(&mut property.key, &mut property.computed, cx)
+        {
+            cx.changed();
+        }
+    }
+}
+
 const ACTED_ON_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
     ExpressionKind::ComputedMemberExpression,
     ExpressionKind::ChainExpression,
+    ExpressionKind::ObjectExpression,
     ExpressionKind::UpdateExpression,
 ]);
 
@@ -198,7 +243,6 @@ impl<'a> Pass<'a> for ComputedProperties {
 
     fn interest(&self) -> Interest {
         (Interest::EXIT_EXPRESSION
-            | Interest::EXIT_OBJECT_PROPERTY
             | Interest::EXIT_METHOD_DEFINITION
             | Interest::EXIT_PROPERTY_DEFINITION
             | Interest::EXIT_ASSIGNMENT_TARGET)
@@ -211,6 +255,7 @@ impl<'a> Pass<'a> for ComputedProperties {
             return;
         }
         let rewritten = match expr {
+            Expression::ObjectExpression(object) => return rewrite_object_keys(object, cx),
             Expression::ChainExpression(chain) => rewrite_computed_chain_member(chain, cx),
             Expression::UpdateExpression(update) => {
                 rewrite_computed_update_target(&mut update.argument, cx)
@@ -218,24 +263,6 @@ impl<'a> Pass<'a> for ComputedProperties {
             _ => return,
         };
         if rewritten {
-            cx.changed();
-        }
-    }
-
-    fn exit_object_property(&mut self, property: &mut ObjectProperty<'a>, cx: &mut Cx<'a, '_>) {
-        if property.computed
-            && key_identifier_name(&property.key).is_some()
-            && keys_an_iterated_object(cx.tcx)
-        {
-            return;
-        }
-        if property.kind == PropertyKind::Init
-            && !property.method
-            && keeps_computed_key(&property.key, KeyContext::ObjectProperty)
-        {
-            return;
-        }
-        if uncompute_key(&mut property.key, &mut property.computed, cx) {
             cx.changed();
         }
     }
