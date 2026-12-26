@@ -103,6 +103,7 @@ fn a_test_inside_an_array_is_parsed_again() {
 fn a_named_function_in_the_test_is_parsed_again() {
     let named = "function tested() {return 0;}";
     let outcome = assert_parsed_again(&changed(ONE_LINE, named));
+    assert!(outcome.placed);
     assert!(outcome.code.contains(named));
 }
 
@@ -177,6 +178,40 @@ fn a_program_and_its_text_that_disagree_on_the_tests_end_as_today() {
             unplace_names(&mut parsed.program);
         }
     }
+}
+
+struct Shadow<'a>(&'a Allocator);
+
+impl<'a> oxc_ast_visit::VisitJsMut<'a> for Shadow<'a> {
+    fn visit_variable_declarator(&mut self, it: &mut VariableDeclarator<'a>) {
+        let empty = matches!(&it.init, Some(Expression::FunctionExpression(function))
+            if function.body.as_ref().is_some_and(|body| body.is_empty()));
+        if empty {
+            let ast = oxc_ast::builder::AstBuilder::new(self.0);
+            it.init = it.init.take().map(|function| {
+                Expression::new_parenthesized_expression(oxc_span::SPAN, function, &ast)
+            });
+        }
+        oxc_ast_visit::walk_js_mut::walk_variable_declarator(self, it);
+    }
+}
+
+#[test]
+fn an_earlier_checker_only_the_text_shows_is_parsed_again() {
+    use oxc_ast_visit::VisitJsMut;
+    let source = DECODER.replace(
+        "const X = ",
+        "var X = function () {};\n    other();\n    var X = ",
+    );
+    let alloc = Allocator::default();
+    let mut parsed = parse_program(&alloc, &source);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    Shadow(&alloc).visit_program(&mut parsed.program);
+    let today = print(&parsed.program, PrintStyle::Pretty);
+    let outcome = outcome_of(&alloc, &mut parsed.program);
+    assert!(!outcome.settled && outcome.placed);
+    assert_eq!(outcome.code, today);
+    assert!(outcome.code.contains(ACROSS));
 }
 
 #[test]

@@ -170,14 +170,13 @@ impl Found<'_, '_> {
         let statements = wrapper.body.as_ref()?.statements.as_slice();
         let mut found = tests_in(statements);
         let read = found.next().filter(|_| found.next().is_none())?;
-        let whole = statements.len() == self.region.len() && read.region.len() == statements.len();
-        whole.then(|| {
-            let [word, function] = read.functions;
+        let [word, function] = read.functions;
+        Some(
             [(word, joins[0]), (function, joins[1])].map(|(function, joins)| {
                 let (_, _, text) = one_line_text(printed, function).filter(|_| joins)?;
                 Some(text)
-            })
-        })
+            }),
+        )
     }
 }
 
