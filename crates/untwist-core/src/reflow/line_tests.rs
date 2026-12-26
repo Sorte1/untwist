@@ -3,13 +3,13 @@ use oxc_ast::ast::*;
 use oxc_span::Span;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
-use super::guards::{fixed_point_text, holds_a_line_terminator, splice_guards, Guard};
+use super::guards::{fixed_point_text, splice_guards, Guard};
 use super::settle;
 use super::state_checker::{state_word, CheckerRun};
 use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 use crate::print::{compact_function_text, statements_text};
-use crate::text;
+use crate::text::{self, holds_a_line_terminator};
 use crate::visible::holds_a_respelled_character;
 use crate::visit_js::{walk_js, VisitJs};
 
@@ -255,17 +255,18 @@ fn tested_function<'k, 'a>(test: &'k Expression<'a>) -> Option<&'k Function<'a>>
     let Expression::BinaryExpression(compared) = test.without_parentheses() else {
         return None;
     };
+    if compared.operator != BinaryOperator::StrictEquality || !is_minus_one(&compared.right) {
+        return None;
+    }
     let Expression::CallExpression(call) = &compared.left else {
         return None;
     };
     let (text, key) = member_parts(&call.callee)?;
     let searched = matches!(call.arguments.as_slice(),
         [Argument::StringLiteral(searched)] if searched.value == BREAK);
-    let shaped = compared.operator == BinaryOperator::StrictEquality
-        && is_minus_one(&compared.right)
-        && key == POSITION
-        && searched;
-    shaped.then(|| spelled_function(text)).flatten()
+    (key == POSITION && searched)
+        .then(|| spelled_function(text))
+        .flatten()
 }
 
 fn is_minus_one(expr: &Expression<'_>) -> bool {

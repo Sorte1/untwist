@@ -102,11 +102,8 @@ pub(super) fn bracketed(code: &str, expected: usize) -> Option<Vec<Bracketed>> {
         opened: Vec::with_capacity(expected),
         stack: Vec::new(),
     };
-    let mut start = 0;
-    for line in code.split('\n') {
-        let line = line.as_bytes();
-        lines.line(line, u32::try_from(start).ok()?)?;
-        start += line.len() + 1;
+    for (start, line) in crate::text::lines(code) {
+        lines.line(line.as_bytes(), u32::try_from(start).ok()?)?;
         if lines.opened.len() > expected {
             return None;
         }

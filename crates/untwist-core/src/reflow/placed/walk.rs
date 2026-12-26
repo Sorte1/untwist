@@ -8,13 +8,13 @@ use oxc_syntax::scope::ScopeFlags;
 
 use super::super::guard_key::guard_key;
 use super::super::guards::{
-    fixed_point_text, guard_candidate, handed_out, holds_a_line_terminator, may_hold_a_guard,
-    statement_guard, GuardRecord,
+    fixed_point_text, guard_candidate, handed_out, may_hold_a_guard, statement_guard, GuardRecord,
 };
 use super::super::line_tests::{spelled_tests, tests_in, Joined};
 use crate::guard_shape::{holder_read_target, may_be_a_guard, read_target};
 use crate::print::Seen;
 use crate::print::{function_text, pretty_function_text};
+use crate::text::holds_a_line_terminator;
 
 pub(super) const MARKER: &str = "\u{E000}";
 pub(crate) const PLACED: Span = Span::new(u32::MAX, u32::MAX);
@@ -157,6 +157,15 @@ fn is_an_object(element: &ArrayExpressionElement<'_>) -> bool {
     })
 }
 
+fn holds_a_branch(statements: &[Statement<'_>]) -> bool {
+    for statement in statements {
+        if matches!(statement, Statement::IfStatement(_)) {
+            return true;
+        }
+    }
+    false
+}
+
 fn printed_by_its_keyword(function: &Function<'_>) -> bool {
     function.id.is_none() && !function.generator && !function.declare
 }
@@ -256,6 +265,9 @@ impl<'a> Placer<'a> {
     }
 
     fn note_tests(&mut self, statements: &[Statement<'a>]) {
+        if !holds_a_branch(statements) {
+            return;
+        }
         for found in tests_in(statements) {
             self.tests.seen += 1;
             if self.in_a_compacted_guard() {

@@ -12,8 +12,7 @@ use super::{settle, Edit, Scan};
 use crate::guard_shape::{holder_read_target, may_be_a_guard, read_target};
 use crate::parse::{has_error, parse_program};
 use crate::print::{compact_function_text, function_text};
-
-const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
+use crate::text::holds_a_line_terminator;
 
 pub(super) type Guard = (u32, u32, String);
 
@@ -98,10 +97,6 @@ impl GuardRecord {
             add(&mut counts.kept, key, count);
         }
     }
-}
-
-pub(super) fn holds_a_line_terminator(text: &str) -> bool {
-    text.contains(LINE_TERMINATORS)
 }
 
 fn reprints_the_same(target: &Function<'_>, compact: &str) -> bool {
