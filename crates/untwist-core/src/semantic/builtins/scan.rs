@@ -19,6 +19,8 @@ mod allow;
 mod audit;
 mod closed;
 mod escapes;
+mod flow;
+mod fresh;
 mod functions;
 mod keys;
 mod modules;
@@ -35,6 +37,7 @@ pub use audit::audit_scans_for_tests;
 use audit::Outcome;
 #[cfg(feature = "test-hooks")]
 pub use audit::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
+pub use flow::WindowFlow;
 
 use reach::{
     call_of, key_of, member_of, member_parts, Key, CODE_RUNNERS, CONTEXT_RUNNERS, PROTOTYPE_OWNERS,
@@ -234,6 +237,11 @@ struct Scan<'s> {
     host_member: Option<usize>,
     window_escaped: bool,
     window_writes: Cell<bool>,
+    any_name_written: Cell<bool>,
+    names_written: RefCell<FxHashSet<String>>,
+    store_writes: RefCell<FxHashSet<SymbolId>>,
+    flow: bool,
+    kept_value: Option<usize>,
     deferring: Cell<bool>,
     deferred: RefCell<Vec<u64>>,
     discarded: Option<usize>,
@@ -248,6 +256,7 @@ struct Mode<'m> {
     settles: bool,
     skipped: Option<&'m FxHashSet<Span>>,
     plain_keys: Option<&'m FxHashSet<SymbolId>>,
+    flow: bool,
 }
 
 fn names_a_foreign_root(scoping: &Scoping, reliance: &Reliance) -> bool {
@@ -331,6 +340,26 @@ pub fn scan_with_unknown_keys_plain(
         ..Mode::default()
     };
     run(program, scoping, (module, reliance), mode).verdict
+}
+
+pub fn scan_beside_scripts(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    module: bool,
+    reliance: &Reliance,
+) -> (Builtins, WindowFlow) {
+    let mode = Mode {
+        unknown_keys_plain: true,
+        flow: true,
+        ..Mode::default()
+    };
+    if audit::auditing() {
+        run(program, scoping, (module, reliance), mode);
+    }
+    let mut scan = Scan::new(program, scoping, module, reliance).with(mode, true);
+    scan.visit_program(program);
+    scan.lazy = false;
+    (scan.verdict, scan.window_flow())
 }
 
 pub fn scan_outside(
@@ -451,6 +480,11 @@ impl<'s> Scan<'s> {
             host_member: None,
             window_escaped: false,
             window_writes: Cell::new(false),
+            any_name_written: Cell::new(false),
+            names_written: RefCell::new(FxHashSet::default()),
+            store_writes: RefCell::new(FxHashSet::default()),
+            flow: false,
+            kept_value: None,
             deferring: Cell::new(false),
             deferred: RefCell::new(Vec::new()),
             discarded: None,
@@ -461,6 +495,7 @@ impl<'s> Scan<'s> {
         self.lazy = lazy;
         self.writes_only = mode.writes_only;
         self.unknown_keys_plain = mode.unknown_keys_plain;
+        self.flow = mode.flow;
         self.first_only = mode.first_only;
         self.statics = mode.statics;
         self.skipped = mode.skipped;
@@ -588,8 +623,12 @@ impl Scan<'_> {
     }
 
     pub(super) fn window_local(&self, symbol: SymbolId) -> bool {
+        self.window_holds(windows::Holds::Window(symbol))
+    }
+
+    pub(super) fn window_holds(&self, holds: windows::Holds) -> bool {
         if self.deferring.get() && self.windows.get().is_none() {
-            windows::defer(&mut self.deferred.borrow_mut(), symbol);
+            windows::defer(&mut self.deferred.borrow_mut(), holds);
             return false;
         }
         self.windows
@@ -600,7 +639,13 @@ impl Scan<'_> {
                     .get_or_init(|| keys::const_keys(self.program, self.scoping));
                 windows::window_locals(self.program, self.scoping, consts)
             })
-            .contains(&symbol)
+            .contains(holds)
+    }
+
+    pub(super) fn symbol_of(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
+        id.reference_id
+            .get()
+            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
     }
 
     fn escapes(&self, function: &Function<'_>) -> bool {
@@ -644,6 +689,10 @@ impl Scan<'_> {
         }
     }
 
+    fn pattern_hands_on(&mut self, window: bool) {
+        self.window_escaped |= window && !self.writes_only;
+    }
+
     pub(super) fn this_value(&self) -> This {
         self.frame().this
     }
@@ -662,7 +711,9 @@ impl Scan<'_> {
     }
 
     fn settled(&self) -> bool {
-        self.verdict == Builtins::Written || (self.first_only && self.verdict != Builtins::Intact)
+        !self.flow
+            && (self.verdict == Builtins::Written
+                || (self.first_only && self.verdict != Builtins::Intact))
     }
 
     fn global_named(&self, id: &IdentifierReference<'_>, names: &[&str]) -> bool {
@@ -838,7 +889,6 @@ impl Scan<'_> {
 
     fn judge_write(&mut self, object: &Expression<'_>, key: Option<&str>) -> bool {
         if self.writes_member(object, key) {
-            self.written();
             return true;
         }
         if self.writes_reached(object, key) {
@@ -902,8 +952,9 @@ impl Scan<'_> {
         self.visit_arguments(&call.arguments);
     }
 
-    fn written(&mut self) {
+    fn stops_at_a_write(&mut self) -> bool {
         self.verdict = Builtins::Written;
+        !self.flow
     }
 
     fn reaches_promise(&self, expression: &Expression<'_>) -> bool {
@@ -1129,6 +1180,9 @@ impl Scan<'_> {
     }
 
     fn visit_local_value(&mut self, symbol: Option<SymbolId>, expression: &Expression<'_>) {
+        if self.keeps_window(symbol) {
+            self.kept_value = Some(std::ptr::from_ref(expression).addr());
+        }
         let local = symbol.is_some_and(|symbol| !self.is_script_global(symbol));
         let quiet = !self.writes_only && self.inert_identifier(expression);
         if local && quiet && !self.is_root(expression) {
@@ -1233,6 +1287,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     ) {
         let reaches = self.pattern_key_reaches(it.computed, &it.name);
         self.pattern_read(reaches);
+        let window = self.property_route(&it.name);
+        self.pattern_hands_on(window && self.is_untracked(&it.binding));
         walk_js::walk_assignment_target_property_property(self, it);
     }
 
@@ -1242,6 +1298,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     ) {
         let reaches = self.pattern_name_reaches(it.binding.name.as_str());
         self.pattern_read(reaches);
+        let window = windows::is_route(it.binding.name.as_str());
+        self.pattern_hands_on(window && self.symbol_of(&it.binding).is_none());
         walk_js::walk_assignment_target_property_identifier(self, it);
     }
 
@@ -1263,7 +1321,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         if !self.writes_only && self.timer_member(it).is_some() && !self.is_root(it) {
             self.aliased();
         }
-        if !self.writes_only && !self.window_escaped && self.escapes_now(it) {
+        let kept = self.kept_value == Some(std::ptr::from_ref(it).addr());
+        if !self.writes_only && !self.window_escaped && !kept && self.escapes_now(it) {
             self.window_escaped = true;
         }
         if !self.writes_only && (self.is_root(it) || self.reads_prototypes(it)) {
@@ -1391,8 +1450,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.promise_written = true;
         }
         let defines = self.is_definer(&it.callee) && self.defines_on_builtin(&it.arguments);
-        if defines || self.legacy_definition(&it.callee, &it.arguments) {
-            self.written();
+        if (defines || self.legacy_definition(&it.callee, &it.arguments)) && self.stops_at_a_write()
+        {
             return;
         }
         if let Some((object, rest)) = self.reflected_read(it) {
@@ -1423,8 +1482,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
     }
 
     fn visit_tagged_template_expression(&mut self, it: &TaggedTemplateExpression<'a>) {
-        if self.legacy_definition(&it.tag, &[]) {
-            self.written();
+        if self.legacy_definition(&it.tag, &[]) && self.stops_at_a_write() {
             return;
         }
         if self.runs_code(&it.tag, &[]) {
@@ -1588,8 +1646,7 @@ impl<'a> VisitJs<'a> for Scan<'_> {
                 false
             }
         };
-        if written {
-            self.written();
+        if written && self.stops_at_a_write() {
             return;
         }
         if self.assigns_window_key(it) {

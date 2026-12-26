@@ -183,7 +183,7 @@ fn plain_binding(scoping: &oxc_semantic::Scoping, symbol: SymbolId, module: bool
         && !crate::semantic::is_foreign_global(scoping.symbol_name(symbol))
 }
 
-fn write_count(scoping: &oxc_semantic::Scoping, symbol: SymbolId) -> usize {
+pub(super) fn write_count(scoping: &oxc_semantic::Scoping, symbol: SymbolId) -> usize {
     scoping
         .get_resolved_references(symbol)
         .filter(|reference| reference.is_write())

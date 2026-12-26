@@ -54,7 +54,8 @@ pub use shared::{
     assume_shared_globals, declared_lexically_by_another_input, every_global_foreign,
     first_input_naming, first_input_writing, is_foreign_global, is_shared_global,
     keyed_by_another_input, named_by_another_input, names_read_by_another_input,
-    other_inputs_given, top_level_names_fixed, SharedGlobals, SharedGlobalsGuard,
+    other_inputs_given, top_level_names_fixed, window_escapes_elsewhere, window_written_elsewhere,
+    SharedGlobals, SharedGlobalsGuard,
 };
 pub use strictness::Strictness;
 

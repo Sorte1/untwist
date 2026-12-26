@@ -6,8 +6,8 @@ use super::{Scan, SYMBOL};
 impl Scan<'_> {
     pub(super) fn visit_delete(&mut self, it: &UnaryExpression<'_>) {
         let argument = &it.argument;
-        if self.deletes_a_root_name(argument) || self.member_write(argument) {
-            self.written();
+        let deletes = self.deletes_a_root_name(argument) || self.member_write(argument);
+        if deletes && self.stops_at_a_write() {
             return;
         }
         if self.deletes_window_key(argument) {

@@ -7,7 +7,8 @@ mod scan;
 
 pub use scan::{
     audit_scans_for_tests, const_global_aliases, declares_a_builtin, global_object_keeps_its_names,
-    intact, scan, scan_outside, scan_outside_with_regexp_statics, scan_with_unknown_keys_plain,
+    intact, scan, scan_beside_scripts, scan_outside, scan_outside_with_regexp_statics,
+    scan_with_unknown_keys_plain, WindowFlow,
 };
 #[cfg(feature = "test-hooks")]
 pub use scan::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
