@@ -17,9 +17,9 @@ const BUDGET = 60;
 
 const silenced = (change) => compareSilenced({ source: SOURCE, hangs: false, input: HEAP, pinnedInput: SOURCE, output: SILENT, pinnedOutput: SOURCE, ...change });
 
-function verdictOf(lane, { source = SOURCE, hangs = false, input = SOURCE, pinnedInput = null, inputCpu, output, pinnedOutput = SOURCE, leftover = false, notes = [] }) {
-  const expect = { source, hangs, obf: input, pinned: pinnedInput, silences: pinnedInput !== null, inputCpu };
-  const facts = laneFacts({ lane, printed: output, expect, slowCpu: BUDGET, runBudget: BUDGET, runPinned: () => pinnedOutput });
+function verdictOf(lane, { source = SOURCE, hangs = false, input = SOURCE, pinnedInput = null, inputCpu, output, pinnedOutput = SOURCE, leftover = false, notes = [], runBudget = BUDGET }) {
+  const expect = { source, hangs, obf: input, pinned: pinnedInput, inputCpu };
+  const facts = laneFacts({ lane, printed: output, expect, slowCpu: BUDGET, runBudget, runPinned: () => pinnedOutput });
   const { verdict, reason } = judge({ lane, notes, leftover, timedOut: output.timedOut, ...facts });
   return [verdict, reason];
 }
@@ -107,15 +107,17 @@ test("a silent output whose read-only run is cut off is not judged only near the
 });
 
 test("an output that prints the source text needs no read-only run", () => {
-  const expect = { source: SOURCE, hangs: false, obf: SILENT, pinned: SOURCE, silences: true };
+  const expect = { source: SOURCE, hangs: false, obf: SILENT, pinned: SOURCE };
   const facts = laneFacts({ lane: "default", printed: SOURCE, expect, slowCpu: BUDGET, runBudget: BUDGET, runPinned: () => assert.fail("ran") });
   assert.equal(facts.sameAsSource, true);
 });
 
-test("a cut normal run fails when the read-only run of the same output is complete", () => {
+test("a cut normal run fails at once only when the read-only run was quick, and else after the rerun", () => {
   const cut = { input: SILENT, pinnedInput: SOURCE, inputCpu: 57, output: { ...CUT, slow: true } };
   assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: SOURCE }), ["fail", "output-hangs"]);
-  assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...SOURCE, slow: true, printedAt: 20 } }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...SOURCE, slow: true, printedAt: 20 } }), ["not-judged", "output-too-slow"]);
+  assert.deepEqual(verdictOf("default", { ...cut, runBudget: 3 * BUDGET, pinnedOutput: { ...SOURCE, slow: true, printedAt: 20 } }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("default", { ...cut, runBudget: 3 * BUDGET, pinnedOutput: { ...SOURCE, slow: true, printedAt: 100 } }), ["not-judged", "output-too-slow"]);
   assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...SOURCE, slow: true, printedAt: 50 } }), ["not-judged", "output-too-slow"]);
   assert.deepEqual(verdictOf("default", { ...cut, pinnedOutput: { ...CUT, stdout: "ri", slow: true } }), ["not-judged", "output-too-slow"]);
 });
@@ -212,6 +214,15 @@ test("an unsafe output that prints less than its hanging input keeps its own fai
   const hidden = { source, hangs: true, input: { ...CUT, slow: true }, pinnedInput: whole, output: CUT, leftover: true };
   assert.deepEqual(verdictOf("unsafe", { ...hidden, pinnedOutput: part }), ["fail", "output-hangs"]);
   assert.deepEqual(verdictOf("unsafe", { source, hangs: true, input: whole, output: part, leftover: true }), ["fail", "output-hangs"]);
+});
+
+test("console-disable-left needs an input that was silenced", () => {
+  const part = { ...CUT, stdout: "ri" };
+  const loud = { hangs: true, input: PRINTED_THEN_CUT, pinnedInput: PRINTED_THEN_CUT, pinnedOutput: PRINTED_THEN_CUT, leftover: true };
+  assert.deepEqual(verdictOf("unsafe", { ...loud, output: part }), ["fail", "output-hangs"]);
+  assert.deepEqual(verdictOf("unsafe", { ...loud, output: PRINTED_THEN_CUT }), ["fail", "machinery-left"]);
+  assert.deepEqual(verdictOf("unsafe", { ...loud, hangs: false, input: SOURCE, pinnedInput: SOURCE, output: SILENT, pinnedOutput: SOURCE }), ["fail", "output-differs"]);
+  assert.deepEqual(verdictOf("unsafe", { ...loud, input: CUT, output: CUT }), ["fail", "console-disable-left"]);
 });
 
 const SILENCE = "console.log = () => {};";
