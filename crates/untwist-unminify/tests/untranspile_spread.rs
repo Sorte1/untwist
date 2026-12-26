@@ -495,3 +495,28 @@ fn shared_helpers_ahead_of_a_var_helper_keep_it_settled_under_unsafe() {
     assert!(!code.contains("__spreadArray(["), "{code}");
     untwist_testing::node::assert_node_agrees(&source, &code);
 }
+
+#[test]
+fn later_rounds_keep_the_brackets_that_hold_the_helpers_key_order() {
+    let source = format!(
+        "{TSLIB_ASSIGN}export function run(S) {{ return __assign(__assign({{}}, S), {{ a: 1, [\"d\"]: 1, a: 2 }}); }}\n"
+    );
+    let first = run(&source, true);
+    assert!(
+        first.contains("...S,\n    [\"a\"]: 1,\n    d: 1,\n    a: 2\n"),
+        "{first}"
+    );
+    assert_eq!(run(&first, true), first);
+}
+
+#[test]
+fn a_helper_call_past_the_step_limit_stays() {
+    let members: String = (0..600).map(|n| format!("k{n}: {n}, ")).collect();
+    let call = |members: &str| {
+        format!("{TSLIB_ASSIGN}export function run(S) {{ return __assign(__assign({{}}, S), {{ {members}k0: 1 }}); }}\n")
+    };
+    let large = run(&call(&members), true);
+    assert!(large.contains("return __assign({ ...S }, {"), "{large}");
+    let small = run(&call("k0: 0, k1: 1, "), true);
+    assert!(!small.contains("return __assign("), "{small}");
+}

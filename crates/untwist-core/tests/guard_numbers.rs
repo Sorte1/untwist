@@ -59,13 +59,13 @@ fn a_guard_that_holds_an_infinite_number_is_printed_on_one_line() {
         ("-1e999", "-Infinity"),
         ("2 * 1e999", "2 * Infinity"),
         ("[1e999]", "[Infinity]"),
-        ("{ 1e999: 1 }", "{ [Infinity]: 1 }"),
+        ("{ 1e999: 1 }", "{ Infinity: 1 }"),
         ("{ [1e999]: 1 }", "{ [Infinity]: 1 }"),
         ("(1e999).a", "Infinity.a"),
     ];
     for (value, printed) in values {
         let (placed, code) = compacted(&guard(value), MARKED);
-        assert!(placed, "{value}");
+        assert_eq!(placed, !value.starts_with("{ 1e999"), "{value}");
         assert_eq!(code.trim_end(), guard(printed).trim_end());
     }
 }

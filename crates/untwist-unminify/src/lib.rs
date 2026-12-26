@@ -9,6 +9,7 @@ pub mod function_to_arrow;
 pub mod infinity;
 pub mod invert_boolean_logic;
 pub mod json_parse;
+mod key_order;
 pub mod lead_assignment;
 pub mod let_to_const;
 pub mod logical_assignments;

@@ -271,12 +271,11 @@ pub fn quotes_conditional(ctx: &TraverseCtx<'_, ()>) -> bool {
     walk_up(ctx.ancestors(), ctx.scoping(), Folded::Conditional, false) != Slot::Plain
 }
 
-pub fn keys_an_iterated_object(ctx: &TraverseCtx<'_, ()>) -> bool {
-    let mut above = ctx.ancestors().filter(|above| !above.transparent());
-    above.next().is_some_and(|above| above.holds_properties())
-        && above
-            .find(|above| !above.prints_operand())
-            .is_some_and(|above| above.iterated())
+pub fn is_iterated(ctx: &TraverseCtx<'_, ()>) -> bool {
+    ctx.ancestors()
+        .filter(|above| !above.transparent())
+        .find(|above| !above.prints_operand())
+        .is_some_and(|above| above.iterated())
 }
 
 pub fn quotes_text(ctx: &TraverseCtx<'_, ()>, unsafe_lane: bool) -> bool {

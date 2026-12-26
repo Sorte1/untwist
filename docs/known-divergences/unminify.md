@@ -77,6 +77,17 @@
   closure called alone from such a loop is inlined first. Values that may carry another iterator
   (parameters, calls, generators) keep the helper.
 - Class members named `constructor` (and static members named `prototype`) and object properties named `__proto__` are never un-computed by `computed-properties`; doing so would change semantics or be a syntax error.
+- **A computed key keeps its brackets where V8 would list it elsewhere without them.** V8 copies the
+  spread of a literal that starts with one (`{...s, …}`) and then stores the plain members up to the
+  next spread or computed key: a plain definition that a later plain one of the same key replaces is
+  skipped, and accessors are stored last. So `{...s, ["a"]: 1, d: 1, ["a"]: 2}` lists `a, d` but
+  `{...s, a: 1, d: 1, a: 2}` lists `d, a`, and `{...s, get ["a"]() {}, d: 1}` moves without a repeat.
+  This follows V8 (seen in 12.4, 13.5, 13.6 and Chromium 156), not the spec, which lists both forms
+  alike, as Firefox does. `computed-properties` compares V8's order with and without each pair of
+  brackets and removes only those that change nothing. Literals that do not start with a spread, and
+  those with no accessor and no repeated key, lose all of them. A literal past
+  2^18 steps (members times computed keys), one met after the file has used 2^22 steps, or one with a
+  key that has no readable name keeps them. `tools/key-order` checks the rule.
 - **A negated `if` whose consequent is a lone nested `if` is inverted by default so the chain can
   merge.** `if (!c) { if (d) {…} else {…} } else {…}` becomes `if (c) {…} else if (d) {…} else {…}`.
   The reference deobfuscator merges only the else-branch form (`unminify/transforms/merge-else-if.ts`); its own open PR

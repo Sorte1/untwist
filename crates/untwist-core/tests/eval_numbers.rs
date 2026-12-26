@@ -1,4 +1,6 @@
 use oxc_allocator::Allocator;
+use oxc_ast::ast::NumericLiteral;
+use oxc_ast_visit::VisitJsMut;
 use untwist_core::parse::parse_program;
 use untwist_core::print::{pretty_codegen, print, PrintStyle};
 use untwist_core::reflow::{print_placing, reflow_recorded};
@@ -183,9 +185,9 @@ fn a_key_in_reach_never_reads_the_binding() {
 }
 
 #[test]
-fn control_a_key_out_of_reach_is_printed_as_today() {
-    let code = placed("function f(s) { eval(s); }\nh({ 1e999: 1 });");
-    assert!(code.contains("h({ [Infinity]: 1 })"), "{code}");
+fn a_key_out_of_reach_is_a_name_and_a_number_there_is_not_respelled() {
+    let code = placed("function f(s) { eval(s); }\nh({ 1e999: 1 }, 1e999);");
+    assert!(code.contains("h({ Infinity: 1 }, Infinity)"), "{code}");
 }
 
 #[test]
@@ -211,7 +213,7 @@ const COMPACT_KEYS: [(&str, &str); 12] = [
     ("var{1e999:z}=x", "var{Infinity:z}=x"),
     ("function f({1e999:z}){}", "function f({Infinity:z}){}"),
     ("({1e999:z}=x)", "({Infinity:z}=x)"),
-    ("x={1e999:1}", "x={[1/0]:1}"),
+    ("x={1e999:1}", "x={Infinity:1}"),
     ("x={[1e999](){}}", "x={[1/0](){}}"),
 ];
 
@@ -223,5 +225,78 @@ fn the_compact_print_of_an_infinite_key_parses() {
         let alloc = Allocator::default();
         let parsed = parse_program(&alloc, &code);
         assert!(parsed.diagnostics.is_empty(), "{code}");
+    }
+}
+
+const PLAIN_KEYS: [(&str, &str); 7] = [
+    (
+        "x = { ...{ b: 1 }, 1e999: 3, ...{ c: 1 }, 1e999: 2 };",
+        "{ ...{ b: 1 }, Infinity: 3, ...{ c: 1 }, Infinity: 2 }",
+    ),
+    (
+        "x = { ...b, 1e999() {}, ...c, 1e999: 2 };",
+        "{ ...b, Infinity() {}, ...c, Infinity: 2 }",
+    ),
+    (
+        "x = { ...b, 1e999: 3, ...c, [1e999]: 2 };",
+        "{ ...b, Infinity: 3, ...c, [Infinity]: 2 }",
+    ),
+    (
+        "x = { ...b, Infinity: 3, ...c, [1 / 0]: 2 };",
+        "{ ...b, Infinity: 3, ...c, [1 / 0]: 2 }",
+    ),
+    (
+        "x = { ...b, 1.5: 3, ...c, 1.5: 2 };",
+        "{ ...b, 1.5: 3, ...c, 1.5: 2 }",
+    ),
+    (
+        "x = { 1e999: { 2e308: 1 } };",
+        "{ Infinity: { Infinity: 1 } }",
+    ),
+    ("x = { 1e999: Infinity };", "{ Infinity }"),
+];
+
+#[test]
+fn a_plain_infinite_key_is_a_name_everywhere() {
+    for (source, wanted) in PLAIN_KEYS {
+        let code = placed(source);
+        assert!(squeezed(&code).contains(&squeezed(wanted)), "{code}");
+    }
+}
+
+#[test]
+fn the_compact_text_of_a_key_is_the_text_of_its_print_parsed_again() {
+    let rows = PLAIN_KEYS.iter().chain(COMPACT_KEYS.iter());
+    let sources = rows
+        .map(|(source, _)| *source)
+        .filter(|source| !source.contains("[1e999]") && !source.contains("=1e999"));
+    for source in sources {
+        assert_eq!(compact(source), compact(&placed(source)), "{source}");
+    }
+}
+
+struct Negated;
+
+impl<'a> VisitJsMut<'a> for Negated {
+    fn visit_numeric_literal(&mut self, it: &mut NumericLiteral<'a>) {
+        it.value = -it.value;
+        it.raw = None;
+    }
+}
+
+#[test]
+fn a_negative_infinite_key_a_pass_made_is_a_string() {
+    let source = "x = { 1e999: 1, 1e999() {} }; class A { 1e999 = 1; }";
+    for style in [PrintStyle::Pretty, PrintStyle::Compact] {
+        let alloc = Allocator::default();
+        let mut parsed = parse_program(&alloc, source);
+        Negated.visit_program(&mut parsed.program);
+        let code = print(&parsed.program, style);
+        assert_eq!(code.matches("\"-Infinity\"").count(), 3, "{code}");
+        let again = Allocator::default();
+        assert!(
+            parse_program(&again, &code).diagnostics.is_empty(),
+            "{code}"
+        );
     }
 }

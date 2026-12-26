@@ -56,7 +56,7 @@ fn numbers_to_spell(
         return None;
     }
     let numbers = known.map_or_else(|| shadowed_numbers::found_in(program), |seen| seen.numbers);
-    numbers.needed(minify).then_some(numbers)
+    numbers.needed().then_some(numbers)
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
@@ -82,9 +82,8 @@ fn built(
     }
     let allocator = Allocator::default();
     let mut safe = program.clone_in(&allocator);
-    let spelled = numbers.is_some_and(|numbers| {
-        shadowed_numbers::rewrite(&mut safe, &allocator, numbers, options.minify)
-    });
+    let spelled =
+        numbers.is_some_and(|numbers| shadowed_numbers::rewrite(&mut safe, &allocator, numbers));
     let parenthesized = jsx && jsx_parens::add_to_program(&mut safe, &allocator, options.minify);
     if !spelled && !parenthesized {
         return owned(printed);

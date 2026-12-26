@@ -3,6 +3,8 @@ use std::cell::Cell;
 use oxc_ast::ast::*;
 use untwist_core::pass::{Cx, Safety};
 
+use crate::key_order::Comparisons;
+
 use super::identify::Table;
 use super::shapes::{is_consumer, Kind};
 use super::{spread_array, spread_object};
@@ -82,6 +84,7 @@ pub fn rewrite<'a>(
     node: &mut Expression<'a>,
     table: &Table,
     gate: &Gate<'_>,
+    comparisons: &mut Comparisons,
     cx: &mut Cx<'a, '_>,
 ) -> Option<&'static str> {
     let Expression::CallExpression(call) = &*node else {
@@ -107,7 +110,7 @@ pub fn rewrite<'a>(
         | Kind::ObjectSpreadEach
         | Kind::ObjectSpreadProps
         | Kind::SpreadValues
-        | Kind::SpreadProps => spread_object::spread(node, kind, table, gate, cx),
+        | Kind::SpreadProps => spread_object::spread(node, (kind, table), gate, comparisons, cx),
         _ => None,
     }
 }

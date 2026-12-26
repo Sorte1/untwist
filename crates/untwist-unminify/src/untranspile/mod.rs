@@ -55,6 +55,7 @@ mod sweep;
 mod trust;
 mod values;
 
+use crate::key_order::Comparisons;
 use crate::notes::{
     UNTRANSPILE_ASYNC_KEPT, UNTRANSPILE_BUILTINS_WRITTEN, UNTRANSPILE_CLASS_PROTOTYPE_OPEN,
     UNTRANSPILE_HELPER_UNTRUSTED, UNTRANSPILE_MACHINE_KEPT, UNTRANSPILE_OBJECT_REST_KEPT,
@@ -96,6 +97,7 @@ pub struct UntranspileHelpers {
     builtins: Builtins,
     partial: bool,
     gate: Gate<'static>,
+    comparisons: Comparisons,
     dormant: bool,
     sites: Vec<Site>,
     object_rest: Vec<Kind>,
@@ -140,6 +142,7 @@ impl Default for UntranspileHelpers {
             builtins: Builtins::Unknown,
             partial: false,
             gate: Gate::SHUT,
+            comparisons: Comparisons::default(),
             dormant: false,
             sites: Vec::new(),
             object_rest: Vec::new(),
@@ -1128,13 +1131,15 @@ impl<'a> Pass<'a> for UntranspileHelpers {
                 return;
             }
             let asking = Gate::asking(&self.asked, cx.opts.unsafe_transforms);
-            spread::rewrite(node, &self.table, &asking, cx);
+            spread::rewrite(node, &self.table, &asking, &mut self.comparisons, cx);
             return;
         }
         if self.gate.shut() {
             return;
         }
-        if let Some(shape) = spread::rewrite(node, &self.table, &self.gate, cx) {
+        if let Some(shape) =
+            spread::rewrite(node, &self.table, &self.gate, &mut self.comparisons, cx)
+        {
             shapes::fire(PASS, shape);
             cx.changed();
         }

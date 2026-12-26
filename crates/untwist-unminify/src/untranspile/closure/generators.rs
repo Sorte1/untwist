@@ -35,6 +35,7 @@ use super::{
     async_wrap, for_await, for_await_shape, gen_graph, gen_layout, gen_normal, gen_trace,
     object_pattern, param_pattern, template_tag,
 };
+use crate::key_order::Comparisons;
 
 const CREATE: &str = "generator.createGenerator";
 const ASYNC: &str = "asyncExecutePromiseGeneratorProgram";
@@ -335,6 +336,7 @@ struct Sites<'c, 'a, 'x, 'r> {
     destructure: Option<Gate<'r>>,
     rest: Option<RestGate<'r>>,
     spread: Option<SpreadGate<'r>>,
+    comparisons: Comparisons,
     templates: FxHashMap<SymbolId, Strings>,
     tags: Option<FxHashSet<SymbolId>>,
     tagged: Vec<SymbolId>,
@@ -481,7 +483,7 @@ impl<'a> VisitMut<'a> for Sites<'_, 'a, '_, '_> {
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         walk_mut::walk_expression(self, it);
         if let Some(gate) = &self.spread {
-            if object_spread::rewrite(it, gate, self.cx).is_some() {
+            if object_spread::rewrite(it, gate, &mut self.comparisons, self.cx).is_some() {
                 self.changes += 1;
             }
         }
@@ -594,6 +596,7 @@ pub fn convert<'a>(
         destructure,
         rest,
         spread,
+        comparisons: Comparisons::default(),
         templates,
         tags,
         tagged: Vec::new(),

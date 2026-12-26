@@ -173,11 +173,11 @@ fixture that then joins the differential.
   fails the check throws `RangeError: Invalid array length`, and its output ends normally. The two
   functions always stay together, so an output cannot fail a check its input passes
   (`placed_line_tests.rs`). 0.10.1 does the same.
-- **Known gap: a repeated infinite object key can change the key order.** Where no declaration
-  and no direct `eval` can bind `Infinity`, a plain key `1e999` is printed as the computed key
-  `[Infinity]`. V8 moves a repeated plain key behind a spread that sits between its two definitions, but not a computed one, so
-  `Object.keys({ ...{ b: 1 }, 1e999: 3, ...{ c: 1 }, 1e999: 2 })` is `b,c,Infinity` in the input and
-  `b,Infinity,c` in the output. The specification asks for the second order. 0.10.1 does the same.
+- **An infinite number as a plain object key is printed as the name `Infinity`.** oxc prints `{ 1e999: v }` as the
+  computed key `{ [Infinity]: v }`. That reads a variable called `Infinity` if there is one, and V8 lists a repeated
+  computed key at another place than a repeated plain one when a spread sits between the two. The name
+  `{ Infinity: v }` is the same key and reads nothing. A negative infinite key, which only a pass can make, is
+  printed as `"-Infinity"` (`eval_numbers.rs`).
 - **A G1 check whose read target would still print across lines passes the input through.**
   The G1 templates above are a recogniser, so a near-miss used to leave the target across lines
   and the output hung (javascript-obfuscator 5.10.1 with dead-code injection, R51-SD). Every input

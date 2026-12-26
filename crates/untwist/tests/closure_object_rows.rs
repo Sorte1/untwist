@@ -127,3 +127,20 @@ fn a_rest_after_picks_becomes_a_rest_element() {
     assert!(code.contains("{ a, b = 5, ...o } = s"), "{code}");
     runs_like_node(&[("rest", text)]);
 }
+
+#[test]
+fn an_object_spread_keeps_the_assign_helpers_key_order_in_v8() {
+    let repeated = program(
+        "function f(s){return(0,$jscomp.assign)({},s,{a:1,d:1},{a:2})}console.log(Reflect.ownKeys(f({b:1})).join());",
+    );
+    let code = transformed(true, &repeated);
+    assert!(
+        code.contains("...s,\n    [\"a\"]: 1,\n    d: 1,\n    a: 2\n"),
+        "{code}"
+    );
+    let single = program(
+        "function f(s){return(0,$jscomp.assign)({},s,{a:1,d:1})}console.log(Reflect.ownKeys(f({b:1})).join());",
+    );
+    assert!(!transformed(true, &single).contains("[\"a\"]"));
+    runs_like_node(&[("repeated", repeated), ("single", single)]);
+}
