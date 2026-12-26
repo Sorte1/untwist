@@ -92,7 +92,12 @@ fixture that then joins the differential.
   `fn[<any key>](c, arguments)` and the reset `fn = null` somewhere outside its nested
   functions. The flag, the empty alternate `function () {}` and the closing `f = false; return
   r` (or `return f = false, r`, hoisted function declarations skipped, unreachable code after it
-  allowed) stay exact. A function of this shape that is not a guard is
+  allowed) stay exact. A minifier folds the choice into the return,
+  `return r = f ? function () {…} : function () {}, f = !1, r` (uglify-js on versions 0.x to 2.x),
+  also as one arm of a conditional or in an `if` without a block, and Untwist's own output splits
+  that again into `r = f ? … : …; f = false; return r`. All of these are matched: `r` may be declared
+  in the function, be its third parameter or belong to an outer scope, `f` may be reset to any
+  constant that counts as false, and `fn` to `null` or `undefined`. A function of this shape that is not a guard is
   printed on one line too; that costs readability, never behaviour, since a one-line print is
   used only when it re-parses to the same tree (`reflow_guard_shapes.rs`,
   `fixtures/self-defending`).
@@ -169,18 +174,96 @@ fixture that then joins the differential.
   chain of at least three calls that passes `n` back in
   (`n.toString().search(r).toString().constructor(n)…`, or the older
   `Q.constructor("return /" + this + "/")().constructor(r).test(n)`; string-array calls in the
-  keys do not matter). The check runs on the final printed text, not on what the reflow meant to
+  keys do not matter), or calls a method of a new object with `n` as its only argument
+  (`new RegExp(r).test(n)`, the no-eval form of versions 0.x to 2.x, whatever the keys). The check runs on the final printed text, not on what the reflow meant to
   print: when the final tree holds a reader, the output is parsed again with scope analysis. `c`
   is resolved by binding, not by name. It must be a `var`/`let`/`const` binding (no parameter,
-  function, class, catch or import binding of it, no destructuring) with exactly one value, its
-  initialiser or one plain `c = …` assignment, and no other write; a program with a `with`
+  function, class, catch or import binding of it, no destructuring) that gets its values from
+  initialisers and plain `c = …` assignments only. Each value must be a controller that passes, or
+  plain data (a literal, or an object or array that holds only literals all the way down: minifiers
+  reuse a variable), and at least one a controller; a program with a `with`
   statement has no resolved controller, and neither does a `var`/`let` controller when a direct
   `eval` inside its scope takes an argument that is not a string literal without escapes, or
   whose text spells the controller's name (a `const` cannot be rewritten that way). A write through the global
   object (`window.c = …`, an indirect `eval`) is not seen. When `c` is not a name, the callee itself is
   the controller. Every two-parameter controller target inside that value, in every branch the
-  template matches, must be printed without a line break in the output. If the binding does not
-  qualify, no target is found, or one is printed across lines, the input is passed through
+  template matches and at any depth, must be printed without a line break in the output. So must
+  every other `f ? function () { … } : function () {}` in that value, and every function in the
+  handed-out function that calls its second parameter with `apply` and then sets it to `null` or `undefined`,
+  whatever picks it (`if`/`else`, a returned `?:`, a flattened `switch`). A choice that is found and
+  joined does not vouch for one that is not. That includes the controller's own choice when
+  control-flow flattening has moved it into a `switch`: it is not joined, so such a file is passed
+  through when the choice prints across lines, even if joined choices of nested controllers stand
+  beside it. A choice whose undeclared `f` can never be on does not count (dead-code injection leaves
+  such copies). That holds for an `f` the script neither binds nor writes, and for one that is only
+  ever set to a constant that counts as false, when the handed-out function names `fn` only inside a
+  joined target and does not reach its arguments another way, or when the copy stands outside every
+  handed-out function the check recognises. It does not hold when the script could switch `f` on out
+  of sight: `f` is a name the language or a host defines (`escape`, `name`, `status`, `Math`), as far
+  as untwist's lists of such names go: they are finite, and a host can define a name that is not on
+  them; it is spelled as a property, or as a word in a string or template that untwist can read, joined pieces
+  and constant variables included; the script spells `eval` as a name, a property or a
+  word in such a string, or holds a `with` (an `eval` reached under a key put together at run time,
+  `globalThis[["ev", "al"].join("")]`, is not seen); it
+  writes an unknown key on the global object (`globalThis[k()] = …`); or another script given in the
+  same run writes `f`. A copy that forwards the real `c` and `fn` counts whatever its
+  flag. A copy that tests the controller's own `f` does not count when it stands in the function the
+  controller itself returns, and that function names `fn` only inside the joined target and does not
+  reach its arguments another way: the callback that reads the text runs only through `fn`, so no
+  call that hands out the copy ever reads it. In a function the controller only calls or returns by
+  name the copy counts, because a wrapper around it can keep the callback
+  (`return function (a, b) { saved = b; return h(a, b); }`). "Another
+  way" is `arguments` itself, or the name `arguments` or `caller` spelled anywhere as a property or
+  in readable text (`h.arguments[1]`, `leak.caller`), in this script or another one of the same run.
+  No copy is discounted for a reader whose own `n` is undeclared or gets a value more than once in
+  the script (a second `var n = …`, a later assignment, a parameter): another reader's callback
+  could then run and read this one's copy.
+  A reset to `undefined` counts only while the script neither binds nor assigns that name and
+  holds no direct `eval` or `with`. Other functions in the controller, such as the copies of other
+  protections that dead-code injection leaves there, may print across lines. The printer joins only
+  the first choice it finds, so a controller that holds a second copy, even one that never runs, is
+  passed through. Known gaps, where the output hangs and the input runs (hand-written; no generated
+  file is known to have one):
+  - A copy that is taken for dead but runs, because `f` is switched on where this run does not show
+    it. The copy then calls `fn` by its own name from a function the check does not recognise as
+    handed out (four parameters, another statement between the choice and the reset, a function
+    called in place), or through another name inside the handed-out one. `f` is switched on by a
+    script that was not given in the same run; or, in this script or another one of the run, by text
+    put together at run time (`new Function(k())`, also through another name of `Function` or
+    `.constructor`), or by an unknown key written through another name of the global object or a
+    definer (`var g = globalThis; g[k()] = true`, `Object.assign(globalThis, k())`).
+  - A copy behind the controller's own `f` in a function whose callback is read through a key
+    untwist cannot work out or, with `--no-deobfuscate --no-unminify`, has not folded
+    (`h[k()][1]` or `h[["argu", "ments"].join("")][1]` for `h.arguments[1]`), in this script or
+    another one of the run, or by a script that was not given in the same run
+    (`leak.caller.arguments[1]`).
+  - One reader that runs more than once while `c` gets another controller in between: a wrapper in the
+    first controller keeps the callback in a variable, and a copy in the second one calls it. The
+    same with two readers when another script assigns this reader's `n`.
+  - A controller variable replaced through the global object in a classic script (`globalThis.c = …`,
+    `this.c = …`, `Object.assign(globalThis, { c: … })`, `Reflect.set`, a computed key): the
+    controller the script assigns by name is checked, the one that runs is not. The same holds when
+    another script of the page assigns `c`. In a module the two are different variables.
+  - A reader whose callback is not written directly as the argument
+    (`n = c(this, s = function () { … })`): it is not seen as a reader.
+  - A controller in one script whose reader is in another, given together or apart. Each script is
+    judged alone: the reader's script is passed through, but the controller's script holds no reader,
+    so it is reformatted.
+  - A hand-written controller that has a joined choice and also hands out a function with another
+    body, printed across lines. Only `callee.apply(caller, arguments)` followed by `callee = null` is
+    recognised. Not recognised are `callee.call(caller, ...arguments)`, `callee.call(caller)`, a rest
+    parameter passed on, `callee.apply(caller, [].slice.call(arguments))`,
+    `Reflect.apply(callee, caller, arguments)`, `callee.bind(caller).apply(null, arguments)`,
+    `callee?.apply(caller, arguments)`, `callee.apply(this, arguments)`, a call through a copy
+    (`var k = callee; callee = null; return k.apply(caller, arguments)`), a reset written as
+    `false`, and a call inside an arrow in the function.
+  - An `f` that gets its value where this script does not show it, together with such a body or with
+    a choice in another two-parameter function inside the handed-out one: through the global object
+    (`window["f"] = …`, `Object.defineProperty`), from an indirect `eval` or `new Function`, or in
+    another script of the page (`let`, `const`, `class`, `var`, `function` or a plain assignment). An
+    identifier is judged within one script.
+
+  If the binding does not qualify, no target is found, or one is printed across lines, the input is passed through
   unchanged with the note "a self-defending check reads the source text of a function the output
   prints across lines (or one it cannot find), so the reformatted output would hang where the
   input runs; it is passed through unchanged". The tree walk that finds readers is unchanged; the

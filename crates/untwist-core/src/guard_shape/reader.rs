@@ -1,19 +1,23 @@
+use std::cell::OnceCell;
+
 use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
-use oxc_semantic::SemanticBuilder;
+use oxc_semantic::{Scoping, SemanticBuilder};
 use oxc_span::Span;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator};
-use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::symbol::SymbolId;
 
 use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 
 mod bound;
 mod pattern;
+mod returned;
+mod unseen;
 
-use bound::{handed_out_guarded, settle_bound};
+use bound::{judge_handed_out, may_be_declared_at_run_time, settle_bound, BoundReader, Flags};
 use pattern::pattern_tests;
 
 const LINE_TERMINATORS: [char; 4] = ['\n', '\r', '\u{2028}', '\u{2029}'];
@@ -52,27 +56,42 @@ pub fn source_readers(code: &str) -> SourceReaders {
     if readers.broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() && !tested {
+    if readers.bound.is_empty() && !readers.doubtful && !readers.resets_to_undefined && !tested {
         return SourceReaders::Guarded;
     }
     let semantic = SemanticBuilder::new().build(program).semantic;
-    let (tested, tested_broken) = pattern_tests(program, Some(semantic.scoping()), printed);
+    let scoping = semantic.scoping();
+    let (tested, tested_broken) = pattern_tests(program, Some(scoping), printed);
     if tested_broken {
         return SourceReaders::Unguarded;
     }
-    if readers.bound.is_empty() {
-        return match readers.any() || tested {
+    if !readers.any() {
+        return match tested {
             true => SourceReaders::Guarded,
             false => SourceReaders::None,
         };
     }
-    let mut readers = Readers::new(Some(code));
-    readers.visit_program(program);
-    if settle_bound(program, semantic.scoping(), &readers.bound, code) {
+    if settled(program, scoping, code) {
         SourceReaders::Guarded
     } else {
         SourceReaders::Unguarded
     }
+}
+
+fn settled(program: &Program<'_>, scoping: &Scoping, code: &str) -> bool {
+    let unseen = OnceCell::new();
+    let flags = Flags::new(program, scoping, &unseen);
+    let mut readers = Readers::new(Some(code));
+    readers.flags = Some(flags);
+    readers.visit_program(program);
+    let by_name = readers.skipped_free_flag || readers.resets_to_undefined;
+    if readers.doubtful
+        || readers.resets_to_undefined && !flags.undefined_is_the_global_one()
+        || by_name && may_be_declared_at_run_time(program, scoping)
+    {
+        return false;
+    }
+    settle_bound(program, flags, &readers.bound, code)
 }
 
 #[derive(Clone, Copy)]
@@ -272,7 +291,11 @@ fn reader_controller<'k, 'a>(init: &'k Expression<'a>, own: &str) -> Option<&'k 
 
 struct Readers<'t> {
     printed: Printed<'t>,
-    bound: Vec<Option<ReferenceId>>,
+    flags: Option<Flags<'t>>,
+    bound: Vec<BoundReader>,
+    doubtful: bool,
+    skipped_free_flag: bool,
+    resets_to_undefined: bool,
     found: bool,
     broken: bool,
 }
@@ -281,7 +304,11 @@ impl<'t> Readers<'t> {
     fn new(text: Option<&'t str>) -> Self {
         Readers {
             printed: Printed { text },
+            flags: None,
             bound: Vec::new(),
+            doubtful: false,
+            skipped_free_flag: false,
+            resets_to_undefined: false,
             found: false,
             broken: false,
         }
@@ -291,12 +318,24 @@ impl<'t> Readers<'t> {
         self.found
     }
 
-    fn note(&mut self, init: &Expression<'_>, own: &str) {
+    fn note(&mut self, init: &Expression<'_>, own: &str, variable: Option<SymbolId>) {
         if let Some(controller) = reader_controller(init, own) {
             self.found = true;
             match controller {
-                Expression::Identifier(id) => self.bound.push(id.reference_id.get()),
-                inline => self.broken |= !handed_out_guarded(inline, self.printed),
+                Expression::Identifier(id) => self.bound.push(BoundReader {
+                    controller: id.reference_id.get(),
+                    variable,
+                }),
+                inline => {
+                    let verdict = judge_handed_out(inline, self.printed, self.flags);
+                    self.doubtful |= !verdict.guarded
+                        || verdict.skipped_free_flag
+                            && !self
+                                .flags
+                                .is_some_and(|flags| flags.is_written_once(variable));
+                    self.skipped_free_flag |= verdict.skipped_free_flag;
+                    self.resets_to_undefined |= verdict.resets_to_undefined;
+                }
             }
         }
 
@@ -318,7 +357,7 @@ impl<'t> Readers<'t> {
 impl<'a> VisitJs<'a> for Readers<'_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            self.note(init, id.name.as_str());
+            self.note(init, id.name.as_str(), id.symbol_id.get());
         }
         walk_js::walk_variable_declarator(self, it);
     }
@@ -326,7 +365,10 @@ impl<'a> VisitJs<'a> for Readers<'_> {
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if it.operator == AssignmentOperator::Assign {
             if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
-                self.note(&it.right, id.name.as_str());
+                let variable = self
+                    .flags
+                    .and_then(|flags| flags.symbol_of(id.reference_id.get()));
+                self.note(&it.right, id.name.as_str(), variable);
             }
         }
         walk_js::walk_assignment_expression(self, it);
@@ -363,7 +405,21 @@ fn passes(call: &CallExpression<'_>, name: &str) -> bool {
         .any(|argument| argument.as_expression().is_some_and(|arg| names(arg, name)))
 }
 
+fn tests_itself_with_a_new_pattern(call: &CallExpression<'_>, name: &str) -> bool {
+    let receiver = call
+        .callee
+        .without_parentheses()
+        .as_member_expression()
+        .map(|member| member.object().without_parentheses());
+    matches!(receiver, Some(Expression::NewExpression(_)))
+        && matches!(call.arguments.as_slice(), [only]
+            if only.as_expression().is_some_and(|argument| names(argument, name)))
+}
+
 fn reads_itself(call: &CallExpression<'_>, name: &str) -> bool {
+    if tests_itself_with_a_new_pattern(call, name) {
+        return true;
+    }
     let mut passed = passes(call, name);
     let mut calls = 1;
     let mut current = &call.callee;

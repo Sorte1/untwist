@@ -1,5 +1,6 @@
 pub mod block_statements;
 pub mod callee_params;
+pub mod checked_text;
 pub mod computed_properties;
 pub mod default_parameters;
 pub mod exponentiation;

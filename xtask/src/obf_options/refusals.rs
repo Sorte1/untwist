@@ -1,7 +1,7 @@
 pub const INTERPRETED: &str = "no checksum could be extracted from the rotator";
 
 pub const GUARD_ON_ONE_LINE: &str =
-    "a self-defending check that reads a function's own source survived; the function it reads was printed on one line";
+    "a self-defending check that reads a function's own source survived; a function of the shape such a check reads was printed on one line";
 
 pub const REFUSALS: [(&str, &str, &str); 15] = [
     (
