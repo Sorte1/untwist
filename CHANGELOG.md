@@ -14,6 +14,33 @@ All notable changes to this project are documented in this file. The format is b
   name or a property (`({ defaultView: last } = document)`), also under a key held in a `const`. A
   window from `e.path`, `e.detail`, `e.relatedTarget` or an unknown function stays a known gap
   (`docs/known-divergences/layers.md`).
+- In the default lane, `Object.assign(w, { JSON: v })` and `Object.defineProperties(w, { JSON: d })` on
+  an object the scan cannot place no longer leave folded calls to the old `JSON`. In one script this
+  is like `w.JSON = v`. With several scripts in one run, the other scripts keep their calls to the
+  built-ins that the call names, if every source is an object literal with plain keys. Folds that do
+  not need those built-ins go on (`"a".concat("b")`, `atob`, `decodeURIComponent`, `Math.pow`), but
+  `String.fromCharCode`, `join`, `charAt` and `toUpperCase` can stay unfolded too, for example when
+  the name is `Array` or `String`, or when the script calls `JSON.stringify` and the name is `JSON`.
+  With other sources, and for `w.JSON = v`, all their folds stop. Such a call on a value that may be
+  the window (`frame.contentWindow`, `document.defaultView`, `e.view`) stops all folds as before,
+  whatever names it writes.
+- The same holds when the call is written another way: after a comma (`(0, Object.assign)(w, { JSON: v })`,
+  as bundlers print it), through a variable (`const a = Object.assign`), and with the source in a variable
+  or a spread argument (`const s = { JSON: v }; Object.assign(w, s)`). `Object.defineProperty` and
+  `Reflect.set` written these ways are seen too. The other scripts keep their other folds if the call
+  is proven to be the same one: `const a = Object.assign`, and a source in a `const` object literal that
+  no other script can reach and that is used only as such a source. Otherwise all their folds stop.
+- In the default lane, `Object.assign(w, { Object: v })` in one script stops all folds of the other
+  scripts. Before, a later `Object.assign` in another script was taken for the real one, and folds of
+  the built-ins that the replacement writes were wrong. The same for `Reflect`.
+  Within one script, a program that writes `Object` or `Reflect`, as `Object = v` or as a member of any
+  object other than a new local one (also `exports.Object = v`), and also names `Object.assign` or
+  another function that defines properties, keeps its own calls to built-ins such as `JSON.parse` and
+  `atob`. Calls on literals such as `"a".concat("b")` can still fold.
+- In the default lane, a built-in replaced on such an object under a key held in a constant
+  (`const k = "JSON"; w[k] = v`, `Object.defineProperty(w, k, d)`, `Reflect.set(w, k, v)`) is no longer
+  folded, as with the written-out name. This holds for a `const` of the same script that is a string
+  literal, a template without holes or a concatenation of literals.
 
 ## [0.10.1] - 2026-12-25
 

@@ -6,7 +6,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::semantic::{window_escapes_elsewhere, window_written_elsewhere};
 
-use super::keys::{literal_text, ConstKeys};
+use super::definers::symbol_of;
+use super::keys::{key_text, literal_text, ConstKeys};
 use super::reach::{call_of, key_of, member_of, Key, CODE_RUNNERS, TIMERS};
 use super::{Builtins, Scan, This, GLOBAL_OBJECTS};
 
@@ -242,12 +243,6 @@ struct Windows<'s> {
 }
 
 impl Windows<'_> {
-    fn symbol_of(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
-        id.reference_id
-            .get()
-            .and_then(|reference| self.scoping.get_reference(reference).symbol_id())
-    }
-
     fn follow_links(mut self) -> WindowLocals {
         let mut locals = WindowLocals::default();
         while let Some(holds) = self.found.pop() {
@@ -261,7 +256,7 @@ impl Windows<'_> {
 
     fn holds_window(&self, expression: &Expression<'_>, sources: &mut Vec<Holds>) -> bool {
         match expression.without_parentheses() {
-            Expression::Identifier(id) => match self.symbol_of(id) {
+            Expression::Identifier(id) => match symbol_of(self.scoping, id) {
                 Some(symbol) => {
                     sources.push(Holds::Window(symbol));
                     false
@@ -287,14 +282,16 @@ impl Windows<'_> {
             other if comes_from_a_path(other, &mut |id| self.note_path(id, sources)) => true,
             other => member_of(other).is_some_and(|(object, key)| match key {
                 Key::Other => self.holds_window(object, sources),
-                Key::Unknown(key) => self.key_text(key).is_some_and(|name| is_route(&name)),
+                Key::Unknown(key) => {
+                    key_text(key, self.scoping, self.consts).is_some_and(|name| is_route(&name))
+                }
                 Key::Name(_) => routes_through(key),
             }),
         }
     }
 
     fn note_path(&self, id: &IdentifierReference<'_>, sources: &mut Vec<Holds>) -> bool {
-        sources.extend(self.symbol_of(id).map(Holds::Path));
+        sources.extend(symbol_of(self.scoping, id).map(Holds::Path));
         false
     }
 
@@ -324,16 +321,6 @@ impl Windows<'_> {
         }
     }
 
-    fn key_text(&self, key: &Expression<'_>) -> Option<String> {
-        if let Some(text) = literal_text(key) {
-            return Some(text);
-        }
-        let Expression::Identifier(id) = key.without_parentheses() else {
-            return None;
-        };
-        self.consts.get(&self.symbol_of(id)?).cloned()
-    }
-
     fn add_value(&mut self, symbol: Option<SymbolId>, value: &Expression<'_>) {
         let Some(symbol) = symbol else {
             return;
@@ -352,7 +339,7 @@ impl Windows<'_> {
 
     fn add_target(&mut self, target: &AssignmentTargetMaybeDefault<'_>) {
         if let Some(AssignmentTarget::AssignmentTargetIdentifier(id)) = bound_target(target) {
-            self.add(self.symbol_of(id));
+            self.add(symbol_of(self.scoping, id));
         }
     }
 }
@@ -374,13 +361,13 @@ impl<'a> VisitJs<'a> for Windows<'_> {
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         if let AssignmentTarget::AssignmentTargetIdentifier(id) = &it.left {
-            self.add_value(self.symbol_of(id), &it.right);
+            self.add_value(symbol_of(self.scoping, id), &it.right);
         }
         walk_js::walk_assignment_expression(self, it);
     }
 
     fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
-        if is_route_key(&it.key, |key| self.key_text(key)) {
+        if is_route_key(&it.key, |key| key_text(key, self.scoping, self.consts)) {
             self.add(bound_symbol(&it.value));
         }
         walk_js::walk_binding_property(self, it);
@@ -390,7 +377,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
         &mut self,
         it: &AssignmentTargetPropertyProperty<'a>,
     ) {
-        if is_route_key(&it.name, |key| self.key_text(key)) {
+        if is_route_key(&it.name, |key| key_text(key, self.scoping, self.consts)) {
             self.add_target(&it.binding);
         }
         walk_js::walk_assignment_target_property_property(self, it);
@@ -401,7 +388,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
         it: &AssignmentTargetPropertyIdentifier<'a>,
     ) {
         if is_route(it.binding.name.as_str()) {
-            self.add(self.symbol_of(&it.binding));
+            self.add(symbol_of(self.scoping, &it.binding));
         }
         walk_js::walk_assignment_target_property_identifier(self, it);
     }
@@ -410,8 +397,7 @@ impl<'a> VisitJs<'a> for Windows<'_> {
 impl Scan<'_> {
     fn takes_from_a_path(&self, expression: &Expression<'_>) -> bool {
         comes_from_a_path(expression, &mut |id| {
-            self.symbol_of(id)
-                .is_some_and(|symbol| self.window_holds(Holds::Path(symbol)))
+            symbol_of(self.scoping, id).is_some_and(|symbol| self.window_holds(Holds::Path(symbol)))
         })
     }
 

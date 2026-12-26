@@ -49,7 +49,7 @@ struct Fresh<'s> {
     spoiled: FxHashSet<SymbolId>,
 }
 
-fn is_fresh(expression: &Expression<'_>) -> bool {
+pub(super) fn is_fresh(expression: &Expression<'_>) -> bool {
     matches!(
         expression.without_parentheses(),
         Expression::ObjectExpression(_)

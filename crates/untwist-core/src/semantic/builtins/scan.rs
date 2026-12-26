@@ -18,12 +18,15 @@ mod aliases;
 mod allow;
 mod audit;
 mod closed;
+mod definers;
 mod escapes;
 mod flow;
 mod fresh;
 mod functions;
+mod held;
 mod keys;
 mod modules;
+mod named;
 mod numeric;
 mod parts;
 mod reach;
@@ -37,6 +40,7 @@ pub use audit::audit_scans_for_tests;
 use audit::Outcome;
 #[cfg(feature = "test-hooks")]
 pub use audit::{take_built_facts_for_tests, wrong_numeric_shapes_for_tests};
+use definers::{names_a_definer, owns_a_definer};
 pub use flow::WindowFlow;
 
 use reach::{
@@ -210,13 +214,14 @@ impl Frame {
 
 struct Scan<'s> {
     program: &'s Program<'s>,
-    consts: OnceCell<keys::ConstKeys>,
+    consts: OnceCell<keys::Constants>,
     symbols: OnceCell<keys::SymbolKeys>,
     symbol_kept: OnceCell<bool>,
     functions: OnceCell<functions::FunctionBindings>,
     escaping: OnceCell<escapes::Escaping>,
     windows: OnceCell<windows::WindowLocals>,
     aliases: OnceCell<aliases::GlobalAliases>,
+    held: OnceCell<held::HeldNames>,
     closed: OnceCell<bool>,
     numeric: OnceCell<numeric::KeyBindings>,
     reached: RefCell<FxHashMap<usize, bool>>,
@@ -234,11 +239,13 @@ struct Scan<'s> {
     frames: Vec<Frame>,
     verdict: Builtins,
     promise_written: bool,
+    owner_written: bool,
     host_member: Option<usize>,
     window_escaped: bool,
     window_writes: Cell<bool>,
     any_name_written: Cell<bool>,
     names_written: RefCell<FxHashSet<String>>,
+    names_defined: FxHashSet<String>,
     store_writes: RefCell<FxHashSet<SymbolId>>,
     flow: bool,
     kept_value: Option<usize>,
@@ -460,6 +467,7 @@ impl<'s> Scan<'s> {
             escaping: OnceCell::new(),
             windows: OnceCell::new(),
             aliases: OnceCell::new(),
+            held: OnceCell::new(),
             closed: OnceCell::new(),
             numeric: OnceCell::new(),
             reached: RefCell::new(FxHashMap::default()),
@@ -477,11 +485,13 @@ impl<'s> Scan<'s> {
             frames: vec![Frame::of_program(program, module, local_top)],
             verdict: first_verdict(scoping, reliance, local_top),
             promise_written: false,
+            owner_written: false,
             host_member: None,
             window_escaped: false,
             window_writes: Cell::new(false),
             any_name_written: Cell::new(false),
             names_written: RefCell::new(FxHashSet::default()),
+            names_defined: FxHashSet::default(),
             store_writes: RefCell::new(FxHashSet::default()),
             flow: false,
             kept_value: None,
@@ -505,6 +515,9 @@ impl<'s> Scan<'s> {
 
     fn finish(mut self, settles: bool, complete: bool) -> Outcome {
         self.visit_program(self.program);
+        if self.owner_written && self.verdict == Builtins::Intact && names_a_definer(self.program) {
+            self.not_allowed();
+        }
         if settles {
             self.settle_window_flows();
         }
@@ -520,11 +533,13 @@ impl<'s> Scan<'s> {
 }
 
 impl Scan<'_> {
-    pub(super) fn const_key(&self, symbol: SymbolId) -> Option<String> {
+    fn constants(&self) -> &keys::Constants {
         self.consts
-            .get_or_init(|| keys::const_keys(self.program, self.scoping))
-            .get(&symbol)
-            .cloned()
+            .get_or_init(|| keys::constants(self.program, self.scoping))
+    }
+
+    pub(super) fn const_key(&self, symbol: SymbolId) -> Option<String> {
+        self.constants().keys.get(&symbol).cloned()
     }
 
     fn symbol_key(&self, key: &Expression<'_>) -> bool {
@@ -634,10 +649,7 @@ impl Scan<'_> {
         self.windows
             .get_or_init(|| {
                 self.record("windows");
-                let consts = self
-                    .consts
-                    .get_or_init(|| keys::const_keys(self.program, self.scoping));
-                windows::window_locals(self.program, self.scoping, consts)
+                windows::window_locals(self.program, self.scoping, &self.constants().keys)
             })
             .contains(holds)
     }
@@ -887,7 +899,23 @@ impl Scan<'_> {
         false
     }
 
+    fn judge_key_write(&mut self, object: &Expression<'_>, key: Option<&Expression<'_>>) -> bool {
+        let literal = key.and_then(literal_key);
+        let written = self.judge_write(object, literal);
+        let constant = key
+            .filter(|_| literal.is_none())
+            .and_then(|key| self.known_key(key));
+        if let Some(name) = constant {
+            self.owner_written |= owns_a_definer(&name);
+            if self.writes_reached(object, Some(&name)) {
+                self.aliased();
+            }
+        }
+        written
+    }
+
     fn judge_write(&mut self, object: &Expression<'_>, key: Option<&str>) -> bool {
+        self.owner_written |= key.is_some_and(owns_a_definer);
         if self.writes_member(object, key) {
             return true;
         }
@@ -903,7 +931,7 @@ impl Scan<'_> {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
             Some(MemberExpression::ComputedMemberExpression(member)) => {
-                self.judge_write(&member.object, literal_key(&member.expression))
+                self.judge_key_write(&member.object, Some(&member.expression))
             }
             _ => false,
         }
@@ -1048,27 +1076,7 @@ impl Scan<'_> {
             .any(|(owner, method)| *method == name && self.global_named(root, &[owner]))
     }
 
-    fn definer_like(&self, callee: &Expression<'_>) -> Option<&'static str> {
-        let (object, Key::Name(name)) = member_of(callee)? else {
-            return None;
-        };
-        let owner = match object.without_parentheses() {
-            Expression::Identifier(id) => id.name.as_str(),
-            other => match member_of(other)? {
-                (_, Key::Name(name)) => name,
-                _ => return None,
-            },
-        };
-        DEFINERS
-            .iter()
-            .find(|(definer, method)| *definer == owner && *method == name)
-            .map(|(_, method)| *method)
-    }
-
-    fn defines_on_window(&self, callee: &Expression<'_>, arguments: &[Argument<'_>]) -> bool {
-        let Some(method) = self.definer_like(callee) else {
-            return false;
-        };
+    fn defines_on_window(&self, method: &str, arguments: &[Argument<'_>]) -> bool {
         let mut parts = arguments.iter().map(Argument::as_expression);
         let Some(Some(target)) = parts.next() else {
             return false;
@@ -1085,8 +1093,7 @@ impl Scan<'_> {
         let Some(Some(target)) = parts.next() else {
             return true;
         };
-        let key = parts.next().flatten().and_then(literal_key);
-        self.judge_write(target, key)
+        self.judge_key_write(target, parts.next().flatten())
     }
 
     fn defines_a_plain_global(&self, call: &CallExpression<'_>) -> bool {
@@ -1094,8 +1101,7 @@ impl Scan<'_> {
         if !discarded || !self.is_definer(&call.callee) {
             return false;
         }
-        if !self
-            .definer_like(&call.callee)
+        if !definers::definer_named(&call.callee)
             .is_some_and(|method| KEYED_DEFINERS.contains(&method))
         {
             return false;
@@ -1141,7 +1147,7 @@ impl Scan<'_> {
         if self.writes_window_key(object, first) {
             self.not_allowed();
         }
-        self.judge_write(object, first.and_then(literal_key))
+        self.judge_key_write(object, first)
     }
 
     fn visit_unless_root(&mut self, expression: &Expression<'_>) {
@@ -1443,14 +1449,24 @@ impl<'a> VisitJs<'a> for Scan<'_> {
             self.visit_arguments(&it.arguments);
             return;
         }
-        if self.defines_on_window(&it.callee, &it.arguments) {
+        let definers = self.called_definers(it);
+        self.judge_named_definitions(it, &definers);
+        if definers
+            .iter()
+            .any(|method| self.defines_on_window(method, &it.arguments))
+        {
             self.not_allowed();
         }
-        if self.is_definer(&it.callee) && self.defines_on_promise(&it.arguments) {
+        if !definers.is_empty() && self.defines_on_promise(&it.arguments) {
             self.promise_written = true;
         }
-        let defines = self.is_definer(&it.callee) && self.defines_on_builtin(&it.arguments);
-        if (defines || self.legacy_definition(&it.callee, &it.arguments)) && self.stops_at_a_write()
+        let direct = self.is_definer(&it.callee);
+        let defines = (direct || !definers.is_empty()) && self.defines_on_builtin(&it.arguments);
+        if defines && !direct {
+            self.aliased();
+        }
+        if (defines && direct || self.legacy_definition(&it.callee, &it.arguments))
+            && self.stops_at_a_write()
         {
             return;
         }
@@ -1629,13 +1645,14 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         }
         let written = match it {
             SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => {
+                self.owner_written |= self.global_named(id, &["Object", REFLECT]);
                 self.global_named(id, self.reliance.roots) || self.global_named(id, &GLOBAL_OBJECTS)
             }
             SimpleAssignmentTarget::StaticMemberExpression(member) => {
                 self.judge_write(&member.object, Some(member.property.name.as_str()))
             }
             SimpleAssignmentTarget::ComputedMemberExpression(member) => {
-                self.judge_write(&member.object, literal_key(&member.expression))
+                self.judge_key_write(&member.object, Some(&member.expression))
             }
             SimpleAssignmentTarget::PrivateFieldExpression(_) => false,
             SimpleAssignmentTarget::TSAsExpression(_)
