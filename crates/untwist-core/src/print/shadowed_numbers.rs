@@ -5,6 +5,9 @@ use oxc_ast_visit::{walk, walk_mut, Visit, VisitMut};
 use oxc_span::Span;
 use oxc_syntax::number::NumberBase;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
+use oxc_syntax::scope::ScopeFlags;
+
+use super::eval_reach::{is_direct_eval, Reach};
 
 const NAMES: [&str; 2] = ["Infinity", "NaN"];
 
@@ -15,6 +18,7 @@ fn special(value: f64) -> bool {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Numbers {
     shadowed: bool,
+    evaluated: bool,
     literal: bool,
 }
 
@@ -31,8 +35,12 @@ impl Numbers {
         self.shadowed = true;
     }
 
-    pub fn needed(self) -> bool {
-        self.shadowed && self.literal
+    pub fn call(&mut self, call: &CallExpression<'_>) {
+        self.evaluated |= is_direct_eval(call);
+    }
+
+    pub fn needed(self, minify: bool) -> bool {
+        self.literal && (minify || self.shadowed || self.evaluated)
     }
 }
 
@@ -55,6 +63,11 @@ impl<'a> Visit<'a> for Scan {
         walk::walk_with_statement(self, it);
     }
 
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        self.numbers.call(it);
+        walk::walk_call_expression(self, it);
+    }
+
     fn visit_expression(&mut self, it: &Expression<'a>) {
         match it {
             Expression::NumericLiteral(literal) => self.numbers.literal(literal.value),
@@ -72,18 +85,26 @@ impl<'a> Visit<'a> for Scan {
     }
 }
 
-pub fn needed(program: &Program<'_>) -> bool {
+pub fn found_in(program: &Program<'_>) -> Numbers {
     let mut scan = Scan::default();
     scan.visit_program(program);
-    scan.numbers.needed()
+    scan.numbers
 }
 
 struct Rewrite<'a> {
     builder: AstBuilder<'a>,
-    computed_key: bool,
+    minify: bool,
+    reach: Reach,
+    changed: bool,
 }
 
 impl<'a> Rewrite<'a> {
+    fn inside(&mut self, reach: Reach, visit: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.reach, reach);
+        visit(self);
+        self.reach = outer;
+    }
+
     fn number(&self, span: Span, value: f64) -> Expression<'a> {
         Expression::new_numeric_literal(span, value, None, NumberBase::Decimal, &self.builder)
     }
@@ -107,12 +128,33 @@ impl<'a> Rewrite<'a> {
         }
         division
     }
+
+    fn spell_key(&mut self, key: &mut PropertyKey<'a>, computed: bool, reads: bool) {
+        let PropertyKey::NumericLiteral(literal) = key else {
+            return;
+        };
+        let spelled = self.reach.reached || (self.minify && !reads);
+        if computed || !spelled || !special(literal.value) {
+            return;
+        }
+        self.changed = true;
+        *key = self.named_key(literal.span, literal.value);
+    }
+
+    fn named_key(&self, span: Span, value: f64) -> PropertyKey<'a> {
+        if value == f64::NEG_INFINITY {
+            return PropertyKey::new_string_literal(span, "-Infinity", None, &self.builder);
+        }
+        let name = if value.is_nan() { "NaN" } else { "Infinity" };
+        PropertyKey::new_static_identifier(span, name, &self.builder)
+    }
 }
 
 impl<'a> VisitMut<'a> for Rewrite<'a> {
     fn visit_expression(&mut self, it: &mut Expression<'a>) {
         if let Expression::NumericLiteral(literal) = it {
-            if special(literal.value) {
+            if self.reach.reached && special(literal.value) {
+                self.changed = true;
                 *it = self.quotient(literal.span, literal.value);
             }
             return;
@@ -120,43 +162,86 @@ impl<'a> VisitMut<'a> for Rewrite<'a> {
         walk_mut::walk_expression(self, it);
     }
 
-    fn visit_property_key(&mut self, it: &mut PropertyKey<'a>) {
-        let computed = std::mem::replace(&mut self.computed_key, false);
-        if computed || !matches!(it, PropertyKey::NumericLiteral(_)) {
-            walk_mut::walk_property_key(self, it);
-        }
+    fn visit_function(&mut self, it: &mut Function<'a>, _: ScopeFlags) {
+        let strict = self.reach.strict_if(it.has_use_strict_directive());
+        let params = strict.within(|own| own.visit_formal_parameters(&it.params));
+        self.inside(params, |rewrite| {
+            rewrite.visit_formal_parameters(&mut it.params);
+            if let Some(body) = &mut it.body {
+                let reach = params.within(|own| own.visit_function_body(body));
+                rewrite.inside(reach, |rewrite| rewrite.visit_function_body(body));
+            }
+        });
+    }
+
+    fn visit_arrow_function_expression(&mut self, it: &mut ArrowFunctionExpression<'a>) {
+        let strict = self.reach.strict_if(it.has_use_strict_directive());
+        let params = strict.within(|own| own.visit_formal_parameters(&it.params));
+        self.inside(params, |rewrite| {
+            rewrite.visit_formal_parameters(&mut it.params);
+            let reach = params.within(|own| own.visit_arrow_function_body(&it.body));
+            rewrite.inside(reach, |rewrite| {
+                rewrite.visit_arrow_function_body(&mut it.body);
+            });
+        });
+    }
+
+    fn visit_class(&mut self, it: &mut Class<'a>) {
+        let strict = self.reach.strict_if(true);
+        self.inside(strict, |rewrite| walk_mut::walk_class(rewrite, it));
+    }
+
+    fn visit_assignment_target_property_property(
+        &mut self,
+        it: &mut AssignmentTargetPropertyProperty<'a>,
+    ) {
+        self.spell_key(&mut it.name, it.computed, false);
+        walk_mut::walk_assignment_target_property_property(self, it);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
-        self.computed_key = it.computed;
+        let reads = it.kind == PropertyKind::Init && !it.method;
+        self.spell_key(&mut it.key, it.computed, reads);
         walk_mut::walk_object_property(self, it);
     }
 
     fn visit_method_definition(&mut self, it: &mut MethodDefinition<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed, false);
         walk_mut::walk_method_definition(self, it);
     }
 
     fn visit_property_definition(&mut self, it: &mut PropertyDefinition<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed, false);
         walk_mut::walk_property_definition(self, it);
     }
 
     fn visit_accessor_property(&mut self, it: &mut AccessorProperty<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed, false);
         walk_mut::walk_accessor_property(self, it);
     }
 
     fn visit_binding_property(&mut self, it: &mut BindingProperty<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed, false);
         walk_mut::walk_binding_property(self, it);
     }
 }
 
-pub fn rewrite<'a>(program: &mut Program<'a>, allocator: &'a Allocator) {
+pub fn rewrite<'a>(
+    program: &mut Program<'a>,
+    allocator: &'a Allocator,
+    numbers: Numbers,
+    minify: bool,
+) -> bool {
+    let reach = match numbers.shadowed {
+        true => Reach::everywhere(),
+        false => Reach::of_program(program),
+    };
     let mut rewrite = Rewrite {
         builder: AstBuilder::new(allocator),
-        computed_key: false,
+        minify,
+        reach,
+        changed: false,
     };
     rewrite.visit_program(program);
+    rewrite.changed
 }

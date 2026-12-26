@@ -109,7 +109,9 @@ fixture that then joins the differential.
 
   The one-line text is the function printed Pretty with no comments, indent 0 and its line breaks
   removed, then reflowed to a fixed point, so a later pass never changes it. It is used only if
-  re-parsing it gives oxc's minified print of the original function (AST equality). Otherwise, as for
+  re-parsing it gives oxc's minified print of the original function (AST equality), or of that
+  function's print across lines parsed again (an infinite number is printed as the name `Infinity`,
+  `guard_numbers.rs`). Otherwise, as for
   a target holding a raw line break in a template literal, the function keeps today's lines and the
   note "a self-defending check that reads a function's own source survived, but that function holds
   a line break no one-line print can remove" is emitted. Applies in every Pretty mode, the conservative comparison mode
@@ -164,6 +166,18 @@ fixture that then joins the differential.
   resolves the word and prints it as the regex expects, or loses the check with the decoder, so the
   program ends normally (`printed_line_tests.rs`, `rnd003-n3--functions` of
   `tools/obfuscated/sweep.mjs`). 0.9.0 does the same.
+- **Known gap: a state check whose word function holds an infinite number is skipped, in both lanes.**
+  With `function () {return k("0x2", 1e999);}` as the word function the number is printed as `Infinity`,
+  and the line-break test is not recognised in the printed text. The test and the word function are both
+  printed across lines, so the test answers "several lines" and the check does not run. An input that
+  fails the check throws `RangeError: Invalid array length`, and its output ends normally. The two
+  functions always stay together, so an output cannot fail a check its input passes
+  (`placed_line_tests.rs`). 0.10.1 does the same.
+- **Known gap: a repeated infinite object key can change the key order.** Where no declaration
+  and no direct `eval` can bind `Infinity`, a plain key `1e999` is printed as the computed key
+  `[Infinity]`. V8 moves a repeated plain key behind a spread that sits between its two definitions, but not a computed one, so
+  `Object.keys({ ...{ b: 1 }, 1e999: 3, ...{ c: 1 }, 1e999: 2 })` is `b,c,Infinity` in the input and
+  `b,Infinity,c` in the output. The specification asks for the second order. 0.10.1 does the same.
 - **A G1 check whose read target would still print across lines passes the input through.**
   The G1 templates above are a recogniser, so a near-miss used to leave the target across lines
   and the output hung (javascript-obfuscator 5.10.1 with dead-code injection, R51-SD). Every input

@@ -1768,6 +1768,9 @@
   `tools/obfuscated/sweep.mjs --random 40` with seed 52 show it: under `--unsafe`, `pw008-n3--greeting` keeps a
   string array and self-defending code; in the default lane, `pw021-n3--objects` keeps machinery that `--unsafe`
   removes. Both outputs run like the input.
+- **Known gap: a few obfuscator.io files that read `x['constructor']` with a quoted key stay mostly encoded in the default lane.**
+  5 of 5,536 generated files (seeds 71 to 75 of `tools/obfuscated/sweep.mjs`). The output runs like the
+  input, and running untwist again on it decodes the file.
 - **Known gap: under `--unsafe`, a file with several console-disabling layers can print only part of the source's lines.**
   `--unsafe` judges each controller on its own. When one layer does not decode, it can remove another layer's console
   disable and keep that one's, and the program then prints lines until the kept block runs. 0.9.0 does the same.
