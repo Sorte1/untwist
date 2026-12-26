@@ -100,7 +100,14 @@ fn split_tree(out: &Path) -> bool {
     out.join("index.js").exists()
 }
 
-fn run_tree(node: &Path, out: &Path) -> Option<String> {
+fn printed(node: &Path, file: &Path) -> String {
+    let observed = run_with(node, &[], file)
+        .expect("run node")
+        .unwrap_or_else(|| panic!("node did not finish: {}", file.display()));
+    format!("{:?}\n{}", observed.exit, observed.stdout)
+}
+
+fn run_tree(node: &Path, out: &Path) -> String {
     let entry = match split_tree(out) {
         true => {
             std::fs::write(out.join("package.json"), PACKAGE).expect("package.json");
@@ -108,8 +115,7 @@ fn run_tree(node: &Path, out: &Path) -> Option<String> {
         }
         false => out.join("deobfuscated.js"),
     };
-    let observed = run_with(node, &[], &entry).expect("run node")?;
-    Some(format!("{:?}\n{}", observed.exit, observed.stdout))
+    printed(node, &entry)
 }
 
 #[test]
@@ -122,9 +128,7 @@ fn outer_wrapper_shapes_under_assumed_modules_run_like_the_bundle() {
     for row in rows() {
         let input = work.path().join(format!("{}.js", row.name));
         std::fs::write(&input, &row.source).expect("write input");
-        let expected = run_with(&node, &[], &input)
-            .expect("run node")
-            .map(|observed| format!("{:?}\n{}", observed.exit, observed.stdout));
+        let expected = printed(&node, &input);
         let out = work.path().join(format!("{}-out", row.name));
         let status = common::bin()
             .args(FLAGS)
@@ -181,7 +185,7 @@ const LANES: [&[&str]; 7] = [
 
 const REVIEW_INPUTS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/assume_review");
 
-fn tree_output(node: &Path, input: &Path, out: &Path, flags: &[&str]) -> Option<String> {
+fn tree_output(node: &Path, input: &Path, out: &Path, flags: &[&str]) -> String {
     let status = common::bin()
         .args(flags)
         .arg("-f")
@@ -214,9 +218,7 @@ fn review_inputs_run_like_the_bundle_in_every_lane() {
     let mut wrong = Vec::new();
     for input in &inputs {
         let name = input.file_stem().expect("stem").to_string_lossy();
-        let expected = run_with(&node, &[], input)
-            .expect("run node")
-            .map(|observed| format!("{:?}\n{}", observed.exit, observed.stdout));
+        let expected = printed(&node, input);
         for (lane, flags) in LANES.iter().enumerate() {
             let out = work.path().join(format!("{name}-{lane}"));
             let observed = tree_output(&node, input, &out, flags);

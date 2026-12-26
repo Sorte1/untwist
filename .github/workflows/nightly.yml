@@ -268,16 +268,19 @@ jobs:
         run: .github/scripts/release-only.sh run "$GROUP"
 
       - name: Install valgrind
-        if: matrix.group == 'untwist'
+        if: ${{ !cancelled() && matrix.group == 'untwist' }}
         run: sudo apt-get update -q && sudo apt-get install -y -q valgrind
 
       - name: Instruction limit for the 5 MB bundle
-        if: matrix.group == 'untwist'
+        if: ${{ !cancelled() && matrix.group == 'untwist' }}
         env:
           CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: ${{ github.workspace }}/tools/work-meter/callgrind.sh
           CARGO_BUILD_JOBS: "2"
           UNTWIST_WORK_METER: instructions
-        run: cargo test --release --locked -p untwist --test big_bundle -- --ignored --nocapture
+        run: |
+          set -o pipefail
+          cargo test --release --locked -p untwist --test big_bundle -- --ignored --nocapture | tee "$RUNNER_TEMP/limit.txt"
+          grep -q '^test result: ok\. 1 passed;' "$RUNNER_TEMP/limit.txt"
 
   generated-bundles:
     runs-on: ubuntu-24.04
