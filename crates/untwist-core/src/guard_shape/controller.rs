@@ -213,25 +213,41 @@ fn closes_skipping_declarations(rest: &[Statement<'_>], flag: &str, result: &str
 
 fn template_lists<'k, 'a>(statements: &'k [Statement<'a>]) -> Vec<&'k [Statement<'a>]> {
     let mut lists = Vec::new();
-    let mut pending = vec![statements];
-    while let Some(rest) = pending.pop() {
+    let mut pending = Vec::new();
+    let mut next = Some(statements);
+    while let Some(rest) = next {
         let Some((statement, after)) = rest.split_first() else {
+            next = pending.pop();
             continue;
         };
-        pending.push(after);
+        next = Some(after);
         match statement {
             _ if is_choice(statement) || !folded_hand_outs(statement).is_empty() => {
                 lists.push(rest);
             }
-            Statement::BlockStatement(block) => pending.push(&block.body),
+            Statement::BlockStatement(block) => {
+                pending.extend(unfinished(after));
+                next = Some(&block.body);
+            }
             Statement::IfStatement(branch) => {
-                pending.extend(branch.alternate.as_ref().map(branch_list));
-                pending.push(branch_list(&branch.consequent));
+                pending.extend(unfinished(after));
+                pending.extend(
+                    branch
+                        .alternate
+                        .as_ref()
+                        .map(branch_list)
+                        .and_then(unfinished),
+                );
+                next = Some(branch_list(&branch.consequent));
             }
             _ => {}
         }
     }
     lists
+}
+
+fn unfinished<'k, 'a>(statements: &'k [Statement<'a>]) -> Option<&'k [Statement<'a>]> {
+    (!statements.is_empty()).then_some(statements)
 }
 
 fn branch_list<'k, 'a>(branch: &'k Statement<'a>) -> &'k [Statement<'a>] {
@@ -351,4 +367,57 @@ fn is_forwarding_call(call: &CallExpression<'_>, caller: &str, callee: &str) -> 
             .callee
             .as_member_expression()
             .is_some_and(|member| !member.optional() && is_named(member.object(), callee))
+}
+
+#[cfg(test)]
+mod tests {
+    use oxc_allocator::Allocator;
+    use oxc_ast::ast::Statement;
+    use oxc_span::GetSpan;
+
+    use super::template_lists;
+    use crate::parse::parse_program;
+
+    fn found(body: &str) -> Vec<String> {
+        let alloc = Allocator::default();
+        let source = format!("function f() {{{body}}}");
+        let parsed = parse_program(&alloc, &source);
+        let [Statement::FunctionDeclaration(function)] = parsed.program.body.as_slice() else {
+            panic!("{source}");
+        };
+        let statements = &function.body.as_ref().unwrap().statements;
+        template_lists(statements)
+            .iter()
+            .map(|list| {
+                let from = list[0].span().start as usize;
+                let to = list[list.len() - 1].span().end as usize;
+                source[from..to].to_string()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn choices_are_listed_in_the_order_the_body_runs() {
+        let body = "if (a) {var x = p ? q : r;x();} else if (b) {y = p ? q : r;} else {z();}\
+                    {{var k = p ? q : r;}}\
+                    if (c) return u = p ? q : r, f = 0, u;\
+                    last = p ? q : r;end();";
+        assert_eq!(
+            found(body),
+            [
+                "var x = p ? q : r;x();",
+                "y = p ? q : r;",
+                "var k = p ? q : r;",
+                "return u = p ? q : r, f = 0, u;",
+                "last = p ? q : r;end();",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_body_without_a_choice_lists_nothing() {
+        for body in ["", "a();", "if (a) {b();} else {}", "{{}}return a ? b : c;"] {
+            assert!(found(body).is_empty(), "{body}");
+        }
+    }
 }

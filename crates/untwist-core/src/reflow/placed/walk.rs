@@ -124,8 +124,8 @@ impl<'a> Placer<'a> {
         }
     }
 
-    fn note_candidate(&mut self, function: &Function<'a>) {
-        if !self.candidate && may_be_a_guard(function) && read_target(function).is_some() {
+    fn note_candidate(&mut self) {
+        if !self.candidate {
             self.candidate = true;
             self.events.push(Event::Candidate);
         }
@@ -147,12 +147,16 @@ impl<'a> Placer<'a> {
     }
 
     fn settle_handed_out(&mut self, function: &Function<'a>) {
-        if self.pending.is_some() {
+        if self.pending.is_some() && self.candidate {
             return;
         }
-        if let Some(target) = handed_out(function) {
+        let Some(target) = handed_out(function) else {
+            return;
+        };
+        if self.pending.is_none() {
             self.hold(target);
         }
+        self.note_candidate();
     }
 
     fn hold(&mut self, target: &Function<'a>) {
@@ -245,7 +249,6 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         self.settle_handed_out(it);
         let target = self.pending_target(it);
-        self.note_candidate(it);
         self.name(it, target);
         walk_js_mut::walk_function(self, it, flags);
         if target {
@@ -298,10 +301,7 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
     fn visit_object_expression(&mut self, it: &mut ObjectExpression<'a>) {
         if self.pending.is_none() {
             if let Some(target) = holder_read_target(it) {
-                if !self.candidate {
-                    self.candidate = true;
-                    self.events.push(Event::Candidate);
-                }
+                self.note_candidate();
                 let compacted = self.compacts(target);
                 self.pending = Some(Pending {
                     target: std::ptr::from_ref(target),
