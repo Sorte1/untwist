@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { compare, engineOrder, random, randomLiteral, specOrder, text, v8Order } from "./literals.mjs";
+import { HELPERS, helperCall, SHOW } from "./helpers.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -12,6 +13,7 @@ const { values } = parseArgs({
     untwist: { type: "string" },
     args: { type: "string", default: "" },
     rows: { type: "string" },
+    helpers: { type: "boolean", default: false },
   },
 });
 const seeds = Array.from({ length: Number(values.seeds) }, (_, index) => index + 1);
@@ -35,13 +37,32 @@ function rewritten(program, folder) {
   return execFileSync(values.untwist, args, { encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
 }
 
+function programOf(inputs) {
+  const makers = inputs.map((input) => `(S, Q) => show(${values.helpers ? input : `(${input})`})`);
+  return `"use strict";${values.helpers ? HELPERS : ""}${SHOW}globalThis.orders = [\n${makers.join(",\n")}\n].map((make) => { try { return make({ b: 1, d: 2 }, { a: 3, c: 4 }); } catch (error) { return error.name; } });\n`;
+}
+
+function inputsOf(seed) {
+  const pick = random(seed);
+  return Array.from({ length: count }, () => (values.helpers ? helperCall(pick, 3) : text(randomLiteral(pick))));
+}
+
+function ordersOf(program) {
+  (0, eval)(`(function () {${program}}).call(undefined)`);
+  return globalThis.orders;
+}
+
 function checkOutput(seed, folder) {
-  const inputs = literals(seed, count).map(text);
-  const program = `globalThis.orders = [\n${inputs.map((literal) => `() => (${literal})`).join(",\n")}\n].map((make) => Reflect.ownKeys(make()).join());\n`;
-  (0, eval)(rewritten(program, folder));
-  const wrong = inputs.filter((literal, index) => engineOrder(literal) !== globalThis.orders[index]);
-  console.log(`seed ${seed} output: ${count - wrong.length} of ${count} in the input's order`, ...wrong.slice(0, 3));
-  return globalThis.orders.length === count && wrong.length === 0;
+  const inputs = inputsOf(seed);
+  const program = programOf(inputs);
+  const expected = ordersOf(program);
+  const output = rewritten(program, folder);
+  const actual = ordersOf(output);
+  const wrong = inputs.filter((_, index) => expected[index] !== actual[index]);
+  const left = output.match(/__(assign|spreadValues|spreadProps)\(/g)?.length ?? 0;
+  const calls = program.match(/__(assign|spreadValues|spreadProps)\(/g)?.length ?? 0;
+  console.log(`seed ${seed} output: ${count - wrong.length} of ${count} as the input, helper calls ${calls} -> ${left}`, ...wrong.slice(0, 3));
+  return actual.length === count && wrong.length === 0;
 }
 
 function checkOutputs() {

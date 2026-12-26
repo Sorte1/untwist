@@ -7,6 +7,8 @@ when a plain key is repeated or is an accessor. `literals.mjs` holds that rule a
   random literals. It also runs in Bun and Deno.
 - `node tools/key-order/run.mjs --untwist <binary> --count 5000` compares the key order of the
   output with the input's. `--args=--unsafe` passes options on.
+- `--helpers --args=--unsafe` does the same for random nested `__assign`, `__spreadValues` and
+  `__spreadProps` calls, and compares the values too.
 - `node tools/key-order/run.mjs --rows 400 > crates/untwist/tests/data/v8_key_order.tsv` writes
   the fixed set `repeated_key_order.rs` reads.
 
