@@ -331,6 +331,11 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
         self.seen.numbers.literal(it.value);
     }
 
+    fn visit_call_expression(&mut self, it: &mut CallExpression<'a>) {
+        self.seen.numbers.call(it);
+        walk_js_mut::walk_call_expression(self, it);
+    }
+
     fn visit_jsx_element(&mut self, it: &mut JSXElement<'a>) {
         self.seen.jsx = true;
         walk_js_mut::walk_jsx_element(self, it);

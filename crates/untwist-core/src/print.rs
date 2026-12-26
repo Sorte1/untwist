@@ -10,6 +10,7 @@ use oxc_sourcemap::{OwnedSourceMap, SourceMap};
 
 use crate::reflow::{reflow, LineTests};
 
+mod eval_reach;
 mod jsx_parens;
 mod shadowed_numbers;
 
@@ -44,13 +45,13 @@ fn options(style: PrintStyle) -> CodegenOptions {
     }
 }
 
-fn may_shadow_numbers(code: &str, program: &Program<'_>, known: Option<Seen>) -> bool {
+fn numbers_to_spell(code: &str, program: &Program<'_>, known: Option<Seen>) -> Option<Numbers> {
     let names = |name: &str| memchr::memmem::find(code.as_bytes(), name.as_bytes()).is_some();
-    (names("Infinity") || names("NaN"))
-        && known.map_or_else(
-            || shadowed_numbers::needed(program),
-            |seen| seen.numbers.needed(),
-        )
+    if !names("Infinity") && !names("NaN") {
+        return None;
+    }
+    let numbers = known.map_or_else(|| shadowed_numbers::found_in(program), |seen| seen.numbers);
+    numbers.needed().then_some(numbers)
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
@@ -66,21 +67,20 @@ fn built(
     known: Option<Seen>,
 ) -> (String, Option<OwnedSourceMap>) {
     let printed = Codegen::new().with_options(options.clone()).build(program);
-    let shadowed = may_shadow_numbers(&printed.code, program, known);
+    let numbers = numbers_to_spell(&printed.code, program, known);
     let jsx = known.map_or_else(
         || jsx_parens::in_program(&printed.code, program),
         |seen| seen.jsx,
     );
-    if !shadowed && !jsx {
+    if numbers.is_none() && !jsx {
         return owned(printed);
     }
     let allocator = Allocator::default();
     let mut safe = program.clone_in(&allocator);
-    if shadowed {
-        shadowed_numbers::rewrite(&mut safe, &allocator);
-    }
+    let spelled =
+        numbers.is_some_and(|numbers| shadowed_numbers::rewrite(&mut safe, &allocator, numbers));
     let parenthesized = jsx && jsx_parens::add_to_program(&mut safe, &allocator, options.minify);
-    if !shadowed && !parenthesized {
+    if !spelled && !parenthesized {
         return owned(printed);
     }
     owned(Codegen::new().with_options(options).build(&safe))
