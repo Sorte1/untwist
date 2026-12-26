@@ -10,6 +10,10 @@ This release makes output more reliable. More layered obfuscator.io files decode
 of output no longer hang, and the default lane sees more ways to replace a built-in. There are no new
 options and no changes to the API.
 
+In a test on 7,732 generated obfuscator.io files shortly before the release, no output printed wrong
+text. Not all of them decode: 63 outputs still hold obfuscator code under `--unsafe`, and most do in the
+default lane, which only removes what it can prove safe to remove.
+
 ### Fixed
 
 obfuscator.io output that did not decode fully:
