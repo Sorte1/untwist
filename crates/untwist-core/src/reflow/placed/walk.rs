@@ -11,6 +11,7 @@ use super::super::guards::{
     fixed_point_text, guard_candidate, handed_out, holds_a_line_terminator, may_hold_a_guard,
     statement_guard, GuardRecord,
 };
+use super::super::line_tests::{spelled_tests, tests_in, Joined};
 use crate::guard_shape::{holder_read_target, may_be_a_guard, read_target};
 use crate::print::Seen;
 use crate::print::{function_text, pretty_function_text};
@@ -43,6 +44,55 @@ pub(super) struct Doubt {
     pub(super) unbroken: bool,
 }
 
+struct Test<'a> {
+    target: *const Function<'a>,
+    joined: String,
+}
+
+#[derive(Default)]
+struct Tests<'a> {
+    seen: usize,
+    waiting: Vec<Test<'a>>,
+    placed: usize,
+    uncertain: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settled {
+    Yes,
+    No,
+    Contradicted,
+}
+
+impl<'a> Tests<'a> {
+    fn wait(&mut self, functions: [&Function<'a>; 2], joined: Joined) {
+        let texts = functions.into_iter().zip(joined);
+        self.waiting.extend(texts.filter_map(|(target, joined)| {
+            joined.map(|joined| Test {
+                target: std::ptr::from_ref(target),
+                joined,
+            })
+        }));
+    }
+
+    fn take(&mut self, function: &Function<'a>) -> Option<String> {
+        let at = self
+            .waiting
+            .iter()
+            .position(|test| std::ptr::eq(test.target, function))?;
+        Some(self.waiting.swap_remove(at).joined)
+    }
+
+    fn settled(&self, printed: &str) -> Settled {
+        let alike = !self.uncertain && self.waiting.is_empty();
+        match alike && spelled_tests(printed) == self.seen {
+            true => Settled::Yes,
+            false if self.placed == 0 => Settled::No,
+            false => Settled::Contradicted,
+        }
+    }
+}
+
 struct Pending<'a> {
     target: *const Function<'a>,
     compacted: Option<String>,
@@ -58,6 +108,9 @@ pub(super) struct Placer<'a> {
     candidate: bool,
     method: bool,
     pending: Option<Pending<'a>>,
+    source: &'a str,
+    arrays: usize,
+    tests: Tests<'a>,
     pub(super) seen: Seen,
 }
 
@@ -109,7 +162,7 @@ fn printed_by_its_keyword(function: &Function<'_>) -> bool {
 }
 
 impl<'a> Placer<'a> {
-    pub(super) fn new(alloc: &'a Allocator) -> Self {
+    pub(super) fn new(alloc: &'a Allocator, source: &'a str) -> Self {
         Placer {
             alloc,
             shapes: Vec::new(),
@@ -120,6 +173,9 @@ impl<'a> Placer<'a> {
             candidate: false,
             method: false,
             pending: None,
+            source,
+            arrays: 0,
+            tests: Tests::default(),
             seen: Seen::default(),
         }
     }
@@ -189,13 +245,41 @@ impl<'a> Placer<'a> {
             .is_some_and(|pending| std::ptr::eq(pending.target, function))
     }
 
-    fn name(&mut self, function: &mut Function<'a>, target: bool) {
+    pub(super) fn tests_settled(&self, printed: &str) -> Settled {
+        self.tests.settled(printed)
+    }
+
+    fn in_a_compacted_guard(&self) -> bool {
+        self.pending
+            .as_ref()
+            .is_some_and(|pending| pending.compacted.is_some())
+    }
+
+    fn note_tests(&mut self, statements: &[Statement<'a>]) {
+        for found in tests_in(statements) {
+            self.tests.seen += 1;
+            if self.in_a_compacted_guard() {
+                continue;
+            }
+            match found.joined(self.source) {
+                Some(joined) if self.arrays == 0 || joined == Joined::default() => {
+                    self.tests.wait(found.functions, joined);
+                }
+                _ => self.tests.uncertain = true,
+            }
+        }
+    }
+
+    fn joined_test(&mut self, function: &Function<'a>) -> Option<String> {
+        if self.tests.waiting.is_empty() {
+            return None;
+        }
+        let joined = self.tests.take(function)?;
+        (!self.in_a_compacted_guard()).then_some(joined)
+    }
+
+    fn name(&mut self, function: &mut Function<'a>, compacted: bool) {
         let method = std::mem::take(&mut self.method);
-        let compacted = target
-            && self
-                .pending
-                .as_ref()
-                .is_some_and(|pending| pending.compacted.is_some());
         if method || !printed_by_its_keyword(function) {
             self.doubt.target |= compacted;
             return;
@@ -208,17 +292,21 @@ impl<'a> Placer<'a> {
             return;
         };
         if let Some(text) = pending.compacted {
-            let prefix = if function.r#async {
-                "async function "
-            } else {
-                "function "
-            };
-            self.targets.push(Target {
-                text,
-                prefix,
-                printed: pretty_function_text(function),
-            });
+            self.push_target(function, text);
         }
+    }
+
+    fn push_target(&mut self, function: &Function<'a>, text: String) {
+        let prefix = if function.r#async {
+            "async function "
+        } else {
+            "function "
+        };
+        self.targets.push(Target {
+            text,
+            prefix,
+            printed: pretty_function_text(function),
+        });
     }
 }
 
@@ -249,11 +337,27 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
     fn visit_function(&mut self, it: &mut Function<'a>, flags: ScopeFlags) {
         self.settle_handed_out(it);
         let target = self.pending_target(it);
-        self.name(it, target);
+        let test = self.joined_test(it);
+        let compacted = target && self.in_a_compacted_guard();
+        self.name(it, compacted || test.is_some());
         walk_js_mut::walk_function(self, it, flags);
         if target {
             self.finish_target(it);
         }
+        if let Some(joined) = test {
+            self.tests.placed += 1;
+            self.push_target(it, joined);
+        }
+    }
+
+    fn visit_function_body(&mut self, it: &mut FunctionBody<'a>) {
+        self.note_tests(&it.statements);
+        walk_js_mut::walk_function_body(self, it);
+    }
+
+    fn visit_block_statement(&mut self, it: &mut BlockStatement<'a>) {
+        self.note_tests(&it.body);
+        walk_js_mut::walk_block_statement(self, it);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
@@ -278,7 +382,9 @@ impl<'a> VisitJsMut<'a> for Placer<'a> {
         let index = self.shapes.len();
         self.shapes.push(shape(it));
         self.events.push(Event::Enter);
+        self.arrays += 1;
         walk_js_mut::walk_array_expression(self, it);
+        self.arrays -= 1;
         self.events.push(Event::Exit(index));
     }
 

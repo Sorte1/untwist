@@ -18,14 +18,14 @@ pub(super) struct CheckerRun<'k> {
 pub(super) fn state_word<'k, 'a>(
     before: &'k [Statement<'a>],
     run: &CheckerRun<'_>,
-) -> Option<&'k Function<'a>> {
-    let (constructor, methods, stored) = checked_state(before, run)?;
+) -> Option<(usize, &'k Function<'a>)> {
+    let (index, constructor, methods, stored) = checked_state(before, run)?;
     let only_called = !mentions_besides_storing(constructor, stored.param)
         && only_calls_the_slot(&methods, stored.slot);
-    only_called.then_some(stored.word)
+    only_called.then_some((index, stored.word))
 }
 
-type Checked<'k, 'a> = (&'k Function<'a>, Vec<Method<'k, 'a>>, Stored<'k, 'a>);
+type Checked<'k, 'a> = (usize, &'k Function<'a>, Vec<Method<'k, 'a>>, Stored<'k, 'a>);
 
 fn checked_state<'k, 'a>(
     before: &'k [Statement<'a>],
@@ -41,7 +41,7 @@ fn checked_state<'k, 'a>(
         .collect::<Option<_>>()?;
     let (_, check) = only_method(&methods, &run.method)?;
     let stored = state_checker(constructor, check, run.decoder)?;
-    Some((constructor, methods, stored))
+    Some((index, constructor, methods, stored))
 }
 
 fn only_method<'m, 'k, 'a>(methods: &'m [Method<'k, 'a>], key: &str) -> Option<&'m Method<'k, 'a>> {

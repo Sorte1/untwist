@@ -8,8 +8,9 @@ use super::settle;
 use super::state_checker::{state_word, CheckerRun};
 use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
-use crate::print::compact_function_text;
+use crate::print::{compact_function_text, statements_text};
 use crate::text;
+use crate::visible::holds_a_respelled_character;
 use crate::visit_js::{walk_js, VisitJs};
 
 const BREAK: &str = "\n";
@@ -83,23 +84,115 @@ fn one_line_text(code: &str, function: &Function<'_>) -> Option<Guard> {
     Some((start, end, text))
 }
 
+pub(super) struct Found<'k, 'a> {
+    pub(super) functions: [&'k Function<'a>; 2],
+    region: &'k [Statement<'a>],
+    shadowed: bool,
+}
+
+pub(super) type Joined = [Option<String>; 2];
+
+pub(super) fn tests_in<'k, 'a>(
+    statements: &'k [Statement<'a>],
+) -> impl Iterator<Item = Found<'k, 'a>> {
+    statements
+        .iter()
+        .enumerate()
+        .filter_map(move |(index, statement)| test_at(statements, index, statement))
+}
+
+fn test_at<'k, 'a>(
+    statements: &'k [Statement<'a>],
+    index: usize,
+    statement: &'k Statement<'a>,
+) -> Option<Found<'k, 'a>> {
+    let Statement::IfStatement(branch) = statement else {
+        return None;
+    };
+    let (function, run) = guarded_check(branch)?;
+    let (from, word) = state_word(&statements[..index], &run)?;
+    Some(Found {
+        functions: [word, function],
+        region: &statements[from..=index],
+        shadowed: statements[..from]
+            .iter()
+            .any(|earlier| declares(earlier, run.checker)),
+    })
+}
+
+fn declares(statement: &Statement<'_>, name: &str) -> bool {
+    let Statement::VariableDeclaration(declaration) = statement else {
+        return false;
+    };
+    declaration
+        .declarations
+        .iter()
+        .flat_map(|declarator| declarator.id.get_binding_identifiers())
+        .any(|id| id.name == name)
+}
+
+fn is_printed_by_its_keyword(function: &Function<'_>) -> bool {
+    function.id.is_none() && !function.generator && !function.declare
+}
+
+impl Found<'_, '_> {
+    pub(super) fn joined(&self, source: &str) -> Option<Joined> {
+        let joins = self
+            .functions
+            .map(|function| was_on_one_line(source, function.span));
+        if joins == [false, false] {
+            return Some(Joined::default());
+        }
+        let plain = self
+            .functions
+            .iter()
+            .all(|function| is_printed_by_its_keyword(function));
+        if self.shadowed || !plain {
+            return None;
+        }
+        let printed = format!("(function () {{\n{}}});", statements_text(self.region));
+        (!holds_a_respelled_character(&printed)).then_some(())?;
+        self.read_back(&printed, joins)
+    }
+
+    fn read_back(&self, printed: &str, joins: [bool; 2]) -> Option<Joined> {
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, printed);
+        if has_error(&parsed.diagnostics) {
+            return None;
+        }
+        let [Statement::ExpressionStatement(only)] = parsed.program.body.as_slice() else {
+            return None;
+        };
+        let Expression::FunctionExpression(wrapper) = &only.expression else {
+            return None;
+        };
+        let statements = wrapper.body.as_ref()?.statements.as_slice();
+        let mut found = tests_in(statements);
+        let read = found.next().filter(|_| found.next().is_none())?;
+        let whole = statements.len() == self.region.len() && read.region.len() == statements.len();
+        whole.then(|| {
+            let [word, function] = read.functions;
+            [(word, joins[0]), (function, joins[1])].map(|(function, joins)| {
+                let (_, _, text) = one_line_text(printed, function).filter(|_| joins)?;
+                Some(text)
+            })
+        })
+    }
+}
+
+pub(super) fn spelled_tests(printed: &str) -> usize {
+    text::positions(printed, PRINTED_TEST).count()
+}
+
 struct Tests<'n> {
     note: &'n mut dyn FnMut(&Function<'_>),
 }
 
 impl Tests<'_> {
     fn search(&mut self, statements: &[Statement<'_>]) {
-        for (index, statement) in statements.iter().enumerate() {
-            let Statement::IfStatement(branch) = statement else {
-                continue;
-            };
-            let Some((function, run)) = guarded_check(branch) else {
-                continue;
-            };
-            if let Some(word) = state_word(&statements[..index], &run) {
-                (self.note)(word);
-                (self.note)(function);
-            }
+        for found in tests_in(statements) {
+            found.functions.into_iter().for_each(&mut *self.note);
         }
     }
 }
