@@ -52,13 +52,22 @@ console method lists, the domain list, call controllers, the global-object gette
 
 - `--unsafe` passes when the output prints what the source prints and nothing is left. An output
   that does not print what the source prints, but does with the console methods made read-only,
-  fails as `console-disable-left`: the console-disable protection it kept still silences it.
+  fails as `console-disable-left`: the console-disable protection it kept still silences it. An
+  output that prints it but never exits, like its input, fails as `machinery-left`.
 - The default lane passes when the output prints what the source or the obfuscated file prints and
   nothing is left, or when something is left and a note from a machinery pass names the premise it
   was kept for (code that may hold the global object, code from text, a replaced built-in, the
   outside-code premise, a self-defending check that would hang the reformatted output).
   `summary.json` counts those as `kept`. A bare "decoder machinery kept" or "a reference survives"
   note does not count.
+- When a silenced file and its default output end differently (one runs out of heap or time), both
+  are compared again with the console methods read-only. The output passes only when both then print
+  what the source prints and end as they should, and its own normal run ends too.
+- A default lane is `not-judged`, which is neither a pass nor a failure, as `neither-ends` when
+  neither normal run ends, as `input-differs` when the input does not print the source's text with
+  the console methods read-only, and as `output-too-slow` when the output uses up the CPU budget in
+  the middle of the right text and the input needed more than a third of that budget itself.
+  `summary.json` counts these as `notJudged`, with the count of each reason, and `--expect` names them.
 
 Build Untwist and run the whole sweep inside one run slot:
 
@@ -78,7 +87,10 @@ a case fails in a lane that `FILE` does not list (and names the listed ones that
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
 harness error, and when a listed case did not run (a case listed as `obfuscated-too-slow` needs more
 than a third of the CPU budget, so either outcome is fine, but when it runs both lanes are judged); `--write-expect FILE` writes the allowed
-failures and skips from the run. `--obfuscator NAME` runs the sweep on another pinned package
+failures and skips from the run. `--inputs DIR` keeps the node runs of the obfuscated files
+in `DIR` and uses them again, so two binaries are compared against the same input result; an entry
+counts only for the same file, expected output, node version, preloads, heap, time limits and sweep
+code. `--obfuscator NAME` runs the sweep on another pinned package
 (`javascript-obfuscator-5.11` for 5.11.0; the default and the EXPECT list are
 `javascript-obfuscator-5`, 5.9.1). `tools/obfuscated/EXPECT` is the list the
 nightly workflow checks against. Node runs get a 96 MB heap and
