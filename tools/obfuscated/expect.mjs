@@ -1,4 +1,4 @@
-import { LISTED_BUDGET_SHARE } from "./judge.mjs";
+import { LISTED_BUDGET_SHARE, passedInRerun } from "./judge.mjs";
 
 const LANE_NAMES = ["default", "unsafe"];
 const NOT_JUDGED = "not-judged:";
@@ -15,6 +15,12 @@ function lanesWith(rows, verdict) {
 
 function unjudgedLanes(rows) {
   return lanesWith(rows, "not-judged").map(({ key, reason }) => ({ key, reason: `${NOT_JUDGED}${reason}` }));
+}
+
+function rerunPasses(rows) {
+  return rows
+    .filter((row) => row.verdict === "ran")
+    .flatMap((row) => LANE_NAMES.filter((lane) => passedInRerun(row.lanes[lane])).map((lane) => `passed only in the rerun (${row.lanes[lane].retried}): ${row.id} ${lane}`));
 }
 
 function skipped(rows) {
@@ -90,6 +96,7 @@ export function compareExpect({ text, rows, planned, complete }) {
   const skips = skipChanges(listed, rows);
   const missing = missingCases({ listed, rows, planned, complete });
   const lines = [
+    ...rerunPasses(rows),
     ...lanes.fixed.map(({ key }) => `now passes (remove from EXPECT): ${key}`),
     ...skips.nowRuns.map((key) => `now runs (remove from EXPECT): ${key}`),
     ...lanes.unexpected.map(({ key, reason }) => `REGRESSION: ${key} ${reason ?? ""}${listedAs(key)}`),
