@@ -1,16 +1,23 @@
+use std::borrow::Cow;
+
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
+use rustc_hash::FxHashSet;
+use untwist_core::ast_util::prop::prop_name;
 use untwist_core::pass::{Cx, Safety};
+
+use crate::key_order::{
+    add_brackets, brackets_v8_needs_for_the_helper_order, sets_prototype, Comparisons, Source,
+};
 
 use super::define_chain;
 use super::identify::Table;
 use super::shapes::Kind;
 use super::spread::{shape, Gate};
 use super::values::{
-    into_inner, is_inert, is_skipped_source, is_string_like, sets_prototype, take_arguments,
-    uses_super,
+    into_inner, is_inert, is_skipped_source, is_string_like, take_arguments, uses_super,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,6 +192,107 @@ fn define_action(source: &Expression<'_>, table: &Table, scoping: &Scoping) -> O
     }
 }
 
+fn chain_keys<'k, 'a>(expression: &'k Expression<'a>) -> Vec<&'k Expression<'a>> {
+    let Expression::CallExpression(call) = expression.without_parentheses() else {
+        return Vec::new();
+    };
+    let mut parts = call.arguments.iter().filter_map(Argument::as_expression);
+    let mut keys = parts.next().map(chain_keys).unwrap_or_default();
+    keys.extend(parts.next());
+    keys
+}
+
+fn source_of<'k, 'a>(action: Action, source: &'k Expression<'a>) -> Option<Source<'k, 'a>> {
+    match (action, source.without_parentheses()) {
+        (Action::Skip, _) => None,
+        (Action::Inline, Expression::ObjectExpression(object)) => {
+            Some(Source::Members(&object.properties))
+        }
+        (Action::Chain, chain) => Some(Source::Definitions(chain_keys(chain))),
+        _ => Some(Source::Copied),
+    }
+}
+
+type AccessorNames<'k> = FxHashSet<Option<Cow<'k, str>>>;
+
+#[derive(Default)]
+struct Accessors<'k> {
+    getters: AccessorNames<'k>,
+    setters: AccessorNames<'k>,
+}
+
+fn may_hold(names: &AccessorNames<'_>, name: &Option<Cow<'_, str>>) -> bool {
+    names.contains(name) || names.contains(&None) || (name.is_none() && !names.is_empty())
+}
+
+impl<'k> Accessors<'k> {
+    fn of(members: &'k [ObjectPropertyKind<'_>]) -> Self {
+        let mut accessors = Self::default();
+        for member in members {
+            let ObjectPropertyKind::ObjectProperty(property) = member else {
+                continue;
+            };
+            let names = match property.kind {
+                PropertyKind::Init => continue,
+                PropertyKind::Get => &mut accessors.getters,
+                PropertyKind::Set => &mut accessors.setters,
+            };
+            names.insert(prop_name(&property.key));
+        }
+        accessors
+    }
+
+    fn may_pair_with(&self, later: &Self) -> bool {
+        later
+            .getters
+            .iter()
+            .any(|name| may_hold(&self.setters, name))
+            || later
+                .setters
+                .iter()
+                .any(|name| may_hold(&self.getters, name))
+    }
+
+    fn extend(&mut self, later: Self) {
+        self.getters.extend(later.getters);
+        self.setters.extend(later.setters);
+    }
+}
+
+fn joins_replaced_accessors(written: &[Source<'_, '_>]) -> bool {
+    let mut earlier = Accessors::default();
+    for source in written {
+        let Source::Members(members) = source else {
+            continue;
+        };
+        let own = Accessors::of(members);
+        if earlier.may_pair_with(&own) {
+            return true;
+        }
+        earlier.extend(own);
+    }
+    false
+}
+
+fn written_sources<'k, 'a>(
+    call: &'k CallExpression<'a>,
+    actions: &[Action],
+) -> Vec<Source<'k, 'a>> {
+    let mut arguments = call.arguments.iter().filter_map(Argument::as_expression);
+    let target = arguments
+        .next()
+        .and_then(|target| source_of(Action::Inline, target));
+    target
+        .into_iter()
+        .chain(
+            actions
+                .iter()
+                .zip(arguments)
+                .filter_map(|(action, source)| source_of(*action, source)),
+        )
+        .collect()
+}
+
 fn plan(call: &CallExpression<'_>, kind: Kind, table: &Table, scoping: &Scoping) -> Option<Plan> {
     let semantics = semantics(kind);
     let arguments: Vec<&Expression<'_>> = call
@@ -278,9 +386,9 @@ fn label(kind: Kind) -> &'static str {
 
 pub fn spread<'a>(
     node: &mut Expression<'a>,
-    kind: Kind,
-    table: &Table,
+    (kind, table): (Kind, &Table),
     gate: &Gate<'_>,
+    comparisons: &mut Comparisons,
     cx: &mut Cx<'a, '_>,
 ) -> Option<&'static str> {
     let Expression::CallExpression(call) = &*node else {
@@ -290,6 +398,11 @@ pub fn spread<'a>(
     if !gate.allows(plan.safety) {
         return None;
     }
+    let written = written_sources(call, &plan.actions);
+    if joins_replaced_accessors(&written) {
+        return None;
+    }
+    let brackets = brackets_v8_needs_for_the_helper_order(&written, comparisons)?;
     let (span, arguments) = take_arguments(node, cx)?;
     let mut arguments = arguments.into_iter();
     let mut members = members_of(arguments.next()?, cx);
@@ -303,6 +416,7 @@ pub fn spread<'a>(
             }
         }
     }
+    add_brackets(&mut members, &brackets, cx);
     *node = Expression::new_object_expression(span, members, cx);
     Some(shape(label(kind), plan.safety))
 }

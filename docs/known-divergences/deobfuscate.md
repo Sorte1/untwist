@@ -1771,6 +1771,9 @@
 - **Known gap: a few obfuscator.io files that read `x['constructor']` with a quoted key stay mostly encoded in the default lane.**
   5 of 5,536 generated files (seeds 71 to 75 of `tools/obfuscated/sweep.mjs`). The output runs like the
   input, and running untwist again on it decodes the file.
+- **Known gap: an output that keeps debug protection inside its string decoder can run about twice as long as its input, in the default lane.**
+  The protection recurses until the stack overflows, and the output goes deeper because a proxy call was
+  inlined. The printed text is the same (2 of 5,536 generated files).
 - **Known gap: under `--unsafe`, a file with several console-disabling layers can print only part of the source's lines.**
   `--unsafe` judges each controller on its own. When one layer does not decode, it can remove another layer's console
   disable and keep that one's, and the program then prints lines until the kept block runs. 0.9.0 does the same.

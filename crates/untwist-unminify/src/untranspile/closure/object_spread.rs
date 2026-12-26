@@ -6,6 +6,8 @@ use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::symbol::SymbolFlags;
 use untwist_core::pass::Cx;
 
+use crate::key_order::{add_brackets, brackets_v8_needs_for_the_helper_order, Comparisons, Source};
+
 use super::global::is_site;
 use super::iterate::unsequenced;
 use super::runtime::{Key, Runtime};
@@ -118,12 +120,27 @@ fn unwrap_parens(expression: Expression<'_>) -> Expression<'_> {
     }
 }
 
+fn source_of<'k, 'a>(operand: &'k Expression<'a>) -> Source<'k, 'a> {
+    match operand.without_parentheses() {
+        Expression::ObjectExpression(object) if flattens(operand) => {
+            Source::Members(&object.properties)
+        }
+        _ => Source::Copied,
+    }
+}
+
 pub fn rewrite<'a>(
     expression: &mut Expression<'a>,
     gate: &SpreadGate<'_>,
+    comparisons: &mut Comparisons,
     cx: &Cx<'a, '_>,
 ) -> Option<()> {
-    operands(expression, gate, cx.scoping())?;
+    let sources: Vec<Source<'_, 'a>> = operands(expression, gate, cx.scoping())?
+        .iter()
+        .filter_map(Argument::as_expression)
+        .map(source_of)
+        .collect();
+    let brackets = brackets_v8_needs_for_the_helper_order(&sources, comparisons)?;
     let Expression::CallExpression(call) = expression.take_in(cx) else {
         return None;
     };
@@ -139,6 +156,7 @@ pub fn rewrite<'a>(
             properties.push(ObjectPropertyKind::new_spread_property(SPAN, operand, cx));
         }
     }
+    add_brackets(&mut properties, &brackets, cx);
     *expression = Expression::new_object_expression(SPAN, properties, cx);
     Some(())
 }
