@@ -149,7 +149,7 @@ impl Scan<'_> {
         let copies = [ASSIGN, DEFINE_PROPERTIES]
             .iter()
             .any(|method| definers.contains(method));
-        if !copies {
+        if !copies || !self.may_still_drop() {
             return;
         }
         let Some((first, sources)) = call.arguments.split_first() else {

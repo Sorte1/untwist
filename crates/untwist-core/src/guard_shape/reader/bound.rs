@@ -1,6 +1,7 @@
 use std::cell::OnceCell;
 
 use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_js as hot_walk, VisitJs as HotVisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::AssignmentOperator;
@@ -460,17 +461,10 @@ impl Targets<'_, '_> {
     }
 }
 
-impl<'a> VisitJs<'a> for Targets<'_, '_> {
-    crate::hooks!(
-        visit_variable_declarator,
-        visit_assignment_expression,
-        visit_call_expression,
-        visit_binding_identifier
-    );
-
+impl<'a> HotVisitJs<'a> for Targets<'_, '_> {
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let BindingPattern::BindingIdentifier(id) = &it.id else {
-            walk_js::walk_variable_declarator(self, it);
+            hot_walk::walk_variable_declarator(self, it);
             return;
         };
         if let Some(init) = &it.init {
@@ -489,14 +483,14 @@ impl<'a> VisitJs<'a> for Targets<'_, '_> {
                 self.define(symbol, &it.right, true);
             }
         }
-        walk_js::walk_assignment_expression(self, it);
+        hot_walk::walk_assignment_expression(self, it);
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
         if let Some(eval) = eval_text(it, self.flags.scoping) {
             self.evals.push(eval);
         }
-        walk_js::walk_call_expression(self, it);
+        hot_walk::walk_call_expression(self, it);
     }
 
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {

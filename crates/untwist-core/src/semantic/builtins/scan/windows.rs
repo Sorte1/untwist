@@ -183,6 +183,10 @@ fn callback_params(argument: &Argument<'_>) -> Vec<Holds> {
         .collect()
 }
 
+pub(super) fn calls_a_path(call: &CallExpression<'_>) -> bool {
+    member_of(&call.callee).is_some_and(|(_, key)| is_key_one_of(key, &[PATH_CALL]))
+}
+
 type IsLocalPath<'l> = &'l mut dyn FnMut(&IdentifierReference<'_>) -> bool;
 
 fn is_a_path(expression: &Expression<'_>, is_local: IsLocalPath<'_>) -> bool {
@@ -483,7 +487,7 @@ impl Scan<'_> {
     }
 
     fn judged_write(&self, object: &Expression<'_>, name: Option<&str>) -> bool {
-        if name.is_some_and(|name| !self.is_window_slot(name)) {
+        if !self.may_still_drop() || name.is_some_and(|name| !self.is_window_slot(name)) {
             return false;
         }
         let window = self.may_be_window(object);

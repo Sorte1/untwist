@@ -9,6 +9,7 @@ use super::state_checker::{state_word, CheckerRun};
 use crate::ast_util::prop::member_parts;
 use crate::parse::{has_error, parse_program};
 use crate::print::compact_function_text;
+use crate::text;
 use crate::visit_js::{walk_js, VisitJs};
 
 const BREAK: &str = "\n";
@@ -22,7 +23,7 @@ pub struct LineTests {
 
 impl LineTests {
     pub fn of(program: &Program<'_>, printed: &str) -> Self {
-        if !printed.contains(PRINTED_TEST) {
+        if !text::contains(printed, PRINTED_TEST) {
             return Self::default();
         }
         let mut on_one_line = Vec::new();
