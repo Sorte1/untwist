@@ -1,7 +1,10 @@
+use std::borrow::Cow;
+
 use oxc_allocator::Vec as AVec;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
+use untwist_core::ast_util::prop::prop_name;
 use untwist_core::pass::{Cx, Safety};
 
 use crate::key_order::{
@@ -210,6 +213,46 @@ fn source_of<'k, 'a>(action: Action, source: &'k Expression<'a>) -> Option<Sourc
     }
 }
 
+struct Accessor<'k> {
+    kind: PropertyKind,
+    name: Option<Cow<'k, str>>,
+}
+
+impl Accessor<'_> {
+    fn may_pair_with(&self, other: &Self) -> bool {
+        self.kind != other.kind
+            && (self.name.is_none() || other.name.is_none() || self.name == other.name)
+    }
+}
+
+fn accessor<'k>(member: &'k ObjectPropertyKind<'_>) -> Option<Accessor<'k>> {
+    let ObjectPropertyKind::ObjectProperty(property) = member else {
+        return None;
+    };
+    (property.kind != PropertyKind::Init).then(|| Accessor {
+        kind: property.kind,
+        name: prop_name(&property.key),
+    })
+}
+
+fn joins_replaced_accessors(written: &[Source<'_, '_>]) -> bool {
+    let mut earlier: Vec<Accessor<'_>> = Vec::new();
+    for source in written {
+        let Source::Members(members) = source else {
+            continue;
+        };
+        let own: Vec<Accessor<'_>> = members.iter().filter_map(accessor).collect();
+        let joins = own
+            .iter()
+            .any(|later| earlier.iter().any(|before| later.may_pair_with(before)));
+        if joins {
+            return true;
+        }
+        earlier.extend(own);
+    }
+    false
+}
+
 fn plan(call: &CallExpression<'_>, kind: Kind, table: &Table, scoping: &Scoping) -> Option<Plan> {
     let semantics = semantics(kind);
     let arguments: Vec<&Expression<'_>> = call
@@ -253,6 +296,9 @@ fn plan(call: &CallExpression<'_>, kind: Kind, table: &Table, scoping: &Scoping)
                 .filter_map(|(action, source)| source_of(*action, source)),
         )
         .collect();
+    if joins_replaced_accessors(&written) {
+        return None;
+    }
     let brackets = brackets_v8_needs_for_the_helper_order(&written)?;
     Some(Plan {
         actions,

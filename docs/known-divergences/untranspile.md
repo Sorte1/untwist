@@ -70,7 +70,8 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   another order than the helper did, the earlier key gets brackets: `__assign(__assign({}, s), { a: 1,
   d: 1, a: 2 })` becomes `{...s, ["a"]: 1, d: 1, a: 2}`. When no brackets give the helper's order
   (`__assign({ x: 1 }, { ...s, a: 1, d: 1, a: 2 })`), the call stays. This holds for both lanes and
-  for `$jscomp.assign`.
+  for `$jscomp.assign`. A call also stays when a getter or setter of a later argument could join its
+  counterpart from an earlier one: the helper replaces it, a literal would hold both.
 - **`--unsafe` rewrites**, one assumption each:
   - Babel and SWC `_toConsumableArray(x)` → `[...x]`: **the value is iterable or an array read
     in index order** — no array has its own or a non-default `Symbol.iterator`, is a proxy or

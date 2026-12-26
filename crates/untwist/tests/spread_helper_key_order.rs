@@ -189,3 +189,39 @@ fn an_accessor_a_helper_reads_does_not_become_an_accessor_of_the_literal() {
         assert_same_object(&source, &rewritten(&source));
     }
 }
+
+const JOINED_ACCESSORS: [&str; 5] = [
+    "__spreadProps(__spreadProps({}, { get c() { return 1; } }), { set c(v) {} })",
+    "__spreadProps(__spreadProps({}, { set c(v) {} }), { get c() { return 1; } })",
+    "__spreadProps(__spreadProps({}, { get c() { return 1; }, set c(v) {} }), { get c() { return 2; } })",
+    "__spreadProps(__spreadProps({}, { get [\"c\"]() { return 1; } }), { d: 1, set \"c\"(v) {} })",
+    "__spreadProps(__spreadProps({}, { get [Object.keys(Q)[0]]() { return 1; } }), { set c(v) {} })",
+];
+
+const SEPARATE_ACCESSORS: [&str; 3] = [
+    "__spreadProps(__spreadProps({}, { get c() { return 1; } }), { get c() { return 2; } })",
+    "__spreadProps({}, { get c() { return 1; }, set c(v) {} })",
+    "__spreadProps(__spreadProps({}, { get c() { return 1; } }), { set d(v) {} })",
+];
+
+fn accessor_program(call: &str) -> String {
+    format!("{HELPERS}function make(S, Q) {{ return {call}; }}\nconst own = Object.getOwnPropertyDescriptor(make({{ b: 1 }}, {{ c: 1 }}), \"c\");\nconsole.log(typeof own.get, typeof own.set, own.get && own.get());\n")
+}
+
+#[test]
+fn a_later_accessor_that_replaces_its_counterpart_keeps_the_helper_call() {
+    for call in JOINED_ACCESSORS {
+        let source = accessor_program(call);
+        assert_same_object(&source, &rewritten(&source));
+    }
+}
+
+#[test]
+fn accessors_that_join_no_counterpart_become_a_literal() {
+    for call in SEPARATE_ACCESSORS {
+        let source = accessor_program(call);
+        let output = rewritten(&source);
+        assert!(!output.contains("__spreadProps("), "{call}\n{output}");
+        assert_same_object(&source, &output);
+    }
+}
