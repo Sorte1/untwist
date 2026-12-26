@@ -6,10 +6,12 @@ use super::{has_no_params, is_named, is_number, is_string, param_name, returned}
 const STATE_WORD: &str = "newState";
 pub(super) const STATE_HEAD: &str = r"\w+ *\(\) *{\w+ *";
 pub(super) const STATE_TAIL: &str = r#"['|"].+['|"];? *}"#;
-const STATE_SLOTS: usize = 5;
+pub(super) const STATE_SLOTS: usize = 5;
 const STATE_COUNTERS: [f64; 3] = [1.0, 0.0, 0.0];
 
-fn this_assignment_value<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+pub(super) fn this_assignment_value<'k, 'a>(
+    expr: &'k Expression<'a>,
+) -> Option<&'k Expression<'a>> {
     let Expression::AssignmentExpression(assign) = expr else {
         return None;
     };
@@ -49,7 +51,7 @@ pub(super) fn state_target<'k, 'a>(
     }
 }
 
-fn is_counters(expr: &Expression<'_>) -> bool {
+pub(super) fn is_counters(expr: &Expression<'_>) -> bool {
     let Expression::ArrayExpression(array) = expr else {
         return false;
     };

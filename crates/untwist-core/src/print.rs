@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use oxc_sourcemap::{OwnedSourceMap, SourceMap};
 
-use crate::reflow::reflow;
+use crate::reflow::{reflow, LineTests};
 
 mod jsx_parens;
 mod shadowed_numbers;
@@ -174,7 +174,7 @@ pub fn compact_function_text(function: &Function<'_>) -> String {
 pub fn print(program: &Program<'_>, style: PrintStyle) -> String {
     let code = codegen(program, style, None);
     match style {
-        PrintStyle::Pretty => reflow(code),
+        PrintStyle::Pretty => LineTests::of(program, &code).join(reflow(code)),
         PrintStyle::Compact => code,
     }
 }

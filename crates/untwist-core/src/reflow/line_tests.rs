@@ -1,0 +1,204 @@
+use oxc_allocator::Allocator;
+use oxc_ast::ast::*;
+use oxc_span::Span;
+use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
+
+use super::guards::{fixed_point_text, holds_a_line_terminator, splice_guards, Guard};
+use super::settle;
+use super::state_checker::{state_word, CheckerRun};
+use crate::ast_util::prop::member_parts;
+use crate::parse::{has_error, parse_program};
+use crate::print::compact_function_text;
+use crate::visit_js::{walk_js, VisitJs};
+
+const BREAK: &str = "\n";
+const PRINTED_TEST: &str = "(\"\\n\") === -";
+const POSITION: &str = "indexOf";
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LineTests {
+    on_one_line: Vec<bool>,
+}
+
+impl LineTests {
+    pub fn of(program: &Program<'_>, printed: &str) -> Self {
+        if !printed.contains(PRINTED_TEST) {
+            return Self::default();
+        }
+        let mut on_one_line = Vec::new();
+        let mut note = |function: &Function<'_>| {
+            on_one_line.push(was_on_one_line(program.source_text, function.span));
+        };
+        Tests { note: &mut note }.visit_program(program);
+        Self { on_one_line }
+    }
+
+    pub fn join(&self, code: String) -> String {
+        if !self.on_one_line.contains(&true) {
+            return code;
+        }
+        let guards = self.one_line_texts(&code);
+        if guards.is_empty() {
+            return code;
+        }
+        settle(splice_guards(code, Vec::new(), guards).0, true)
+    }
+
+    fn one_line_texts(&self, code: &str) -> Vec<Guard> {
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, code);
+        if has_error(&parsed.diagnostics) {
+            return Vec::new();
+        }
+        let mut found: Vec<Option<Guard>> = Vec::new();
+        let mut note = |function: &Function<'_>| found.push(one_line_text(code, function));
+        Tests { note: &mut note }.visit_program(&parsed.program);
+        if found.len() != self.on_one_line.len() {
+            return Vec::new();
+        }
+        found
+            .into_iter()
+            .zip(&self.on_one_line)
+            .filter(|(_, joins)| **joins)
+            .filter_map(|(guard, _)| guard)
+            .collect()
+    }
+}
+
+fn was_on_one_line(source: &str, span: Span) -> bool {
+    source
+        .get(span.start as usize..span.end as usize)
+        .is_some_and(|text| {
+            text.starts_with("function") && text.ends_with('}') && !text.contains(BREAK)
+        })
+}
+
+fn one_line_text(code: &str, function: &Function<'_>) -> Option<Guard> {
+    let (start, end) = (function.span.start, function.span.end);
+    if !holds_a_line_terminator(code.get(start as usize..end as usize)?) {
+        return None;
+    }
+    let text = fixed_point_text(function, &compact_function_text(function), true)?;
+    Some((start, end, text))
+}
+
+struct Tests<'n> {
+    note: &'n mut dyn FnMut(&Function<'_>),
+}
+
+impl Tests<'_> {
+    fn search(&mut self, statements: &[Statement<'_>]) {
+        for (index, statement) in statements.iter().enumerate() {
+            let Statement::IfStatement(branch) = statement else {
+                continue;
+            };
+            let Some((function, run)) = guarded_check(branch) else {
+                continue;
+            };
+            if let Some(word) = state_word(&statements[..index], &run) {
+                (self.note)(word);
+                (self.note)(function);
+            }
+        }
+    }
+}
+
+impl<'a> VisitJs<'a> for Tests<'_> {
+    crate::hooks!(visit_function_body, visit_block_statement);
+
+    fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
+        self.search(&it.statements);
+        walk_js::walk_function_body(self, it);
+    }
+
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+        self.search(&it.body);
+        walk_js::walk_block_statement(self, it);
+    }
+}
+
+fn guarded_check<'k, 'a>(
+    branch: &'k IfStatement<'a>,
+) -> Option<(&'k Function<'a>, CheckerRun<'k>)> {
+    if branch.alternate.is_some() {
+        return None;
+    }
+    let checked = match &branch.consequent {
+        Statement::BlockStatement(block) => match block.body.as_slice() {
+            [only] => only,
+            _ => return None,
+        },
+        only => only,
+    };
+    Some((tested_function(&branch.test)?, checker_run(checked)?))
+}
+
+fn checker_run<'k>(statement: &'k Statement<'_>) -> Option<CheckerRun<'k>> {
+    let Statement::ExpressionStatement(only) = statement else {
+        return None;
+    };
+    let Expression::CallExpression(call) = &only.expression else {
+        return None;
+    };
+    let (made, method) = member_parts(&call.callee)?;
+    let Expression::NewExpression(made) = made.without_parentheses() else {
+        return None;
+    };
+    match (&made.callee, made.arguments.as_slice()) {
+        (Expression::Identifier(checker), [Argument::Identifier(decoder)])
+            if call.arguments.is_empty() =>
+        {
+            Some(CheckerRun {
+                checker: checker.name.as_str(),
+                method,
+                decoder: decoder.name.as_str(),
+            })
+        }
+        _ => None,
+    }
+}
+
+fn tested_function<'k, 'a>(test: &'k Expression<'a>) -> Option<&'k Function<'a>> {
+    let Expression::BinaryExpression(compared) = test.without_parentheses() else {
+        return None;
+    };
+    let Expression::CallExpression(call) = &compared.left else {
+        return None;
+    };
+    let (text, key) = member_parts(&call.callee)?;
+    let searched = matches!(call.arguments.as_slice(),
+        [Argument::StringLiteral(searched)] if searched.value == BREAK);
+    let shaped = compared.operator == BinaryOperator::StrictEquality
+        && is_minus_one(&compared.right)
+        && key == POSITION
+        && searched;
+    shaped.then(|| spelled_function(text)).flatten()
+}
+
+fn is_minus_one(expr: &Expression<'_>) -> bool {
+    matches!(expr, Expression::UnaryExpression(minus)
+        if minus.operator == UnaryOperator::UnaryNegation
+            && matches!(&minus.argument, Expression::NumericLiteral(one) if one.value == 1.0))
+}
+
+fn spelled_function<'k, 'a>(text: &'k Expression<'a>) -> Option<&'k Function<'a>> {
+    let Expression::BinaryExpression(sum) = text.without_parentheses() else {
+        return None;
+    };
+    let Expression::FunctionExpression(function) = &sum.right else {
+        return None;
+    };
+    let empty = matches!(&sum.left, Expression::StringLiteral(text) if text.value.is_empty());
+    let shaped =
+        sum.operator == BinaryOperator::Addition && empty && returns_only_a_number(function);
+    shaped.then_some(function)
+}
+
+fn returns_only_a_number(function: &Function<'_>) -> bool {
+    function.params.items.is_empty()
+        && function.params.rest.is_none()
+        && function.body.as_ref().is_some_and(|body| {
+            matches!(body.statements.as_slice(), [Statement::ReturnStatement(only)]
+                if matches!(only.argument, Some(Expression::NumericLiteral(_))))
+        })
+}
