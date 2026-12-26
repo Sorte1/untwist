@@ -196,3 +196,32 @@ fn a_class_key_in_reach_and_a_key_in_its_value_are_respelled() {
     assert!(code.contains("[1 / 0] = { Infinity: 1 }"), "{code}");
     assert!(code.contains("static [1 / 0]() {}"), "{code}");
 }
+
+const COMPACT_KEYS: [(&str, &str); 12] = [
+    ("x={1e999(){}}", "x={Infinity(){}}"),
+    ("x={get 1e999(){return 1}}", "x={get Infinity(){return 1}}"),
+    ("x={async*1e999(){}}", "x={async*Infinity(){}}"),
+    ("class A{1e999(){}}", "class A{Infinity(){}}"),
+    (
+        "class A{static get 1e999(){}}",
+        "class A{static get Infinity(){}}",
+    ),
+    ("class A{1e999=1e999}", "class A{Infinity=1/0}"),
+    ("class A{accessor 1e999=1}", "class A{accessor Infinity=1}"),
+    ("var{1e999:z}=x", "var{Infinity:z}=x"),
+    ("function f({1e999:z}){}", "function f({Infinity:z}){}"),
+    ("({1e999:z}=x)", "({Infinity:z}=x)"),
+    ("x={1e999:1}", "x={[1/0]:1}"),
+    ("x={[1e999](){}}", "x={[1/0](){}}"),
+];
+
+#[test]
+fn the_compact_print_of_an_infinite_key_parses() {
+    for (source, wanted) in COMPACT_KEYS {
+        let code = compact(source);
+        assert_eq!(code.trim_end_matches(';'), wanted);
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, &code);
+        assert!(parsed.diagnostics.is_empty(), "{code}");
+    }
+}

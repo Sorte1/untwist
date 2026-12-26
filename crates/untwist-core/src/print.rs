@@ -45,13 +45,18 @@ fn options(style: PrintStyle) -> CodegenOptions {
     }
 }
 
-fn numbers_to_spell(code: &str, program: &Program<'_>, known: Option<Seen>) -> Option<Numbers> {
+fn numbers_to_spell(
+    code: &str,
+    program: &Program<'_>,
+    known: Option<Seen>,
+    minify: bool,
+) -> Option<Numbers> {
     let names = |name: &str| memchr::memmem::find(code.as_bytes(), name.as_bytes()).is_some();
-    if !names("Infinity") && !names("NaN") {
+    if !names("Infinity") && !names("NaN") && !(minify && names("1/0")) {
         return None;
     }
     let numbers = known.map_or_else(|| shadowed_numbers::found_in(program), |seen| seen.numbers);
-    numbers.needed().then_some(numbers)
+    numbers.needed(minify).then_some(numbers)
 }
 
 fn owned(printed: CodegenReturn<'_>) -> (String, Option<OwnedSourceMap>) {
@@ -67,7 +72,7 @@ fn built(
     known: Option<Seen>,
 ) -> (String, Option<OwnedSourceMap>) {
     let printed = Codegen::new().with_options(options.clone()).build(program);
-    let numbers = numbers_to_spell(&printed.code, program, known);
+    let numbers = numbers_to_spell(&printed.code, program, known, options.minify);
     let jsx = known.map_or_else(
         || jsx_parens::in_program(&printed.code, program),
         |seen| seen.jsx,
@@ -77,8 +82,9 @@ fn built(
     }
     let allocator = Allocator::default();
     let mut safe = program.clone_in(&allocator);
-    let spelled =
-        numbers.is_some_and(|numbers| shadowed_numbers::rewrite(&mut safe, &allocator, numbers));
+    let spelled = numbers.is_some_and(|numbers| {
+        shadowed_numbers::rewrite(&mut safe, &allocator, numbers, options.minify)
+    });
     let parenthesized = jsx && jsx_parens::add_to_program(&mut safe, &allocator, options.minify);
     if !spelled && !parenthesized {
         return owned(printed);
