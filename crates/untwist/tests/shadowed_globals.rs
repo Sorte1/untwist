@@ -149,6 +149,28 @@ fn infinity_eval() {
     });
 }
 
+const INFINITE_KEY_EVAL: &str = r#"(function(s){ eval(s); var z, t = {1e999: 'found', 2: 'two'}; ({[1e999]: z} = t); console.log(t[1e999], z, Object.keys(t).join()); })("var Infinity = 5");"#;
+
+#[test]
+fn infinite_key_eval() {
+    check(&Row {
+        source: INFINITE_KEY_EVAL,
+        prints: "found found 2,Infinity\n",
+        kept: r#"Infinity: "found""#,
+    });
+}
+
+const INFINITE_KEY_BINDING: &str = r#"(function(Infinity){ var z, t = {1e999: 'found', 2: 'two'}; ({[1e999]: z} = t); console.log(t[1e999], z, Object.keys(t).join()); })(5);"#;
+
+#[test]
+fn infinite_key_binding() {
+    check(&Row {
+        source: INFINITE_KEY_BINDING,
+        prints: "found found 2,Infinity\n",
+        kept: r#"Infinity: "found""#,
+    });
+}
+
 const JSON_PARSE_WITH: &str =
     r#"with({JSON:{parse:function(s){ return 'own:' + s; }}}){ console.log(JSON.parse('[1]')); }"#;
 

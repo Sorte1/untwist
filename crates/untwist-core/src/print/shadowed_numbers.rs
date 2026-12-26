@@ -93,7 +93,6 @@ pub fn found_in(program: &Program<'_>) -> Numbers {
 
 struct Rewrite<'a> {
     builder: AstBuilder<'a>,
-    computed_key: bool,
     reach: Reach,
     changed: bool,
 }
@@ -127,6 +126,25 @@ impl<'a> Rewrite<'a> {
             );
         }
         division
+    }
+
+    fn spell_key(&mut self, key: &mut PropertyKey<'a>, computed: bool) {
+        let PropertyKey::NumericLiteral(literal) = key else {
+            return;
+        };
+        if computed || !self.reach.reached || !special(literal.value) {
+            return;
+        }
+        self.changed = true;
+        *key = self.named_key(literal.span, literal.value);
+    }
+
+    fn named_key(&self, span: Span, value: f64) -> PropertyKey<'a> {
+        if value == f64::NEG_INFINITY {
+            return PropertyKey::new_string_literal(span, "-Infinity", None, &self.builder);
+        }
+        let name = if value.is_nan() { "NaN" } else { "Infinity" };
+        PropertyKey::new_static_identifier(span, name, &self.builder)
     }
 }
 
@@ -171,35 +189,36 @@ impl<'a> VisitMut<'a> for Rewrite<'a> {
         self.inside(strict, |rewrite| walk_mut::walk_class(rewrite, it));
     }
 
-    fn visit_property_key(&mut self, it: &mut PropertyKey<'a>) {
-        let computed = std::mem::replace(&mut self.computed_key, false);
-        if computed || !matches!(it, PropertyKey::NumericLiteral(_)) {
-            walk_mut::walk_property_key(self, it);
-        }
+    fn visit_assignment_target_property_property(
+        &mut self,
+        it: &mut AssignmentTargetPropertyProperty<'a>,
+    ) {
+        self.spell_key(&mut it.name, it.computed);
+        walk_mut::walk_assignment_target_property_property(self, it);
     }
 
     fn visit_object_property(&mut self, it: &mut ObjectProperty<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed);
         walk_mut::walk_object_property(self, it);
     }
 
     fn visit_method_definition(&mut self, it: &mut MethodDefinition<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed);
         walk_mut::walk_method_definition(self, it);
     }
 
     fn visit_property_definition(&mut self, it: &mut PropertyDefinition<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed);
         walk_mut::walk_property_definition(self, it);
     }
 
     fn visit_accessor_property(&mut self, it: &mut AccessorProperty<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed);
         walk_mut::walk_accessor_property(self, it);
     }
 
     fn visit_binding_property(&mut self, it: &mut BindingProperty<'a>) {
-        self.computed_key = it.computed;
+        self.spell_key(&mut it.key, it.computed);
         walk_mut::walk_binding_property(self, it);
     }
 }
@@ -211,7 +230,6 @@ pub fn rewrite<'a>(program: &mut Program<'a>, allocator: &'a Allocator, numbers:
     };
     let mut rewrite = Rewrite {
         builder: AstBuilder::new(allocator),
-        computed_key: false,
         reach,
         changed: false,
     };

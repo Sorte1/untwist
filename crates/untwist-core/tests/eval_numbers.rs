@@ -133,3 +133,66 @@ fn a_guard_beside_such_an_eval_is_still_on_one_line() {
         "{code}"
     );
 }
+
+const KEYS_IN_REACH: [(&str, &str); 14] = [
+    ("({ 1e999: 1 });", "Infinity: 1"),
+    ("({ 1e999: 1, a, b: 2 });", "Infinity: 1,\n    a,\n    b: 2"),
+    (
+        "({ a: { 1e999: { 1e999: 1 } } });",
+        "Infinity: { Infinity: 1 }",
+    ),
+    ("({ __proto__: p, 1e999: 1 });", "Infinity: 1"),
+    (
+        "({ 2: 1, 1e999: 1, 1: 1 });",
+        "2: 1,\n    Infinity: 1,\n    1: 1",
+    ),
+    (
+        "({ 1e999: 1, 1e999: 2, Infinity: 3 });",
+        "Infinity: 1,\n    Infinity: 2,\n    Infinity: 3",
+    ),
+    ("({ 1e999: function () {} });", "Infinity: function () {}"),
+    ("({ [1e999]: 1 });", "[1 / 0]: 1"),
+    ("({ 1e999() {} });", "Infinity() {}"),
+    ("({ get 1e999() {} });", "get Infinity() {}"),
+    ("(class { static 1e999 = 1; });", "static Infinity = 1"),
+    ("(class { 1e999() {} });", "Infinity() {}"),
+    (
+        "var { 1e999: z, [1e999]: y } = o;",
+        "Infinity: z, [1 / 0]: y",
+    ),
+    ("({ 1e999: z, [1e999]: y } = o);", "Infinity: z, [1 / 0]: y"),
+];
+
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect()
+}
+
+#[test]
+fn a_key_in_reach_never_reads_the_binding() {
+    for (statement, wanted) in KEYS_IN_REACH {
+        for source in [
+            format!("function f(s) {{ eval(s); {statement} }}"),
+            format!("function f(Infinity) {{ {statement} }}"),
+        ] {
+            let code = placed(&source);
+            assert!(squeezed(&code).contains(&squeezed(wanted)), "{code}");
+            assert!(!code.contains("[Infinity]"), "{code}");
+            assert!(!compact(&source).contains("[Infinity]"));
+        }
+    }
+}
+
+#[test]
+fn control_a_key_out_of_reach_is_printed_as_today() {
+    let code = placed("function f(s) { eval(s); }\nh({ 1e999: 1 });");
+    assert!(code.contains("h({ [Infinity]: 1 })"), "{code}");
+}
+
+#[test]
+fn a_class_key_in_reach_and_a_key_in_its_value_are_respelled() {
+    let code = placed(
+        "function f(s) { eval(s); class A { [1e999] = { 1e999: 1 }; static [1e999]() {} } }",
+    );
+    assert!(code.contains("[1 / 0] = { Infinity: 1 }"), "{code}");
+    assert!(code.contains("static [1 / 0]() {}"), "{code}");
+}
