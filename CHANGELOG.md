@@ -6,51 +6,91 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+This release makes output more reliable. More layered obfuscator.io files decode fully, several kinds
+of output no longer hang, and the default lane sees more ways to replace a built-in. There are no new
+options and no changes to the API.
+
 ### Fixed
 
-- obfuscator.io, `--unsafe`: more files with two or more layers decode fully: when an inner layer's
-  rotator or decoder calls an alias of an outer layer's decoder, and when a control-flow object is
-  written or used in a branch that never runs. Before, such output stayed partly encoded and could
-  print only part of the source's lines.
-- obfuscator.io, both lanes: the check that the string decoder makes on its own line breaks now gives the
-  same result as in the input, so the output no longer prints lines that the input does not print.
-- obfuscator.io, both lanes: the output no longer hangs when a self-defending check is nested deeply in
-  injected dead code, or was minified with uglify-js.
-- obfuscator.io, both lanes: a debug protection that stays in the output no longer loops because a
-  function inside it became an arrow function or because dead code inside it was removed.
-- In the default lane, a built-in replaced under a computed key through a window taken from an event's
-  `composedPath()` (`e.composedPath().pop()`, a `forEach` callback) is no longer folded, in one
-  script or several. The same holds for a window that a destructuring pattern hands to an undeclared
-  name or a property (`({ defaultView: last } = document)`), also under a key held in a `const`. A
-  window from `e.path`, `e.detail`, `e.relatedTarget` or an unknown function stays a known gap
-  (`docs/known-divergences/layers.md`).
-- In the default lane, `Object.assign(w, { JSON: v })` and `Object.defineProperties(w, { JSON: d })` on
-  an object the scan cannot place no longer leave folded calls to the old `JSON`. In one script this
-  is like `w.JSON = v`. With several scripts in one run, the other scripts keep their calls to the
-  built-ins that the call names, if every source is an object literal with plain keys. Folds that do
-  not need those built-ins go on (`"a".concat("b")`, `atob`, `decodeURIComponent`, `Math.pow`), but
-  `String.fromCharCode`, `join`, `charAt` and `toUpperCase` can stay unfolded too, for example when
-  the name is `Array` or `String`, or when the script calls `JSON.stringify` and the name is `JSON`.
-  With other sources, and for `w.JSON = v`, all their folds stop. Such a call on a value that may be
-  the window (`frame.contentWindow`, `document.defaultView`, `e.view`) stops all folds as before,
-  whatever names it writes.
-- The same holds when the call is written another way: after a comma (`(0, Object.assign)(w, { JSON: v })`,
-  as bundlers print it), through a variable (`const a = Object.assign`), and with the source in a variable
-  or a spread argument (`const s = { JSON: v }; Object.assign(w, s)`). `Object.defineProperty` and
-  `Reflect.set` written these ways are seen too. The other scripts keep their other folds if the call
-  is proven to be the same one: `const a = Object.assign`, and a source in a `const` object literal that
-  no other script can reach and that is used only as such a source. Otherwise all their folds stop.
-- In the default lane, `Object.assign(w, { Object: v })` in one script stops all folds of the other
-  scripts. Before, a later `Object.assign` in another script was taken for the real one, and folds of
-  the built-ins that the replacement writes were wrong. The same for `Reflect`.
-  Within one script, a program that writes `Object` or `Reflect`, as `Object = v` or as a member of any
-  object other than a new local one (also `exports.Object = v`), and also names `Object.assign` or
-  another function that defines properties, keeps its own calls to built-ins such as `JSON.parse` and
-  `atob`. Calls on literals such as `"a".concat("b")` can still fold.
-- In the default lane, a built-in replaced on such an object under a key held in a constant
-  (`const k = "JSON"; w[k] = v`, `Object.defineProperty(w, k, d)`, `Reflect.set(w, k, v)`) is no longer
-  folded, as with the written-out name. This holds for a `const` of the same script that is a string
-  literal, a template without holes or a concatenation of literals.
+obfuscator.io output that did not decode fully:
+
+- `--unsafe`: more files with two or more layers decode fully: when an inner layer's rotator or decoder
+  calls an alias of an outer layer's decoder, when a control-flow object is written or used in a branch
+  that never runs, and when the last cleanup uncovers another string array. Before, such output stayed
+  partly encoded and could print only part of the source's lines.
+- Both lanes: a debug protection or self-defending block is recognised when its constants are written as
+  sums or joined text (`1-1` for `0`, `'lo'+'g'` for `'log'`), as `numbersToExpressions` and
+  `splitStrings` write them. A block with other constants than the obfuscator's is still kept.
+
+obfuscator.io output that did not run like the input, both lanes:
+
+- The output no longer hangs when a self-defending check is nested deeply in injected dead code, was
+  minified with uglify-js, or holds a number like `1e999`.
+- A debug protection that stays in the output no longer loops because a function inside it became an
+  arrow function or because dead code inside it was removed.
+- The check that the string decoder makes on its own line breaks now gives the same result as in the
+  input, so the output no longer prints lines that the input does not print. The other side of this: if
+  the input hangs or fails in that check, the output now does so too, where it could end quietly before.
+
+Key order and infinite numbers, both lanes unless noted:
+
+- Removing the brackets of a computed key no longer changes the order of an object's keys in Chrome and
+  Node. In an object that starts with a spread, V8 lists `{ ...s, ["a"]: 1, d: 1, ["a"]: 2 }` and
+  `{ ...s, a: 1, d: 1, a: 2 }` in different orders, and the same goes for getters and setters. The
+  brackets now stay where they matter, and in objects too large to check.
+- A compiled object spread keeps its key order when it becomes `{ ...s }` again, which mostly happens
+  under `--unsafe`. `__assign(__assign({}, s), { a: 1, d: 1, a: 2 })` becomes
+  `{ ...s, ["a"]: 1, d: 1, a: 2 }`, and the call stays where no brackets give the right order. It also
+  stays when a getter would be joined with a setter that the helper replaces.
+- A number too large for JavaScript, such as `1e999`, is still infinite in the output when a direct `eval`
+  in the same function declares a variable called `Infinity`. It is printed as `1 / 0` there and as
+  `Infinity` everywhere else.
+- An object key like `1e999` is printed as `Infinity`, not `[Infinity]`. The brackets read a variable of
+  that name if there was one, and could change the key order.
+
+Built-ins replaced by the program, default lane. Before, calls such as `JSON.parse("...")` could be folded
+with the original built-in although the program had replaced it:
+
+- Through a window that one script of a run keeps (`var w = document.defaultView;`) and another script, or
+  a function that gets it as an argument, writes to.
+- Through a window taken from an event's `composedPath()` (`e.composedPath().pop()`, a `forEach`
+  callback), or one that destructuring puts into an undeclared name or a property
+  (`({ defaultView: last } = document)`).
+- With `Object.assign(w, { JSON: v })` or `Object.defineProperties` on an object whose origin is unknown.
+  This also works when the call is written as `(0, Object.assign)(...)`, when `Object.assign` or the
+  source object is held in a variable, and when the source is spread.
+- Under a key held in a constant of the same script (`const k = "JSON"; w[k] = v`), also with
+  `Object.defineProperty` and `Reflect.set`.
+- After the program replaced `Object` or `Reflect` itself, so that a later `Object.assign` may not be the
+  real one.
+
+### Changed
+
+- Because of the last group, the default lane leaves some calls unfolded that it folded before, mostly in
+  runs with several scripts. If it can tell which built-ins are replaced, only folds that need those
+  stop. If it cannot, all folds of built-ins in the affected scripts stop. `--unsafe` assumes unpatched
+  built-ins, as before. `docs/known-divergences/layers.md` has the exact rules.
+- The new checks cost little: Krunker takes at most about 0.4% more instructions than with 0.10.0, native
+  and in the playground. The playground's wasm is about 1% larger.
+- The nightly tests cover more obfuscator options and the generated 5 MB bundles, and fail when a tool
+  they need is missing.
+
+### Known gaps
+
+- obfuscator.io:
+  - Some files with three layers still do not decode fully. Under `--unsafe`, dead code that calls a
+    control-flow object can keep part of a file encoded; one test file decodes less than with 0.10.1.
+  - Default lane: a few files that read `x['constructor']` with a quoted key stay mostly encoded (5 of
+    5,536 generated files). Running Untwist again on the output decodes them.
+  - Default lane: output that keeps debug protection inside its string decoder can run about twice as long
+    as the input (2 of 5,536 generated files). It prints the same.
+  - `--unsafe`: when several layers disable the console and one of them does not decode, the output can
+    still print only part of the source's lines.
+  - `--unsafe`: an input from version 0.18.8 that fails its own self-defending check can loop instead of
+    ending with a stack overflow.
+- Default lane: a built-in replaced through a window from `e.path`, `e.detail`, `e.relatedTarget` or an
+  unknown function (`getW()[k] = v`) is still not seen when the key is not known.
+- The gaps listed for 0.10.0 still apply, except where an entry above says otherwise.
 
 ## [0.10.1] - 2026-12-25
 
