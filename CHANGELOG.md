@@ -70,8 +70,7 @@ with the original built-in although the program had replaced it:
   runs with several scripts. If it can tell which built-ins are replaced, only folds that need those
   stop. If it cannot, all folds of built-ins in the affected scripts stop. `--unsafe` assumes unpatched
   built-ins, as before. `docs/known-divergences/layers.md` has the exact rules.
-- The new checks cost little: Krunker takes at most about 0.4% more instructions than with 0.10.0, native
-  and in the playground. The playground's wasm is about 1% larger.
+- The playground's wasm is about 1% larger.
 - The nightly tests cover more obfuscator options and the generated 5 MB bundles, and fail when a tool
   they need is missing.
 
