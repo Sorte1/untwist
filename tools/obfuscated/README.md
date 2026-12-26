@@ -90,7 +90,8 @@ that failed (`--keep` keeps all of them). `--plan` prints the case count and sto
 runs the cases whose id matches, `--limit N` the first N, `--random N` sets the number of random
 combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) and
 `--layer-stride N` runs the layered chains for one source in N, `--expect FILE` fails the run when
-a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
+a case fails in a lane that `FILE` does not list, or for another reason than listed (and names the
+listed ones that now pass; a lane near a limit may list several reasons, joined with `|`), when a
 lane is not judged that `FILE` does not list as `<case-id> <lane> not-judged:<reason>`, when a
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
 harness error, and when a listed case did not run (a case listed as `obfuscated-too-slow` needs more

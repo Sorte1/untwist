@@ -22,6 +22,26 @@ test("a listed failure does not excuse a lane that is not judged, nor the other 
   assert.equal(compare("a default machinery-left\n", ran("a", FAIL)).ok, true);
 });
 
+test("a listed lane may only fail or be not judged for a reason it is listed with", () => {
+  const HANGS = { verdict: "fail", reason: "output-hangs" };
+  const DIFFERS = { verdict: "fail", reason: "output-differs" };
+  assert.equal(compare("a default machinery-left\n", ran("a", DIFFERS)).ok, false);
+  assert.match(compare("a default machinery-left\n", ran("a", HANGS)).lines.join("\n"), /REGRESSION: a default output-hangs \(listed: machinery-left\)/);
+  assert.equal(compare("a default\n", ran("a", FAIL)).ok, false);
+  assert.equal(compare("a default not-judged:output-too-slow\n", ran("a", ENDLESS)).ok, false);
+  const either = "a default console-disable-left|output-hangs\n";
+  assert.equal(compare(either, ran("a", HANGS)).ok, true);
+  assert.equal(compare(either, ran("a", FAIL)).ok, false);
+  assert.equal(compare(either, ran("a", DIFFERS)).ok, false);
+});
+
+test("rewriting the list keeps a lane's other names only while one of them still holds", () => {
+  const old = "a default machinery-left|output-hangs\nb default console-disable-left|output-hangs\n";
+  const text = expectText([ran("a", FAIL), ran("b", FAIL)], 60, old);
+  assert.match(text, /^a default machinery-left\|output-hangs$/m);
+  assert.match(text, /^b default machinery-left$/m);
+});
+
 test("a listed lane that now passes is named and does not fail the run", () => {
   const { ok, lines } = compare("a default not-judged:neither-ends\nb default machinery-left\n", ran("a", PASS), ran("b", PASS));
   assert.equal(ok, true);
