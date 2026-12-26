@@ -7,6 +7,8 @@ use rustc_hash::FxHashMap;
 use std::borrow::Cow;
 use untwist_core::ast_util::js_text::js_text;
 
+use crate::exact_constant::Constants;
+
 use super::assembled::literal_fields;
 use super::bind::{
     class_constructs_fresh, function_constructs_fresh, function_uses_this, Bindings, Defs,
@@ -26,6 +28,7 @@ type AssumedKey = [Option<SymbolId>; ASSUMED_KEY_LEN];
 
 #[derive(Default)]
 pub(super) struct Memo {
+    constants: Constants,
     numeric: std::cell::RefCell<FxHashMap<(SymbolId, u8, AssumedKey), bool>>,
     fresh: std::cell::RefCell<FxHashMap<(SymbolId, u8), bool>>,
 }
@@ -533,8 +536,9 @@ impl<'s, 'a> Fresh<'s, 'a> {
             ),
             Expression::BinaryExpression(binary) => match binary.operator {
                 BinaryOperator::Addition => {
-                    self.numeric_at(&binary.left, next, assumed)
-                        && self.numeric_at(&binary.right, next, assumed)
+                    (self.numeric_at(&binary.left, next, assumed)
+                        && self.numeric_at(&binary.right, next, assumed))
+                        || self.memo.constants.is_number(expr)
                 }
                 operator => operator.is_arithmetic() || operator.is_bitwise(),
             },

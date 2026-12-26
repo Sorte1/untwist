@@ -349,3 +349,10 @@ var f = function named() {};
 console.log(f.name);
 ");
 }
+
+#[test]
+fn a_sequence_of_literals_inside_a_sum_becomes_its_last_value() {
+    assert_transform!("for (var i = (0, 0) + 0; i < 1; i++) f(i);", [untwist_unminify::sequence::boxed], @r"
+for (var i = 0 + 0; i < 1; i++) f(i);
+");
+}

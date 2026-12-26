@@ -48,7 +48,8 @@ The promise holds under these premises, which no rewrite checks:
    form of its own path, the CommonJS wrapper's `arguments`).
 10. **No debugger or inspector changes the program's values while it runs.** Every lane and every
     proof rests on this.
-11. **A console disable or debug protection that matches obfuscator.io's template was added by the
+11. **A console disable or debug protection that matches obfuscator.io's template, up to the
+    spelling of its constants (`1-1` for `0`, `'lo'+'g'` for `'log'`), was added by the
     obfuscator.** The default lane removes such a protection when no kept protection is registered
     with it (see below), so the output prints what the program printed before it was obfuscated:
     an input whose console disable silences the console part-way through prints more lines once it
