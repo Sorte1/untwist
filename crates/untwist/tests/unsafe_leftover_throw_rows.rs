@@ -12,7 +12,7 @@ struct Row {
     program: &'static str,
 }
 
-const UNREACHED: [Row; 7] = [
+const UNREACHED: [Row; 8] = [
     Row {
         label: "thrown-after-the-others",
         decoder: SET_UP_AT_ONCE,
@@ -48,9 +48,14 @@ const UNREACHED: [Row; 7] = [
         decoder: SET_UP_AT_ONCE,
         program: r#"console.log(L(0));if(L(2)+L(0)!=="aaaaa"+"olleh"){L("init");}console.log(L(1));"#,
     },
+    Row {
+        label: "pieces-that-match-only-backwards",
+        decoder: SET_UP_AT_ONCE,
+        program: r#"console.log(L(0));if(L(1)+L(0)==="ollehdlrow"){L("init");}console.log(L(1));"#,
+    },
 ];
 
-const REACHED: [Row; 8] = [
+const REACHED: [Row; 9] = [
     Row {
         label: "the-guard-holds",
         decoder: SET_UP_AT_ONCE,
@@ -91,6 +96,11 @@ const REACHED: [Row; 8] = [
         decoder: SET_UP_AT_ONCE,
         program: r#"console.log(L(0));if(L(2)==="bbbbb"){L("init");}if(L(2)==="aaaaa"){L("chain");}console.log(L(1));"#,
     },
+    Row {
+        label: "pieces-that-match-in-order",
+        decoder: SET_UP_AT_ONCE,
+        program: r#"console.log(L(0));if(L(0)+L(1)==="ollehdlrow"){L("init");}console.log(L(1));"#,
+    },
 ];
 
 fn source(row: &Row) -> String {
@@ -107,22 +117,32 @@ fn lane(source: &str, unsafe_transforms: bool) -> String {
     .to_string()
 }
 
-fn outputs(rows: &[Row], keep: impl Fn(&str) -> bool) -> Vec<(&'static str, String)> {
+fn outputs(
+    rows: &[Row],
+    unsafe_transforms: bool,
+    keep: impl Fn(&str) -> bool,
+) -> Vec<(&'static str, String)> {
     rows.iter()
-        .map(|row| (row.label, lane(&source(row), true)))
+        .map(|row| (row.label, lane(&source(row), unsafe_transforms)))
         .filter(|(_, code)| keep(code))
         .collect()
 }
 
 #[test]
 fn a_decoder_call_that_throws_only_in_dead_code_does_not_keep_the_decoder() {
-    let left = outputs(&UNREACHED, |code| code.contains("function A"));
+    let left = outputs(&UNREACHED, true, |code| code.contains("function A"));
     assert!(left.is_empty(), "{left:#?}");
 }
 
 #[test]
 fn a_decoder_call_that_may_throw_keeps_the_decoder() {
-    let decoded = outputs(&REACHED, |code| !code.contains("L("));
+    let decoded = outputs(&REACHED, true, |code| !code.contains("L(0)"));
+    assert!(decoded.is_empty(), "{decoded:#?}");
+}
+
+#[test]
+fn the_default_lane_does_not_skip_a_throwing_call() {
+    let decoded = outputs(&UNREACHED, false, |code| !code.contains("function A"));
     assert!(decoded.is_empty(), "{decoded:#?}");
 }
 

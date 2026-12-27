@@ -218,3 +218,11 @@ fn an_excusable_call_that_returns_is_decoded() {
     assert_eq!(values, texts(&[Some("p0"), None, Some("p1")]));
     assert_eq!(excused, [0usize; 0]);
 }
+
+#[test]
+fn a_call_that_throws_only_once_an_earlier_one_is_skipped_is_excused_in_a_later_pass() {
+    let source = WRITES_ITS_MEMO_THEN_THROWS.replace("c === 0 ?", "k === 0 ?");
+    let (values, excused) = decoded_excusing(&source, &[0, 1]).expect("decode");
+    assert_eq!(values, texts(&[None, None, Some("beta")]));
+    assert_eq!(excused, [0, 1]);
+}
