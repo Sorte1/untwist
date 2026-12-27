@@ -282,6 +282,9 @@ pub const MACHINERY_REFERENCES_KEPT: &str =
     " reference(s) to the string array or its decoders did not decode";
 pub const MACHINERY_NOT_A_LIST_MEMBER: &str =
     "decoder machinery kept: a machinery statement is not a member of a statement list";
+pub const ROTATION_NOT_QUIET: &str =
+    "decoder machinery kept: no call uses the string array, but its rotator still runs, and it is \
+     not proven that the rotator ends and that its decoder calls have no other effect";
 pub const MACHINERY_NO_USABLE_SPAN: &str =
     "decoder machinery kept: a machinery statement has no usable span";
 pub const MACHINERY_PARTIAL_REMOVAL: &str = "removed";
@@ -754,6 +757,7 @@ catalogue!(
     UNSTAMP_BLOCKED,
     MACHINERY_REFERENCES_KEPT,
     MACHINERY_NOT_A_LIST_MEMBER,
+    ROTATION_NOT_QUIET,
     CONTROL_FLOW_MISSING_PROP,
     CONTROL_FLOW_DUPLICATE_KEY,
     CONTROL_FLOW_NON_CONSTANT_KEY,

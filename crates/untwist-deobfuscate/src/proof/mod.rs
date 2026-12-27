@@ -53,7 +53,9 @@ pub use points_to::{
     forget_points_to_gave_up, points_to_dump, points_to_gave_up, points_to_sites,
     BUILTIN_ALIAS_BITS,
 };
-pub use rotator::{rotator_refusal_at, rotator_sealed, LiteralBindings, RotatorSite};
+pub use rotator::{
+    rotator_refusal_at, rotator_sealed, runs_before_any_code, LiteralBindings, RotatorSite,
+};
 pub use seal::ROTATOR_GLOBALS;
 pub(crate) use watch::watch_texts;
 pub use watch::{declared_text, reachable_by_name, TextWatch, Watched};

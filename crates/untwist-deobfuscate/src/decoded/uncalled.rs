@@ -1,0 +1,117 @@
+use std::cell::RefCell;
+
+use oxc_ast::ast::{Function, Program};
+use oxc_semantic::Scoping;
+use oxc_span::Span;
+use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_eval::bail::{Bail, EvalResult};
+use untwist_eval::rotation::RotationMemo;
+
+use super::budget::UnitFuel;
+use super::{aliased_writes, InputHeap};
+use crate::bridge::{DecodePlan, DecodeRequest};
+use crate::mutants::uncalled_rotations_trusted;
+use crate::notes;
+use crate::proof::{alias_refusal, builtins_assumed_pristine, UsedNames};
+
+type UnitKey = (usize, Span);
+
+thread_local! {
+    static QUIET: RefCell<FxHashSet<UnitKey>> = RefCell::new(FxHashSet::default());
+}
+
+pub(crate) fn forget_quiet_rotations() {
+    QUIET.with(|quiet| drop(std::mem::take(&mut *quiet.borrow_mut())));
+}
+
+pub(crate) fn quiet_rotations_digest() -> u64 {
+    use std::hash::BuildHasher;
+    QUIET.with(|quiet| {
+        let quiet = quiet.borrow();
+        let folded = quiet.iter().fold(0u64, |folded, key| {
+            folded ^ rustc_hash::FxBuildHasher.hash_one(key)
+        });
+        rustc_hash::FxBuildHasher.hash_one((quiet.len(), folded))
+    })
+}
+
+pub(crate) fn rotates_quietly(unit: usize, array: &Function<'_>) -> bool {
+    builtins_assumed_pristine()
+        || uncalled_rotations_trusted()
+        || QUIET.with(|quiet| quiet.borrow().contains(&(unit, array.span)))
+}
+
+pub(super) fn record_quiet(request: &DecodeRequest<'_>) {
+    let key = (request.unit, request.program.string_array.function.span);
+    QUIET.with(|quiet| quiet.borrow_mut().insert(key));
+}
+
+fn rotate(
+    request: &DecodeRequest<'_>,
+    fuel: UnitFuel,
+    memo: &mut RotationMemo,
+    heap: &mut InputHeap,
+) -> EvalResult<()> {
+    let unit_fuel = heap
+        .unit_fuel(fuel.for_unit(request))
+        .filter(|_| !heap.is_spent())
+        .ok_or(Bail::Budget)?;
+    let mut evaluator = heap.evaluator(unit_fuel);
+    let rotated =
+        evaluator.decode_partial_with_memo(&request.program, &[], memo, &FxHashSet::default());
+    untwist_eval::stats::record(&evaluator.budget);
+    heap.spend_fuel(evaluator.budget.steps_used());
+    heap.settle(&rotated, &evaluator.thrown_calls);
+    rotated.map(|_| ())
+}
+
+fn replaced_through_an_alias(
+    (program, scoping): (&Program<'_>, &Scoping),
+    used: &UsedNames<'_>,
+) -> Option<(String, Span)> {
+    [false, true].into_iter().find_map(|points_to| {
+        let sites = aliased_writes((program, scoping), &FxHashMap::default(), points_to);
+        alias_refusal(&sites, used, program.source_text)
+            .map(|refusal| (refusal.message(), refusal.span))
+    })
+}
+
+fn rotation_refusal(
+    request: &DecodeRequest<'_>,
+    view: (&Program<'_>, &Scoping),
+    fuel: UnitFuel,
+    (memo, heap): (&mut RotationMemo, &mut InputHeap),
+) -> Option<(String, Option<Span>)> {
+    let rotation = match request.uncalled.as_ref()? {
+        Ok(rotation) => rotation,
+        Err(refusal) => return Some((refusal.message(), Some(refusal.span))),
+    };
+    let replaced = rotation
+        .used_after_code
+        .as_ref()
+        .and_then(|used| replaced_through_an_alias(view, used));
+    if let Some((message, span)) = replaced {
+        return Some((message, Some(span)));
+    }
+    match rotate(request, fuel, memo, heap) {
+        Ok(()) => {
+            record_quiet(request);
+            None
+        }
+        Err(Bail::Budget) => Some((notes::DECODE_BUDGET_SPENT.to_string(), None)),
+        Err(bail) => Some((notes::decode_bailed(bail), None)),
+    }
+}
+
+pub(super) fn judge_uncalled(
+    plan: &DecodePlan<'_>,
+    view: (&Program<'_>, &Scoping),
+    fuel: UnitFuel,
+    (memo, heap): (&mut RotationMemo, &mut InputHeap),
+) -> Vec<(String, Option<Span>)> {
+    plan.requests
+        .iter()
+        .filter(|request| !rotates_quietly(request.unit, request.program.string_array.function))
+        .filter_map(|request| rotation_refusal(request, view, fuel, (&mut *memo, &mut *heap)))
+        .collect()
+}

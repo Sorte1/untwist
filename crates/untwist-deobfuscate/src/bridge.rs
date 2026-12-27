@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::semantic::{every_global_foreign, is_foreign_global, keyed_by_another_input};
 use untwist_eval::decode::{decoded_to_expression, Call, Decoded, DecoderProgram, FnRef};
 
 use crate::array_rotator::find_rotators;
@@ -12,9 +13,9 @@ use crate::calls::{collect_base, Collected};
 use crate::dead_guards::{enclosing_guards, BranchGuard, EscapeGuards};
 use crate::notes;
 use crate::proof::{
-    decoder_refusal, object_operand_is_intrinsic, patch_refusal, rotator_refusal_at, used_names,
-    with_statement, ForeignUnits, PatchKey, PatchSite, PendingPrototype, ProtoWrite, Prototype,
-    Refusal, Reliance, RotatorSite, UsedNames,
+    builtins_assumed_pristine, decoder_refusal, object_operand_is_intrinsic, patch_refusal,
+    rotator_refusal_at, runs_before_any_code, used_names, with_statement, ForeignUnits, PatchKey,
+    PatchSite, PendingPrototype, ProtoWrite, Prototype, Refusal, Reliance, RotatorSite, UsedNames,
 };
 use crate::stamp::{
     context_is_strict_in, find_stamped_named, find_stamped_named_remembered, original_name,
@@ -40,6 +41,12 @@ pub struct DecodeRequest<'p> {
     pub unit: usize,
     pub reliance: Option<Reliance>,
     pub escape_guards: EscapeGuards,
+    pub uncalled: Option<Result<QuietRotation<'p>, Refusal>>,
+}
+
+#[derive(Default)]
+pub struct QuietRotation<'p> {
+    pub used_after_code: Option<UsedNames<'p>>,
 }
 
 struct UnitInputs<'r, 'p> {
@@ -409,12 +416,7 @@ fn rotator_check<'p>(
         .filter(|(owner, _)| *owner == unit)
         .map(|(_, site)| *site)
         .collect();
-    let allowed: FxHashSet<SymbolId> = inputs
-        .decoders
-        .iter()
-        .filter_map(|decoder| decoder.symbol)
-        .chain(inputs.array.symbol)
-        .collect();
+    let allowed = machinery_symbols(inputs);
     let foreign = (
         Some((&evidence.foreign, unit)),
         &evidence.protections,
@@ -571,6 +573,96 @@ fn guard_unit<'p>(
     })
 }
 
+fn is_array_index(name: &str) -> bool {
+    name.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn may_patch_rotation(write: &ProtoWrite<'_>) -> bool {
+    !matches!(write.key, PatchKey::Named(name) if !is_array_index(name))
+}
+
+fn replaced_by_another_input(used: &UsedNames<'_>) -> bool {
+    every_global_foreign()
+        || used
+            .names
+            .iter()
+            .any(|name| is_foreign_global(name) || keyed_by_another_input(name))
+}
+
+fn replaced_before_rotation(
+    inputs: &UnitInputs<'_, '_>,
+    used: &UsedNames<'_>,
+    patches: &[PatchSite<'_>],
+) -> Option<Refusal> {
+    let verdict = patch_refusal(patches, inputs.scoping, used, &FxHashSet::default());
+    let unsettled = !verdict.pending_keys.is_empty() || !verdict.pending_prototypes.is_empty();
+    verdict.refusal.or_else(|| {
+        let written = verdict.proto_writes.iter().find(|w| may_patch_rotation(w));
+        let span = written
+            .map(|write| write.span)
+            .or_else(|| unsettled.then_some(inputs.array.statement))?;
+        Some(Refusal::at(notes::BUILTIN_PATCHED, span))
+    })
+}
+
+fn quiet_rotation<'p>(
+    inputs: &UnitInputs<'_, 'p>,
+    (site, rotator): (RotatorSite, &'p Expression<'p>),
+    patches: &[PatchSite<'p>],
+) -> Result<QuietRotation<'p>, Refusal> {
+    let refused = inputs
+        .decoders
+        .iter()
+        .find_map(|decoder| decoder_refusal(inputs.scoping, decoder, inputs.array.symbol));
+    if let Some(refusal) = refused {
+        return Err(refusal);
+    }
+    let allowed = machinery_symbols(inputs);
+    let first = runs_before_any_code(inputs.program, inputs.scoping, (site, rotator), &allowed)?;
+    let used = used_names(inputs.scoping, &inputs.decoders, Some(rotator));
+    if replaced_by_another_input(&used) {
+        let array = inputs.array.statement;
+        return Err(Refusal::at(notes::BUILTIN_PATCHED, array));
+    }
+    if first {
+        return Ok(QuietRotation::default());
+    }
+    match replaced_before_rotation(inputs, &used, patches) {
+        Some(refusal) => Err(refusal),
+        None => Ok(QuietRotation {
+            used_after_code: Some(used),
+        }),
+    }
+}
+
+fn uncalled_rotation<'p>(
+    inputs: &UnitInputs<'_, 'p>,
+    unit: usize,
+    evidence: &Evidence<'_, 'p>,
+    patches: &[PatchSite<'p>],
+) -> Option<Result<QuietRotation<'p>, Refusal>> {
+    let rotator = inputs.rotator.filter(|_| !builtins_assumed_pristine())?;
+    let site = evidence
+        .rotator_sites
+        .iter()
+        .find(|(owner, _)| *owner == unit)
+        .map(|(_, site)| *site);
+    Some(match (evidence.with_statement, site) {
+        (Some(span), _) => Err(Refusal::at(notes::WITH_STATEMENT, span)),
+        (None, None) => Err(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, rotator.span())),
+        (None, Some(site)) => quiet_rotation(inputs, (site, rotator), patches),
+    })
+}
+
+fn machinery_symbols(inputs: &UnitInputs<'_, '_>) -> FxHashSet<SymbolId> {
+    inputs
+        .decoders
+        .iter()
+        .filter_map(|decoder| decoder.symbol)
+        .chain(inputs.array.symbol)
+        .collect()
+}
+
 fn unit_inputs<'r, 'p>(
     program: &'p Program<'p>,
     scoping: &'r Scoping,
@@ -616,6 +708,7 @@ fn plan_unit<'p>(
             unit,
             reliance: None,
             escape_guards: EscapeGuards::default(),
+            uncalled: uncalled_rotation(&inputs, unit, evidence, patches),
         });
     }
     if let Some(refusal) = unit_refusal(unit, evidence) {
@@ -632,6 +725,7 @@ fn plan_unit<'p>(
         unit,
         reliance: evidence.foreign.reliance(unit),
         escape_guards: EscapeGuards::default(),
+        uncalled: None,
     })
 }
 

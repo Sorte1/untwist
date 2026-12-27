@@ -1513,6 +1513,16 @@
   `a_decoder_replaced_through_global_enumeration_is_refused_and_prints_like_node` and
   `a_decoder_name_built_in_its_own_unit_is_refused_and_prints_like_node`.
 
+- **A rotator that no call needs any more is removed only when running it changes nothing.** When no call uses a string
+  array, its rotator still runs and calls the decoders. The default lane removes the unit only when its decoders pass the
+  same check as for decoding, the rotator is evaluated and reaches its checksum, and the program (or another input) cannot
+  have replaced a built-in it uses before it runs. Otherwise the whole unit stays, with the note `ROTATION_NOT_QUIET` and a
+  second note with the reason. A unit with a decoder that has an effect is kept even when the rotator never calls that
+  decoder. A unit without a rotator runs nothing and is removed as before. `--unsafe` removes the unit without this check:
+  its premise that a rotator reaches its checksum covers the endless loop, but no premise covers an effect inside a
+  decoder, so such an effect is still lost there. Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
+  check switched off, `decoder_effect_sabotage.rs`.
+
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,
   decoder or rotator is a property of the global object, so removing it changes what
   `Object.keys(this).length`, `Object.getOwnPropertyNames(globalThis)`, `'a' in this` or a

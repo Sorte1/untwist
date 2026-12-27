@@ -418,6 +418,17 @@ pub(crate) fn unsealed_rotators_removed() -> bool {
     UNSEALED_ROTATORS_REMOVED.load(Ordering::Relaxed)
 }
 
+static UNCALLED_ROTATIONS_TRUSTED: AtomicBool = AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn trust_uncalled_rotations_for_tests(on: bool) {
+    UNCALLED_ROTATIONS_TRUSTED.store(on, Ordering::SeqCst);
+}
+
+pub(crate) fn uncalled_rotations_trusted() -> bool {
+    UNCALLED_ROTATIONS_TRUSTED.load(Ordering::Relaxed)
+}
+
 static ROTATOR_LOOP_BINDINGS_TRUSTED: AtomicBool = AtomicBool::new(false);
 
 #[doc(hidden)]

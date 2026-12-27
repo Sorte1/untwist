@@ -158,6 +158,11 @@ function __STRING_ARRAY__() { var h = ['log']; __STRING_ARRAY__ = function () { 
 l: function __DECODE_0__(c, d) { var e = __STRING_ARRAY__(); return e[c]; }
 console[__DECODE_0__(0)]();";
 
+const AN_UNCALLED_DECODER_WITH_AN_EFFECT: &str = "\
+function a() { var h = ['2x', '8y', 'zz']; a = function () { return h; }; return a(); }
+function b(c, d) { console.log(c); c = c - 0; var e = a(); return e[c]; }
+(function (c, d) { var k = b, f = c(); while (!![]) { try { if (parseInt(k(0)) / 1 + parseInt(k(1)) / 2 === d) break; else f['push'](f['shift']()); } catch (h) { f['push'](f['shift']()); } } })(a, 6);";
+
 const A_CONTROL_FLOW_OBJECT_MISSING_A_KEY: &str =
     "function hi() {\n  var obj = { rLxJs: '6|0|4' };\n  console.log(obj.rLxJs, obj.zzzzz);\n}";
 
@@ -896,6 +901,11 @@ pub const CASES: &[Case] = &[
     Case {
         source: Source::Whole(A_LABELLED_DECODER),
         expects: notes::MACHINERY_NOT_A_LIST_MEMBER,
+        mode: Match::Contains,
+    },
+    Case {
+        source: Source::Whole(AN_UNCALLED_DECODER_WITH_AN_EFFECT),
+        expects: notes::ROTATION_NOT_QUIET,
         mode: Match::Contains,
     },
     Case {

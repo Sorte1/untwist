@@ -413,6 +413,7 @@ here is not in a catalogue.
 - `MACHINERY_REMOVED_UNDER_OUTSIDE_PREMISE`: the machinery was removed under premise 2 above (outside code does not depend on its names). Nothing to do.
 - `MACHINERY_REFERENCES_KEPT`: some references to the array or its decoders did not decode, so the machinery stays.
 - `MACHINERY_NOT_A_LIST_MEMBER`: a machinery statement is not in a statement list, so it could not be removed.
+- `ROTATION_NOT_QUIET`: no call uses the string array any more, but its rotator still runs its decoders, and it is not proven that the rotator ends and has no other effect (a decoder that logs, counts or writes, a checksum it never reaches, a built-in the program replaced before it), so both stay. A second note gives the reason. `--unsafe` removes them.
 - `MACHINERY_NAME_UNREADABLE`: the decoder's original name cannot be read back from the source, so the unit was not decoded.
 - `DECODED_NAME`: a decoded string spells the name of the array or a decoder, so the unit was left undecoded.
 - `DECODER_USED_AS_VALUE`: a decoder is used other than as a callee, so it may run from an uncollected site.

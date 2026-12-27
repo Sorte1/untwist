@@ -20,6 +20,7 @@ use oxc_syntax::symbol::SymbolId;
 
 use crate::array_rotator::{find_rotators, rotator_unit};
 use crate::calls::agnostic::{global_reach, ReachWatch};
+use crate::decoded::{quiet_rotations_digest, rotates_quietly};
 use crate::mutants::{decoder_name_watch_dropped, unsealed_rotators_removed};
 use crate::notes;
 use crate::proof::rotator_sealed;
@@ -154,6 +155,7 @@ pub struct Machinery {
     pub rotator: Option<Span>,
     pub rotator_sealed: bool,
     pub rotator_protected: bool,
+    pub rotates_quietly: bool,
     pub aliases: Vec<(Span, String)>,
 }
 
@@ -255,6 +257,7 @@ fn units_owned(
             rotator: rotator.map(|(span, _)| span),
             rotator_sealed: true,
             rotator_protected: false,
+            rotates_quietly: true,
         });
     }
     units
@@ -601,6 +604,11 @@ impl Plan {
                 .push((notes::machinery_references_kept(outstanding.len()), *first));
             return;
         }
+        if let Some(rotator) = machinery.rotator.filter(|_| !machinery.rotates_quietly) {
+            self.kept
+                .push((notes::ROTATION_NOT_QUIET.to_string(), rotator));
+            return;
+        }
         let spans = machinery.statements();
         match spans.iter().find(|span| !members.contains(span)) {
             Some(stray) => self
@@ -638,6 +646,10 @@ fn seal_rotators(
         let statement = statement_at(program, span);
         machinery.rotator_sealed =
             statement.is_some_and(|statement| rotator_sealed(statement, scoping, &allowed));
+        machinery.rotates_quietly = owned
+            .arrays
+            .get(&machinery.unit)
+            .is_some_and(|array| rotates_quietly(machinery.unit, array.function));
         machinery.rotator_protected = !machinery.rotator_sealed
             && statement.is_some_and(|statement| {
                 crate::probe::contains_expression(
@@ -794,7 +806,7 @@ impl<'a> Pass<'a> for RemoveDecoderMachinery {
             .observed
             .as_ref()
             .map_or(u64::MAX, |observed| observed.digest());
-        skip_state::carried(&[], &[observed])
+        skip_state::carried(&[], &[observed, quiet_rotations_digest()])
     }
 
     fn carry(&mut self, carried: &Carried) {
