@@ -13,7 +13,7 @@ use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::may_call_eval;
 
-use super::{object_declaration, single_declarator};
+use super::{aliased_declaration, single_declarator};
 
 pub(super) struct AliasFold<'a> {
     alias_at: usize,
@@ -116,10 +116,10 @@ pub(super) fn plan_alias<'a>(
     stmts: &[Statement<'a>],
     (index, alias_at): (usize, usize),
     scoping: &Scoping,
-    (extended, others_required): (bool, bool),
+    (extended, folds_lone_keys, others_required): (bool, bool, bool),
     block_functions: &BlockFunctions,
 ) -> Option<AliasFold<'a>> {
-    let declared = object_declaration(stmts.get(index)?, extended)?;
+    let declared = aliased_declaration(stmts.get(index)?, (extended, folds_lone_keys))?;
     let (alias, init) = single_declarator(stmts.get(alias_at)?)?;
     if init.and_then(identifier_name) != Some(declared.name) {
         return None;
@@ -269,12 +269,13 @@ pub(super) fn fold_object_aliases<'a>(
 ) -> usize {
     let scoping = cx.scoping();
     let extended = cx.opts.extended;
+    let folds_lone_keys = cx.opts.unsafe_transforms;
     let Some(fold) = (0..stmts.len()).find_map(|index| {
         plan_alias(
             stmts,
             (index, index + 1),
             scoping,
-            (extended, true),
+            (extended, folds_lone_keys, !folds_lone_keys),
             block_functions,
         )
     }) else {

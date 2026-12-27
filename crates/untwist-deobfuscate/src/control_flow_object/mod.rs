@@ -232,6 +232,16 @@ pub(super) fn forwarder_props<'k, 'a>(
     (lone || accepted_keys(&props, extended)).then_some(props)
 }
 
+fn alias_props<'k, 'a>(
+    expr: &'k Expression<'a>,
+    (extended, folds_lone_keys): (bool, bool),
+) -> Option<CffProps<'k, 'a>> {
+    match folds_lone_keys {
+        true => forwarder_props(expr, extended),
+        false => cff_props(expr, extended),
+    }
+}
+
 fn object_props<'k, 'a>(expr: &'k Expression<'a>) -> Option<CffProps<'k, 'a>> {
     let Expression::ObjectExpression(object) = expr else {
         return None;
@@ -547,6 +557,13 @@ fn object_declaration<'k>(
     extended: bool,
 ) -> Option<ObjectDeclaration<'k>> {
     declaration_with(stmt, |init| cff_props(init, extended))
+}
+
+fn aliased_declaration<'k>(
+    stmt: &'k Statement<'_>,
+    lane: (bool, bool),
+) -> Option<ObjectDeclaration<'k>> {
+    declaration_with(stmt, |init| alias_props(init, lane))
 }
 
 fn forwarder_declaration<'k>(
