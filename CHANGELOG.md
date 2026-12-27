@@ -26,6 +26,8 @@ Output that did not run like the input, both lanes:
   `const` holds an object literal, is passed to a string decoder, or is the counter or result variable of
   obfuscator code that Untwist removes. Before, the declaration was removed and the write with it, or the
   write was left without its declaration. The string decoder's calls are still decoded.
+- `--unsafe`: the same for a `const` that a lowered `for...of` loop uses as a flag, for a transpiler helper
+  such as `__assign` that assigns itself, and for a string decoder whose `atob` polyfill writes to a `const`.
 
 ## [0.11.0] - 2026-12-27
 
