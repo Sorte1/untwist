@@ -5,10 +5,12 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashSet;
+use untwist_core::semantic::{other_inputs_given, top_level_is_local};
 
 use super::identify;
+use super::late::{self, Root, Start};
 
-const GLOBAL_OBJECTS: [&str; 7] = [
+pub(super) const GLOBAL_OBJECTS: [&str; 7] = [
     "globalThis",
     "window",
     "self",
@@ -50,16 +52,30 @@ impl Trust {
     }
 }
 
-pub fn gather(program: &Program<'_>, scoping: &Scoping, module: bool, shared: bool) -> Trust {
+fn root_of(program: &Program<'_>, module: bool, unsafe_: bool) -> Root {
+    if module {
+        Root::Module
+    } else if top_level_is_local(program) {
+        Root::CommonJs
+    } else if other_inputs_given() {
+        Root::SharedScript
+    } else {
+        Root::Script {
+            hoisted_unread: unsafe_,
+        }
+    }
+}
+
+pub fn gather(program: &Program<'_>, scoping: &Scoping, module: bool, unsafe_: bool) -> Trust {
     let strict = module || program.has_use_strict_directive();
     let mut gather = Gather {
         scoping,
-        shared,
+        shared: module || unsafe_,
         trust: Trust::default(),
         strict: vec![strict],
         this_global: vec![!module],
     };
-    gather.settle(&program.body);
+    gather.settle(&program.body, root_of(program, module, unsafe_));
     walk_js::walk_program(&mut gather, program);
     gather.trust
 }
@@ -153,7 +169,7 @@ fn is_native_path(expression: &Expression<'_>) -> bool {
     }
 }
 
-fn is_exports(expression: &Expression<'_>) -> bool {
+pub(super) fn is_exports(expression: &Expression<'_>) -> bool {
     match expression.without_parentheses() {
         Expression::Identifier(id) => id.name.as_str() == "exports",
         Expression::StaticMemberExpression(member) => {
@@ -174,16 +190,7 @@ fn exports_boilerplate(expression: &Expression<'_>) -> bool {
                 && (inert(&assignment.right) || exports_boilerplate(&assignment.right))
         }
         Expression::CallExpression(call) => {
-            matches!(call.callee.without_parentheses(), Expression::StaticMemberExpression(member)
-                if member.property.name.as_str() == "defineProperty"
-                    && matches!(member.object.without_parentheses(),
-                        Expression::Identifier(id) if id.name.as_str() == "Object"))
-                && call.arguments.len() == 3
-                && call
-                    .arguments
-                    .first()
-                    .and_then(Argument::as_expression)
-                    .is_some_and(is_exports)
+            is_exports_definition(call)
                 && call
                     .arguments
                     .iter()
@@ -194,18 +201,38 @@ fn exports_boilerplate(expression: &Expression<'_>) -> bool {
     }
 }
 
+pub(super) fn is_exports_definition(call: &CallExpression<'_>) -> bool {
+    matches!(call.callee.without_parentheses(), Expression::StaticMemberExpression(member)
+        if member.property.name.as_str() == "defineProperty"
+            && matches!(member.object.without_parentheses(),
+                Expression::Identifier(id) if id.name.as_str() == "Object"))
+        && call.arguments.len() == 3
+        && call
+            .arguments
+            .first()
+            .and_then(Argument::as_expression)
+            .is_some_and(is_exports)
+}
+
 impl Gather<'_> {
-    fn settle(&mut self, statements: &[Statement<'_>]) {
-        for statement in statements {
-            if !self.settle_statement(statement) {
-                return;
-            }
+    fn settle(&mut self, statements: &[Statement<'_>], root: Root) {
+        let start = statements.iter().enumerate().find_map(|(statement, it)| {
+            self.runs_code_at(it).map(|declarator| Start {
+                statement,
+                declarator,
+            })
+        });
+        if let Some(start) = start {
+            let late = late::settled(statements, start, root, (self.scoping, self.shared));
+            self.trust.settled.extend(late);
         }
     }
 
-    fn settle_statement(&mut self, statement: &Statement<'_>) -> bool {
-        match statement {
-            Statement::VariableDeclaration(declaration) => self.settle_declaration(declaration),
+    fn runs_code_at(&mut self, statement: &Statement<'_>) -> Option<usize> {
+        let quiet = match statement {
+            Statement::VariableDeclaration(declaration) => {
+                return self.settle_declaration(declaration);
+            }
             Statement::FunctionDeclaration(_)
             | Statement::EmptyStatement(_)
             | Statement::ImportDeclaration(_)
@@ -215,11 +242,12 @@ impl Gather<'_> {
                 inert(&statement.expression) || exports_boilerplate(&statement.expression)
             }
             _ => false,
-        }
+        };
+        (!quiet).then_some(0)
     }
 
-    fn settle_declaration(&mut self, declaration: &VariableDeclaration<'_>) -> bool {
-        for declarator in &declaration.declarations {
+    fn settle_declaration(&mut self, declaration: &VariableDeclaration<'_>) -> Option<usize> {
+        for (position, declarator) in declaration.declarations.iter().enumerate() {
             if let BindingPattern::BindingIdentifier(id) = &declarator.id {
                 if let Some(symbol) = id.symbol_id.get() {
                     self.trust.settled.insert(symbol);
@@ -228,10 +256,10 @@ impl Gather<'_> {
             let quiet = declarator.init.as_ref().is_none_or(inert)
                 || identify::declarator(declarator, self.scoping, self.shared).is_some();
             if !quiet {
-                return false;
+                return Some(position + 1);
             }
         }
-        true
+        None
     }
 
     fn is_global_object(&self, expression: &Expression<'_>) -> bool {
@@ -293,7 +321,7 @@ impl Gather<'_> {
 
 impl<'a> VisitJs<'a> for Gather<'_> {
     fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
-        self.settle(&it.statements);
+        self.settle(&it.statements, Root::Function);
         walk_js::walk_function_body(self, it);
     }
 

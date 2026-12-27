@@ -23,9 +23,20 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   the normalised token stream (string and number literals included), so a file cannot pass a
   different body off as a known helper. A helper stored in a `var` (TypeScript's and esbuild's) is
   recognised only when its declaration is a direct statement of its program or function body and
-  every statement before it in that body runs no code (function declarations, literals, plain
-  reads, `exports.x = void 0`, the `__esModule` definition, other helpers); otherwise its
-  initialiser may not have run when a call arrives. TypeScript's `var __x = (this && this.__x) ||
+  no code in front of it can call it: either every statement before it in that body runs no code
+  (function declarations, literals, plain reads, `exports.x = void 0`, the `__esModule`
+  definition, other helpers), or the statements before it name neither the helper nor a function
+  declaration of that body that reads it, directly or through other such functions. Only a
+  function declaration can hold the helper before its declaration runs, so nothing else can call
+  it early. After running code three more rules apply. In an ES module that imports from a file or
+  package other than a node built-in, an exported function declaration counts as named, since a
+  circular import can call it. At the top level of a script, a function declaration that reads the
+  helper is a property of the global object: the default lane keeps the helper, and `--unsafe`
+  recognises it when the code in front holds the global object in no value and spells the
+  function's name in no property or string; a script given with other scripts keeps it. The
+  `(this && this.X) || function` form is kept when the code in front lets `this`, `exports` or
+  `module` escape or spells `X` as a property or string. Otherwise the initialiser may not have
+  run when a call arrives. TypeScript's `var __x = (this && this.__x) ||
   function …` form is recognised in the default mode only in an ES module, where top-level `this`
   is undefined; in a script or CommonJS file the left side may hold another value (`--unsafe`
   recognises it there too, see below). A `var` or function helper at the top level of a script is

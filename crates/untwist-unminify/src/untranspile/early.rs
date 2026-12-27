@@ -1,0 +1,177 @@
+use oxc_ast::ast::*;
+use oxc_semantic::Scoping;
+use oxc_syntax::operator::{AssignmentOperator, LogicalOperator};
+use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::symbol::SymbolId;
+use rustc_hash::FxHashSet;
+use untwist_core::visit_js::{walk_js, VisitJs};
+
+use super::trust::{is_exports, is_exports_definition, GLOBAL_OBJECTS};
+
+const MODULE_NAMES: [&str; 2] = ["exports", "module"];
+const WRAPPER_ARGUMENTS: &str = "arguments";
+
+#[derive(Clone, Copy)]
+pub enum Unit<'k, 'a> {
+    Function(&'k Function<'a>),
+    Declarator(&'k VariableDeclarator<'a>),
+    Statement(&'k Statement<'a>),
+}
+
+#[derive(Default)]
+pub struct Seen<'a> {
+    pub symbols: FxHashSet<SymbolId>,
+    pub words: FxHashSet<&'a str>,
+    pub global_escapes: bool,
+    pub this_escapes: bool,
+    pub exports_escape: bool,
+    pub unresolved: bool,
+}
+
+impl<'a> Seen<'a> {
+    pub fn walk(&mut self, unit: Unit<'_, 'a>, scoping: &Scoping) {
+        let mut walk = Walk {
+            seen: self,
+            scoping,
+            own_this: 0,
+        };
+        match unit {
+            Unit::Function(function) => walk.visit_function(function, ScopeFlags::Function),
+            Unit::Declarator(declarator) => walk.visit_variable_declarator(declarator),
+            Unit::Statement(statement) => walk.visit_statement(statement),
+        }
+    }
+
+    pub fn name(&mut self, id: &IdentifierReference<'a>, scoping: &Scoping) {
+        let Some(reference) = id.reference_id.get() else {
+            self.unresolved = true;
+            return;
+        };
+        if let Some(symbol) = scoping.get_reference(reference).symbol_id() {
+            self.symbols.insert(symbol);
+            return;
+        }
+        let name = id.name.as_str();
+        self.global_escapes |= GLOBAL_OBJECTS.contains(&name);
+        self.exports_escape |= MODULE_NAMES.contains(&name);
+    }
+}
+
+struct Walk<'w, 'a, 's> {
+    seen: &'w mut Seen<'a>,
+    scoping: &'s Scoping,
+    own_this: u32,
+}
+
+fn is_this(expression: &Expression<'_>) -> bool {
+    matches!(
+        expression.without_parentheses(),
+        Expression::ThisExpression(_)
+    )
+}
+
+fn asks_this_for_a_helper(logical: &LogicalExpression<'_>) -> bool {
+    logical.operator == LogicalOperator::And
+        && is_this(&logical.left)
+        && matches!(logical.right.without_parentheses(),
+            Expression::StaticMemberExpression(member) if is_this(&member.object))
+}
+
+impl Walk<'_, '_, '_> {
+    fn is_plain_global(&self, expression: &Expression<'_>) -> bool {
+        let Expression::Identifier(id) = expression.without_parentheses() else {
+            return false;
+        };
+        GLOBAL_OBJECTS.contains(&id.name.as_str())
+            && id.reference_id.get().is_some_and(|reference| {
+                self.scoping.get_reference(reference).symbol_id().is_none()
+            })
+    }
+}
+
+impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
+    untwist_core::hooks!(
+        visit_function,
+        visit_class,
+        visit_identifier_reference,
+        visit_this_expression,
+        visit_logical_expression,
+        visit_assignment_expression,
+        visit_call_expression,
+        visit_static_member_expression,
+        visit_string_literal,
+        visit_template_element
+    );
+
+    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.own_this += 1;
+        walk_js::walk_function(self, it, flags);
+        self.own_this -= 1;
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        self.own_this += 1;
+        walk_js::walk_class(self, it);
+        self.own_this -= 1;
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.seen.name(it, self.scoping);
+        self.seen.exports_escape |= self.own_this == 0 && it.name.as_str() == WRAPPER_ARGUMENTS;
+    }
+
+    fn visit_this_expression(&mut self, _it: &ThisExpression) {
+        self.seen.this_escapes = true;
+        self.seen.exports_escape |= self.own_this == 0;
+    }
+
+    fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
+        if !asks_this_for_a_helper(it) {
+            walk_js::walk_logical_expression(self, it);
+        }
+    }
+
+    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
+        match &it.left {
+            AssignmentTarget::StaticMemberExpression(member)
+                if it.operator == AssignmentOperator::Assign && is_exports(&member.object) =>
+            {
+                self.seen.words.insert(member.property.name.as_str());
+                self.visit_expression(&it.right);
+            }
+            _ => walk_js::walk_assignment_expression(self, it),
+        }
+    }
+
+    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
+        if !is_exports_definition(it) {
+            walk_js::walk_call_expression(self, it);
+            return;
+        }
+        self.visit_expression(&it.callee);
+        for argument in it.arguments.iter().skip(1) {
+            self.visit_argument(argument);
+        }
+    }
+
+    fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        let name = it.property.name.as_str();
+        self.seen.words.insert(name);
+        if GLOBAL_OBJECTS.contains(&name) || !self.is_plain_global(&it.object) {
+            walk_js::walk_static_member_expression(self, it);
+        }
+    }
+
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        match it.value.as_str() {
+            Some(text) => {
+                self.seen.words.insert(text);
+            }
+            None => self.seen.global_escapes = true,
+        }
+    }
+
+    fn visit_template_element(&mut self, it: &TemplateElement<'a>) {
+        self.seen.words.insert(it.value.raw.as_str());
+    }
+}

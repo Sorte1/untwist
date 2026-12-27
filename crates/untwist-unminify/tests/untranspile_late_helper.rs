@@ -1,0 +1,306 @@
+use std::path::Path;
+
+use untwist_core::pass::{PassCtor, PassOptions};
+use untwist_core::semantic::{assume_commonjs, assume_shared_globals, SharedGlobals};
+use untwist_testing::node::printed_by_node;
+use untwist_testing::node_rows::{node_or_skip, printed_as_commonjs};
+use untwist_testing::{transform_report, Allocator};
+use untwist_unminify::{transpile_ctors, unminify_ctors, untranspile_ctors};
+
+const ASSIGN: &str = r#"var __assign = (this && this.__assign) || function () {
+    __assign = Object.assign || function(t) {
+        for (var s, i = 1, n = arguments.length; i < n; i++) {
+            s = arguments[i];
+            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
+                t[p] = s[p];
+        }
+        return t;
+    };
+    return __assign.apply(this, arguments);
+};
+"#;
+
+const SPREAD: &str = r#"var __defProp = Object.defineProperty;
+var __defProps = Object.defineProperties;
+var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
+var __getOwnPropSymbols = Object.getOwnPropertySymbols;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __propIsEnum = Object.prototype.propertyIsEnumerable;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __spreadValues = (a, b) => {
+  for (var prop in b || (b = {}))
+    if (__hasOwnProp.call(b, prop))
+      __defNormalProp(a, prop, b[prop]);
+  if (__getOwnPropSymbols)
+    for (var prop of __getOwnPropSymbols(b)) {
+      if (__propIsEnum.call(b, prop))
+        __defNormalProp(a, prop, b[prop]);
+    }
+  return a;
+};
+var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
+"#;
+
+const ARRAY: &str = r#"var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
+    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+        if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+        }
+    }
+    return to.concat(ar || Array.prototype.slice.call(from));
+};
+"#;
+
+const ASSIGN_USE: &str = "function make(S) { return __assign(__assign({}, S), { a: 1 }); }\n";
+const SPREAD_USE: &str =
+    "function make(S) { return __spreadProps(__spreadValues({}, S), { a: 1 }); }\n";
+const SHOW: &str = "console.log(JSON.stringify(make({ b: 1 })));\n";
+const TRY: &str = "function attempt(f) { try { return JSON.stringify(f({ b: 1 })); } catch (e) { return e.constructor.name; } }\n";
+
+const QUIET_CALLERS: [&str; 9] = [
+    "var fs = require(\"fs\");\n",
+    "var cache = new Map();\ncache.set(1, 2);\n",
+    "var tag = Symbol(\"k\");\n",
+    "var o = { get x() { return 1; } }, y = o.x;\n",
+    "console.log(\"first\");\n",
+    "function early() { return 2; }\nvar two = early();\n",
+    "for (var i = 0; i < 2; i++) console.log(i);\n",
+    "var list = [2, 1].sort(function (a, b) { return a - b; });\n",
+    "class Box { static size = [1].map((x) => x + 1).length; }\n",
+];
+
+const EARLY_CALLERS: [&str; 10] = [
+    "console.log(attempt(make));\n",
+    "function through(S) { return make(S); }\nconsole.log(attempt(through));\n",
+    "var o = { get x() { return attempt(make); } };\nconsole.log(o.x);\n",
+    "[1].forEach(function () { console.log(attempt(make)); });\n",
+    "class Box { static size = console.log(attempt(make)); }\n",
+    "var o = { toString() { return attempt(make); } };\nconsole.log(`${o}`);\n",
+    "var { x = attempt(make) } = {};\nconsole.log(x);\n",
+    "exports.make = make;\nconsole.log(attempt(exports.make));\n",
+    "var o = { make };\nconsole.log(attempt(o[\"ma\" + \"ke\"]));\n",
+    "try { __assign({}, {}); } catch (e) { console.log(e.constructor.name); }\ntry { __spreadValues({}, {}); } catch (e) { console.log(e.constructor.name); }\n",
+];
+
+#[derive(Clone, Copy)]
+enum Kind {
+    CommonJs,
+    Script,
+    SharedScript,
+}
+
+fn ctors<'a>() -> Vec<PassCtor<'a>> {
+    let mut ctors = transpile_ctors();
+    ctors.extend(unminify_ctors());
+    ctors.extend(untranspile_ctors());
+    ctors
+}
+
+fn run(source: &str, unsafe_transforms: bool, kind: Kind) -> String {
+    let _commonjs = assume_commonjs(matches!(kind, Kind::CommonJs).then_some(source));
+    let shared = matches!(kind, Kind::SharedScript).then(|| SharedGlobals {
+        other_scripts: true,
+        ..SharedGlobals::default()
+    });
+    let _shared = assume_shared_globals(shared);
+    let alloc = Allocator::default();
+    let options = PassOptions {
+        unsafe_transforms,
+        extended: true,
+        ..PassOptions::default()
+    };
+    transform_report(&alloc, source, &ctors(), options).0
+}
+
+fn converted(code: &str) -> bool {
+    code.contains("...S")
+}
+
+fn assert_commonjs_agrees(source: &str, code: &str) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let print = |text: &str| printed_as_commonjs(&node, Path::new(dir.path()), text).unwrap();
+    assert_eq!(print(source), print(code), "{source}\n{code}");
+}
+
+fn helpers() -> [(&'static str, &'static str); 2] {
+    [(ASSIGN, ASSIGN_USE), (SPREAD, SPREAD_USE)]
+}
+
+fn wrapped(body: &str) -> String {
+    format!("(function (exports) {{\n{body}}})({{}});\n")
+}
+
+#[test]
+fn a_helper_after_code_that_cannot_reach_it_converts() {
+    for (helper, user) in helpers() {
+        for front in QUIET_CALLERS {
+            let source = format!("{front}{helper}{user}{SHOW}");
+            for kind in [Kind::CommonJs, Kind::Script] {
+                let code = run(&source, true, kind);
+                assert!(converted(&code), "{front}\n{code}");
+                assert_commonjs_agrees(&source, &code);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_helper_inside_a_function_after_running_code_converts() {
+    for front in QUIET_CALLERS {
+        let source = wrapped(&format!("{front}{SPREAD}{SPREAD_USE}{SHOW}"));
+        let code = run(&source, true, Kind::Script);
+        assert!(converted(&code), "{front}\n{code}");
+        assert_commonjs_agrees(&source, &code);
+    }
+}
+
+#[test]
+fn a_helper_the_code_in_front_can_call_stays() {
+    for (helper, user) in helpers() {
+        for front in EARLY_CALLERS {
+            let body = format!("{TRY}{front}{helper}{user}{SHOW}");
+            for source in [body.clone(), wrapped(&body)] {
+                for kind in [Kind::CommonJs, Kind::Script] {
+                    for unsafe_transforms in [false, true] {
+                        let code = run(&source, unsafe_transforms, kind);
+                        assert!(!converted(&code), "{front}\n{code}");
+                        assert_commonjs_agrees(&source, &code);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_front_declarator_of_the_same_statement_counts() {
+    let helper = ASSIGN.trim_start_matches("var ");
+    for (front, converts) in [
+        ("cache = new Map()", true),
+        ("early = attempt(make)", false),
+    ] {
+        let source = format!("{TRY}var {front}, {helper}{ASSIGN_USE}{SHOW}");
+        let code = run(&source, true, Kind::CommonJs);
+        assert_eq!(converted(&code), converts, "{code}");
+        assert_commonjs_agrees(&source, &code);
+    }
+}
+
+#[test]
+fn a_second_write_eval_or_with_keeps_the_helper() {
+    let other = "function () { return { other: 1 }; }";
+    for front in [
+        format!("console.log(1);\n__assign = {other};\n"),
+        format!("console.log(1);\nfunction swap() {{ __assign = {other}; }}\nsetTimeout(swap);\n"),
+        "eval(\"try { make({}); } catch (e) { console.log(e.constructor.name); }\");\n".to_string(),
+        "with ({ x: 1 }) { console.log(x); }\n".to_string(),
+    ] {
+        let source = format!("{front}{ASSIGN}{ASSIGN_USE}{SHOW}");
+        for unsafe_transforms in [false, true] {
+            let code = run(&source, unsafe_transforms, Kind::CommonJs);
+            assert!(!converted(&code), "{front}\n{code}");
+            assert_commonjs_agrees(&source, &code);
+        }
+    }
+}
+
+#[test]
+fn a_helper_this_may_hold_after_running_code_stays() {
+    let other = "function () { return { other: 1 }; }";
+    for front in [
+        format!("console.log(1);\nthis.__assign = {other};\n"),
+        format!("console.log(1);\nexports.__assign = {other};\n"),
+        format!("console.log(1);\nObject.defineProperty(exports, \"__assign\", {{ value: {other} }});\n"),
+        format!("console.log(1);\nObject.assign(exports, {{ [\"__as\" + \"sign\"]: {other} }});\n"),
+        format!("console.log(1);\nvar out = module;\nout.exports[\"__as\" + \"sign\"] = {other};\n"),
+        format!("console.log(1);\narguments[0][\"__as\" + \"sign\"] = {other};\n"),
+    ] {
+        let source = format!("{front}{ASSIGN}{ASSIGN_USE}{SHOW}");
+        let code = run(&source, true, Kind::CommonJs);
+        assert!(!converted(&code), "{front}\n{code}");
+        assert_commonjs_agrees(&source, &code);
+    }
+}
+
+#[test]
+fn a_script_keeps_a_helper_its_front_reaches_through_the_global_object() {
+    for front in [
+        "console.log(attempt(globalThis.make));\n",
+        "console.log(attempt(window[\"make\"]));\n",
+        "var root = globalThis;\nconsole.log(attempt(root[\"ma\" + \"ke\"]));\n",
+        "var root = this;\nconsole.log(attempt(root[\"ma\" + \"ke\"]));\n",
+        "(0, eval)(\"console.log(attempt(make))\");\n",
+        "new Function(\"console.log(attempt(make))\")();\n",
+    ] {
+        let source = format!("var window = globalThis;\n{TRY}{front}{SPREAD}{SPREAD_USE}{SHOW}")
+            .replace(
+                "var window = globalThis;\n",
+                "globalThis.window = globalThis;\n",
+            );
+        for unsafe_transforms in [false, true] {
+            let code = run(&source, unsafe_transforms, Kind::Script);
+            assert!(!converted(&code), "{front}\n{code}");
+            if let Some(expected) = printed_by_node(&source) {
+                assert_eq!(printed_by_node(&code), Some(expected), "{front}\n{code}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_script_beside_other_scripts_keeps_a_helper_after_running_code() {
+    let source = format!("console.log(1);\n{SPREAD}{SPREAD_USE}{SHOW}");
+    let code = run(&source, true, Kind::SharedScript);
+    assert!(!converted(&code), "{code}");
+    let code = run(&wrapped(&source), true, Kind::SharedScript);
+    assert!(converted(&code), "{code}");
+}
+
+#[test]
+fn an_exported_function_another_module_can_call_early_keeps_its_helper() {
+    let exported = format!("console.log(1);\n{SPREAD}export {SPREAD_USE}");
+    let named = format!("console.log(1);\n{SPREAD}{SPREAD_USE}export {{ make as other }};\n");
+    let default = format!("console.log(1);\n{SPREAD}export default {SPREAD_USE}");
+    for source in [exported, named, default] {
+        for (import, converts) in [
+            ("", true),
+            ("import fs from \"node:fs\";\n", true),
+            ("import x from \"./x.js\";\n", false),
+            ("export * from \"./x.js\";\n", false),
+        ] {
+            let source = format!("{import}{source}");
+            let code = run(&source, true, Kind::Script);
+            assert_eq!(converted(&code), converts, "{source}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn an_exported_declaration_that_calls_the_user_early_keeps_the_helper() {
+    for front in [
+        "export var early = attempt(make);\n",
+        "export class Box { static early = attempt(make); }\n",
+    ] {
+        let source = format!("{TRY}{front}{SPREAD}export {SPREAD_USE}");
+        for unsafe_transforms in [false, true] {
+            let code = run(&source, unsafe_transforms, Kind::Script);
+            assert!(!converted(&code), "{front}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn the_default_lane_converts_literal_sources_after_running_code() {
+    let user = "function run(a, b) { return __spreadArray([a], [b], false).length; }\n";
+    for (early, converts) in [("", true), ("console.log(run(1, 2));\n", false)] {
+        let front = format!("console.log(1);\ntry {{ {early} }} catch (e) {{ console.log(2); }}\n");
+        let body = format!("{front}{ARRAY}{user}console.log(run(1, 2));\n");
+        let code = run(&format!("{body}export {{}};\n"), false, Kind::Script);
+        assert_eq!(code.contains("[a, b].length"), converts, "{code}");
+        assert_commonjs_agrees(&body, &code.replace("export {};", ""));
+    }
+}
