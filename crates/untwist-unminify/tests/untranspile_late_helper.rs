@@ -235,6 +235,9 @@ fn a_script_keeps_a_helper_its_front_reaches_through_the_global_object() {
         "var root = this;\nconsole.log(attempt(root[\"ma\" + \"ke\"]));\n",
         "(0, eval)(\"console.log(attempt(make))\");\n",
         "new Function(\"console.log(attempt(make))\")();\n",
+        "(0, eval)(\"console.log(attempt(m\\\\u0061ke))\");\n",
+        "function call() { return this[\"ma\" + \"ke\"]; }\nconsole.log(attempt(globalThis.call()));\n",
+        "function call() { return this[\"ma\" + \"ke\"]; }\nfunction through() { return this.call(); }\nconsole.log(attempt(through()));\n",
     ] {
         let source = format!("var window = globalThis;\n{TRY}{front}{SPREAD}{SPREAD_USE}{SHOW}")
             .replace(
@@ -247,6 +250,37 @@ fn a_script_keeps_a_helper_its_front_reaches_through_the_global_object() {
             if let Some(expected) = printed_by_node(&source) {
                 assert_eq!(printed_by_node(&code), Some(expected), "{front}\n{code}");
             }
+        }
+    }
+}
+
+const EXTENDS: &str = r#"var __extends = (this && this.__extends) || (function () {
+    var extendStatics = function (d, b) {
+        extendStatics = Object.setPrototypeOf || function (d, b) { d.__proto__ = b; };
+        return extendStatics(d, b);
+    };
+    return function (d, b) {
+        extendStatics(d, b);
+        function __() { this.constructor = d; }
+        d.prototype = b === null ? Object.create(b) : (__.prototype = b.prototype, new __());
+    };
+})();
+"#;
+
+const CREATE_BINDING: &str = r#"var __createBinding = (this && this.__createBinding) || (Object.create ? (function (o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    Object.defineProperty(o, k2, { enumerable: true, get: function () { return m[k]; } });
+}) : (function (o, m, k, k2) { o[k2 === undefined ? k : k2] = m[k]; }));
+"#;
+
+#[test]
+fn a_helper_behind_typescripts_other_helpers_converts_in_a_script() {
+    for front in [EXTENDS, CREATE_BINDING] {
+        let source = format!("{front}{ASSIGN}{ASSIGN_USE}{SHOW}");
+        for kind in [Kind::CommonJs, Kind::Script] {
+            let code = run(&source, true, kind);
+            assert!(converted(&code), "{code}");
+            assert_commonjs_agrees(&source, &code);
         }
     }
 }

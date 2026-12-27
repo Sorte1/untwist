@@ -55,6 +55,16 @@ impl<'a> Seen<'a> {
         self.global_escapes |= GLOBAL_OBJECTS.contains(&name);
         self.exports_escape |= MODULE_NAMES.contains(&name);
     }
+
+    fn read(&mut self, text: &'a str) {
+        self.global_escapes |= text.contains('\\');
+        self.words
+            .extend(text.split(is_outside_names).filter(|word| !word.is_empty()));
+    }
+}
+
+fn is_outside_names(character: char) -> bool {
+    !(character.is_alphanumeric() || matches!(character, '_' | '$'))
 }
 
 struct Walk<'w, 'a, 's> {
@@ -157,21 +167,21 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         let name = it.property.name.as_str();
         self.seen.words.insert(name);
-        if GLOBAL_OBJECTS.contains(&name) || !self.is_plain_global(&it.object) {
+        let is_named_member = !GLOBAL_OBJECTS.contains(&name)
+            && (self.is_plain_global(&it.object) || (self.own_this > 0 && is_this(&it.object)));
+        if !is_named_member {
             walk_js::walk_static_member_expression(self, it);
         }
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
         match it.value.as_str() {
-            Some(text) => {
-                self.seen.words.insert(text);
-            }
+            Some(text) => self.seen.read(text),
             None => self.seen.global_escapes = true,
         }
     }
 
     fn visit_template_element(&mut self, it: &TemplateElement<'a>) {
-        self.seen.words.insert(it.value.raw.as_str());
+        self.seen.read(it.value.raw.as_str());
     }
 }

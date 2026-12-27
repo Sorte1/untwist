@@ -251,6 +251,21 @@ impl<'k, 'a> Front<'k, 'a, '_> {
         }
         self.at = (index, position);
         self.follow();
+        while self.reach_spelled() {
+            self.follow();
+        }
+    }
+
+    fn reach_spelled(&mut self) -> bool {
+        if !matches!(self.root, Root::Script { .. }) {
+            return false;
+        }
+        let spelled = self.hoisted.keys().copied().filter(|symbol| {
+            !self.reached.contains(symbol)
+                && self.seen.words.contains(self.scoping.symbol_name(*symbol))
+        });
+        self.waiting.extend(spelled);
+        !self.waiting.is_empty()
     }
 
     fn cannot_reach(&self, candidate: &Candidate<'_>) -> bool {
@@ -276,11 +291,7 @@ impl<'k, 'a> Front<'k, 'a, '_> {
             || (hoisted_unread
                 && !self.seen.global_escapes
                 && !self.seen.this_escapes
-                && !exposed.iter().any(|name| self.is_spelled(name)))
-    }
-
-    fn is_spelled(&self, name: &str) -> bool {
-        self.seen.words.iter().any(|word| word.contains(name))
+                && !exposed.iter().any(|name| self.seen.words.contains(name)))
     }
 
     fn hoisted_reaching(&self, symbol: SymbolId) -> Vec<&str> {
