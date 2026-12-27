@@ -1276,7 +1276,6 @@ const THROWN_CALLS_WHOSE_SLOT_ANOTHER_CALL_FILLS: &[&str] = &[
     "c6-hit-writes-then-throws",
     "c6-hit-writes-then-throws-callee-first",
     "stateful-call-throws-alone",
-    "decoder-call-throws",
 ];
 
 #[test]
@@ -1285,6 +1284,15 @@ fn a_thrown_stateful_call_whose_memo_slot_another_call_fills_prints_like_node_in
         THROWN_CALLS_WHOSE_SLOT_ANOTHER_CALL_FILLS,
         &[default_code, unsafe_lane],
     );
+}
+
+#[test]
+fn a_decoder_call_that_throws_only_in_dead_code_prints_like_the_input_or_the_source() {
+    const LABEL: &str = "decoder-call-throws";
+    prints_like_node_in(&[LABEL], &[default_code]);
+    let unsafe_code = unsafe_lane(&read(&format!("{LABEL}.js")));
+    assert!(unsafe_code.len() < 2_000, "{unsafe_code}");
+    prints_the_same(&read(&format!("{LABEL}.source.js")), &unsafe_code);
 }
 
 const COOKIE_VARS_WRITTEN_AFTER_THE_MOVE: &[&str] = &[
