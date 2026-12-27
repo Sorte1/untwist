@@ -17,13 +17,22 @@ modes and three output forms, and checks that each cell runs, decodes, unpacks a
 more residue in `--unsafe` than in the default lane. `cargo xtask obf-options` and
 `cargo xtask obf-options --dir fixtures/obfuscator-versions` check the option and version
 matrices; write `--baseline` to a scratch file and compare it with the dir's `BASELINE`. All
-three need a release build and node and are not run by CI on pull requests; the nightly
-workflow (`.github/workflows/nightly.yml`) runs `obf-options` on the three matrices with their
-`BASELINE`s, the option sweep against `tools/obfuscated/EXPECT`, the BLA sweep against its
-`EXPECT`, the Svelte and Solid restore harnesses against their `EXPECT`s, the binaries build and
-`fresh-install`, which builds the CLI without `Cargo.lock` the way `cargo install` does.
-Check that its last run on `main` passed before tagging. Each must end with 0 failed and
-0 unexpected-pass, and a `BASELINE` that moved is refreshed in its own PR.
+three need a release build and node and are not run by CI on pull requests.
+
+The nightly workflow (`.github/workflows/nightly.yml`) runs:
+
+- `obf-options` on ten matrices, each against its `EXPECT` and `BASELINE`;
+- the option sweep against `tools/obfuscated/EXPECT` and the BLA sweep against its `EXPECT`;
+- the Svelte and Solid restore harnesses against their `EXPECT`s;
+- the release-only test groups and the tests that read the generated 5 MB bundles, with an
+  instruction limit for the webpack one;
+- the binaries build, and `fresh-install`, which builds the CLI without `Cargo.lock` the way
+  `cargo install` does.
+
+It must have passed on the commit you are about to tag, or on one that differs from it only by the
+version bump. The schedule runs once a day, so start it by hand after the last merge:
+`gh workflow run nightly.yml --ref main`. Each check must end with 0 failed and 0 unexpected-pass,
+and a `BASELINE` that moved is refreshed in its own PR.
 
 Right after the tag, start the next release's stage-work budget: copy `benches/stage-work.tsv`
 as it stands at the tag to `benches/stage-work-release.tsv` with a first line
@@ -79,6 +88,18 @@ archives), or tag a new version.
 If verify stops because CI failed on the release commit, or never ran on it (a newer push to
 `main` cancels a CI run that has not started), rerun that CI run with `gh run rerun <run id>`
 and, once `test` passes, rerun the release.
+
+## After the release
+
+Install the published CLI the way a user does, without `--locked`:
+
+```sh
+cargo install untwist-cli --version X.Y.Z --root "$(mktemp -d)"
+```
+
+Run the installed binary with `--version` and on a small file. CI and the release build use
+`Cargo.lock` and a plain `cargo install` does not: 0.10.0 passed every check and could not be
+installed. The release is done when this works. If it fails, fix it and tag a patch version.
 
 ## One-time setup
 
