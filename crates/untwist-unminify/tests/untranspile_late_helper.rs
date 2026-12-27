@@ -328,12 +328,20 @@ fn an_exported_declaration_that_calls_the_user_early_keeps_the_helper() {
 }
 
 #[test]
-fn the_default_lane_converts_literal_sources_after_running_code() {
+fn literal_sources_after_running_code_convert_only_under_unsafe() {
     let user = "function run(a, b) { return __spreadArray([a], [b], false).length; }\n";
-    for (early, converts) in [("", true), ("console.log(run(1, 2));\n", false)] {
+    for (early, unsafe_transforms, converts) in [
+        ("", true, true),
+        ("", false, false),
+        ("console.log(run(1, 2));\n", true, false),
+    ] {
         let front = format!("console.log(1);\ntry {{ {early} }} catch (e) {{ console.log(2); }}\n");
         let body = format!("{front}{ARRAY}{user}console.log(run(1, 2));\n");
-        let code = run(&format!("{body}export {{}};\n"), false, Kind::Script);
+        let code = run(
+            &format!("{body}export {{}};\n"),
+            unsafe_transforms,
+            Kind::Script,
+        );
         assert_eq!(code.contains("[a, b].length"), converts, "{code}");
         assert_commonjs_agrees(&body, &code.replace("export {};", ""));
     }

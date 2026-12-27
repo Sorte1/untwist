@@ -14,7 +14,7 @@ pub enum Root {
     Function,
     Module,
     CommonJs,
-    Script { hoisted_unread: bool },
+    Script,
     SharedScript,
 }
 
@@ -140,7 +140,7 @@ fn callers(
     scoping: &Scoping,
 ) -> FxHashMap<SymbolId, Vec<SymbolId>> {
     let mut callers: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
-    if !matches!(root, Root::Script { .. }) {
+    if root != Root::Script {
         return callers;
     }
     for (caller, functions) in hoisted {
@@ -257,7 +257,7 @@ impl<'k, 'a> Front<'k, 'a, '_> {
     }
 
     fn reach_spelled(&mut self) -> bool {
-        if !matches!(self.root, Root::Script { .. }) {
+        if self.root != Root::Script {
             return false;
         }
         let spelled = self.hoisted.keys().copied().filter(|symbol| {
@@ -283,13 +283,12 @@ impl<'k, 'a> Front<'k, 'a, '_> {
     }
 
     fn no_script_reaches(&self, symbol: SymbolId) -> bool {
-        let Root::Script { hoisted_unread } = self.root else {
+        if self.root != Root::Script {
             return true;
-        };
+        }
         let exposed = self.hoisted_reaching(symbol);
         exposed.is_empty()
-            || (hoisted_unread
-                && !self.seen.global_escapes
+            || (!self.seen.global_escapes
                 && !self.seen.this_escapes
                 && !exposed.iter().any(|name| self.seen.words.contains(name)))
     }

@@ -52,7 +52,7 @@ impl Trust {
     }
 }
 
-fn root_of(program: &Program<'_>, module: bool, unsafe_: bool) -> Root {
+fn root_of(program: &Program<'_>, module: bool) -> Root {
     if module {
         Root::Module
     } else if top_level_is_local(program) {
@@ -60,9 +60,7 @@ fn root_of(program: &Program<'_>, module: bool, unsafe_: bool) -> Root {
     } else if other_inputs_given() {
         Root::SharedScript
     } else {
-        Root::Script {
-            hoisted_unread: unsafe_,
-        }
+        Root::Script
     }
 }
 
@@ -71,11 +69,12 @@ pub fn gather(program: &Program<'_>, scoping: &Scoping, module: bool, unsafe_: b
     let mut gather = Gather {
         scoping,
         shared: module || unsafe_,
+        proves_late: unsafe_,
         trust: Trust::default(),
         strict: vec![strict],
         this_global: vec![!module],
     };
-    gather.settle(&program.body, root_of(program, module, unsafe_));
+    gather.settle(&program.body, root_of(program, module));
     walk_js::walk_program(&mut gather, program);
     gather.trust
 }
@@ -83,6 +82,7 @@ pub fn gather(program: &Program<'_>, scoping: &Scoping, module: bool, unsafe_: b
 struct Gather<'s> {
     scoping: &'s Scoping,
     shared: bool,
+    proves_late: bool,
     trust: Trust,
     strict: Vec<bool>,
     this_global: Vec<bool>,
@@ -222,7 +222,7 @@ impl Gather<'_> {
                 declarator,
             })
         });
-        if let Some(start) = start {
+        if let Some(start) = start.filter(|_| self.proves_late) {
             let late = late::settled(statements, start, root, (self.scoping, self.shared));
             self.trust.settled.extend(late);
         }
