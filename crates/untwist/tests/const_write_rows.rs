@@ -282,3 +282,96 @@ fn a_decoder_whose_polyfill_writes_to_a_const_still_throws() {
     let source = POLYFILLED_DECODER.replace(holder, "const x=0;");
     assert_each_kept(&[&source]);
 }
+
+const OUTER_BINDINGS: [(&str, &str); 9] = [
+    ("", ""),
+    ("var v;", ""),
+    ("var v=0;", ""),
+    ("var v=0;", "console.log(v);"),
+    ("let v=0;", ""),
+    ("function v(){}", ""),
+    ("v=0;", ""),
+    ("(function(){var v;", "})();"),
+    ("(function(v){", "})(5);"),
+];
+
+const GUESSED: [(&str, &str); 6] = [
+    ("const v={k:1};", "L(v.k)"),
+    ("const v={k:1,j:2};", "L(v.k)+L(v.j)"),
+    ("function v(a){return L(a)}", "v(1)"),
+    ("function v(a,b){return L(b-3)}", "v(9,4)"),
+    (
+        "const v={\"abcde\":function(a,b){return a(b)}};",
+        "v[\"abcde\"](L,1)",
+    ),
+    (
+        "let v={\"abcde\":function(a,b){return a(b)}};",
+        "v[\"abcde\"](L,1)",
+    ),
+];
+
+const BRANCHED: [&str; 8] = [
+    "if(n==1){v=2}",
+    "if(n==1){v=2;return \"written\"}",
+    "if(n==1){v=\"s\"}",
+    "if(n==1){v=void 0;return \"written\"}",
+    "n==1&&(v=2);",
+    "if(n==1){v=n}",
+    "if(n==1){v++}",
+    "switch(n){case 1:v=2}",
+];
+
+fn shadowing_rows() -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    for (opened, closed) in OUTER_BINDINGS {
+        for (declared, used) in GUESSED {
+            for write in BRANCHED {
+                let body = format!("{declared}{write}return {used}");
+                found.push(vec![format!(
+                    "{opened}function h(n){{{body}}}{TWO_CALLS}{closed}{DECODER}"
+                )]);
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn a_branch_write_to_a_name_that_is_also_bound_outside_still_counts() {
+    assert_kept(&shadowing_rows());
+}
+
+fn with_branch(outer: &str, write: &str) -> String {
+    format!(
+        "{outer}function h(n){{const v={{k:1}};{write}return L(v.k)}}\
+        try{{console.log(h(1))}}catch(e){{console.log(e.name)}}{DECODER}"
+    )
+}
+
+#[test]
+fn the_guess_is_taken_when_the_branch_write_goes_away() {
+    let body = "const v={k:1};const w={k:2};if(L(w.k)===\"hello\"){v=3}if(L(v.k)===\"hello\"){w=3}";
+    let source = format!("function h(){{{body}return L(3)}}console.log(h());{DECODER}");
+    assert_each_kept(&[&source]);
+    assert!(lane(&source, false).contains("k: 1"));
+    let out = lane(&source, true);
+    assert!(out.contains("\"push\""), "{out}");
+    assert!(!out.contains("const") && !out.contains("= 3"), "{out}");
+}
+
+#[test]
+fn the_guess_is_withdrawn_when_the_branch_write_stays() {
+    let source = with_branch("", "if(n==1){v=2}");
+    assert_each_kept(&[&source]);
+    let out = lane(&source, true);
+    assert!(out.contains("const v = { k: 1 };"), "{out}");
+    assert!(out.contains("v = 2"), "{out}");
+}
+
+#[test]
+fn the_guess_is_not_taken_when_the_name_is_also_bound_outside() {
+    let source = with_branch("var v=0;", "if(n==1){v=2}");
+    let out = lane(&source, true);
+    assert!(out.contains("const v = { k: 1 };"), "{out}");
+    assert!(out.contains("v = 2"), "{out}");
+}
