@@ -1,5 +1,5 @@
 use untwist::{Options, Pipeline};
-use untwist_testing::node_rows::{mismatches, node_or_skip};
+use untwist_testing::node_rows::{mismatches, node_or_skip, Mode};
 
 const DECODER: &str = r#"
 function L(a){a=a-0;const g=A();return g[a];}
@@ -54,8 +54,7 @@ fn a_labelled_function_can_be_called_before_the_declaration_it_reads() {
         .collect();
     let default = |source: &str| lane(source, false);
     let unsafe_lane = |source: &str| lane(source, true);
-    let modes: [(&str, &dyn Fn(&str) -> String); 2] =
-        [("default", &default), ("unsafe", &unsafe_lane)];
+    let modes: [Mode<'_>; 2] = [("default", &default), ("unsafe", &unsafe_lane)];
     assert_eq!(mismatches(&node, &programs, &modes), Vec::<String>::new());
 }
 
