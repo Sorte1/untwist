@@ -1,8 +1,8 @@
 # What Untwist guarantees
 
 This page says what the two lanes promise, what they rest on, how the promise is checked against
-node, and what every note Untwist can write means. The README's
-[Safe and unsafe lanes](../README.md#safe-and-unsafe-lanes) section and
+node, and what every note Untwist can write means. The
+[Safe and unsafe lanes](lanes.md) page and
 [`known-divergences/`](known-divergences.md) hold the full wording of each premise; this page is
 the summary and the index.
 
@@ -118,8 +118,8 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
 
 ## The unsafe lane
 
-`--unsafe` makes the default lane's promise under more premises, the ones webcrack makes. The
-README lists them in full; in short:
+`--unsafe` makes the default lane's promise under more premises, the ones webcrack makes.
+[Safe and unsafe lanes](lanes.md) lists them in full; in short:
 
 - built-in objects and prototypes are not patched, even when the program visibly patches one;
 - a direct `eval` reads and writes no local variable (the lexical passes still refuse a program

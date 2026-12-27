@@ -38,8 +38,8 @@ time, with no time left, and the process exits with that run's code. If that rep
 memory again or takes longer than the time left plus ten seconds, the CLI exits `1` with no
 output. A crash (stack overflow, failed allocation) has no repeat in this mode: it ends the run
 with no output for any input. The
-other `UNTWIST_TEST_*` hooks exist only in builds with the `test-hooks` feature (the README's
-"Test hooks").
+other `UNTWIST_TEST_*` hooks exist only in builds with the `test-hooks` feature (see
+[Building and testing](../development.md)).
 
 The in-process depth scan is exact to oxc 0.148 over the oracle grammar; library callers who need the no-crash guarantee for hostile input use process isolation.
 

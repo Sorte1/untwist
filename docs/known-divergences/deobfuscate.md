@@ -1761,7 +1761,7 @@
   `0.23.2--rc4-rot-shuf-t75-self--wp4-bundle--uglify--objects-1.js`); and, from the same
   differential, the class and `__spreadArray` premises of
   [untranspile.md](untranspile.md) (`fixtures/behaviour/class-called-with-instance.js`,
-  `fixtures/untranspile/ts/generators.es5.js`) and the stack-trace premise of the README
+  `fixtures/untranspile/ts/generators.es5.js`) and the stack-trace premise of `lanes.md`
   (a program that prints `e.stack` sees the output's file name and line numbers, in both
   lanes). On those inputs the default lane kept the protections and printed what the input prints.
 - **Known gap: some obfuscator.io output with three layers does not decode fully.** Two cases of
