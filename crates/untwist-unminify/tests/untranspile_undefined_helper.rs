@@ -178,3 +178,15 @@ fn a_changed_body_keeps_an_undefined_form() {
         assert_node_agrees(&source, &code);
     }
 }
+
+#[test]
+fn babel_6_sliced_to_array_in_a_called_function_becomes_destructuring_only_under_unsafe() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/untranspile/matrix/babel6-6/ie11/for-of.js");
+    let source = std::fs::read_to_string(path).unwrap();
+    for (unsafe_transforms, kept) in [(false, true), (true, false)] {
+        let code = run(&source, unsafe_transforms);
+        assert_eq!(code.contains("_slicedToArray("), kept, "{code}");
+        assert_node_agrees(&source, &code);
+    }
+}

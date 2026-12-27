@@ -1,6 +1,7 @@
 use super::identify::Size;
 
 mod array;
+mod bare;
 mod class;
 mod destructure;
 #[cfg(feature = "test-hooks")]
@@ -11,6 +12,8 @@ mod object;
 
 #[cfg(feature = "test-hooks")]
 pub use fired::{note, take, Shape};
+
+pub use bare::HASHES as BARE_HASHES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
@@ -155,6 +158,39 @@ const fn size_masks() -> [u64; MASKED_PARAMS] {
 
 const SIZE_MASKS: [u64; MASKED_PARAMS] = size_masks();
 
+const fn packed(params: u8, statements: u8, lead: u8, focus: u8) -> u32 {
+    u32::from_le_bytes([params, statements, lead, focus])
+}
+
+const fn variant_count() -> usize {
+    let mut count = 0;
+    let mut family = 0;
+    while family < FAMILIES.len() {
+        count += FAMILIES[family].len();
+        family += 1;
+    }
+    count
+}
+
+static SIZE_CAPS: [(u32, u32); variant_count()] = size_caps();
+
+const fn size_caps() -> [(u32, u32); variant_count()] {
+    let mut caps = [(0, 0); variant_count()];
+    let mut filled = 0;
+    let mut family = 0;
+    while family < FAMILIES.len() {
+        let mut at = 0;
+        while at < FAMILIES[family].len() {
+            let it = &FAMILIES[family][at];
+            caps[filled] = (packed(it.params, it.statements, it.lead, it.focus), it.cap);
+            filled += 1;
+            at += 1;
+        }
+        family += 1;
+    }
+    caps
+}
+
 pub fn sized_cap(size: Size) -> Option<u32> {
     let sized_like_one = size.statements < 64
         && SIZE_MASKS
@@ -163,14 +199,23 @@ pub fn sized_cap(size: Size) -> Option<u32> {
     if !sized_like_one {
         return None;
     }
-    variants()
-        .filter(|variant| sized(variant, size))
-        .map(|variant| variant.cap)
+    let wanted = packed(size.params, size.statements, size.lead, size.focus);
+    SIZE_CAPS
+        .iter()
+        .filter(|(size, _)| *size == wanted)
+        .map(|(_, cap)| *cap)
         .max()
 }
 
 pub fn known(hash: u128, size: Size) -> Option<&'static Variant> {
     variants().find(|variant| variant.hash == hash && sized(variant, size))
+}
+
+pub fn known_bare(hash: u128, size: Size, named: Option<&str>) -> Option<&'static Variant> {
+    bare::HASHES
+        .iter()
+        .filter(|(bare, _, name)| *bare == hash && named.is_none_or(|named| named == *name))
+        .find_map(|(_, shared, _)| known(*shared, size))
 }
 
 pub const HELPER_NAMES: [(&str, Kind); 75] = [
@@ -274,23 +319,6 @@ pub const HELPER_NAMES: [(&str, Kind); 75] = [
     ("_asyncToGenerator", Kind::AsyncToGenerator),
     ("asyncGeneratorStep", Kind::AsyncGeneratorStep),
 ];
-
-pub const TYPESCRIPT_NAMES: [(&str, Kind); 8] = [
-    ("__assign", Kind::Assign),
-    ("__spreadArray", Kind::SpreadArray),
-    ("__read", Kind::Read),
-    ("__rest", Kind::Rest),
-    ("__extends", Kind::Extends),
-    ("__generator", Kind::Generator),
-    ("__values", Kind::Values),
-    ("__awaiter", Kind::Awaiter),
-];
-
-pub fn typescript_names(size: Size) -> impl Iterator<Item = (&'static str, Kind)> {
-    TYPESCRIPT_NAMES
-        .into_iter()
-        .filter(move |(_, kind)| variants().any(|it| it.kind == *kind && sized(it, size)))
-}
 
 pub fn is_consumer(kind: Kind) -> bool {
     matches!(

@@ -2,7 +2,7 @@ use oxc_ast::ast::*;
 use oxc_ast::{AstKind, AstType};
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
-use oxc_syntax::operator::{LogicalOperator, UnaryOperator};
+use oxc_syntax::operator::UnaryOperator;
 use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use sha2::{Digest, Sha256};
@@ -115,22 +115,6 @@ pub fn of_expression(
 ) -> Option<Print> {
     let mut printer = Printer::new(scoping, outer, own, cap);
     printer.visit_expression(expression);
-    printer.finish()
-}
-
-pub fn of_expression_behind_this(
-    expression: &Expression<'_>,
-    member: &str,
-    own: Option<SymbolId>,
-    outer: ScopeId,
-    (scoping, cap): (&Scoping, u32),
-) -> Option<Print> {
-    let mut printer = Printer::new(scoping, outer, own, cap);
-    printer.canonical(AstType::LogicalExpression, |printer| {
-        printer.byte(LogicalOperator::Or as u8);
-        printer.member_of_this(member);
-        printer.visit_expression(expression);
-    });
     printer.finish()
 }
 
@@ -305,18 +289,6 @@ impl<'s, 'w, 'r> Printer<'s, 'w, 'r> {
         self.byte(kind as u8);
         payload(self);
         self.byte(CLOSE);
-    }
-
-    fn member_of_this(&mut self, member: &str) {
-        self.canonical(AstType::LogicalExpression, |printer| {
-            printer.byte(LogicalOperator::And as u8);
-            printer.canonical(AstType::ThisExpression, |_| {});
-            printer.canonical(AstType::StaticMemberExpression, |printer| {
-                printer.flag(false);
-                printer.canonical(AstType::ThisExpression, |_| {});
-                printer.canonical(AstType::IdentifierName, |printer| printer.text(member));
-            });
-        });
     }
 
     fn details(&mut self, kind: AstKind<'_>) {

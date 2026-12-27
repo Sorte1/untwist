@@ -10,7 +10,7 @@ use rustc_hash::FxHashMap;
 use untwist_core::pass::{ExpressionKind, StatementKind};
 
 use super::fingerprint::{self, Externals, Print};
-use super::shapes::{self, Alias, Kind, ALIASES};
+use super::shapes::{self, Alias, Kind, Variant, ALIASES};
 use super::values::is_plain_temporary;
 
 const VERIFY_DEPTH: u32 = 16;
@@ -310,14 +310,11 @@ fn is_constant(scoping: &Scoping, symbol: SymbolId, print: &Print) -> bool {
 
 fn helper_from(
     print: Print,
-    size: Size,
+    variant: &'static Variant,
     definition: Definition,
     scoping: &Scoping,
     symbol: SymbolId,
 ) -> Option<Helper> {
-    #[cfg(feature = "test-hooks")]
-    record(scoping, symbol, &print, size);
-    let variant = shapes::known(print.hash, size)?;
     if !is_constant(scoping, symbol, &print) || variant.external.len() != print.external.count() {
         return None;
     }
@@ -343,7 +340,10 @@ pub fn function_declaration(
     let cap = cap(size)?;
     let outer = scoping.scope_parent_id(function.scope_id.get()?)?;
     let print = fingerprint::of_function(function, Some(symbol), outer, scoping, cap)?;
-    let helper = helper_from(print, size, Definition::Function, scoping, symbol)?;
+    #[cfg(feature = "test-hooks")]
+    record(scoping, symbol, &print, size);
+    let variant = shapes::known(print.hash, size)?;
+    let helper = helper_from(print, variant, Definition::Function, scoping, symbol)?;
     Some((symbol, helper))
 }
 
@@ -454,21 +454,6 @@ fn unshared_part<'k, 'a>(
     constant.then(|| (&logical.right, Some(member.property.name.as_str())))
 }
 
-fn typescript_helper(init: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<Helper> {
-    let (function, named) = unshared_part(init, scoping)?;
-    let (size, scope) = function_part(function)?;
-    let cap = cap(size)?;
-    let outer = scoping.scope_parent_id(scope)?;
-    shapes::typescript_names(size)
-        .filter(|(name, _)| named.is_none_or(|named| named == *name))
-        .find_map(|(name, _)| {
-            let own = Some(symbol);
-            let print =
-                fingerprint::of_expression_behind_this(function, name, own, outer, (scoping, cap))?;
-            helper_from(print, size, Definition::Declarator, scoping, symbol)
-        })
-}
-
 fn alias_of(init: &Expression<'_>, scoping: &Scoping) -> Option<Alias> {
     let Expression::StaticMemberExpression(member) = init.without_parentheses() else {
         return None;
@@ -513,26 +498,39 @@ pub fn declarator(
         return aliased(symbol, alias, scoping);
     }
     let at_module_root = module && scoping.symbol_scope_id(symbol) == scoping.root_scope_id();
-    let (function, definition) = match shared_part(init, id.name.as_str(), at_module_root) {
-        Some(function) => (function, Definition::Shared),
-        None => (init, Definition::Declarator),
-    };
-    let helper = printed_helper(init, (function, definition), symbol, scoping)
-        .or_else(|| typescript_helper(init, symbol, scoping))?;
+    let helper = match shared_part(init, id.name.as_str(), at_module_root) {
+        Some(function) => {
+            let (print, size) = printed(init, function, symbol, scoping)?;
+            let variant = shapes::known(print.hash, size)?;
+            helper_from(print, variant, Definition::Shared, scoping, symbol)
+        }
+        None => unshared_helper(init, symbol, scoping),
+    }?;
     Some((symbol, helper))
 }
 
-fn printed_helper(
-    init: &Expression<'_>,
-    (function, definition): (&Expression<'_>, Definition),
+fn unshared_helper(init: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<Helper> {
+    let (function, named) = unshared_part(init, scoping)?;
+    let (print, size) = printed(function, function, symbol, scoping)?;
+    let variant = shapes::known(print.hash, size)
+        .filter(|_| named.is_none())
+        .or_else(|| shapes::known_bare(print.hash, size, named))?;
+    helper_from(print, variant, Definition::Declarator, scoping, symbol)
+}
+
+fn printed(
+    whole: &Expression<'_>,
+    function: &Expression<'_>,
     symbol: SymbolId,
     scoping: &Scoping,
-) -> Option<Helper> {
+) -> Option<(Print, Size)> {
     let (size, scope) = function_part(function)?;
     let cap = cap(size)?;
     let outer = scoping.scope_parent_id(scope)?;
-    let print = fingerprint::of_expression(init, Some(symbol), outer, scoping, cap)?;
-    helper_from(print, size, definition, scoping, symbol)
+    let print = fingerprint::of_expression(whole, Some(symbol), outer, scoping, cap)?;
+    #[cfg(feature = "test-hooks")]
+    record(scoping, symbol, &print, size);
+    Some((print, size))
 }
 
 fn aliased(symbol: SymbolId, alias: Alias, scoping: &Scoping) -> Option<(SymbolId, Helper)> {
