@@ -2,7 +2,7 @@ use std::cell::Cell;
 
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
-use oxc_syntax::operator::LogicalOperator;
+use oxc_syntax::operator::{LogicalOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
@@ -289,7 +289,11 @@ pub fn may_declare_helper(declarator: &VariableDeclarator<'_>) -> bool {
             logical.operator == LogicalOperator::Or
                 && matches!(logical.left.without_parentheses(),
                     Expression::LogicalExpression(left)
-                        if matches!(left.left.without_parentheses(), Expression::ThisExpression(_)))
+                        if matches!(left.left.without_parentheses(), Expression::ThisExpression(_))
+                            || is_spelled_undefined(&left.left))
+        }
+        Some(init @ (Expression::SequenceExpression(_) | Expression::CallExpression(_))) => {
+            function_part(behind_zero(init)).is_some()
         }
         Some(Expression::StaticMemberExpression(member)) => is_object_root(&member.object),
         _ => false,
@@ -397,6 +401,74 @@ fn shared_part<'k, 'a>(
     shared.then_some(&logical.right)
 }
 
+fn is_spelled_undefined(expression: &Expression<'_>) -> bool {
+    match expression.without_parentheses() {
+        Expression::Identifier(id) => id.name.as_str() == "undefined",
+        Expression::UnaryExpression(unary) => {
+            unary.operator == UnaryOperator::Void
+                && matches!(unary.argument, Expression::NumericLiteral(_))
+        }
+        _ => false,
+    }
+}
+
+fn is_undefined(expression: &Expression<'_>, scoping: &Scoping) -> bool {
+    is_spelled_undefined(expression)
+        && match expression.without_parentheses() {
+            Expression::Identifier(id) => id
+                .reference_id
+                .get()
+                .is_some_and(|id| scoping.get_reference(id).symbol_id().is_none()),
+            _ => true,
+        }
+}
+
+fn behind_zero<'k, 'a>(init: &'k Expression<'a>) -> &'k Expression<'a> {
+    let init = init.without_parentheses();
+    match init {
+        Expression::SequenceExpression(sequence) => match sequence.expressions.as_slice() {
+            [Expression::NumericLiteral(_), last] => last.without_parentheses(),
+            _ => init,
+        },
+        _ => init,
+    }
+}
+
+fn unshared_part<'k, 'a>(
+    init: &'k Expression<'a>,
+    scoping: &Scoping,
+) -> Option<(&'k Expression<'a>, Option<&'k str>)> {
+    let Expression::LogicalExpression(logical) = init.without_parentheses() else {
+        return Some((behind_zero(init), None));
+    };
+    let Expression::LogicalExpression(left) = logical.left.without_parentheses() else {
+        return None;
+    };
+    let Expression::StaticMemberExpression(member) = left.right.without_parentheses() else {
+        return None;
+    };
+    let constant = logical.operator == LogicalOperator::Or
+        && left.operator == LogicalOperator::And
+        && is_undefined(&left.left, scoping)
+        && is_undefined(&member.object, scoping);
+    constant.then(|| (&logical.right, Some(member.property.name.as_str())))
+}
+
+fn typescript_helper(init: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) -> Option<Helper> {
+    let (function, named) = unshared_part(init, scoping)?;
+    let (size, scope) = function_part(function)?;
+    let cap = cap(size)?;
+    let outer = scoping.scope_parent_id(scope)?;
+    shapes::typescript_names(size)
+        .filter(|(name, _)| named.is_none_or(|named| named == *name))
+        .find_map(|(name, _)| {
+            let own = Some(symbol);
+            let print =
+                fingerprint::of_expression_behind_this(function, name, own, outer, (scoping, cap))?;
+            helper_from(print, size, Definition::Declarator, scoping, symbol)
+        })
+}
+
 fn alias_of(init: &Expression<'_>, scoping: &Scoping) -> Option<Alias> {
     let Expression::StaticMemberExpression(member) = init.without_parentheses() else {
         return None;
@@ -445,12 +517,22 @@ pub fn declarator(
         Some(function) => (function, Definition::Shared),
         None => (init, Definition::Declarator),
     };
+    let helper = printed_helper(init, (function, definition), symbol, scoping)
+        .or_else(|| typescript_helper(init, symbol, scoping))?;
+    Some((symbol, helper))
+}
+
+fn printed_helper(
+    init: &Expression<'_>,
+    (function, definition): (&Expression<'_>, Definition),
+    symbol: SymbolId,
+    scoping: &Scoping,
+) -> Option<Helper> {
     let (size, scope) = function_part(function)?;
     let cap = cap(size)?;
     let outer = scoping.scope_parent_id(scope)?;
     let print = fingerprint::of_expression(init, Some(symbol), outer, scoping, cap)?;
-    let helper = helper_from(print, size, definition, scoping, symbol)?;
-    Some((symbol, helper))
+    helper_from(print, size, definition, scoping, symbol)
 }
 
 fn aliased(symbol: SymbolId, alias: Alias, scoping: &Scoping) -> Option<(SymbolId, Helper)> {

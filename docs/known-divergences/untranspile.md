@@ -39,7 +39,11 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   run when a call arrives. TypeScript's `var __x = (this && this.__x) ||
   function …` form is recognised in the default mode only in an ES module, where top-level `this`
   is undefined; in a script or CommonJS file the left side may hold another value (`--unsafe`
-  recognises it there too, see below). A `var` or function helper at the top level of a script is
+  recognises it there too, see below). Where a bundler wrote the left side as a constant,
+  `(undefined && undefined.__x) || function …` or `void 0 && (void 0).__x || function …`, or where
+  another pass already folded it to `function …` or `(0, function …)`, both lanes recognise the
+  helper by the same fingerprint, as long as `undefined` is the global and not a local binding.
+  A `var` or function helper at the top level of a script is
   a property of the global object, so it is recognised only when the program writes no property of
   that name on `globalThis`, `window`, `self`, `global` or `this` (also in a non-strict function,
   where `this` may be the global object), no computed key there other than a string or integer

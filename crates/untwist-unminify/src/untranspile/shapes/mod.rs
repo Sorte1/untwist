@@ -275,6 +275,23 @@ pub const HELPER_NAMES: [(&str, Kind); 75] = [
     ("asyncGeneratorStep", Kind::AsyncGeneratorStep),
 ];
 
+pub const TYPESCRIPT_NAMES: [(&str, Kind); 8] = [
+    ("__assign", Kind::Assign),
+    ("__spreadArray", Kind::SpreadArray),
+    ("__read", Kind::Read),
+    ("__rest", Kind::Rest),
+    ("__extends", Kind::Extends),
+    ("__generator", Kind::Generator),
+    ("__values", Kind::Values),
+    ("__awaiter", Kind::Awaiter),
+];
+
+pub fn typescript_names(size: Size) -> impl Iterator<Item = (&'static str, Kind)> {
+    TYPESCRIPT_NAMES
+        .into_iter()
+        .filter(move |(_, kind)| variants().any(|it| it.kind == *kind && sized(it, size)))
+}
+
 pub fn is_consumer(kind: Kind) -> bool {
     matches!(
         kind,
