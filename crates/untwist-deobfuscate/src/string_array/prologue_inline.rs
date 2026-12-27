@@ -6,6 +6,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::pass::Cx;
+use untwist_core::semantic::is_written_constant;
 
 use super::prologue::{assigned_grab, inline_grab, polyfills, single};
 use crate::mutants::written_first_trusted;
@@ -324,7 +325,9 @@ fn pairs_in(body: &[Statement<'_>], index: usize, scoping: &Scoping) -> Vec<Edit
                     attempt.contains_inclusive(r.span) || polyfill.contains_inclusive(r.span)
                 })
                 .count();
-            local == found.len() && dead_after(body, index, local, scoping, *symbol)
+            local == found.len()
+                && !is_written_constant(scoping, *symbol)
+                && dead_after(body, index, local, scoping, *symbol)
         })
         .map(|(attempt, polyfill, _, declared)| Edit::Pair {
             attempt,
@@ -417,7 +420,9 @@ fn dead_grab(list: &[Statement<'_>], index: usize, scoping: &Scoping) -> Option<
         symbol: None,
     };
     untwist_core::visit_js::VisitJs::visit_statement(&mut holder, stmt);
-    let symbol = holder.symbol?;
+    let symbol = holder
+        .symbol
+        .filter(|symbol| !is_written_constant(scoping, *symbol))?;
     let inside = references_in(stmt, scoping, symbol, span);
     let in_statement = references(stmt, scoping, symbol).len();
     let dead = if declares_around(stmt, symbol, span) || assigns_around(stmt, scoping, symbol, span)

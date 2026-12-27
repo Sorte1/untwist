@@ -11,6 +11,7 @@ use untwist_core::pass::{ExpressionKind, StatementKind};
 
 use super::fingerprint::{self, Externals, Print};
 use super::shapes::{self, Alias, Kind, ALIASES};
+use super::values::is_plain_temporary;
 
 const VERIFY_DEPTH: u32 = 16;
 
@@ -300,7 +301,7 @@ fn is_constant(scoping: &Scoping, symbol: SymbolId, print: &Print) -> bool {
         .get_resolved_references(symbol)
         .filter(|reference| reference.is_write())
         .count();
-    scoping.symbol_redeclarations(symbol).is_empty() && writes == print.own_writes as usize
+    is_plain_temporary(scoping, symbol) && writes == print.own_writes as usize
 }
 
 fn helper_from(

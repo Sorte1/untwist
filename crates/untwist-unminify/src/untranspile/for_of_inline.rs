@@ -8,6 +8,7 @@ use untwist_core::pass::Cx;
 
 use super::for_of::{captures, head_at, left_of, resolved_id, the_loop, unlabelled_mut, Head};
 use super::identify::resolved;
+use super::values::is_plain_temporary;
 
 pub const SHAPE: &str = "for-of/inline-protocol/unsafe";
 
@@ -316,7 +317,7 @@ fn plan_at(statements: &[Statement<'_>], at: usize, scoping: &Scoping) -> Option
         && scoping.get_resolved_reference_ids(step).len() == STEP_USES
         && [normal, failed, error, iterator, step]
             .iter()
-            .all(|symbol| scoping.symbol_redeclarations(*symbol).is_empty());
+            .all(|symbol| is_plain_temporary(scoping, *symbol));
     let closed = cleanup(attempt.finalizer.as_ref()?, &names, scoping);
     if !(counted && closed && flags_before(statements, at, &names, scoping)) {
         return None;
