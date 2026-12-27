@@ -22,12 +22,18 @@ Output that did not run like the input, both lanes:
 - A write to a `const` that holds the string decoder (`const v = decoder; try { v = 1 } catch (e) {}`)
   now throws its `TypeError` again. Before, the output wrote to the decoder itself, so the error was lost
   and later calls of the decoder could fail.
-- Both lanes: a write to a `const` throws a `TypeError`, and the output now still throws it where the
+- A write to a `const` throws a `TypeError`, and the output now still throws it where the
   `const` holds an object literal, is passed to a string decoder, or is the counter or result variable of
   obfuscator code that Untwist removes. Before, the declaration was removed and the write with it, or the
   write was left without its declaration. The string decoder's calls are still decoded.
-- `--unsafe`: the same for a `const` that a lowered `for...of` loop uses as a flag, for a transpiler helper
+
+Output that did not run like the input, `--unsafe`:
+
+- The same is fixed for a `const` that a lowered `for...of` loop uses as a flag, for a transpiler helper
   such as `__assign` that assigns itself, and for a string decoder whose `atob` polyfill writes to a `const`.
+- An assignment inside a branch to a wrapper function or to an object of obfuscator code is kept
+  when a variable outside has the same name. Before, the declaration was removed, the assignment then went to
+  the outer variable, and both could disappear although the assignment runs.
 
 ## [0.11.0] - 2026-12-27
 
