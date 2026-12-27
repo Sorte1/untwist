@@ -51,9 +51,11 @@ array function, rotator, base64 and rc4 decoders, the `(((.+)+)+)+$` check, `deb
 console method lists, the domain list, call controllers, the global-object getter).
 
 - `--unsafe` passes when the output prints what the source prints and nothing is left. An output
-  that does not print what the source prints, but does with the console methods made read-only,
-  fails as `console-disable-left`: the console-disable protection it kept still silences it. An
-  output that prints it but never exits, like its input, fails as `machinery-left`.
+  that prints and ends like its silenced input, but prints what the source prints with the console
+  methods made read-only, fails as `console-disable-left`: the console-disable protection it kept
+  still silences it. An output that prints what the source prints but never exits, like its input,
+  fails as `machinery-left`. Any other output fails as `output-differs`, or as `output-hangs` when it
+  is cut in the middle of the right text.
   Where a file that never exits needed the `--slow-cpu` budget, its output gets the same budget.
 - The default lane passes when the output prints what the source or the obfuscated file prints and
   nothing is left, or when something is left and a note from a machinery pass names the premise it
@@ -74,7 +76,8 @@ console method lists, the domain list, call controllers, the global-object gette
   the CPU budget) before they count. `input-differs`, an input that does not print the source's text
   with the console methods read-only, is only a guard for stored inputs: a fresh input like that is
   skipped earlier as `obfuscated-differs`. `summary.json` counts all of these as `notJudged`, with
-  the count of each reason.
+  the count of each reason, and the lanes that passed only in that second run as `passedInRerun`;
+  `--expect` names them.
 
 Build Untwist and run the whole sweep inside one run slot:
 
@@ -90,7 +93,8 @@ that failed (`--keep` keeps all of them). `--plan` prints the case count and sto
 runs the cases whose id matches, `--limit N` the first N, `--random N` sets the number of random
 combinations (32), `--seed N` the seed (51), `--jobs N` the worker count (10) and
 `--layer-stride N` runs the layered chains for one source in N, `--expect FILE` fails the run when
-a case fails in a lane that `FILE` does not list (and names the listed ones that now pass), when a
+a case fails in a lane that `FILE` does not list, or for another reason than listed (and names the
+listed ones that now pass; a lane near a limit may list several reasons, joined with `|`), when a
 lane is not judged that `FILE` does not list as `<case-id> <lane> not-judged:<reason>`, when a
 case is skipped that `FILE` does not list as `<case-id> skip <reason>`, when any case ends in a
 harness error, and when a listed case did not run (a case listed as `obfuscated-too-slow` needs more

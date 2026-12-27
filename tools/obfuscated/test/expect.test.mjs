@@ -22,6 +22,42 @@ test("a listed failure does not excuse a lane that is not judged, nor the other 
   assert.equal(compare("a default machinery-left\n", ran("a", FAIL)).ok, true);
 });
 
+test("a listed lane may only fail or be not judged for a reason it is listed with", () => {
+  const HANGS = { verdict: "fail", reason: "output-hangs" };
+  const DIFFERS = { verdict: "fail", reason: "output-differs" };
+  assert.equal(compare("a default machinery-left\n", ran("a", DIFFERS)).ok, false);
+  assert.match(compare("a default machinery-left\n", ran("a", HANGS)).lines.join("\n"), /REGRESSION: a default output-hangs \(listed: machinery-left\)/);
+  assert.equal(compare("a default\n", ran("a", FAIL)).ok, false);
+  assert.equal(compare("a default not-judged:output-too-slow\n", ran("a", ENDLESS)).ok, false);
+  const either = "a default console-disable-left|output-hangs\n";
+  assert.equal(compare(either, ran("a", HANGS)).ok, true);
+  assert.equal(compare(either, ran("a", FAIL)).ok, false);
+  assert.equal(compare(either, ran("a", DIFFERS)).ok, false);
+});
+
+test("a listed reason matches only as a whole", () => {
+  const LONG = "machinery-left-without-premise";
+  assert.equal(compare(`a default ${LONG}\n`, ran("a", FAIL)).ok, false);
+  assert.equal(compare(`a default output-hangs|${LONG}\n`, ran("a", FAIL)).ok, false);
+  assert.equal(compare(`a default ${FAIL.reason}\n`, ran("a", { verdict: "fail", reason: LONG })).ok, false);
+});
+
+test("lanes that passed only in the rerun are named and do not fail the run", () => {
+  const retried = "output-too-slow";
+  const { ok, lines } = compare("", ran("a", { ...PASS, retried }), ran("b", { verdict: "pass-kept", retried }), ran("c", PASS));
+  assert.equal(ok, true);
+  const named = lines.filter((line) => line.startsWith("passed only in the rerun"));
+  assert.deepEqual(named, ["passed only in the rerun (output-too-slow): a default", "passed only in the rerun (output-too-slow): b default"]);
+  assert.doesNotMatch(compare("a default machinery-left\n", ran("a", { ...FAIL, retried })).lines.join("\n"), /only in the rerun/);
+});
+
+test("rewriting the list keeps a lane's other names only while one of them still holds", () => {
+  const old = "a default machinery-left|output-hangs\nb default console-disable-left|output-hangs\n";
+  const text = expectText([ran("a", FAIL), ran("b", FAIL)], 60, old);
+  assert.match(text, /^a default machinery-left\|output-hangs$/m);
+  assert.match(text, /^b default machinery-left$/m);
+});
+
 test("a listed lane that now passes is named and does not fail the run", () => {
   const { ok, lines } = compare("a default not-judged:neither-ends\nb default machinery-left\n", ran("a", PASS), ran("b", PASS));
   assert.equal(ok, true);

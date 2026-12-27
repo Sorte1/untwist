@@ -650,7 +650,7 @@ function runCase(item, config, expected) {
     return finish({ ...item, verdict: "skip", reason: "console-disable-broken", detail: "a layer sets disableConsoleOutput, but the obfuscated file assigns no console method", bytes: made.code.length });
   }
   const inputCpu = (pinned ?? obf).printedAt;
-  const expect = { source, obf, pinned, hangs: hang, silences: silences(item.layers), inputCpu };
+  const expect = { source, obf, pinned, hangs: hang, inputCpu };
   const lanes = {};
   for (const lane of ["default", "unsafe"]) {
     lanes[lane] = laneRun(lane, obfFile, dir, config, expect);
@@ -811,10 +811,11 @@ async function main() {
   const summary = { ...summarise(rows), seconds: Math.round((performance.now() - started) / 1000), jobs: config.jobs, untwist: config.untwist, node: process.version };
   writeFileSync(join(config.out, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
-  if (config.writeExpect) writeFileSync(config.writeExpect, expectText(rows, config.slowCpu));
+  const listed = config.expect ? readFileSync(config.expect, "utf8") : "";
+  if (config.writeExpect) writeFileSync(config.writeExpect, expectText(rows, config.slowCpu, listed));
   const complete = !config.filter && config.limit === Infinity;
   if (!config.expect) return;
-  const { ok, lines } = compareExpect({ text: readFileSync(config.expect, "utf8"), rows, planned: new Set(cases.map((item) => item.id)), complete });
+  const { ok, lines } = compareExpect({ text: listed, rows, planned: new Set(cases.map((item) => item.id)), complete });
   process.stderr.write(lines.map((line) => `${line}\n`).join(""));
   if (!ok) process.exitCode = 1;
 }

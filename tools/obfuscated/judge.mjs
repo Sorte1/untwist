@@ -39,13 +39,18 @@ export function compareSilenced({ source, hangs, input, pinnedInput, output, pin
   return neverEnds(output) ? "neither-ends" : "output-differs";
 }
 
-function pinnedFacts({ printed, expect, isNearBudget, isCut, runBudget, runPinned }) {
+function needsLargerBudget(run, slowCpu, runBudget) {
+  const isRerun = runBudget > slowCpu;
+  return isRerun ? run.printedAt > runBudget * MOST_OF_BUDGET : run.slow === true;
+}
+
+function pinnedFacts({ printed, expect, isNearBudget, isCut, slowCpu, runBudget, runPinned }) {
   const { source, hangs, obf, pinned } = expect;
   const pinnedOutput = runPinned();
   const compareWith = (run) => compareSilenced({ source, hangs, input: obf, pinnedInput: pinned, output: printed, pinnedOutput: run });
   const isPinnedCut = isNearBudget && isTooSlow(pinnedOutput, source.stdout, hangs);
   const isNormalRunFine = isCut || compareWith(source) !== "output-differs";
-  const isPinnedSlow = printsAndEnds(pinnedOutput, source, hangs) && pinnedOutput.printedAt > runBudget * MOST_OF_BUDGET;
+  const isPinnedSlow = printsAndEnds(pinnedOutput, source, hangs) && needsLargerBudget(pinnedOutput, slowCpu, runBudget);
   return { silenced: compareWith(pinnedOutput), tooSlow: isPinnedCut ? isNormalRunFine : isCut && isPinnedSlow };
 }
 
@@ -54,17 +59,19 @@ function defaultFacts({ printed, expect, slowCpu, runBudget, runPinned, printsSo
   const isNearBudget = expect.inputCpu > slowCpu * LISTED_BUDGET_SHARE;
   const isCut = !sameAsObf && isNearBudget && isTooSlow(printed, expect.obf.stdout, expect.hangs);
   if (expect.pinned === null) return { silenced: null, tooSlow: isCut };
-  return pinnedFacts({ printed, expect, isNearBudget, isCut, runBudget, runPinned });
+  return pinnedFacts({ printed, expect, isNearBudget, isCut, slowCpu, runBudget, runPinned });
 }
 
 export function laneFacts({ lane, printed, expect, slowCpu, runBudget, runPinned }) {
-  const { source, obf, hangs, silences } = expect;
+  const { source, obf, hangs, pinned } = expect;
   const sameAsSource = printed.stdout === source.stdout && endsLike(printed, source);
   const hangsLikeInput = hangs && printed.timedOut && printed.stdout === source.stdout;
-  const sameAsObf = hangsLikeInput || (printed.stdout === obf.stdout && ending(printed) === ending(obf));
+  const runsLikeInput = printed.stdout === obf.stdout && ending(printed) === ending(obf);
+  const sameAsObf = hangsLikeInput || runsLikeInput;
+  const isInputSilenced = pinned !== null && obf.stdout !== source.stdout;
   const isRightSoFar = [source, obf].some((run) => run.stdout.startsWith(printed.stdout));
   const facts = { sameAsSource, sameAsObf, hangsLikeInput, isRightSoFar, consoleSilenced: false, silenced: null, tooSlow: false };
-  if (lane === "unsafe") return { ...facts, consoleSilenced: !sameAsSource && silences && printsAndEnds(runPinned(), source, hangs) };
+  if (lane === "unsafe") return { ...facts, consoleSilenced: isInputSilenced && runsLikeInput && printsAndEnds(runPinned(), source, hangs) };
   return { ...facts, ...defaultFacts({ printed, expect, slowCpu, runBudget, runPinned, printsSource: sameAsSource || hangsLikeInput, sameAsObf }) };
 }
 
@@ -120,11 +127,15 @@ export function judge(out) {
   return { ...out, refusals, verdict, reason };
 }
 
+export function passedInRerun(lane) {
+  return lane.retried !== undefined && ["pass", "pass-kept"].includes(lane.verdict);
+}
+
 export function tally(lanes) {
   const count = (verdict) => lanes.filter((lane) => lane.verdict === verdict).length;
   const [pass, kept, notJudged] = ["pass", "pass-kept", "not-judged"].map(count);
   const reasons = [...new Set(lanes.filter((lane) => lane.verdict === "not-judged").map((lane) => lane.reason))].sort();
   const notJudgedReasons = Object.fromEntries(reasons.map((reason) => [reason, lanes.filter((lane) => lane.verdict === "not-judged" && lane.reason === reason).length]));
   const rate = lanes.length === 0 ? "-" : `${((100 * (pass + kept)) / lanes.length).toFixed(1)}%`;
-  return { cases: lanes.length, pass, kept, fail: lanes.length - pass - kept - notJudged, notJudged, notJudgedReasons, rate };
+  return { cases: lanes.length, pass, kept, fail: lanes.length - pass - kept - notJudged, notJudged, notJudgedReasons, passedInRerun: lanes.filter(passedInRerun).length, rate };
 }
