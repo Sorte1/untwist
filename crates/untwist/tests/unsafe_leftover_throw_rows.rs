@@ -12,7 +12,7 @@ struct Row {
     program: &'static str,
 }
 
-const UNREACHED: [Row; 5] = [
+const UNREACHED: [Row; 7] = [
     Row {
         label: "thrown-after-the-others",
         decoder: SET_UP_AT_ONCE,
@@ -38,9 +38,19 @@ const UNREACHED: [Row; 5] = [
         decoder: SET_UP_AT_ONCE,
         program: r#"console.log(L(2)==="aaaaa"?L(0):L("init"));"#,
     },
+    Row {
+        label: "a-guard-in-pieces",
+        decoder: SET_UP_AT_ONCE,
+        program: r#"console.log(L(0));if("x"+L(2)+"y"==="xbbbbby"){L("init");}console.log(L(1));"#,
+    },
+    Row {
+        label: "two-calls-in-a-guard",
+        decoder: SET_UP_AT_ONCE,
+        program: r#"console.log(L(0));if(L(2)+L(0)!=="aaaaa"+"olleh"){L("init");}console.log(L(1));"#,
+    },
 ];
 
-const REACHED: [Row; 6] = [
+const REACHED: [Row; 8] = [
     Row {
         label: "the-guard-holds",
         decoder: SET_UP_AT_ONCE,
@@ -50,6 +60,16 @@ const REACHED: [Row; 6] = [
         label: "the-guard-is-not-known",
         decoder: SET_UP_AT_ONCE,
         program: r#"console.log(L(0));if(L(2)===process.argv.length+"aaa"){L("init");}console.log(L(1));"#,
+    },
+    Row {
+        label: "a-guard-in-pieces-holds",
+        decoder: SET_UP_AT_ONCE,
+        program: r#"console.log(L(0));if("x"+L(2)+"y"==="xaaaaay"){L("init");}console.log(L(1));"#,
+    },
+    Row {
+        label: "a-piece-is-not-known",
+        decoder: SET_UP_AT_ONCE,
+        program: r#"console.log(L(0));if(L(2)+process.argv.length==="aaaaa0"){L("init");}console.log(L(1));"#,
     },
     Row {
         label: "no-guard",
