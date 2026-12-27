@@ -11,7 +11,7 @@ use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
 use untwist_core::ast_util::readonly::{scan_symbol_uses, ObjectUses, PropRead};
 use untwist_core::ast_util::search::expressions_at;
 use untwist_core::pass::{Cx, NoteKind, RepeatedSites};
-use untwist_core::semantic::is_constant_binding;
+use untwist_core::semantic::{is_bound_outside, is_constant_binding};
 
 use crate::branch_reach::in_branches;
 use crate::init_order::{
@@ -358,6 +358,7 @@ fn speculated_mutations(
     if !cx.opts.unsafe_transforms
         || !crate::legacy_reach::speculates_escapes()
         || uses.reads.is_empty()
+        || is_bound_outside(cx.scoping(), candidate.symbol)
     {
         return false;
     }
