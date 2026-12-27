@@ -897,7 +897,6 @@ fn eval_calls_until_spent<'a>(
 ) -> EvalResult<Evaluated<'a>> {
     let mut values = Vec::with_capacity(calls.len());
     let mut thrown = FxHashSet::default();
-    let mut state_is_spoiled = false;
     for (index, call) in calls.iter().enumerate() {
         crate::heap::spent_run_budget()?;
         if skipped.contains(&index) {
@@ -913,11 +912,9 @@ fn eval_calls_until_spent<'a>(
             Ok(CallOutcome::StatefulThrow) if excusable.contains(&index) => {
                 thrown.insert(index);
                 values.push(None);
-                state_is_spoiled = true;
             }
             Ok(CallOutcome::StatefulThrow) => return Err(Bail::Unsupported(&CALL_THREW)),
             Err(Bail::Budget) => break,
-            Err(Bail::Unsupported(_)) if state_is_spoiled => break,
             Err(bail) => return Err(bail),
         }
     }
