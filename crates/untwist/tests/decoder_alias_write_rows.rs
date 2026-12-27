@@ -146,3 +146,25 @@ fn a_const_alias_written_only_in_a_dead_branch_is_folded_under_unsafe() {
         assert!(!out.contains("decodeURIComponent"), "{out}");
     }
 }
+
+#[test]
+fn a_const_alias_written_in_a_live_branch_still_throws_under_unsafe() {
+    let live = "    const e = b;\n    if (e(0xc6) !== e(0xc7))";
+    let dead = "    var e = b;\n    if (e(0xc6) === e(0xc7))";
+    let call = "e = b[e(0xc5)](c);";
+    assert!(DEAD_WRITE.contains(dead) && DEAD_WRITE.contains(call));
+    let caught = |write: &str| format!("try {{ {write} }} catch (x) {{ console.log(x.name); }}");
+    let writes = [
+        "e = c;",
+        "e = b;",
+        "e = e;",
+        "e++;",
+        "[e] = [c];",
+        "for (e of [c]);",
+    ];
+    assert_kept(
+        writes
+            .iter()
+            .map(|write| DEAD_WRITE.replace(dead, live).replace(call, &caught(write))),
+    );
+}
