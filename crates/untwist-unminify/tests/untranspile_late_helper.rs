@@ -58,7 +58,7 @@ const SPREAD_USE: &str =
 const SHOW: &str = "console.log(JSON.stringify(make({ b: 1 })));\n";
 const TRY: &str = "function attempt(f) { try { return JSON.stringify(f({ b: 1 })); } catch (e) { return e.constructor.name; } }\n";
 
-const QUIET_CALLERS: [&str; 9] = [
+const QUIET_CALLERS: [&str; 12] = [
     "var fs = require(\"fs\");\n",
     "var cache = new Map();\ncache.set(1, 2);\n",
     "var tag = Symbol(\"k\");\n",
@@ -68,9 +68,12 @@ const QUIET_CALLERS: [&str; 9] = [
     "for (var i = 0; i < 2; i++) console.log(i);\n",
     "var list = [2, 1].sort(function (a, b) { return a - b; });\n",
     "class Box { static size = [1].map((x) => x + 1).length; }\n",
+    "{ function early() { return 2; } }\nconsole.log(early());\n",
+    "function twice() { return 1; }\nconsole.log(twice());\nfunction twice() { return 2; }\n",
+    "try { console.log(typeof later); } catch (e) { console.log(2); }\nif (Date) { function later() { return 1; } }\n",
 ];
 
-const EARLY_CALLERS: [&str; 10] = [
+const EARLY_CALLERS: [&str; 17] = [
     "console.log(attempt(make));\n",
     "function through(S) { return make(S); }\nconsole.log(attempt(through));\n",
     "var o = { get x() { return attempt(make); } };\nconsole.log(o.x);\n",
@@ -81,6 +84,13 @@ const EARLY_CALLERS: [&str; 10] = [
     "exports.make = make;\nconsole.log(attempt(exports.make));\n",
     "var o = { make };\nconsole.log(attempt(o[\"ma\" + \"ke\"]));\n",
     "try { __assign({}, {}); } catch (e) { console.log(e.constructor.name); }\ntry { __spreadValues({}, {}); } catch (e) { console.log(e.constructor.name); }\n",
+    "{ function inner(S) { return make(S); }\nconsole.log(attempt(inner)); }\n",
+    "if (Date) { function inner(S) { return make(S); } }\nconsole.log(attempt(inner));\n",
+    "switch (1) { case 1: function inner(S) { return make(S); } }\nconsole.log(attempt(inner));\n",
+    "label: { function inner(S) { return make(S); } }\nconsole.log(attempt(inner));\n",
+    "function twice(S) { return 1; }\nfunction twice(S) { return make(S); }\nconsole.log(attempt(twice));\n",
+    "var twice = 1;\nfunction twice(S) { return make(S); }\nconsole.log(twice);\nvar held = make;\nconsole.log(attempt(held));\n",
+    "console.log(attempt(function (S) { return outer(S); }));\nfunction outer(S) { return inner(S); function inner(S) { return make(S); } }\n",
 ];
 
 #[derive(Clone, Copy)]

@@ -45,20 +45,7 @@ pub fn settled(
     if candidates.is_empty() {
         return Vec::new();
     }
-    let hoisted = hoisted(statements);
-    let mut front = Front {
-        scoping,
-        root,
-        callers: callers(&hoisted, root, scoping),
-        hoisted,
-        seen: Seen::default(),
-        reached: FxHashSet::default(),
-        waiting: Vec::new(),
-        at: (0, 0),
-    };
-    if root == Root::Module && asks_other_files(statements) {
-        front.reach_exports(statements);
-    }
+    let mut front = Front::new(statements, root, scoping);
     candidates
         .into_iter()
         .filter(|candidate| {
@@ -67,6 +54,18 @@ pub fn settled(
         })
         .map(|candidate| candidate.symbol)
         .collect()
+}
+
+pub fn called_by_importers(
+    statements: &[Statement<'_>],
+    scoping: &Scoping,
+) -> Option<FxHashSet<SymbolId>> {
+    if !asks_other_files(statements) {
+        return Some(FxHashSet::default());
+    }
+    let mut front = Front::new(statements, Root::Module, scoping);
+    front.reach_exports(statements);
+    (!front.seen.unresolved).then_some(front.reached)
 }
 
 fn candidates<'k>(
@@ -182,7 +181,21 @@ struct Front<'k, 'a, 's> {
     at: (usize, usize),
 }
 
-impl<'k, 'a> Front<'k, 'a, '_> {
+impl<'k, 'a, 's> Front<'k, 'a, 's> {
+    fn new(statements: &'k [Statement<'a>], root: Root, scoping: &'s Scoping) -> Self {
+        let hoisted = hoisted(statements);
+        Self {
+            scoping,
+            root,
+            callers: callers(&hoisted, root, scoping),
+            hoisted,
+            seen: Seen::default(),
+            reached: FxHashSet::default(),
+            waiting: Vec::new(),
+            at: (0, 0),
+        }
+    }
+
     fn reach_exports(&mut self, statements: &'k [Statement<'a>]) {
         for statement in statements {
             match statement {

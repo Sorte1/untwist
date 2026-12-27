@@ -28,9 +28,7 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   may run in front when it cannot call the helper: the statements before the declaration name
   neither the helper nor a function declaration of that body that reads it, directly or through
   other such functions. Only a function declaration can hold the helper before its declaration
-  runs, so nothing else can call it early. Three more rules apply then. In an ES module that
-  imports from a file or package other than a node built-in, an exported function declaration
-  counts as named, since a circular import can call it. At the top level of a script, a function
+  runs, so nothing else can call it early. Two more rules apply then. At the top level of a script, a function
   declaration that reads the helper is a property of the global object, so the helper is kept when
   the code in front holds the global object as a value, can turn text into code (`Function`, `eval`
   or a read of `constructor`) or spells the function's name as a property or in a string, and always when other scripts are given beside it. The
@@ -49,20 +47,17 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   where `this` may be the global object), no computed key there other than a string or integer
   literal, and defines nothing there with `Object.defineProperty`/`defineProperties`/`assign` or
   `Reflect.set`/`defineProperty`. Each refusal leaves the helper in place with one note.
-- **Known gap: a circular import can call an exported function before the helper `var` in front of it
-  is assigned, in both lanes.** An `import` runs no code of its own file, so it counts as a quiet
-  statement, but the file it names runs first. When that file imports this one back and calls an
-  exported function declaration that uses the helper while it loads, the helper is still
-  `undefined`: the input throws a `TypeError`, and the output, where the call has become syntax,
-  returns a value. `a.mjs` starts with `import { seen } from "./b.mjs";`, then
-  `var __spreadArray = (this && this.__spreadArray) || function …`, then
-  `export function make(a, b) { return __spreadArray([a], [b], false).length; }` and
-  `console.log(seen);`. `b.mjs` is `import { make } from "./a.mjs"; export var seen; try { seen =
-  make(1, 2); } catch (e) { seen = "threw " + e.constructor.name; }`. `node a.mjs` prints
-  `threw TypeError`; with `a.mjs` replaced by its output it prints `2`. The same happens when the
-  import names a package that imports this file back. A file with no import or re-export cannot be part
-  of such a cycle. The rule for exported functions given above for `--unsafe` is applied only where
-  code runs in front of the helper, not where only imports do.
+- **A circular import can call an exported function early, so its helper is kept, in both lanes.**
+  The files a module imports run before it, and one that imports it back can already call its
+  exported function declarations, while a helper `var` is still `undefined`: that call throws a
+  `TypeError` in the input and must in the output. In an ES module that imports or re-exports from
+  anything but a node built-in (a package can import the file back too), a helper `var` is therefore
+  kept when an exported function declaration (`export function f`, `export default function`,
+  `export { f }`, `export { f as g }`) names it, directly or through other function declarations of
+  the file. An exported variable or class does not count: nothing can read it before the file runs.
+  A file that only uses `import()` does not count either: a file loaded that way that imports this
+  one waits for it. Whether there is a cycle is not looked at, so files without one keep such
+  helpers too.
 - **Built-ins.** Every rewrite relies on the built-ins the helpers and the spread syntax use.
   The first round after a helper is recognised scans the program once: a write, `delete` or
   `Object.defineProperty`-style definition on `Object`, `Array`, `Symbol`, `Function`, `String`,

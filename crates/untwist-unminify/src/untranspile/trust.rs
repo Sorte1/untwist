@@ -226,6 +226,12 @@ impl Gather<'_> {
             let late = late::settled(statements, start, root, (self.scoping, self.shared));
             self.trust.settled.extend(late);
         }
+        if root == Root::Module && !self.trust.settled.is_empty() {
+            match late::called_by_importers(statements, self.scoping) {
+                Some(called) => self.trust.settled.retain(|symbol| !called.contains(symbol)),
+                None => self.trust.settled.clear(),
+            }
+        }
     }
 
     fn runs_code_at(&mut self, statement: &Statement<'_>) -> Option<usize> {
