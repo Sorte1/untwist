@@ -65,6 +65,12 @@ pub fn is_cff_key(name: &str) -> bool {
     name.len() == 5 && name.chars().all(|ch| ch.is_ascii_alphabetic())
 }
 
+const LONGEST_MANGLED_KEY: usize = 2;
+
+fn is_renamed_key(name: &str) -> bool {
+    name.len() <= LONGEST_MANGLED_KEY || name.starts_with("_0x")
+}
+
 pub enum CffValue<'k, 'a> {
     Text(&'k StringLiteral<'a>),
     Function(&'k Function<'a>),
@@ -236,10 +242,9 @@ fn alias_props<'k, 'a>(
     expr: &'k Expression<'a>,
     (extended, folds_lone_keys): (bool, bool),
 ) -> Option<CffProps<'k, 'a>> {
-    match folds_lone_keys {
-        true => forwarder_props(expr, extended),
-        false => cff_props(expr, extended),
-    }
+    let props = forwarder_props(expr, extended)?;
+    let renamed = folds_lone_keys && props.iter().any(|(key, _)| is_renamed_key(key));
+    (renamed || accepted_keys(&props, extended)).then_some(props)
 }
 
 fn object_props<'k, 'a>(expr: &'k Expression<'a>) -> Option<CffProps<'k, 'a>> {

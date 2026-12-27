@@ -13,7 +13,7 @@ use untwist_core::ast_util::shorthand::walk_object_property_keeping_key;
 use untwist_core::pass::Cx;
 use untwist_core::semantic::may_call_eval;
 
-use super::{aliased_declaration, single_declarator};
+use super::{aliased_declaration, is_renamed_key, single_declarator};
 
 pub(super) struct AliasFold<'a> {
     alias_at: usize,
@@ -132,7 +132,8 @@ pub(super) fn plan_alias<'a>(
     if !settled(object, scoping) || !settled(alias, scoping) {
         return None;
     }
-    if others_required && scoping.get_resolved_reference_ids(object).len() < 2 {
+    let renamed = folds_lone_keys && declared.keys.iter().any(|key| is_renamed_key(key));
+    if others_required && !renamed && scoping.get_resolved_reference_ids(object).len() < 2 {
         return None;
     }
     let (id, _) = single_declarator(&stmts[index])?;
@@ -275,7 +276,7 @@ pub(super) fn fold_object_aliases<'a>(
             stmts,
             (index, index + 1),
             scoping,
-            (extended, folds_lone_keys, !folds_lone_keys),
+            (extended, folds_lone_keys, true),
             block_functions,
         )
     }) else {
