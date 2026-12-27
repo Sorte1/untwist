@@ -455,3 +455,57 @@ fn a_block_function_reached_by_name_from_outside_its_block_refuses() {
         "{\n  function f() {\n    return m.alpha;\n  }\n  g();\n  var m = { alpha: 1 };\n  f();\n}\nfunction g() {\n  return f();\n}",
     ));
 }
+
+const EARLY_CASE_CALLS: [(&str, &str); 5] = [
+    (
+        "an earlier case",
+        "function mod(b) { switch (b) { case 1: f(); case 2: const m = { alpha: 1 }; function f() { return m.alpha; } } }",
+    ),
+    (
+        "a later case",
+        "function mod(b) { switch (b) { case 2: const m = { alpha: 1 }; function f() { return m.alpha; } break; case 1: f(); } }",
+    ),
+    (
+        "its own case test",
+        "function mod(b) { switch (b) { case f(): const m = { alpha: 1 }; function f() { return m.alpha; } } }",
+    ),
+    (
+        "a later index",
+        "function mod(b) { switch (b) { case 1: f(); default: const z = 1; const m = { alpha: 1 }; function f() { return m.alpha; } } }",
+    ),
+    (
+        "a var",
+        "function mod(b) { switch (b) { case 1: f(); default: var m = { alpha: 1 }; function f() { return m.alpha; } } }",
+    ),
+];
+
+fn trusted(rows: &[(&str, &str)], declaration: &str) -> Vec<String> {
+    rows.iter()
+        .filter(|(_, source)| {
+            let statement = if source.contains(declaration) {
+                declaration
+            } else {
+                "var m = { alpha: 1 };"
+            };
+            reference_is_initialised(source, statement, "m.alpha")
+        })
+        .map(|(label, _)| label.to_string())
+        .collect()
+}
+
+#[test]
+fn a_function_in_a_switch_case_can_run_before_the_case_does() {
+    assert_eq!(
+        trusted(&EARLY_CASE_CALLS, "const m = { alpha: 1 };"),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn a_later_statement_of_the_same_case_runs_after_the_declaration() {
+    assert!(reference_is_initialised(
+        "function mod(b) { switch (b) { case 1: f(); case 2: const m = { alpha: 1 }; g(m.alpha); } }",
+        "const m = { alpha: 1 };",
+        "m.alpha",
+    ));
+}
