@@ -214,3 +214,71 @@ fn a_const_object_written_only_in_dead_code_is_still_decoded_under_unsafe() {
     assert!(out.contains("console.log(\"fruit\""), "{out}");
     assert!(!out.contains("fromCharCode"), "{out}");
 }
+
+fn fixture(path: &str) -> String {
+    std::fs::read_to_string(format!(
+        "{}/../../fixtures/{path}",
+        env!("CARGO_MANIFEST_DIR")
+    ))
+    .unwrap()
+}
+
+fn each_as_const(source: &str, declaration: &str) -> Vec<String> {
+    let constant = declaration.replacen("var", "const", 1);
+    source
+        .match_indices(declaration)
+        .map(|(at, _)| {
+            let after = &source[at + declaration.len()..];
+            format!("{}{constant}{after}", &source[..at])
+        })
+        .collect()
+}
+
+fn assert_kept_as_const(path: &str, declaration: &str) {
+    let programs = each_as_const(&fixture(path), declaration);
+    assert!(!programs.is_empty(), "{path} has no {declaration}");
+    let programs: Vec<&str> = programs.iter().map(String::as_str).collect();
+    assert_each_kept(&programs);
+}
+
+#[test]
+fn a_lowered_for_of_with_const_flags_still_throws() {
+    for path in [
+        "untranspile/matrix/swc-1.16/es5/for-of.js",
+        "untranspile/matrix/swc-1.16/es5/for-of-exits.js",
+        "untranspile/matrix/babel-7.0/ie11/for-of.js",
+    ] {
+        assert_kept_as_const(path, "var _iteratorNormalCompletion");
+    }
+}
+
+#[test]
+fn a_helper_that_writes_to_its_own_const_still_throws() {
+    assert_kept_as_const("untranspile/hand/assign-proto-source.js", "var __assign");
+}
+
+#[test]
+fn a_decoder_that_writes_to_its_const_before_it_is_set_still_throws() {
+    for (path, declaration) in [
+        (
+            "0.28.5--rc4-norot-shuf-t1-keys--iife--uglify--functions-1.js",
+            "var n=c.lezsag",
+        ),
+        (
+            "0.20.4--b64-norot-t1-split--iife--uglify--empty-log-1.js",
+            "var r=c[t=+t]",
+        ),
+    ] {
+        assert_kept_as_const(&format!("obfuscator-versions/{path}"), declaration);
+    }
+}
+
+const POLYFILLED_DECODER: &str = include_str!("data/const_write/polyfilled_decoder.js");
+
+#[test]
+fn a_decoder_whose_polyfill_writes_to_a_const_still_throws() {
+    let holder = "let x=0;";
+    assert!(POLYFILLED_DECODER.contains(holder));
+    let source = POLYFILLED_DECODER.replace(holder, "const x=0;");
+    assert_each_kept(&[&source]);
+}
