@@ -133,14 +133,16 @@ fn an_unwritten_const_decoder_alias_is_still_folded() {
     }
 }
 
+const DEAD_WRITE: &str = include_str!("data/obfuscator_sweep/alias-dead-write.js");
+const DEAD_WRITE_ALIAS: &str = "var e = b;\n    if";
+
 #[test]
 fn a_const_alias_written_only_in_a_dead_branch_is_folded_under_unsafe() {
-    for alias in ["const v=L;", "let v=L;"] {
-        let source = inside_a_function(&format!(
-            "{alias}if(v(0)===v(1)){{v=n}}else{{r.push(v(1))}}"
-        ));
-        let out = lane(&source, true);
-        assert!(out.contains("r.push(\"world\")"), "{alias} {out}");
-        assert!(!out.contains("L("), "{alias} {out}");
+    assert!(DEAD_WRITE.contains(DEAD_WRITE_ALIAS));
+    for kind in ["var", "let", "const"] {
+        let alias = DEAD_WRITE_ALIAS.replace("var", kind);
+        let out = lane(&DEAD_WRITE.replace(DEAD_WRITE_ALIAS, &alias), true);
+        assert!(out.contains("greet(c).toUpperCase() + \"!\""), "{out}");
+        assert!(!out.contains("decodeURIComponent"), "{out}");
     }
 }

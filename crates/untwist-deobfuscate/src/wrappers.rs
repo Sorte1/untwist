@@ -822,6 +822,10 @@ fn reads_before_the_alias(site: &AliasSite, facts: &AliasFacts) -> bool {
         .symbol_is_initialised_before_use(slot, site.symbol, &ignored)
 }
 
+fn is_never_written(scoping: &Scoping, symbol: SymbolId) -> bool {
+    is_constant_binding(scoping, symbol) && !constant_written(scoping, symbol)
+}
+
 fn rejection(site: &AliasSite, facts: &AliasFacts, scoping: &Scoping) -> Option<&'static str> {
     if reads_before_the_alias(site, facts) {
         return Some(notes::WRAPPER_ALIAS_READ_BEFORE_THE_ALIAS);
@@ -842,11 +846,8 @@ fn rejection(site: &AliasSite, facts: &AliasFacts, scoping: &Scoping) -> Option<
         if *declaration != site.statement {
             return Some(notes::WRAPPER_ALIAS_NOT_REMOVABLE);
         }
-        if constant_written(scoping, site.symbol) {
-            return Some(notes::WRAPPER_ALIAS_NOT_CONSTANT);
-        }
         let speculated = facts.branched.contains_key(&site.symbol);
-        return (!speculated && !is_constant_binding(scoping, site.symbol))
+        return (!speculated && !is_never_written(scoping, site.symbol))
             .then_some(notes::WRAPPER_ALIAS_NOT_CONSTANT);
     }
     if declarations.initialised.contains(&site.symbol) {
@@ -1072,7 +1073,7 @@ fn branched_alias_writes(
     let mut homes: FxHashMap<SymbolId, Span> = FxHashMap::default();
     let mut candidates: FxHashSet<SymbolId> = FxHashSet::default();
     for site in sites.iter().filter(|site| site.symbol != site.source) {
-        if is_constant_binding(scoping, site.symbol) {
+        if is_never_written(scoping, site.symbol) {
             continue;
         }
         candidates.insert(site.symbol);
