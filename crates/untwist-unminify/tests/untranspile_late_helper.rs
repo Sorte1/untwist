@@ -5,6 +5,7 @@ use untwist_core::semantic::{assume_commonjs, assume_shared_globals, SharedGloba
 use untwist_testing::node::printed_by_node;
 use untwist_testing::node_rows::{node_or_skip, printed_as_commonjs};
 use untwist_testing::{transform_report, Allocator};
+use untwist_unminify::notes::UNTRANSPILE_HELPER_UNTRUSTED;
 use untwist_unminify::{transpile_ctors, unminify_ctors, untranspile_ctors};
 
 const ASSIGN: &str = r#"var __assign = (this && this.__assign) || function () {
@@ -357,4 +358,28 @@ fn literal_sources_after_running_code_convert_only_under_unsafe() {
         assert_eq!(code.contains("[a, b].length"), converts, "{code}");
         assert_commonjs_agrees(&body, &code.replace("export {};", ""));
     }
+}
+
+fn leaves_a_helper_unproved(source: &str) -> bool {
+    let options = PassOptions {
+        unsafe_transforms: true,
+        extended: true,
+        ..PassOptions::default()
+    };
+    let report = transform_report(&Allocator::default(), source, &ctors(), options).1;
+    report
+        .notes
+        .iter()
+        .any(|note| note.message == UNTRANSPILE_HELPER_UNTRUSTED)
+}
+
+#[test]
+fn an_alias_is_proved_only_beside_a_late_helper() {
+    let running = "import \"node:fs\";\nconsole.log(1);\n";
+    let alias =
+        "const define = Object.defineProperty;\nconsole.log(define({}, \"a\", { value: 1 }).a);\n";
+    assert!(leaves_a_helper_unproved(&format!("{running}{alias}")));
+    assert!(!leaves_a_helper_unproved(&format!(
+        "{running}{SPREAD}{SPREAD_USE}{SHOW}"
+    )));
 }

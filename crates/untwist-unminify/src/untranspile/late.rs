@@ -6,6 +6,7 @@ use untwist_core::host_globals::NODE_BUILTIN_MODULES;
 
 use super::early::{Seen, Unit};
 use super::identify::{self, Definition};
+use super::shapes::Kind;
 
 const NODE_SCHEME: &str = "node:";
 
@@ -28,6 +29,7 @@ struct Candidate<'k> {
     symbol: SymbolId,
     at: (usize, usize),
     shared: Option<&'k str>,
+    is_alias: bool,
 }
 
 type Hoisted<'k, 'a> = FxHashMap<SymbolId, Vec<&'k Function<'a>>>;
@@ -42,7 +44,7 @@ pub fn settled(
         return Vec::new();
     }
     let candidates = candidates(statements, start, scoping, shared);
-    if candidates.is_empty() {
+    if candidates.iter().all(|candidate| candidate.is_alias) {
         return Vec::new();
     }
     let mut front = Front::new(statements, root, scoping);
@@ -98,6 +100,7 @@ fn candidates<'k>(
                 symbol,
                 at: (index, position),
                 shared: (helper.definition == Definition::Shared).then(|| id.name.as_str()),
+                is_alias: matches!(helper.kind, Kind::Alias(_)),
             });
         }
     }
