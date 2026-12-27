@@ -167,6 +167,7 @@ fn twin(evaluator: &InterpEvaluator) -> InterpEvaluator {
         thrown_calls: evaluator.thrown_calls.clone(),
         excusable_calls: evaluator.excusable_calls.clone(),
         excused_calls: evaluator.excused_calls.clone(),
+        mixed_state: evaluator.mixed_state.clone(),
     }
 }
 

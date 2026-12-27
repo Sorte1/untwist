@@ -28,6 +28,12 @@ fn keeps_prefix(statement: &Statement<'_>) -> bool {
     )
 }
 
+pub(in crate::state) fn runs_straight(statements: &[Statement<'_>]) -> bool {
+    statements
+        .iter()
+        .all(|statement| gate_test(statement).is_some() || keeps_prefix(statement))
+}
+
 pub(super) fn prefix_gate_tests(statements: &[Statement<'_>], out: &mut Vec<Span>) {
     for statement in statements {
         if let Some(test) = gate_test(statement) {

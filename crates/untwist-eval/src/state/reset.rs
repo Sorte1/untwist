@@ -1,3 +1,4 @@
+mod named;
 mod uses;
 
 use oxc_ast::ast::{
@@ -10,7 +11,10 @@ use oxc_syntax::operator::BinaryOperator;
 use super::collect::{Collected, FinalKey, MemberPeel, TriggerKind};
 use super::recipe::{fold_constant, Prim};
 use super::{span_contains, Owner};
+pub(super) use named::{find_named, NamedReset};
 use uses::uses_are_exact;
+
+const ACCESSES_OF_ONE_ROLE: u32 = 2;
 
 pub(super) struct ResetGate<'a> {
     pub(super) owner: usize,
@@ -32,7 +36,9 @@ struct Keys<'a> {
     value: &'a str,
     array: &'a str,
     state: &'a str,
+    stored: &'a str,
     memo: &'a str,
+    state_accesses: u32,
 }
 
 fn as_assignment<'n, 'a>(expr: &'n Expression<'a>) -> Option<&'n AssignmentExpression<'a>> {
@@ -191,7 +197,7 @@ fn declared_before<'n, 'a>(
         })
 }
 
-fn keys_of<'a>(
+fn named_keys_of<'a>(
     statements: &[Statement<'a>],
     found: &Candidate<'_, 'a>,
     decoder: &'a str,
@@ -201,7 +207,7 @@ fn keys_of<'a>(
     let memo = target_key(found.reset, decoder)?;
     let stored = target_key(found.store, decoder)?;
     let shaped = memo != state
-        && stored == state
+        && memo != stored
         && is_empty_object(&found.reset.right)
         && identifier(&found.store.right) == Some(value);
     if !shaped {
@@ -215,8 +221,19 @@ fn keys_of<'a>(
         value,
         array,
         state,
+        stored,
         memo,
+        state_accesses: ACCESSES_OF_ONE_ROLE,
     })
+}
+
+fn keys_of<'a>(
+    statements: &[Statement<'a>],
+    found: &Candidate<'_, 'a>,
+    decoder: &'a str,
+    string_array: &str,
+) -> Option<Keys<'a>> {
+    named_keys_of(statements, found, decoder, string_array).filter(|keys| keys.stored == keys.state)
 }
 
 fn target_key_of<'a>(target: &AssignmentTarget<'a>, decoder: &str) -> Option<&'a str> {

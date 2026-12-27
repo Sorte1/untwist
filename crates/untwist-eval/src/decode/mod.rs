@@ -123,6 +123,7 @@ pub struct InterpEvaluator {
     pub thrown_calls: FxHashSet<usize>,
     pub excusable_calls: FxHashSet<usize>,
     pub excused_calls: FxHashSet<usize>,
+    pub mixed_state: FxHashSet<usize>,
 }
 
 impl InterpEvaluator {
@@ -136,6 +137,7 @@ impl InterpEvaluator {
             thrown_calls: FxHashSet::default(),
             excusable_calls: FxHashSet::default(),
             excused_calls: FxHashSet::default(),
+            mixed_state: FxHashSet::default(),
         }
     }
 }
@@ -624,6 +626,10 @@ impl<'a> Session<'a> {
     }
 }
 
+pub fn is_unproven_state(bail: &Bail) -> bool {
+    matches!(bail, Bail::Unsupported(reason) if crate::state::is_unproven_state(reason))
+}
+
 pub fn is_thrown_call(bail: &Bail) -> bool {
     matches!(bail, Bail::Unsupported(reason) if **reason == CALL_THREW)
 }
@@ -641,8 +647,15 @@ fn decoded_values(result: EvalResult<Vec<Option<Value<'_>>>>) -> EvalResult<Vec<
 fn candidate_shape(
     program: &DecoderProgram<'_>,
     escaped_decoders: &FxHashSet<usize>,
+    mixed_state: &FxHashSet<usize>,
 ) -> EvalResult<Option<crate::state::Shape>> {
-    match crate::state::shape(program) {
+    let state = match crate::state::shape(program) {
+        crate::state::MachineryState::Refused(_) if !mixed_state.is_empty() => {
+            crate::state::shape_with_mixed_names(program, mixed_state)
+        }
+        state => state,
+    };
+    match state {
         crate::state::MachineryState::Refused(reason) => Err(Bail::Unsupported(reason)),
         crate::state::MachineryState::Candidate(shape) => {
             let escapes =
@@ -652,7 +665,7 @@ fn candidate_shape(
                     &"a stateful decoder is referenced outside the calls untwist proves",
                 ));
             }
-            Ok(Some(shape))
+            Ok(Some(*shape))
         }
         crate::state::MachineryState::Stateless => Ok(None),
     }
@@ -695,7 +708,7 @@ impl InterpEvaluator {
     ) -> EvalResult<Vec<Option<Decoded>>> {
         self.thrown_calls.clear();
         self.excused_calls.clear();
-        if !self.excusable_calls.is_empty() {
+        if !self.excusable_calls.is_empty() || !self.mixed_state.is_empty() {
             let result = self.decode_unit(program, calls, memo, escaped_decoders);
             return decoded_values(result);
         }
@@ -747,7 +760,7 @@ impl InterpEvaluator {
         escaped_decoders: &FxHashSet<usize>,
     ) -> EvalResult<Vec<Option<Value<'a>>>> {
         crate::heap::spent_run_budget()?;
-        let shape = candidate_shape(program, escaped_decoders)?;
+        let shape = candidate_shape(program, escaped_decoders, &self.mixed_state)?;
         let mut skipped: FxHashSet<usize> = FxHashSet::default();
         let mut excused: FxHashSet<usize> = FxHashSet::default();
         let mut excusing_passes = 0;
@@ -852,7 +865,8 @@ impl InterpEvaluator {
         skipped: &FxHashSet<usize>,
     ) -> EvalResult<Evaluated<'a>> {
         let _guard = crate::state::set_state_tracing(Some(shape));
-        let dead_terms = if shape.memos.is_empty() && !shape.captured_memo {
+        let dead_terms = if shape.memos.is_empty() && !shape.captured_memo && shape.mixed.is_empty()
+        {
             DeadTerms::Skip
         } else {
             DeadTerms::Probe {

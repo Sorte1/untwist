@@ -94,6 +94,7 @@ same 10⁹ steps `--unsafe` already spends (about 6.5 s per decode attempt, rele
 | calls-transform object indirection | `obfuscator.io-calls-transform.js`; corpus `*-ct` | member reads on local objects |
 | high preset `StatesClass` self-check | `obfuscator.io-high.js`; `robustness.rs` | `new`, prototype dispatch, `RegExp`, `Function.prototype.toString` |
 | memo reset gate on `array[0]` (javascript-obfuscator 5) | `obfuscator.io-memo-reset-*.js`, `obfuscator.io-site-memo-reset.js`; `memo_reset_gate.rs` | a gate proven to replace only its own memo with `{}` and store `array[0]` in a key nothing else reads |
+| own state under names that do not match, made by a second layer with `renameProperties` (`--unsafe` only) | `decoder_state_name_rows.rs`; `mixed_state_names.rs` | every write of its own state is known, a name that is never set or never read has no other use in the program, and each evaluated call finds a string in `array[0]` |
 | index passed as a hex string at some sites and a number at others | `obfuscator.io-site-memo-reset.js`; `memo_reset_gate.rs` | a decoder whose first statement is `index = index - shift` and that never reads `arguments`, so both forms fill one memo entry |
 | `void 0` array entries | `obfuscator.io-string-array-undefined.js` | decode-error marker path |
 | out-of-range and negative indexes | `obfuscator.io.js` | `undefined` on OOB read |

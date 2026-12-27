@@ -39,6 +39,7 @@ mod budget;
 mod conflict;
 mod latent_keys;
 mod layered;
+mod mixed_names;
 mod plain_text;
 mod reach;
 mod root_keys;
@@ -492,13 +493,14 @@ fn guards_of_single_calls(
 }
 
 fn without_dead_throws<'a>(
-    request: &DecodeRequest<'a>,
+    (request, mixed_state): (&DecodeRequest<'a>, FxHashSet<usize>),
     main: &Program<'_>,
     (memo, heap): (&mut RotationMemo, &mut InputHeap),
     unit_fuel: u64,
 ) -> Option<(InterpEvaluator, UnitResult)> {
     let guards = guards_of_single_calls(request, main);
     let mut evaluator = heap.evaluator(unit_fuel);
+    evaluator.mixed_state = mixed_state;
     evaluator.excusable_calls = request
         .calls
         .iter()
@@ -594,13 +596,23 @@ fn run_decode_units<'a, 'r>(
                 }
             }
         }
+        if unsafe_lane && !heap.is_spent() && mixed_names::is_worth_trying(request, &result) {
+            let program = replaced.as_ref().unwrap_or(&request.program);
+            let again = heap
+                .unit_fuel(fuel.for_unit(request))
+                .and_then(|fuel| mixed_names::decoded(request, program, (memo, heap), fuel));
+            if let Some(again) = again {
+                (evaluator, result) = again;
+            }
+        }
         let threw = result
             .as_ref()
             .is_err_and(untwist_eval::decode::is_thrown_call);
         if unsafe_lane && threw && !heap.is_spent() {
-            let again = heap
-                .unit_fuel(fuel.for_unit(request))
-                .and_then(|fuel| without_dead_throws(request, main, (memo, heap), fuel));
+            let again = heap.unit_fuel(fuel.for_unit(request)).and_then(|fuel| {
+                let mixed = evaluator.mixed_state.clone();
+                without_dead_throws((request, mixed), main, (memo, heap), fuel)
+            });
             if let Some(again) = again {
                 (evaluator, result) = again;
             }

@@ -19,6 +19,9 @@ obfuscator.io output that did not decode fully:
 
 - `--unsafe`: more files with two or more layers decode fully. Of the 63 files that still held obfuscator
   code in the test for 0.11.0, 32 now decode.
+- `--unsafe`: a string decoder that keeps its cache and its flags under names that do not match (one name
+  when it writes, another when it reads) now decodes. A second layer with `renameProperties` makes such
+  decoders. Of the 63 files, 11 more decode.
 
 Output that did not run like the input, both lanes:
 
