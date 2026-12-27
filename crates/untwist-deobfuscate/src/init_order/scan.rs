@@ -35,11 +35,30 @@ pub(super) struct Scan<'s> {
     hazard: bool,
 }
 
+fn without_labels<'k, 'a>(mut stmt: &'k Statement<'a>) -> &'k Statement<'a> {
+    while let Statement::LabeledStatement(labelled) = stmt {
+        stmt = &labelled.body;
+    }
+    stmt
+}
+
+fn hoisted_function<'k, 'a>(stmt: &'k Statement<'a>) -> Option<&'k Function<'a>> {
+    match without_labels(stmt) {
+        Statement::FunctionDeclaration(function) => Some(function),
+        Statement::ExportDeclaration(export) => match &export.declaration {
+            Declaration::FunctionDeclaration(function) => Some(function),
+            _ => None,
+        },
+        Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+            ExportDefaultDeclarationKind::FunctionDeclaration(function) => Some(function),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn hoisted_symbol(stmt: &Statement<'_>) -> Option<SymbolId> {
-    let Statement::FunctionDeclaration(function) = stmt else {
-        return None;
-    };
-    function.id.as_ref()?.symbol_id.get()
+    hoisted_function(stmt)?.id.as_ref()?.symbol_id.get()
 }
 
 fn bound_function_value(declarator: &VariableDeclarator<'_>) -> Option<ValueOwner> {
