@@ -555,7 +555,7 @@ pub fn refuse_read_before_declaration(
     cx.note(notes::init_order_budget(&name), Some(span));
 }
 
-fn constant_written(scoping: &Scoping, symbol: SymbolId) -> bool {
+pub(crate) fn constant_written(scoping: &Scoping, symbol: SymbolId) -> bool {
     scoping.symbol_flags(symbol).is_const_variable()
         && scoping
             .get_resolved_references(symbol)

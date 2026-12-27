@@ -28,7 +28,9 @@ use crate::alias_forms::{
 use crate::bindings::{reference_symbol, resolved_symbol};
 use crate::call_checks::call_checks_apply;
 use crate::fused::{Fused, Member, Walk};
-use crate::init_order::{lend_order_with, note_overflow, sharing_mark, DeclarationSlot, LentOrder};
+use crate::init_order::{
+    constant_written, lend_order_with, note_overflow, sharing_mark, DeclarationSlot, LentOrder,
+};
 use crate::lazy_decoder::{
     callee_uses, lazy_shape, read_as_values, written_outside, CalleeUses, ValueReadFacts,
 };
@@ -839,6 +841,9 @@ fn rejection(site: &AliasSite, facts: &AliasFacts, scoping: &Scoping) -> Option<
     if site.expression.is_none() {
         if *declaration != site.statement {
             return Some(notes::WRAPPER_ALIAS_NOT_REMOVABLE);
+        }
+        if constant_written(scoping, site.symbol) {
+            return Some(notes::WRAPPER_ALIAS_NOT_CONSTANT);
         }
         let speculated = facts.branched.contains_key(&site.symbol);
         return (!speculated && !is_constant_binding(scoping, site.symbol))
