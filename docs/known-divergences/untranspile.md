@@ -49,6 +49,20 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   where `this` may be the global object), no computed key there other than a string or integer
   literal, and defines nothing there with `Object.defineProperty`/`defineProperties`/`assign` or
   `Reflect.set`/`defineProperty`. Each refusal leaves the helper in place with one note.
+- **Known gap: a circular import can call an exported function before the helper `var` in front of it
+  is assigned, in both lanes.** An `import` runs no code of its own file, so it counts as a quiet
+  statement, but the file it names runs first. When that file imports this one back and calls an
+  exported function declaration that uses the helper while it loads, the helper is still
+  `undefined`: the input throws a `TypeError`, and the output, where the call has become syntax,
+  returns a value. `a.mjs` starts with `import { seen } from "./b.mjs";`, then
+  `var __spreadArray = (this && this.__spreadArray) || function …`, then
+  `export function make(a, b) { return __spreadArray([a], [b], false).length; }` and
+  `console.log(seen);`. `b.mjs` is `import { make } from "./a.mjs"; export var seen; try { seen =
+  make(1, 2); } catch (e) { seen = "threw " + e.constructor.name; }`. `node a.mjs` prints
+  `threw TypeError`; with `a.mjs` replaced by its output it prints `2`. The same happens when the
+  import names a package that imports this file back. A file with no import or re-export cannot be part
+  of such a cycle. The rule for exported functions given above for `--unsafe` is applied only where
+  code runs in front of the helper, not where only imports do.
 - **Built-ins.** Every rewrite relies on the built-ins the helpers and the spread syntax use.
   The first round after a helper is recognised scans the program once: a write, `delete` or
   `Object.defineProperty`-style definition on `Object`, `Array`, `Symbol`, `Function`, `String`,
