@@ -7,6 +7,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::readonly::{scan_symbol_uses, ObjectUses, PropRead};
 use untwist_core::semantic::is_constant_binding;
 
+use super::writes::Writes;
 use super::Declared;
 use crate::init_order::{reads_are_initialised, InitOrder};
 
@@ -24,7 +25,7 @@ pub(super) struct AliasSearch<'s> {
     pub(super) aliases: Vec<Alias>,
     pub(super) callees: FxHashSet<Span>,
     pub(super) values: FxHashSet<Span>,
-    keeps_values: bool,
+    writes: Option<&'s Writes<'s>>,
 }
 
 impl AliasSearch<'_> {
@@ -44,7 +45,10 @@ impl AliasSearch<'_> {
         let object = self.symbol_of(init)?;
         let symbol = id.symbol_id.get()?;
         let is_fixed = self.scoping.symbol_scope_id(symbol) != self.scoping.root_scope_id()
-            && is_constant_binding(self.scoping, symbol);
+            && (is_constant_binding(self.scoping, symbol)
+                || self
+                    .writes
+                    .is_some_and(|writes| writes.cover_every_rebinding(symbol)));
         (is_fixed && self.objects.contains(&object)).then_some(Alias {
             symbol,
             object,
@@ -63,7 +67,7 @@ impl AliasSearch<'_> {
 
 impl<'a> VisitJs<'a> for AliasSearch<'_> {
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if let (true, Expression::Identifier(id)) = (self.keeps_values, it) {
+        if let (true, Expression::Identifier(id)) = (self.writes.is_some(), it) {
             self.values.insert(id.span);
         }
         walk_js::walk_expression(self, it);
@@ -127,11 +131,11 @@ fn search_aliases<'s>(
     program: &Program<'_>,
     scoping: &'s Scoping,
     objects: &'s FxHashSet<SymbolId>,
-    keeps_values: bool,
+    writes: Option<&'s Writes<'s>>,
 ) -> AliasSearch<'s> {
     let mut search = AliasSearch {
         values: FxHashSet::default(),
-        keeps_values,
+        writes,
         scoping,
         objects,
         aliases: Vec::new(),
@@ -145,8 +149,9 @@ pub(super) fn search_aliases_and_values<'s>(
     program: &Program<'_>,
     scoping: &'s Scoping,
     objects: &'s FxHashSet<SymbolId>,
+    writes: &'s Writes<'s>,
 ) -> AliasSearch<'s> {
-    search_aliases(program, scoping, objects, true)
+    search_aliases(program, scoping, objects, Some(writes))
 }
 
 fn inert_aliases(
@@ -213,7 +218,7 @@ pub(super) fn forgive_called_aliases(
         .iter()
         .map(|declared| (declared.symbol, declared))
         .collect();
-    let mut search = search_aliases(program, scoping, &objects, false);
+    let mut search = search_aliases(program, scoping, &objects, None);
     let inert = inert_aliases(program, &mut search, &declared);
     let sources: FxHashSet<Span> = inert.iter().map(|(alias, _)| alias.read).collect();
     let callees = search.callees;
