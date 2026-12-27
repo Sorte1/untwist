@@ -32,8 +32,8 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   imports from a file or package other than a node built-in, an exported function declaration
   counts as named, since a circular import can call it. At the top level of a script, a function
   declaration that reads the helper is a property of the global object, so the helper is kept when
-  the code in front holds the global object as a value or spells the function's name as a property
-  or in a string, and always when other scripts are given beside it. The
+  the code in front holds the global object as a value, can turn text into code (`Function`, `eval`
+  or a read of `constructor`) or spells the function's name as a property or in a string, and always when other scripts are given beside it. The
   `(this && this.X) || function` form is kept when the code in front lets `this`, `exports` or
   `module` escape or spells `X` as a property or in a string. Otherwise the initialiser may not have
   run when a call arrives. TypeScript's `var __x = (this && this.__x) ||

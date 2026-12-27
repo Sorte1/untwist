@@ -230,20 +230,22 @@ fn a_helper_this_may_hold_after_running_code_stays() {
 fn a_script_keeps_a_helper_its_front_reaches_through_the_global_object() {
     for front in [
         "console.log(attempt(globalThis.make));\n",
-        "console.log(attempt(window[\"make\"]));\n",
+        "globalThis.window = globalThis;\nconsole.log(attempt(window[\"make\"]));\n",
         "var root = globalThis;\nconsole.log(attempt(root[\"ma\" + \"ke\"]));\n",
         "var root = this;\nconsole.log(attempt(root[\"ma\" + \"ke\"]));\n",
         "(0, eval)(\"console.log(attempt(make))\");\n",
         "new Function(\"console.log(attempt(make))\")();\n",
         "(0, eval)(\"console.log(attempt(m\\\\u0061ke))\");\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nconsole.log(attempt(new Function(\"return \" + text)()));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nconsole.log(attempt((0, eval)(text)));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nconsole.log(attempt(attempt.constructor(\"return \" + text)()));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nconsole.log(attempt(attempt[\"constructor\"](\"return \" + text)()));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nvar { constructor: Build } = attempt;\nconsole.log(attempt(Build(\"return \" + text)()));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nvar Build;\n({ constructor: Build } = attempt);\nconsole.log(attempt(Build(\"return \" + text)()));\n",
         "function call() { return this[\"ma\" + \"ke\"]; }\nconsole.log(attempt(globalThis.call()));\n",
         "function call() { return this[\"ma\" + \"ke\"]; }\nfunction through() { return this.call(); }\nconsole.log(attempt(through()));\n",
     ] {
-        let source = format!("var window = globalThis;\n{TRY}{front}{SPREAD}{SPREAD_USE}{SHOW}")
-            .replace(
-                "var window = globalThis;\n",
-                "globalThis.window = globalThis;\n",
-            );
+        let source = format!("{TRY}{front}{SPREAD}{SPREAD_USE}{SHOW}");
         for unsafe_transforms in [false, true] {
             let code = run(&source, unsafe_transforms, Kind::Script);
             assert!(!converted(&code), "{front}\n{code}");

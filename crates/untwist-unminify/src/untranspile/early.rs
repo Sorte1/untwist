@@ -9,6 +9,8 @@ use untwist_core::visit_js::{walk_js, VisitJs};
 use super::trust::{is_exports, is_exports_definition, GLOBAL_OBJECTS};
 
 const MODULE_NAMES: [&str; 2] = ["exports", "module"];
+const CODE_BUILDERS: [&str; 2] = ["eval", "Function"];
+const CONSTRUCTOR: &str = "constructor";
 const WRAPPER_ARGUMENTS: &str = "arguments";
 
 #[derive(Clone, Copy)]
@@ -52,12 +54,12 @@ impl<'a> Seen<'a> {
             return;
         }
         let name = id.name.as_str();
-        self.global_escapes |= GLOBAL_OBJECTS.contains(&name);
+        self.global_escapes |= GLOBAL_OBJECTS.contains(&name) || CODE_BUILDERS.contains(&name);
         self.exports_escape |= MODULE_NAMES.contains(&name);
     }
 
     fn read(&mut self, text: &'a str) {
-        self.global_escapes |= text.contains('\\');
+        self.global_escapes |= text.contains('\\') || text == CONSTRUCTOR;
         self.words
             .extend(text.split(is_outside_names).filter(|word| !word.is_empty()));
     }
@@ -99,6 +101,18 @@ impl Walk<'_, '_, '_> {
     }
 }
 
+impl<'a> Walk<'_, 'a, '_> {
+    fn member(&mut self, it: &StaticMemberExpression<'a>) {
+        let name = it.property.name.as_str();
+        self.seen.words.insert(name);
+        let is_named_member = !GLOBAL_OBJECTS.contains(&name)
+            && (self.is_plain_global(&it.object) || (self.own_this > 0 && is_this(&it.object)));
+        if !is_named_member {
+            self.visit_expression(&it.object);
+        }
+    }
+}
+
 impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
     untwist_core::hooks!(
         visit_function,
@@ -109,6 +123,8 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
         visit_assignment_expression,
         visit_call_expression,
         visit_static_member_expression,
+        visit_binding_property,
+        visit_assignment_target_property_property,
         visit_string_literal,
         visit_template_element
     );
@@ -149,8 +165,27 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
                 self.seen.words.insert(member.property.name.as_str());
                 self.visit_expression(&it.right);
             }
+            AssignmentTarget::StaticMemberExpression(member)
+                if it.operator == AssignmentOperator::Assign =>
+            {
+                self.member(member);
+                self.visit_expression(&it.right);
+            }
             _ => walk_js::walk_assignment_expression(self, it),
         }
+    }
+
+    fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
+        self.seen.global_escapes |= it.key.is_specific_static_name(CONSTRUCTOR);
+        walk_js::walk_binding_property(self, it);
+    }
+
+    fn visit_assignment_target_property_property(
+        &mut self,
+        it: &AssignmentTargetPropertyProperty<'a>,
+    ) {
+        self.seen.global_escapes |= it.name.is_specific_static_name(CONSTRUCTOR);
+        walk_js::walk_assignment_target_property_property(self, it);
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
@@ -165,13 +200,8 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
-        let name = it.property.name.as_str();
-        self.seen.words.insert(name);
-        let is_named_member = !GLOBAL_OBJECTS.contains(&name)
-            && (self.is_plain_global(&it.object) || (self.own_this > 0 && is_this(&it.object)));
-        if !is_named_member {
-            walk_js::walk_static_member_expression(self, it);
-        }
+        self.seen.global_escapes |= it.property.name.as_str() == CONSTRUCTOR;
+        self.member(it);
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
