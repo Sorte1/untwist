@@ -652,6 +652,11 @@ fn uncalled_rotation<'p>(
         (None, None) => Err(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, rotator.span())),
         (None, Some(site)) => quiet_rotation(inputs, (site, rotator), patches),
     })
+    .filter(|judged| !left_to_the_removal(judged))
+}
+
+fn left_to_the_removal(judged: &Result<QuietRotation<'_>, Refusal>) -> bool {
+    matches!(judged, Err(refusal) if refusal.note == notes::ROTATOR_NOT_SEALED)
 }
 
 fn machinery_symbols(inputs: &UnitInputs<'_, '_>) -> FxHashSet<SymbolId> {

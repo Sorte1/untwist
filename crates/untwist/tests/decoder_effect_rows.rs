@@ -7,6 +7,8 @@ use decoder_effects::{
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
+const BESIDE_A_PROTECTION: &str = include_str!("data/uncalled_rotator_beside_protection.txt");
+
 fn ordinary_rows() -> [(&'static str, String); 9] {
     [
         ("plain", format!("{}{END}", unit(""))),
@@ -80,4 +82,12 @@ fn a_built_in_another_script_replaces_keeps_the_rotator() {
         .run_many(&[patch, source.as_str()])
         .codes;
     assert!(keeps_the_rotator(&codes[1]), "{}", codes[1]);
+}
+
+#[test]
+fn a_rotator_freed_of_a_nested_protection_still_leaves_with_the_protection_beside_it() {
+    assert_eq!(
+        default_lane(BESIDE_A_PROTECTION).trim(),
+        "console.log(\"\");"
+    );
 }
