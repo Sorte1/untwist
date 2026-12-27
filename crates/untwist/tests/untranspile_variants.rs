@@ -70,53 +70,14 @@ fn every_known_variant_is_seen_in_the_fixture_it_names() {
     }
 }
 
-fn behind_undefined(source: &str) -> String {
-    source
-        .replace("this && this.__", "undefined && undefined.__")
-        .replace("this&&this.__", "undefined&&undefined.__")
-}
-
-fn helper_name(source: &str, symbol: &str) -> Option<String> {
-    let compact: String = source.split_whitespace().collect();
-    [
-        format!("{symbol}=this&&this."),
-        format!("{symbol}=(this&&this."),
-    ]
-    .iter()
-    .find_map(|start| compact.split_once(start.as_str()))
-    .map(|(_, rest)| {
-        rest.chars()
-            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
-            .collect()
-    })
-}
-
 fn bare_rows() -> BTreeSet<(u128, u128, String)> {
     let fixtures: BTreeSet<&str> = variants().map(|variant| variant.fixture).collect();
-    let mut rows = BTreeSet::new();
-    for fixture in fixtures {
-        let source = source_of(fixture);
-        let bare = behind_undefined(&source);
-        if bare == source {
-            continue;
-        }
-        let without = prints_in(&bare);
-        for shared in prints_in(&source) {
-            let Some(name) = helper_name(&source, &shared.name) else {
-                continue;
-            };
-            if !variants().any(|variant| variant.hash == shared.hash) {
-                continue;
-            }
-            rows.extend(
-                without
-                    .iter()
-                    .filter(|print| print.name == shared.name && print.hash != shared.hash)
-                    .map(|print| (print.hash, shared.hash, name.clone())),
-            );
-        }
-    }
-    rows
+    fixtures
+        .into_iter()
+        .flat_map(prints_of)
+        .filter(|print| variants().any(|variant| variant.hash == print.hash))
+        .filter_map(|print| Some((print.bare?, print.hash, print.name)))
+        .collect()
 }
 
 #[test]
@@ -139,7 +100,7 @@ fn every_known_variant_is_found_by_its_hash_and_size() {
 }
 
 #[test]
-fn every_typescript_variant_is_known_by_its_bare_function() {
+fn every_typescript_variant_is_known_by_the_same_function_without_its_this_test() {
     let known: BTreeSet<(u128, u128, String)> = BARE_HASHES
         .iter()
         .map(|(bare, shared, name)| (*bare, *shared, name.to_string()))

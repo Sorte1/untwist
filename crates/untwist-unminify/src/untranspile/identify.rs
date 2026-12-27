@@ -501,6 +501,8 @@ pub fn declarator(
     let helper = match shared_part(init, id.name.as_str(), at_module_root) {
         Some(function) => {
             let (print, size) = printed(init, function, symbol, scoping)?;
+            #[cfg(feature = "test-hooks")]
+            record_bare(function, symbol, scoping);
             let variant = shapes::known(print.hash, size)?;
             helper_from(print, variant, Definition::Shared, scoping, symbol)
         }
@@ -564,6 +566,7 @@ pub struct SeenPrint {
     pub focus: u8,
     pub tokens: u32,
     pub external: Vec<String>,
+    pub bare: Option<u128>,
 }
 
 #[cfg(feature = "test-hooks")]
@@ -606,6 +609,26 @@ pub fn take_prints_for_tests() -> Vec<SeenPrint> {
 }
 
 #[cfg(feature = "test-hooks")]
+fn record_bare(function: &Expression<'_>, symbol: SymbolId, scoping: &Scoping) {
+    let bare = function_part(function)
+        .and_then(|(_, scope)| scoping.scope_parent_id(scope))
+        .filter(|_| recording())
+        .and_then(|outer| {
+            let cap = fingerprint::RECORDING_CAP;
+            fingerprint::of_expression(function, Some(symbol), outer, scoping, cap)
+        });
+    RECORDING.with(|recording| {
+        if let Some(last) = recording
+            .borrow_mut()
+            .as_mut()
+            .and_then(|seen| seen.last_mut())
+        {
+            last.bare = bare.map(|print| print.hash);
+        }
+    });
+}
+
+#[cfg(feature = "test-hooks")]
 fn record(scoping: &Scoping, symbol: SymbolId, print: &Print, size: Size) {
     RECORDING.with(|recording| {
         if let Some(seen) = recording.borrow_mut().as_mut() {
@@ -622,6 +645,7 @@ fn record(scoping: &Scoping, symbol: SymbolId, print: &Print, size: Size) {
                     .iter()
                     .map(|(external, _)| scoping.symbol_name(external).to_string())
                     .collect(),
+                bare: None,
             });
         }
     });
