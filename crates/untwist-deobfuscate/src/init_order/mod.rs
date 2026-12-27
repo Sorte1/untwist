@@ -556,10 +556,7 @@ pub fn refuse_read_before_declaration(
 }
 
 pub(crate) fn constant_written(scoping: &Scoping, symbol: SymbolId) -> bool {
-    scoping.symbol_flags(symbol).is_const_variable()
-        && scoping
-            .get_resolved_references(symbol)
-            .any(|reference| reference.is_write())
+    untwist_core::semantic::is_written_constant(scoping, symbol)
 }
 
 pub(crate) fn early_or_written(
