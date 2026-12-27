@@ -1061,6 +1061,14 @@ fn defer_speculated_lazy_decoders(plan: &VariablePlan<'_>, speculated: &[Ident<'
     }
 }
 
+fn constants_assigned_to_themselves(sites: &[AliasSite], scoping: &Scoping) -> FxHashSet<SymbolId> {
+    sites
+        .iter()
+        .filter(|site| site.symbol == site.source && constant_written(scoping, site.symbol))
+        .map(|site| site.symbol)
+        .collect()
+}
+
 fn branched_alias_writes(
     program: &Program<'_>,
     cx: &Cx<'_, '_>,
@@ -1072,8 +1080,9 @@ fn branched_alias_writes(
     let scoping = cx.scoping();
     let mut homes: FxHashMap<SymbolId, Span> = FxHashMap::default();
     let mut candidates: FxHashSet<SymbolId> = FxHashSet::default();
+    let throwing = constants_assigned_to_themselves(sites, scoping);
     for site in sites.iter().filter(|site| site.symbol != site.source) {
-        if is_never_written(scoping, site.symbol) {
+        if is_never_written(scoping, site.symbol) || throwing.contains(&site.symbol) {
             continue;
         }
         candidates.insert(site.symbol);
