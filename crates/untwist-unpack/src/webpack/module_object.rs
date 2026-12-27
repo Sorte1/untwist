@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
@@ -10,6 +12,9 @@ use crate::matcher::{const_member, literal_id, Factory};
 use crate::webpack::buildin::Buildin;
 use crate::webpack::require_form::Record;
 use crate::webpack::runtime_module::own_arguments;
+
+#[cfg(test)]
+mod tests;
 
 const MODULE_PARAM: usize = 0;
 const REQUIRE_PARAM: usize = 2;
@@ -42,8 +47,26 @@ enum Held {
     Polyfilled(Buildin),
 }
 
+#[derive(Default)]
+pub struct DynamicScopes {
+    found: OnceCell<bool>,
+}
+
+impl DynamicScopes {
+    fn exist(&self, scoping: &Scoping) -> bool {
+        *self.found.get_or_init(|| {
+            scoping.scope_descendants_from_root().any(|scope| {
+                scoping
+                    .scope_flags(scope)
+                    .intersects(ScopeFlags::DirectEval | ScopeFlags::With)
+            })
+        })
+    }
+}
+
 struct ModuleUses<'s> {
     scoping: &'s Scoping,
+    dynamic: &'s DynamicScopes,
     symbol: SymbolId,
     require: Option<SymbolId>,
     buildins: &'s FxHashMap<String, Buildin>,
@@ -327,12 +350,7 @@ impl ModuleUses<'_> {
             .scoping
             .get_resolved_references(symbol)
             .all(|reference| !reference.is_read());
-        unread
-            && !self.scoping.scope_descendants_from_root().any(|scope| {
-                self.scoping
-                    .scope_flags(scope)
-                    .intersects(ScopeFlags::DirectEval | ScopeFlags::With)
-            })
+        unread && !self.dynamic.exist(self.scoping)
     }
 
     fn receiver(&mut self, callee: &Expression<'_>) {
@@ -621,7 +639,7 @@ fn param_symbol(factory: &Factory<'_, '_>, at: usize) -> Option<SymbolId> {
 }
 
 pub fn module_object_use(
-    scoping: &Scoping,
+    (scoping, dynamic): (&Scoping, &DynamicScopes),
     factory: &Factory<'_, '_>,
     (buildins, record, trust_builtins): (&FxHashMap<String, Buildin>, Record, bool),
 ) -> Result<PolyfillUse, String> {
@@ -630,6 +648,7 @@ pub fn module_object_use(
     };
     let mut uses = ModuleUses {
         scoping,
+        dynamic,
         symbol,
         require: param_symbol(factory, REQUIRE_PARAM),
         buildins,
@@ -661,7 +680,7 @@ pub fn module_object_use(
 }
 
 pub fn module_param_use(
-    scoping: &Scoping,
+    (scoping, dynamic): (&Scoping, &DynamicScopes),
     body: &FunctionBody<'_>,
     module: SymbolId,
     kept: &[&str],
@@ -669,6 +688,7 @@ pub fn module_param_use(
     let buildins = FxHashMap::default();
     let mut uses = ModuleUses {
         scoping,
+        dynamic,
         symbol: module,
         require: None,
         buildins: &buildins,

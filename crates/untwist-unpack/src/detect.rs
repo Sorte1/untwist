@@ -37,7 +37,7 @@ use crate::webpack::detect5::{
 };
 use crate::webpack::extract::WEBPACK_PARAMS;
 use crate::webpack::injection_proof::reads_own_this;
-use crate::webpack::module_object::module_object_use;
+use crate::webpack::module_object::{module_object_use, DynamicScopes};
 use crate::webpack::proof::Proving;
 use crate::webpack::require_form::Record;
 use crate::UnpackOptions;
@@ -57,6 +57,7 @@ struct Extract<'a, 'p, 'b> {
     options: UnpackOptions,
     bundle: Option<Bundle<'a>>,
     scoping: Option<Scoping>,
+    dynamic: DynamicScopes,
     unproven: &'b mut Option<String>,
     merged: bool,
     plain: Vec<String>,
@@ -141,7 +142,7 @@ impl<'a> Extract<'a, '_, '_> {
         let lane = (&buildins, record, self.options.trust_builtins);
         let mut plain = Vec::new();
         for (id, factory) in &factories {
-            match module_object_use(scoping, factory, lane) {
+            match module_object_use((scoping, &self.dynamic), factory, lane) {
                 Ok(uses) if !uses.record => plain.push(id.clone()),
                 Ok(_) => {}
                 Err(what) => {
@@ -214,7 +215,7 @@ impl Extract<'_, '_, '_> {
         let scoping = self
             .scoping
             .get_or_insert_with(|| build_scoping(source).scoping);
-        let Some((id, what)) = host_object_use(scoping, factories) else {
+        let Some((id, what)) = host_object_use((scoping, &self.dynamic), factories) else {
             return true;
         };
         self.unproven.get_or_insert_with(|| host_object(id, &what));
@@ -713,6 +714,7 @@ fn extract_with<'a>(
             options,
             bundle: None,
             scoping: None,
+            dynamic: DynamicScopes::default(),
             unproven,
             merged: links.merged,
             plain: Vec::new(),

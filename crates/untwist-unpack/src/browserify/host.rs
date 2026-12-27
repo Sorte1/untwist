@@ -5,7 +5,7 @@ use oxc_syntax::symbol::SymbolId;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::matcher::Factory;
-use crate::webpack::module_object::module_param_use;
+use crate::webpack::module_object::{module_param_use, DynamicScopes};
 
 const REQUIRE_PARAM: usize = 0;
 const MODULE_PARAM: usize = 1;
@@ -104,18 +104,17 @@ fn require_use(scoping: &Scoping, factory: &Factory<'_, '_>) -> Option<String> {
     uses.found
 }
 
-fn module_use(scoping: &Scoping, factory: &Factory<'_, '_>) -> Option<String> {
+fn module_use(scopes: (&Scoping, &DynamicScopes), factory: &Factory<'_, '_>) -> Option<String> {
     let module = param(factory.params, MODULE_PARAM)?;
-    module_param_use(scoping, factory.body, module, &KEPT_MEMBERS)
-        .map(|what| format!("uses {what}"))
+    module_param_use(scopes, factory.body, module, &KEPT_MEMBERS).map(|what| format!("uses {what}"))
 }
 
 pub fn host_object_use<'k, 'a: 'k>(
-    scoping: &Scoping,
+    (scoping, dynamic): (&Scoping, &DynamicScopes),
     factories: impl IntoIterator<Item = (String, Factory<'k, 'a>)>,
 ) -> Option<(String, String)> {
     factories.into_iter().find_map(|(id, factory)| {
-        module_use(scoping, &factory)
+        module_use((scoping, dynamic), &factory)
             .or_else(|| require_use(scoping, &factory))
             .map(|what| (id, what))
     })
