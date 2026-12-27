@@ -509,3 +509,34 @@ fn a_later_statement_of_the_same_case_runs_after_the_declaration() {
         "m.alpha",
     ));
 }
+
+const EARLY_NAMED_CALLS: [(&str, &str); 5] = [
+    (
+        "a labelled function",
+        "function mod() { f(); const m = { alpha: 1 }; x: function f() { return m.alpha; } }",
+    ),
+    (
+        "a function under two labels",
+        "function mod() { f(); const m = { alpha: 1 }; x: y: function f() { return m.alpha; } }",
+    ),
+    (
+        "an exported function",
+        "f(); const m = { alpha: 1 }; export function f() { return m.alpha; }",
+    ),
+    (
+        "a default exported function",
+        "f(); const m = { alpha: 1 }; export default function f() { return m.alpha; }",
+    ),
+    (
+        "a default exported function without a name",
+        "import self from './self.mjs'; self(); const m = { alpha: 1 }; export default function () { return m.alpha; }",
+    ),
+];
+
+#[test]
+fn a_function_declaration_inside_a_label_or_an_export_is_hoisted_too() {
+    assert_eq!(
+        trusted(&EARLY_NAMED_CALLS, "const m = { alpha: 1 };"),
+        Vec::<String>::new()
+    );
+}
