@@ -6,10 +6,23 @@ use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::decode::Decoded;
 use untwist_eval::value::JsString;
 
+use crate::proof::builtins_assumed_pristine;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum GuardOperand {
     Text(String),
     Call(Span),
+    Joined(Vec<GuardOperand>),
+}
+
+impl GuardOperand {
+    fn holds_a_call(&self) -> bool {
+        match self {
+            Self::Text(_) => false,
+            Self::Call(_) => true,
+            Self::Joined(parts) => parts.iter().any(Self::holds_a_call),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,6 +30,21 @@ pub struct BranchGuard {
     pub left: GuardOperand,
     pub right: GuardOperand,
     pub taken_when_equal: bool,
+}
+
+fn joined(sum: &BinaryExpression<'_>) -> Option<GuardOperand> {
+    let mut parts = vec![operand(&sum.right)?];
+    let mut left = sum.left.without_parentheses();
+    while let Expression::BinaryExpression(inner) = left {
+        if inner.operator != BinaryOperator::Addition {
+            return None;
+        }
+        parts.push(operand(&inner.right)?);
+        left = inner.left.without_parentheses();
+    }
+    parts.push(operand(left)?);
+    parts.reverse();
+    Some(GuardOperand::Joined(parts))
 }
 
 fn operand(expr: &Expression<'_>) -> Option<GuardOperand> {
@@ -28,6 +56,11 @@ fn operand(expr: &Expression<'_>) -> Option<GuardOperand> {
             if !call.optional && matches!(call.callee, Expression::Identifier(_)) =>
         {
             Some(GuardOperand::Call(call.span))
+        }
+        Expression::BinaryExpression(sum)
+            if sum.operator == BinaryOperator::Addition && builtins_assumed_pristine() =>
+        {
+            joined(sum)
         }
         _ => None,
     }
@@ -46,11 +79,7 @@ fn comparison(test: &Expression<'_>) -> Option<Comparison> {
     };
     let left = operand(&binary.left)?;
     let right = operand(&binary.right)?;
-    let calls = [&left, &right]
-        .into_iter()
-        .filter(|side| matches!(side, GuardOperand::Call(_)))
-        .count();
-    (calls > 0).then_some((left, right, equal))
+    (left.holds_a_call() || right.holds_a_call()).then_some((left, right, equal))
 }
 
 #[derive(Clone, Debug, Default)]
@@ -164,6 +193,9 @@ fn text_of(operand: &GuardOperand, values: &FxHashMap<Span, &Decoded>) -> Option
             Decoded::Str(text) => Some(text.clone()),
             _ => None,
         },
+        GuardOperand::Joined(parts) => parts.iter().try_fold(JsString::from(""), |joined, part| {
+            joined.concat(&text_of(part, values)?).ok()
+        }),
     }
 }
 
