@@ -9,44 +9,44 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
 ## `untranspile-helpers` (the helper framework and the spread helpers)
 
 - **What counts as a helper.** A function declaration, or a `var` initialised with a function, an
-  arrow, TypeScript's `(this && this.X) || function` (only at the top of the program; outside an
-  ES module only with `--unsafe`) or one of esbuild's `Object.*` aliases, is a helper when its
-  body's structural fingerprint (every node, operator, property key and literal; names,
-  parentheses and the `!0`/`!1`/`void 0` spellings ignored) equals a known version in
+  arrow, TypeScript's `(this && this.X) || function` (only at the top of the program; outside an ES
+  module only with `--unsafe`) or one of esbuild's `Object.*` aliases, is a helper when its body's
+  structural fingerprint (every node, operator, property key and literal; names, parentheses and the
+  `!0`/`!1`/`void 0` spellings ignored) equals a known version in
   `crates/untwist-unminify/src/untranspile/shapes/`, every helper it calls is itself an identified
   helper of the expected kind, its binding is written only by its own body and not redeclared, and
-  the program has no direct `eval` or `with`. Call sites resolve by symbol, so a shadowing local
-  of the same name is never the helper. Each known version names the fixture that produces it. A
-  helper named like a known one whose body matches no version is left in place with one note.
-  Helpers are recognised in the traversal that reaches their definition, so a call site that runs
-  before the definition in program order stays as it is. Identity is a 128-bit SHA-256 prefix of
-  the normalised token stream (string and number literals included), so a file cannot pass a
-  different body off as a known helper. A helper stored in a `var` (TypeScript's and esbuild's) is
-  recognised only when its declaration is a direct statement of its program or function body and
-  every statement before it in that body runs no code (function declarations, literals, plain
-  reads, `exports.x = void 0`, the `__esModule` definition, other helpers). With `--unsafe` code
-  may run in front when it cannot call the helper: the statements before the declaration name
-  neither the helper nor a function declaration of that body that reads it, directly or through
-  other such functions. Only a function declaration can hold the helper before its declaration
-  runs, so nothing else can call it early. Two more rules apply then. At the top level of a script, a function
-  declaration that reads the helper is a property of the global object, so the helper is kept when
-  the code in front holds the global object as a value, can turn text into code (`Function`, `eval`
-  or a read of `constructor`) or spells the function's name as a property or in a string, and always when other scripts are given beside it. The
-  `(this && this.X) || function` form is kept when the code in front lets `this`, `exports` or
-  `module` escape or spells `X` as a property or in a string. Otherwise the initialiser may not have
-  run when a call arrives. TypeScript's `var __x = (this && this.__x) ||
-  function …` form is recognised in the default mode only in an ES module, where top-level `this`
-  is undefined; in a script or CommonJS file the left side may hold another value (`--unsafe`
+  the program has no direct `eval` or `with`. Call sites resolve by symbol, so a shadowing local of
+  the same name is never the helper. Each known version names the fixture that produces it. A helper
+  named like a known one whose body matches no version is left in place with one note. Helpers are
+  recognised in the traversal that reaches their definition, so a call site that runs before the
+  definition in program order stays as it is. Identity is a 128-bit SHA-256 prefix of the normalised
+  token stream (string and number literals included), so a file cannot pass a different body off as
+  a known helper. A helper stored in a `var` (TypeScript's and esbuild's) is recognised only when
+  its declaration is a direct statement of its program or function body and every statement before
+  it in that body runs no code (function declarations, literals, plain reads, `exports.x = void 0`,
+  the `__esModule` definition, other helpers). With `--unsafe` code may run in front when it cannot
+  call the helper: the statements before the declaration name neither the helper nor a function
+  declaration of that body that reads it, directly or through other such functions. Only a function
+  declaration can hold the helper before its declaration runs, so nothing else can call it early.
+  Two more rules apply then. At the top level of a script, a function declaration that reads the
+  helper is a property of the global object, so the helper is kept when the code in front holds the
+  global object as a value, can turn text into code (`Function`, `eval` or a read of `constructor`)
+  or spells the function's name as a property or in a string, and always when other scripts are
+  given beside it. The `(this && this.X) || function` form is kept when the code in front lets
+  `this`, `exports` or `module` escape or spells `X` as a property or in a string. Otherwise the
+  initialiser may not have run when a call arrives. TypeScript's `var __x = (this && this.__x) ||
+  function …` form is recognised in the default mode only in an ES module, where top-level `this` is
+  undefined; in a script or CommonJS file the left side may hold another value (`--unsafe`
   recognises it there too, see below). Where a bundler wrote the left side as a constant,
   `(undefined && undefined.__x) || function …` or `void 0 && (void 0).__x || function …`, or where
   another pass already folded it to `function …` or `(0, function …)`, both lanes recognise the
-  helper by the same fingerprint, as long as `undefined` is the global and not a local binding.
-  A `var` or function helper at the top level of a script is
-  a property of the global object, so it is recognised only when the program writes no property of
-  that name on `globalThis`, `window`, `self`, `global` or `this` (also in a non-strict function,
-  where `this` may be the global object), no computed key there other than a string or integer
-  literal, and defines nothing there with `Object.defineProperty`/`defineProperties`/`assign` or
-  `Reflect.set`/`defineProperty`. Each refusal leaves the helper in place with one note.
+  helper by the same fingerprint, as long as `undefined` is the global and not a local binding. A
+  `var` or function helper at the top level of a script is a property of the global object, so it is
+  recognised only when the program writes no property of that name on `globalThis`, `window`,
+  `self`, `global` or `this` (also in a non-strict function, where `this` may be the global object),
+  no computed key there other than a string or integer literal, and defines nothing there with
+  `Object.defineProperty`/`defineProperties`/`assign` or `Reflect.set`/`defineProperty`. Each
+  refusal leaves the helper in place with one note.
 - **A circular import can call an exported function early, so its helper is kept, in both lanes.**
   The files a module imports run before it, and one that imports it back can already call its
   exported function declarations, while a helper `var` is still `undefined`: that call throws a
@@ -54,7 +54,7 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   anything but a node built-in (a package can import the file back too), a helper `var` is therefore
   kept when an exported function declaration (`export function f`, `export default function`,
   `export { f }`, `export { f as g }`) names it, directly or through other function declarations of
-  the file. An exported variable or class does not count: nothing can read it before the file runs.
+  the file. An exported variable or class does not count: it holds nothing before the file runs.
   A file that only uses `import()` does not count either: a file loaded that way that imports this
   one waits for it. Whether there is a cycle is not looked at, so files without one keep such
   helpers too.
