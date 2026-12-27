@@ -1086,7 +1086,10 @@ fn branched_alias_writes(
             continue;
         }
         candidates.insert(site.symbol);
-        if let Some(expression) = site.expression {
+        let first_write = site
+            .expression
+            .filter(|_| !constant_written(scoping, site.symbol));
+        if let Some(expression) = first_write {
             homes.entry(site.symbol).or_insert(expression);
         }
     }

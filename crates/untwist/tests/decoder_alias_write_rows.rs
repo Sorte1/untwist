@@ -135,6 +135,7 @@ fn an_unwritten_const_decoder_alias_is_still_folded() {
 
 const DEAD_WRITE: &str = include_str!("data/obfuscator_sweep/alias-dead-write.js");
 const DEAD_WRITE_ALIAS: &str = "var e = b;\n    if";
+const DEAD_WRITE_CALL: &str = "e = b[e(0xc5)](c);";
 
 #[test]
 fn a_const_alias_written_only_in_a_dead_branch_is_folded_under_unsafe() {
@@ -148,11 +149,21 @@ fn a_const_alias_written_only_in_a_dead_branch_is_folded_under_unsafe() {
 }
 
 #[test]
+fn a_const_alias_assigned_a_plain_name_in_a_dead_branch_is_folded_under_unsafe() {
+    let source = DEAD_WRITE
+        .replace(DEAD_WRITE_ALIAS, "const e = b;\n    if")
+        .replace(DEAD_WRITE_CALL, "e = c;");
+    assert!(source.contains("const e = b;") && source.contains("e = c;"));
+    let out = lane(&source, true);
+    assert!(out.contains("greet(c).toUpperCase() + \"!\""), "{out}");
+    assert!(!out.contains("decodeURIComponent"), "{out}");
+}
+
+#[test]
 fn a_const_alias_written_in_a_live_branch_still_throws_under_unsafe() {
     let live = "    const e = b;\n    if (e(0xc6) !== e(0xc7))";
     let dead = "    var e = b;\n    if (e(0xc6) === e(0xc7))";
-    let call = "e = b[e(0xc5)](c);";
-    assert!(DEAD_WRITE.contains(dead) && DEAD_WRITE.contains(call));
+    assert!(DEAD_WRITE.contains(dead) && DEAD_WRITE.contains(DEAD_WRITE_CALL));
     let caught = |write: &str| format!("try {{ {write} }} catch (x) {{ console.log(x.name); }}");
     let writes = [
         "e = c;",
@@ -162,9 +173,9 @@ fn a_const_alias_written_in_a_live_branch_still_throws_under_unsafe() {
         "[e] = [c];",
         "for (e of [c]);",
     ];
-    assert_kept(
-        writes
-            .iter()
-            .map(|write| DEAD_WRITE.replace(dead, live).replace(call, &caught(write))),
-    );
+    assert_kept(writes.iter().map(|write| {
+        DEAD_WRITE
+            .replace(dead, live)
+            .replace(DEAD_WRITE_CALL, &caught(write))
+    }));
 }
