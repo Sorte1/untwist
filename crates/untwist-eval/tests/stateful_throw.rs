@@ -6,24 +6,36 @@ use untwist_eval::decode::{Decoded, InterpEvaluator};
 use untwist_eval::rotation::RotationMemo;
 
 fn decoded(source: &str) -> EvalResult<Vec<Option<String>>> {
+    decoded_excusing(source, &[]).map(|(values, _)| values)
+}
+
+type Excused = (Vec<Option<String>>, Vec<usize>);
+
+fn decoded_excusing(source: &str, excusable: &[usize]) -> EvalResult<Excused> {
     common::with_program(source, |program| {
         let decoder_program = common::decoder_program(program, "a", &["b"], None);
         let calls = common::calls_for(program, 0);
-        let mut evaluator = InterpEvaluator::default();
+        let mut evaluator = InterpEvaluator {
+            excusable_calls: excusable.iter().copied().collect(),
+            ..InterpEvaluator::default()
+        };
         let values = evaluator.decode_partial_with_memo(
             &decoder_program,
             &calls,
             &mut RotationMemo::default(),
             &FxHashSet::default(),
         )?;
-        Ok(values
+        let mut excused: Vec<usize> = evaluator.excused_calls.iter().copied().collect();
+        excused.sort_unstable();
+        let texts = values
             .iter()
             .map(|value| match value {
                 Some(Decoded::Str(text)) => Some(text.to_lossy_string()),
                 Some(_) => Some("<other>".to_string()),
                 None => None,
             })
-            .collect())
+            .collect();
+        Ok((texts, excused))
     })
 }
 
@@ -155,4 +167,62 @@ b(0x1);";
 fn a_memo_decoder_call_that_writes_state_before_it_throws_refuses_the_unit() {
     let values = decoded(WRITES_ITS_MEMO_THEN_THROWS);
     assert!(values.is_err(), "{values:?}");
+}
+
+fn texts(values: &[Option<&str>]) -> Vec<Option<String>> {
+    values
+        .iter()
+        .map(|value| value.map(str::to_string))
+        .collect()
+}
+
+#[test]
+fn an_excused_call_leaves_none_of_the_state_it_wrote_before_it_threw() {
+    let (values, excused) = decoded_excusing(WRITES_ITS_MEMO_THEN_THROWS, &[0]).expect("decode");
+    assert_eq!(values, texts(&[None, Some("gamma"), Some("beta")]));
+    assert_eq!(excused, [0]);
+}
+
+#[test]
+fn an_excused_call_between_two_others_changes_neither() {
+    let source = WRITES_ITS_MEMO_THEN_THROWS.replace(
+        "b(0x0);\nb(0x2);\nb(0x1);",
+        "b(0x1);\nb(0x0);\nb(0x2);\nb(0x1);",
+    );
+    let (values, excused) = decoded_excusing(&source, &[1]).expect("decode");
+    assert_eq!(
+        values,
+        texts(&[Some("beta"), None, Some("gamma"), Some("beta")])
+    );
+    assert_eq!(excused, [1]);
+}
+
+#[test]
+fn a_throwing_call_that_is_not_excusable_refuses_the_unit() {
+    for excusable in [&[1usize][..], &[1, 2]] {
+        let values = decoded_excusing(WRITES_ITS_MEMO_THEN_THROWS, excusable);
+        assert!(values.is_err(), "{values:?}");
+    }
+}
+
+#[test]
+fn one_excused_call_does_not_excuse_another() {
+    let source = format!("{WRITES_ITS_MEMO_THEN_THROWS}\nb(0x0);");
+    let values = decoded_excusing(&source, &[0]);
+    assert!(values.is_err(), "{values:?}");
+}
+
+#[test]
+fn an_excusable_call_that_returns_is_decoded() {
+    let (values, excused) = decoded_excusing(THROWS_BEFORE_ANY_STATE_ACCESS, &[0]).expect("decode");
+    assert_eq!(values, texts(&[Some("p0"), None, Some("p1")]));
+    assert_eq!(excused, [0usize; 0]);
+}
+
+#[test]
+fn a_call_that_throws_only_once_an_earlier_one_is_skipped_is_excused_in_a_later_pass() {
+    let source = WRITES_ITS_MEMO_THEN_THROWS.replace("c === 0 ?", "k === 0 ?");
+    let (values, excused) = decoded_excusing(&source, &[0, 1]).expect("decode");
+    assert_eq!(values, texts(&[None, None, Some("beta")]));
+    assert_eq!(excused, [0, 1]);
 }

@@ -13,12 +13,14 @@ struct Ledger {
     placed: u32,
     dropped: FxHashMap<u32, u32>,
     failed: bool,
+    holds_a_write: bool,
 }
 
 #[derive(Default)]
 struct State {
     name: Option<String>,
     forbidden: bool,
+    forbids_writes: bool,
     current: Ledger,
     opened: Ledger,
 }
@@ -63,6 +65,32 @@ impl Drop for Forbidden {
     fn drop(&mut self) {
         STATE.with(|state| state.borrow_mut().forbidden = self.0);
     }
+}
+
+pub struct WritesForbidden(bool);
+
+impl WritesForbidden {
+    pub fn enter() -> Self {
+        Self(STATE.with(|state| std::mem::replace(&mut state.borrow_mut().forbids_writes, true)))
+    }
+}
+
+impl Drop for WritesForbidden {
+    fn drop(&mut self) {
+        STATE.with(|state| state.borrow_mut().forbids_writes = self.0);
+    }
+}
+
+pub fn allows_writes() -> bool {
+    STATE.with(|state| !state.borrow().forbids_writes)
+}
+
+pub fn write_placed() {
+    STATE.with(|state| state.borrow_mut().current.holds_a_write = true);
+}
+
+pub fn holds_a_write() -> bool {
+    STATE.with(|state| state.borrow().current.holds_a_write)
 }
 
 pub fn allowed_name() -> Option<String> {

@@ -17,7 +17,8 @@ use untwist_core::semantic::is_constant_binding;
 
 use super::dead_rebind::is_rebound_object;
 use super::keys::key_assignment;
-use super::{cff_props, single_declarator};
+use super::{alias_props, single_declarator};
+use crate::init_order::scan_init_order;
 
 struct Collapse<'a> {
     target: SymbolId,
@@ -25,6 +26,12 @@ struct Collapse<'a> {
     exempt: FxHashSet<usize>,
     removed: Option<Span>,
     initialized_at: u32,
+}
+
+#[derive(Clone, Copy)]
+struct Lane {
+    extended: bool,
+    folds_lone_keys: bool,
 }
 
 fn address_of(id: &IdentifierReference<'_>) -> usize {
@@ -65,7 +72,7 @@ fn const_declarator<'k, 'a>(
 
 struct AliasSearch<'s, 'a> {
     scoping: &'s Scoping,
-    extended: bool,
+    lane: Lane,
     may_rebind: bool,
     found: FxHashMap<SymbolId, Collapse<'a>>,
 }
@@ -107,7 +114,7 @@ impl<'a> AliasSearch<'_, 'a> {
             return;
         }
         if assigned == 0 {
-            if cff_props(object, self.extended).is_some() {
+            if alias_props(object, (self.lane.extended, self.lane.folds_lone_keys)).is_some() {
                 self.found.insert(
                     alias_symbol,
                     Collapse {
@@ -121,7 +128,9 @@ impl<'a> AliasSearch<'_, 'a> {
             }
             return;
         }
-        if !literal.properties.is_empty() && cff_props(object, self.extended).is_none() {
+        if !literal.properties.is_empty()
+            && alias_props(object, (self.lane.extended, self.lane.folds_lone_keys)).is_none()
+        {
             return;
         }
         exempt.insert(address_of(init));
@@ -142,8 +151,8 @@ impl<'a> VisitJs<'a> for AliasSearch<'_, 'a> {
     fn visit_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         for start in 0..it.len() {
             self.run_at(&it[start..]);
-            self.may_rebind =
-                self.may_rebind || self.extended && is_rebound_object(&it[start..], self.scoping);
+            self.may_rebind = self.may_rebind
+                || self.lane.extended && is_rebound_object(&it[start..], self.scoping);
         }
         walk_js::walk_statements(self, it);
     }
@@ -154,6 +163,7 @@ struct Shadowing<'s, 'k, 'a> {
     collapses: &'k FxHashMap<SymbolId, Collapse<'a>>,
     scopes: Vec<ScopeId>,
     refused: FxHashSet<SymbolId>,
+    in_hoisted: FxHashSet<SymbolId>,
     seen: FxHashMap<SymbolId, usize>,
     hoisted_depth: usize,
 }
@@ -196,8 +206,11 @@ impl<'a> untwist_core::visit_js::VisitJs<'a> for Shadowing<'_, '_, 'a> {
         if collapse.exempt.contains(&address_of(it)) {
             return;
         }
-        if self.hoisted_depth > 0 || it.span.start < collapse.initialized_at {
+        if it.span.start < collapse.initialized_at {
             self.refused.insert(symbol);
+        }
+        if self.hoisted_depth > 0 {
+            self.in_hoisted.insert(symbol);
         }
         let scope = self
             .scopes
@@ -262,7 +275,10 @@ pub(super) fn collapse_object_aliases<'a>(
     }
     let mut search = AliasSearch {
         scoping: cx.scoping(),
-        extended: cx.opts.extended,
+        lane: Lane {
+            extended: cx.opts.extended,
+            folds_lone_keys: cx.opts.unsafe_transforms,
+        },
         may_rebind: false,
         found: FxHashMap::default(),
     };
@@ -278,6 +294,34 @@ pub(super) fn collapse_object_aliases<'a>(
     }
 }
 
+fn maybe_read_too_early<'a>(
+    program: &Program<'a>,
+    collapses: &FxHashMap<SymbolId, Collapse<'a>>,
+    in_hoisted: &FxHashSet<SymbolId>,
+    cx: &mut Cx<'a, '_>,
+) -> FxHashSet<SymbolId> {
+    let provable = |symbol: &&SymbolId| {
+        collapses
+            .get(symbol)
+            .is_some_and(|collapse| collapse.removed.is_some())
+    };
+    if !cx.opts.unsafe_transforms || !in_hoisted.iter().any(|symbol| provable(&symbol)) {
+        return in_hoisted.clone();
+    }
+    let order = scan_init_order(program, cx);
+    let none = FxHashSet::default();
+    in_hoisted
+        .iter()
+        .filter(|symbol| {
+            !collapses
+                .get(symbol)
+                .and_then(|collapse| order.declaration_slot(collapse.removed?))
+                .is_some_and(|slot| order.symbol_is_initialised_before_use(slot, **symbol, &none))
+        })
+        .copied()
+        .collect()
+}
+
 fn collapse_found<'a>(
     program: &mut Program<'a>,
     mut collapses: FxHashMap<SymbolId, Collapse<'a>>,
@@ -288,11 +332,14 @@ fn collapse_found<'a>(
         collapses: &collapses,
         scopes: Vec::new(),
         refused: FxHashSet::default(),
+        in_hoisted: FxHashSet::default(),
         seen: FxHashMap::default(),
         hoisted_depth: 0,
     };
     untwist_core::visit_js::VisitJs::visit_program(&mut shadowing, program);
-    let (refused, seen) = (shadowing.refused, shadowing.seen);
+    let (mut refused, in_hoisted, seen) = (shadowing.refused, shadowing.in_hoisted, shadowing.seen);
+    let unproven = maybe_read_too_early(program, &collapses, &in_hoisted, cx);
+    refused.extend(unproven);
     collapses.retain(|symbol, collapse| {
         let outside = seen.get(symbol).copied().unwrap_or(0);
         let root = cx.scoping().root_scope_id();

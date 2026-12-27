@@ -94,7 +94,7 @@ fn plan_at(
             stmts,
             (index, alias_at),
             scoping,
-            (extended, false),
+            (extended, false, false),
             block_functions,
         )
         .is_none()

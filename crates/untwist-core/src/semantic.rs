@@ -153,6 +153,12 @@ pub fn never_rebound(scoping: &Scoping, symbol: SymbolId) -> bool {
     })
 }
 
+pub fn is_rebound_only_by(scoping: &Scoping, symbol: SymbolId, writes: usize) -> bool {
+    write_reference_count(scoping, symbol) == writes
+        && scoping.symbol_redeclarations(symbol).is_empty()
+        && !is_hoisted_block_function(scoping, symbol)
+}
+
 fn never_rebound_by(
     scoping: &Scoping,
     symbol: SymbolId,

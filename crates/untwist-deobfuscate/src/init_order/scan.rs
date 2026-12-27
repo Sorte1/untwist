@@ -3,7 +3,8 @@ use oxc_ast::ast::*;
 use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::GetSpan;
-use oxc_syntax::symbol::SymbolId;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
+use rustc_hash::FxHashSet;
 use untwist_core::semantic::{every_global_foreign, is_foreign_global, scope_hazard, ScopeOwners};
 
 use super::tables::{at, id, some, Sites, SpanSlots, SymbolSet, NONE};
@@ -11,6 +12,7 @@ use super::{capacity_hint, record_lengths, with_slack, ScanLengths};
 use super::{Frame, FunctionValue, InitOrder, StatementList, ValueOwner};
 use crate::fused::{Fused, Member, Walk};
 use crate::mutants::inert_statements_unchecked;
+use crate::proof::builtins_assumed_pristine;
 use crate::stamp::reached_outside_its_block_by;
 
 const ARRAY: &str = "Array";
@@ -30,13 +32,33 @@ pub(super) struct Scan<'s> {
     functions: u32,
     overflowed: bool,
     entered: bool,
+    hazard: bool,
+}
+
+fn without_labels<'k, 'a>(mut stmt: &'k Statement<'a>) -> &'k Statement<'a> {
+    while let Statement::LabeledStatement(labelled) = stmt {
+        stmt = &labelled.body;
+    }
+    stmt
+}
+
+fn hoisted_function<'k, 'a>(stmt: &'k Statement<'a>) -> Option<&'k Function<'a>> {
+    match without_labels(stmt) {
+        Statement::FunctionDeclaration(function) => Some(function),
+        Statement::ExportDeclaration(export) => match &export.declaration {
+            Declaration::FunctionDeclaration(function) => Some(function),
+            _ => None,
+        },
+        Statement::ExportDefaultDeclaration(export) => match &export.declaration {
+            ExportDefaultDeclarationKind::FunctionDeclaration(function) => Some(function),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 fn hoisted_symbol(stmt: &Statement<'_>) -> Option<SymbolId> {
-    let Statement::FunctionDeclaration(function) = stmt else {
-        return None;
-    };
-    function.id.as_ref()?.symbol_id.get()
+    hoisted_function(stmt)?.id.as_ref()?.symbol_id.get()
 }
 
 fn bound_function_value(declarator: &VariableDeclarator<'_>) -> Option<ValueOwner> {
@@ -87,6 +109,7 @@ impl<'s> Scan<'s> {
             functions: 0,
             overflowed: false,
             entered: false,
+            hazard: scope_hazard(scoping).is_some(),
         }
     }
 
@@ -117,13 +140,14 @@ impl<'s> Scan<'s> {
             disqualified,
             initialised,
             overflowed,
+            hazard,
             ..
         } = self;
         drop(initialised);
         if overflowed {
             return None;
         }
-        order.hazard = scope_hazard(scoping).is_some();
+        order.hazard = hazard;
         let owners = ScopeOwners::new(scoping);
         for value in &mut order.values {
             let ValueOwner::Binding { symbol, .. } = value.owner else {
@@ -218,16 +242,20 @@ impl<'s> Scan<'s> {
         (top && !imports && !foreign).then_some(self.scoping)
     }
 
+    fn leading_inert(&mut self, it: &AVec<'_, Statement<'_>>) -> usize {
+        let mut prefix = InertPrefix {
+            arrays: self.fresh_arrays_allowed(it),
+            reads: (builtins_assumed_pristine() && !self.hazard).then_some(self.scoping),
+            initialised: FxHashSet::default(),
+        };
+        it.iter()
+            .take_while(|stmt| prefix.statement_cannot_call(stmt))
+            .count()
+    }
+
     #[inline(always)]
-    fn enter_list(&mut self, it: &AVec<'_, Statement<'_>>) {
-        let arrays = self.fresh_arrays_allowed(it);
-        let leading = it
-            .iter()
-            .take_while(|stmt| statement_cannot_call(stmt, arrays))
-            .count();
-        let (Some(start), Some(leading_inert)) =
-            (self.fresh(self.order.slots.len()), self.fresh(leading))
-        else {
+    fn enter_list(&mut self, it: &AVec<'_, Statement<'_>>, leading_inert: u32) {
+        let Some(start) = self.fresh(self.order.slots.len()) else {
             return;
         };
         self.order.lists.push(StatementList {
@@ -272,7 +300,16 @@ impl<'a> Member<'a> for Scan<'_> {
 
     #[inline(always)]
     fn enter_statements(&mut self, it: &AVec<'a, Statement<'a>>) -> Saved {
-        self.enter_list(it);
+        let leading = self.leading_inert(it);
+        if let Some(leading_inert) = self.fresh(leading) {
+            self.enter_list(it, leading_inert);
+        }
+        (None, None)
+    }
+
+    #[inline(always)]
+    fn enter_case_statements(&mut self, it: &AVec<'a, Statement<'a>>) -> Saved {
+        self.enter_list(it, NONE);
         (None, None)
     }
 
@@ -400,34 +437,115 @@ impl<'a> Member<'a> for Scan<'_> {
     }
 }
 
-fn statement_cannot_call(stmt: &Statement<'_>, arrays: Option<&Scoping>) -> bool {
-    match stmt {
-        Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_) => true,
-        Statement::VariableDeclaration(declaration) => declaration
-            .declarations
-            .iter()
-            .all(|declarator| declarator_cannot_call(declarator, arrays)),
-        Statement::ExpressionStatement(statement) => {
-            inert_statements_unchecked() || expression_cannot_call(&statement.expression)
-        }
-        Statement::BlockStatement(block) => {
-            inert_statements_unchecked()
-                || block.body.iter().all(|inner| {
-                    !matches!(inner, Statement::FunctionDeclaration(_))
-                        && statement_cannot_call(inner, arrays)
-                })
-        }
-        _ => false,
-    }
+struct InertPrefix<'s> {
+    arrays: Option<&'s Scoping>,
+    reads: Option<&'s Scoping>,
+    initialised: FxHashSet<SymbolId>,
 }
 
-fn declarator_cannot_call(declarator: &VariableDeclarator<'_>, arrays: Option<&Scoping>) -> bool {
-    if !matches!(declarator.id, BindingPattern::BindingIdentifier(_)) {
-        return false;
+impl InertPrefix<'_> {
+    fn statement_cannot_call(&mut self, stmt: &Statement<'_>) -> bool {
+        match stmt {
+            Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_) => true,
+            Statement::VariableDeclaration(declaration) => declaration
+                .declarations
+                .iter()
+                .all(|declarator| self.declarator_cannot_call(declarator)),
+            Statement::ExpressionStatement(statement) => {
+                inert_statements_unchecked() || self.expression_cannot_call(&statement.expression)
+            }
+            Statement::BlockStatement(block) => {
+                inert_statements_unchecked()
+                    || block.body.iter().all(|inner| {
+                        !matches!(inner, Statement::FunctionDeclaration(_))
+                            && self.statement_cannot_call(inner)
+                    })
+            }
+            _ => false,
+        }
     }
-    declarator.init.as_ref().is_none_or(|init| {
-        expression_cannot_call(init) || arrays.is_some_and(|scoping| is_fresh_array(init, scoping))
-    })
+
+    fn declarator_cannot_call(&mut self, declarator: &VariableDeclarator<'_>) -> bool {
+        let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+            return false;
+        };
+        let is_inert = declarator.init.as_ref().is_none_or(|init| {
+            self.expression_cannot_call(init)
+                || self
+                    .arrays
+                    .is_some_and(|scoping| is_fresh_array(init, scoping))
+        });
+        if let (true, Some(symbol)) = (is_inert && self.reads.is_some(), id.symbol_id.get()) {
+            self.initialised.insert(symbol);
+        }
+        is_inert
+    }
+
+    fn read_cannot_call(&self, id: &IdentifierReference<'_>) -> bool {
+        let Some(scoping) = self.reads else {
+            return false;
+        };
+        let symbol = id
+            .reference_id
+            .get()
+            .and_then(|reference| scoping.get_reference(reference).symbol_id());
+        symbol.is_some_and(|symbol| {
+            let flags = scoping.symbol_flags(symbol);
+            let is_at_root = scoping.symbol_scope_id(symbol) == scoping.root_scope_id();
+            flags.is_function()
+                || (flags.contains(SymbolFlags::BlockScopedVariable)
+                    && self.initialised.contains(&symbol))
+                || (flags.contains(SymbolFlags::FunctionScopedVariable) && !is_at_root)
+        })
+    }
+
+    fn expression_cannot_call(&self, expr: &Expression<'_>) -> bool {
+        match expr {
+            Expression::StringLiteral(_)
+            | Expression::NumericLiteral(_)
+            | Expression::BooleanLiteral(_)
+            | Expression::NullLiteral(_)
+            | Expression::BigIntLiteral(_)
+            | Expression::RegExpLiteral(_)
+            | Expression::FunctionExpression(_)
+            | Expression::ArrowFunctionExpression(_) => true,
+            Expression::TemplateLiteral(template) => template.expressions.is_empty(),
+            Expression::UnaryExpression(unary) => {
+                unary.operator != UnaryOperator::Delete && is_primitive(&unary.argument)
+            }
+            Expression::ParenthesizedExpression(inner) => {
+                self.expression_cannot_call(&inner.expression)
+            }
+            Expression::ArrayExpression(array) => array
+                .elements
+                .iter()
+                .all(|element| self.element_cannot_call(element)),
+            Expression::ObjectExpression(object) => object
+                .properties
+                .iter()
+                .all(|property| self.property_cannot_call(property)),
+            Expression::Identifier(id) => {
+                crate::stamp::decoder_index(&id.name).is_some() || self.read_cannot_call(id)
+            }
+            _ => false,
+        }
+    }
+
+    fn element_cannot_call(&self, element: &ArrayExpressionElement<'_>) -> bool {
+        if matches!(element, ArrayExpressionElement::Elision(_)) {
+            return true;
+        }
+        element
+            .as_expression()
+            .is_some_and(|element| self.expression_cannot_call(element))
+    }
+
+    fn property_cannot_call(&self, property: &ObjectPropertyKind<'_>) -> bool {
+        let ObjectPropertyKind::ObjectProperty(property) = property else {
+            return false;
+        };
+        !property.computed && self.expression_cannot_call(&property.value)
+    }
 }
 
 fn is_fresh_array(expr: &Expression<'_>, scoping: &Scoping) -> bool {
@@ -451,28 +569,6 @@ fn is_fresh_array(expr: &Expression<'_>, scoping: &Scoping) -> bool {
     callee.name == ARRAY && unbound && length
 }
 
-fn expression_cannot_call(expr: &Expression<'_>) -> bool {
-    match expr {
-        Expression::StringLiteral(_)
-        | Expression::NumericLiteral(_)
-        | Expression::BooleanLiteral(_)
-        | Expression::NullLiteral(_)
-        | Expression::BigIntLiteral(_)
-        | Expression::RegExpLiteral(_)
-        | Expression::FunctionExpression(_)
-        | Expression::ArrowFunctionExpression(_) => true,
-        Expression::TemplateLiteral(template) => template.expressions.is_empty(),
-        Expression::UnaryExpression(unary) => {
-            unary.operator != UnaryOperator::Delete && is_primitive(&unary.argument)
-        }
-        Expression::ParenthesizedExpression(inner) => expression_cannot_call(&inner.expression),
-        Expression::ArrayExpression(array) => array.elements.iter().all(element_cannot_call),
-        Expression::ObjectExpression(object) => object.properties.iter().all(property_cannot_call),
-        Expression::Identifier(id) => crate::stamp::decoder_index(&id.name).is_some(),
-        _ => false,
-    }
-}
-
 fn is_primitive(expr: &Expression<'_>) -> bool {
     match expr.without_parentheses() {
         Expression::StringLiteral(_)
@@ -486,20 +582,6 @@ fn is_primitive(expr: &Expression<'_>) -> bool {
         }
         _ => false,
     }
-}
-
-fn element_cannot_call(element: &ArrayExpressionElement<'_>) -> bool {
-    if matches!(element, ArrayExpressionElement::Elision(_)) {
-        return true;
-    }
-    element.as_expression().is_some_and(expression_cannot_call)
-}
-
-fn property_cannot_call(property: &ObjectPropertyKind<'_>) -> bool {
-    let ObjectPropertyKind::ObjectProperty(property) = property else {
-        return false;
-    };
-    !property.computed && expression_cannot_call(&property.value)
 }
 
 #[cfg(test)]

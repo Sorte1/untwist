@@ -300,14 +300,16 @@ impl Pipeline {
             self.options.rename == RenameMode::None,
         );
         let mut first = self.run_admitted(source, reservation, (room.clone(), reserved));
-        let (mut strips, mut marks) = (None, None);
+        let (mut strips, mut writes, mut marks) = (None, None, None);
         loop {
             if strips.is_none() && untwist_deobfuscate::legacy_reach::strips_failed() {
                 strips = Some(untwist_deobfuscate::legacy_reach::StripsForbidden::enter());
-            } else if marks.is_none() && holds_a_use_marker(&first) {
-                marks = Some(use_markers::Forbidden::enter());
-            } else {
+            } else if marks.is_some() || !holds_a_use_marker(&first) {
                 break;
+            } else if writes.is_none() && use_markers::holds_a_write() {
+                writes = Some(use_markers::WritesForbidden::enter());
+            } else {
+                marks = Some(use_markers::Forbidden::enter());
             }
             first = self.rerun(source, reservation, (room.clone(), reserved));
         }

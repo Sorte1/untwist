@@ -13,6 +13,7 @@ use untwist_core::semantic::{is_constant_binding, scope_hazard};
 
 use super::called::search_aliases_and_values;
 use super::spans::Edits;
+use super::writes::{outermost, Write, Writes};
 use super::{Declared, Search};
 use crate::branch_reach::in_branches;
 
@@ -55,47 +56,86 @@ struct Group<'d> {
     members: Vec<SymbolId>,
 }
 
+#[derive(Default)]
+struct Marked {
+    uses: Vec<Span>,
+    writes: Vec<Write>,
+}
+
+impl Marked {
+    fn is_empty(&self) -> bool {
+        self.uses.is_empty() && self.writes.is_empty()
+    }
+
+    fn held_ids(&self) -> impl Iterator<Item = Span> + '_ {
+        let written = self.writes.iter().map(|write| write.id);
+        self.uses.iter().copied().chain(written)
+    }
+
+    fn replaced(&self) -> impl Iterator<Item = Span> + '_ {
+        let written = self.writes.iter().map(|write| write.whole);
+        self.uses.iter().copied().chain(written)
+    }
+}
+
 fn uses_to_mark(
     group: &Group<'_>,
     uses: &FxHashMap<SymbolId, ObjectUses>,
     harmless: &FxHashSet<Span>,
-) -> Option<Vec<Span>> {
-    let members: Vec<&ObjectUses> = group
+    writes: &Writes<'_>,
+) -> Option<Marked> {
+    let members: Vec<(SymbolId, &ObjectUses)> = group
         .members
         .iter()
-        .filter_map(|symbol| uses.get(symbol))
+        .filter_map(|symbol| Some((*symbol, uses.get(symbol)?)))
         .collect();
     let is_read = members
         .iter()
-        .any(|uses| own_reads(group.declared, uses) > 0);
-    if !is_read || members.iter().any(|uses| uses.writes > 0) {
+        .any(|(_, uses)| own_reads(group.declared, uses) > 0);
+    if !is_read {
         return None;
     }
-    Some(
-        members
-            .iter()
-            .flat_map(|uses| uncertain(group.declared, uses, harmless))
-            .collect(),
-    )
+    let writes: Vec<Write> = members
+        .iter()
+        .map(|(symbol, uses)| writes.covering(*symbol, uses))
+        .collect::<Option<Vec<_>>>()?
+        .concat();
+    let uses = members
+        .iter()
+        .flat_map(|(_, uses)| uncertain(group.declared, uses, harmless))
+        .filter(|span| !writes.iter().any(|write| write.holds(*span)))
+        .collect();
+    Some(Marked { uses, writes })
 }
 
-fn constant_objects(program: &Program<'_>, scoping: &Scoping) -> Vec<Declared> {
+fn settled_objects(program: &Program<'_>, scoping: &Scoping, writes: &Writes<'_>) -> Vec<Declared> {
     let mut search = Search::default();
     search.visit_program(program);
     search.found.retain(|declared| {
         scoping.symbol_scope_id(declared.symbol) != scoping.root_scope_id()
-            && is_constant_binding(scoping, declared.symbol)
+            && (is_constant_binding(scoping, declared.symbol)
+                || writes.cover_every_rebinding(declared.symbol))
     });
     search.found
 }
 
-fn planned_uses(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<Span> {
-    let objects = constant_objects(program, scoping);
+#[derive(Default)]
+struct Plan {
+    spans: FxHashSet<Span>,
+    holds_a_write: bool,
+}
+
+fn planned_uses(program: &Program<'_>, scoping: &Scoping) -> Plan {
+    let writes = match use_markers::allows_writes() {
+        true => Writes::of(program, scoping),
+        false => Writes::none(scoping),
+    };
+    let objects = settled_objects(program, scoping, &writes);
     let symbols: FxHashSet<SymbolId> = objects.iter().map(|object| object.symbol).collect();
     if symbols.is_empty() {
-        return FxHashSet::default();
+        return Plan::default();
     }
-    let search = search_aliases_and_values(program, scoping, &symbols);
+    let search = search_aliases_and_values(program, scoping, &symbols, &writes);
     let mut harmless = search.callees;
     harmless.extend(search.aliases.iter().map(|alias| alias.read));
     let mut members: FxHashMap<SymbolId, Vec<SymbolId>> = FxHashMap::default();
@@ -108,15 +148,15 @@ fn planned_uses(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<Span> {
         .chain(search.aliases.iter().map(|alias| alias.symbol))
         .collect();
     let uses = scan_symbol_uses(program, scoping, &known).uses;
-    let groups: Vec<Vec<Span>> = objects
+    let groups: Vec<Marked> = objects
         .iter()
         .map(|declared| {
             let mut members = members.remove(&declared.symbol).unwrap_or_default();
             members.push(declared.symbol);
             Group { declared, members }
         })
-        .filter_map(|group| uses_to_mark(&group, &uses, &harmless))
-        .filter(|spans| !spans.is_empty())
+        .filter_map(|group| uses_to_mark(&group, &uses, &harmless, &writes))
+        .filter(|marked| !marked.is_empty())
         .collect();
     markable(program, scoping, groups, &search.values)
 }
@@ -124,23 +164,26 @@ fn planned_uses(program: &Program<'_>, scoping: &Scoping) -> FxHashSet<Span> {
 fn markable(
     program: &Program<'_>,
     scoping: &Scoping,
-    groups: Vec<Vec<Span>>,
+    groups: Vec<Marked>,
     values: &FxHashSet<Span>,
-) -> FxHashSet<Span> {
-    let spans: FxHashSet<Span> = groups.iter().flatten().copied().collect();
+) -> Plan {
+    let spans: FxHashSet<Span> = groups.iter().flat_map(Marked::held_ids).collect();
     if spans.is_empty() {
-        return spans;
+        return Plan::default();
     }
     let branched = in_branches(program, scoping, &spans);
-    groups
+    let kept: Vec<Marked> = groups
         .into_iter()
-        .filter(|spans| {
-            spans
-                .iter()
-                .all(|span| *span != SPAN && branched.contains(span) && values.contains(span))
+        .filter(|marked| {
+            marked.uses.iter().all(|span| values.contains(span))
+                && marked.held_ids().all(|span| branched.contains(&span))
+                && marked.replaced().all(|span| span != SPAN)
         })
-        .flatten()
-        .collect()
+        .collect();
+    Plan {
+        holds_a_write: kept.iter().any(|marked| !marked.writes.is_empty()),
+        spans: outermost(kept.iter().flat_map(Marked::replaced).collect()),
+    }
 }
 
 fn is_taken(program: &Program<'_>, scoping: &Scoping, name: &str) -> bool {
@@ -164,9 +207,13 @@ pub(crate) fn mark_uncertain_uses<'a>(
     if scope_hazard(scoping).is_some() || is_taken(program, scoping, &name) {
         return false;
     }
-    let uses = planned_uses(program, scoping);
+    let plan = planned_uses(program, scoping);
+    let uses = plan.spans;
     if uses.is_empty() {
         return false;
+    }
+    if plan.holds_a_write {
+        use_markers::write_placed();
     }
     let name = alloc.alloc_str(&name);
     let mut edits = Edits::default();

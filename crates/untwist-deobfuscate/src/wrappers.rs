@@ -28,7 +28,9 @@ use crate::alias_forms::{
 use crate::bindings::{reference_symbol, resolved_symbol};
 use crate::call_checks::call_checks_apply;
 use crate::fused::{Fused, Member, Walk};
-use crate::init_order::{lend_order_with, note_overflow, sharing_mark, DeclarationSlot, LentOrder};
+use crate::init_order::{
+    constant_written, lend_order_with, note_overflow, sharing_mark, DeclarationSlot, LentOrder,
+};
 use crate::lazy_decoder::{
     callee_uses, lazy_shape, read_as_values, written_outside, CalleeUses, ValueReadFacts,
 };
@@ -820,6 +822,10 @@ fn reads_before_the_alias(site: &AliasSite, facts: &AliasFacts) -> bool {
         .symbol_is_initialised_before_use(slot, site.symbol, &ignored)
 }
 
+fn is_never_written(scoping: &Scoping, symbol: SymbolId) -> bool {
+    is_constant_binding(scoping, symbol) && !constant_written(scoping, symbol)
+}
+
 fn rejection(site: &AliasSite, facts: &AliasFacts, scoping: &Scoping) -> Option<&'static str> {
     if reads_before_the_alias(site, facts) {
         return Some(notes::WRAPPER_ALIAS_READ_BEFORE_THE_ALIAS);
@@ -841,7 +847,7 @@ fn rejection(site: &AliasSite, facts: &AliasFacts, scoping: &Scoping) -> Option<
             return Some(notes::WRAPPER_ALIAS_NOT_REMOVABLE);
         }
         let speculated = facts.branched.contains_key(&site.symbol);
-        return (!speculated && !is_constant_binding(scoping, site.symbol))
+        return (!speculated && !is_never_written(scoping, site.symbol))
             .then_some(notes::WRAPPER_ALIAS_NOT_CONSTANT);
     }
     if declarations.initialised.contains(&site.symbol) {
@@ -1055,6 +1061,14 @@ fn defer_speculated_lazy_decoders(plan: &VariablePlan<'_>, speculated: &[Ident<'
     }
 }
 
+fn constants_assigned_to_themselves(sites: &[AliasSite], scoping: &Scoping) -> FxHashSet<SymbolId> {
+    sites
+        .iter()
+        .filter(|site| site.symbol == site.source && constant_written(scoping, site.symbol))
+        .map(|site| site.symbol)
+        .collect()
+}
+
 fn branched_alias_writes(
     program: &Program<'_>,
     cx: &Cx<'_, '_>,
@@ -1066,12 +1080,16 @@ fn branched_alias_writes(
     let scoping = cx.scoping();
     let mut homes: FxHashMap<SymbolId, Span> = FxHashMap::default();
     let mut candidates: FxHashSet<SymbolId> = FxHashSet::default();
+    let throwing = constants_assigned_to_themselves(sites, scoping);
     for site in sites.iter().filter(|site| site.symbol != site.source) {
-        if is_constant_binding(scoping, site.symbol) {
+        if is_never_written(scoping, site.symbol) || throwing.contains(&site.symbol) {
             continue;
         }
         candidates.insert(site.symbol);
-        if let Some(expression) = site.expression {
+        let first_write = site
+            .expression
+            .filter(|_| !constant_written(scoping, site.symbol));
+        if let Some(expression) = first_write {
             homes.entry(site.symbol).or_insert(expression);
         }
     }

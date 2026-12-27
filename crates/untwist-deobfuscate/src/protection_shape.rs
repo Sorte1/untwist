@@ -147,6 +147,10 @@ impl<'a> VisitJs<'a> for Locals {
     }
 }
 
+pub(crate) fn skips_plain_wrappers() -> bool {
+    crate::proof::builtins_assumed_pristine()
+}
+
 struct Shape<'k> {
     scoping: &'k Scoping,
     decoded: Decoded<'k>,
@@ -352,6 +356,38 @@ impl Shape<'_> {
         )
     }
 
+    fn list(&mut self, mut statements: &[Statement<'_>]) {
+        while let Some(block) = self.sole_block(statements) {
+            statements = &block.body;
+        }
+        for statement in statements {
+            self.visit_statement(statement);
+        }
+    }
+
+    fn sole_block<'l, 'a>(
+        &mut self,
+        statements: &'l [Statement<'a>],
+    ) -> Option<&'l BlockStatement<'a>> {
+        let mut spare = Vec::new();
+        let mut sole = None;
+        for statement in statements {
+            let spare_names = match skips_plain_wrappers() {
+                true => unread_bare_var(statement, self.scoping),
+                false => None,
+            };
+            match (spare_names, statement) {
+                (Some(redeclared), _) => spare.extend(redeclared),
+                (None, Statement::BlockStatement(block)) if sole.is_none() => sole = Some(&**block),
+                _ => return None,
+            }
+        }
+        if sole.is_some() {
+            self.skipped_redeclared.extend(spare);
+        }
+        sole
+    }
+
     fn finish(self) -> Option<String> {
         if self.poisoned || !self.skipped_redeclared.is_disjoint(&self.bound_redeclared) {
             return None;
@@ -456,9 +492,16 @@ impl<'a> VisitJs<'a> for Shape<'_> {
         for directive in &it.directives {
             self.visit_directive(directive);
         }
-        for statement in unbraced(&it.statements) {
-            self.visit_statement(statement);
+        self.list(&it.statements);
+        self.text.push(')');
+    }
+
+    fn visit_block_statement(&mut self, it: &BlockStatement<'a>) {
+        if !skips_plain_wrappers() {
+            return walk_js::walk_block_statement(self, it);
         }
+        self.text.push_str("(BlockStatement");
+        self.list(&it.body);
         self.text.push(')');
     }
 
@@ -473,13 +516,6 @@ impl<'a> VisitJs<'a> for Shape<'_> {
             self.text.push(')');
         }
     }
-}
-
-fn unbraced<'k, 'a>(mut statements: &'k [Statement<'a>]) -> &'k [Statement<'a>] {
-    while let [Statement::BlockStatement(block)] = statements {
-        statements = &block.body;
-    }
-    statements
 }
 
 fn is_plain_var_redeclared(symbol: SymbolId, scoping: &Scoping) -> bool {

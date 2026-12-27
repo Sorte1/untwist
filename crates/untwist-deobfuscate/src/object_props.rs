@@ -28,6 +28,7 @@ mod called;
 mod guess;
 mod keyed;
 mod spans;
+mod writes;
 
 pub const PASS: &str = "inline-object-props";
 

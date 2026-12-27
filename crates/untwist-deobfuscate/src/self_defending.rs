@@ -29,7 +29,7 @@ use crate::domain_lock::is_domain_lock_callback;
 use crate::flag_home::{is_private_local, Homes, ARGUMENTS, DIRECT_EVAL};
 use crate::notes;
 use crate::protection_proxies::Proxies;
-use crate::protection_shape::{is_protection_callback, Roles};
+use crate::protection_shape::{is_protection_callback, skips_plain_wrappers, Roles};
 
 pub const PASS: &str = "self-defending";
 
@@ -151,11 +151,23 @@ fn bare_name<'k>(stmt: &'k Statement<'_>) -> Option<&'k str> {
     binding_name(&declarator.id)
 }
 
-fn unbraced<'k, 'a>(mut statements: &'k [Statement<'a>]) -> &'k [Statement<'a>] {
-    while let [Statement::BlockStatement(block)] = statements {
+fn unwrapped<'k, 'a>(
+    mut statements: &'k [Statement<'a>],
+    shape_names: &[&str],
+) -> (&'k [Statement<'a>], Vec<&'k str>) {
+    let mut hoisted = Vec::new();
+    loop {
+        let is_spare = |stmt: &&Statement<'a>| {
+            skips_plain_wrappers()
+                && bare_name(stmt).is_some_and(|name| !shape_names.contains(&name))
+        };
+        let mut others = statements.iter().filter(|stmt| !is_spare(stmt));
+        let (Some(Statement::BlockStatement(block)), None) = (others.next(), others.next()) else {
+            return (statements, hoisted);
+        };
+        hoisted.extend(statements.iter().filter_map(bare_name));
         statements = &block.body;
     }
-    statements
 }
 
 fn applied_result<'k, 'a>(
@@ -196,11 +208,12 @@ fn returns_guarded_apply(function: &Function<'_>, context: &str, fn_name: &str) 
         return false;
     };
     let shape_names = [context, fn_name, ARGUMENTS];
-    let guarded: Vec<&Statement<'_>> = unbraced(&body.statements)
+    let (statements, mut hoisted) = unwrapped(&body.statements, &shape_names);
+    let guarded: Vec<&Statement<'_>> = statements
         .iter()
         .filter(|statement| !is_initialised_inert_local(statement, &shape_names))
         .collect();
-    let hoisted: Vec<&str> = guarded.iter().filter_map(|stmt| bare_name(stmt)).collect();
+    hoisted.extend(guarded.iter().filter_map(|stmt| bare_name(stmt)));
     let rest: Vec<&Statement<'_>> = guarded
         .iter()
         .copied()
@@ -215,15 +228,17 @@ fn returns_guarded_apply(function: &Function<'_>, context: &str, fn_name: &str) 
     let Statement::BlockStatement(block) = &statement.consequent else {
         return false;
     };
-    if hoisted
-        .iter()
-        .any(|name| [context, fn_name, "arguments"].contains(name))
-    {
+    if hoisted.iter().any(|name| shape_names.contains(name)) {
         return false;
     }
-    let mut declared: Vec<&str> = block.body.iter().filter_map(bare_name).collect();
+    let (taken, spare) = match skips_plain_wrappers() {
+        true => unwrapped(&block.body, &shape_names),
+        false => (block.body.as_slice(), Vec::new()),
+    };
+    let mut declared: Vec<&str> = taken.iter().filter_map(bare_name).collect();
+    declared.extend(spare);
     declared.extend(hoisted);
-    let live = live_statements(&block.body, &[context, fn_name, "arguments"]);
+    let live = live_statements(taken, &shape_names);
     let Some((result, init, reset, ret)) = applied_result(&live, &declared) else {
         return false;
     };
@@ -305,7 +320,8 @@ fn returner_shape(
     let Some(body) = body else {
         return false;
     };
-    let live = live_statements(unbraced(&body.statements), &[flag]);
+    let (statements, _) = unwrapped(&body.statements, &[flag, context, fn_name, ARGUMENTS]);
+    let live = live_statements(statements, &[flag]);
     let [Statement::VariableDeclaration(declaration), Statement::ExpressionStatement(reset), Statement::ReturnStatement(ret)] =
         live.as_slice()
     else {
@@ -352,7 +368,8 @@ fn controller_shape(expr: &Expression<'_>, apply: Apply) -> bool {
     let Some(body) = controller_body(expr) else {
         return false;
     };
-    let live = live_statements(unbraced(&body.statements), &[]);
+    let (statements, _) = unwrapped(&body.statements, &[]);
+    let live = live_statements(statements, &[]);
     let [Statement::VariableDeclaration(first_call), Statement::ReturnStatement(ret)] =
         live.as_slice()
     else {

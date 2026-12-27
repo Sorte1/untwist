@@ -22,6 +22,7 @@ use crate::bridge::{
     build_requests_in_lane, decoded_expression, primitive_value, DecodePlan, DecodeRequest,
 };
 use crate::calls::{group_ternaries, normalize_calls};
+use crate::dead_guards::BranchGuard;
 use crate::mutants::unsafe_names_trusted;
 use crate::notes;
 use crate::proof::{
@@ -153,10 +154,12 @@ fn request_could_touch_builtins(
     predictor.found
 }
 
+type UnitResult = EvalResult<Vec<Option<DecodedValue>>>;
+
 struct UnitRun<'a, 'r> {
     request: &'r DecodeRequest<'a>,
     evaluator: InterpEvaluator,
-    result: EvalResult<Vec<Option<DecodedValue>>>,
+    result: UnitResult,
 }
 
 fn record_decoded_name(
@@ -195,6 +198,18 @@ fn record_builtin_patched(
         .push((format!("{}: {replaced}", notes::BUILTIN_PATCHED), span));
 }
 
+fn known_values<'v>(
+    request: &DecodeRequest<'_>,
+    values: &'v [Option<DecodedValue>],
+) -> FxHashMap<Span, &'v DecodedValue> {
+    request
+        .calls
+        .iter()
+        .zip(values)
+        .filter_map(|(call, value)| Some((call.span, value.as_ref()?)))
+        .collect()
+}
+
 fn guarded_escapes_dead(request: &DecodeRequest<'_>, values: &[Option<DecodedValue>]) -> bool {
     let guards = &request.escape_guards;
     let stateful = || {
@@ -207,12 +222,7 @@ fn guarded_escapes_dead(request: &DecodeRequest<'_>, values: &[Option<DecodedVal
     if guards.values.is_empty() && !dynamic {
         return true;
     }
-    let known: FxHashMap<Span, &DecodedValue> = request
-        .calls
-        .iter()
-        .zip(values)
-        .filter_map(|(call, value)| Some((call.span, value.as_ref()?)))
-        .collect();
+    let known = known_values(request, values);
     crate::dead_guards::all_dead(&guards.values, &known)
         && (!dynamic || crate::dead_guards::all_dead(&guards.dynamic, &known))
 }
@@ -464,6 +474,57 @@ fn reached_code_runner(runs: &[UnitRun<'_, '_>]) -> bool {
     })
 }
 
+fn guards_of_single_calls(
+    request: &DecodeRequest<'_>,
+    main: &Program<'_>,
+) -> FxHashMap<Span, Vec<BranchGuard>> {
+    let mut counts: FxHashMap<Span, usize> = FxHashMap::default();
+    for call in &request.calls {
+        *counts.entry(call.span).or_default() += 1;
+    }
+    let spans: FxHashSet<Span> = counts.keys().copied().collect();
+    let mut guards = crate::dead_guards::enclosing_guards(main, &spans);
+    guards.retain(|span, found| !found.is_empty() && counts.get(span) == Some(&1));
+    guards
+}
+
+fn without_dead_throws<'a>(
+    request: &DecodeRequest<'a>,
+    main: &Program<'_>,
+    (memo, heap): (&mut RotationMemo, &mut InputHeap),
+    unit_fuel: u64,
+) -> Option<(InterpEvaluator, UnitResult)> {
+    let guards = guards_of_single_calls(request, main);
+    let mut evaluator = heap.evaluator(unit_fuel);
+    evaluator.excusable_calls = request
+        .calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| guards.contains_key(&call.span))
+        .map(|(index, _)| index)
+        .collect();
+    if evaluator.excusable_calls.is_empty() {
+        return None;
+    }
+    let result = evaluator.decode_partial_with_memo(
+        &request.program,
+        &request.calls,
+        memo,
+        &request.guard.escaped_decoders,
+    );
+    untwist_eval::stats::record(&evaluator.budget);
+    heap.spend_fuel(evaluator.budget.steps_used());
+    let are_dead = {
+        let values = known_values(request, result.as_deref().ok()?);
+        let excused = evaluator
+            .excused_calls
+            .iter()
+            .filter_map(|index| Some(&request.calls.get(*index)?.span));
+        crate::dead_guards::calls_in_dead_branches(excused, &guards, &values)
+    };
+    are_dead.then_some((evaluator, result))
+}
+
 fn run_decode_units<'a, 'r>(
     (plan, main, unsafe_lane): (&'r DecodePlan<'a>, &Program<'_>, bool),
     fuel: UnitFuel,
@@ -528,6 +589,17 @@ fn run_decode_units<'a, 'r>(
                     evaluator = again;
                     result = decoded;
                 }
+            }
+        }
+        let threw = result
+            .as_ref()
+            .is_err_and(untwist_eval::decode::is_thrown_call);
+        if unsafe_lane && threw && !heap.is_spent() {
+            let again = heap
+                .unit_fuel(fuel.for_unit(request))
+                .and_then(|fuel| without_dead_throws(request, main, (memo, heap), fuel));
+            if let Some(again) = again {
+                (evaluator, result) = again;
             }
         }
         heap.settle(&result, &evaluator.thrown_calls);
