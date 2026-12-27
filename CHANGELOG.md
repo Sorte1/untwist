@@ -6,6 +6,23 @@ All notable changes to this project are documented in this file. The format is b
 
 ## [Unreleased]
 
+### Fixed
+
+obfuscator.io output that did not decode fully:
+
+- `--unsafe`: more files with two or more layers decode fully. Of the 63 files that still held obfuscator
+  code in the test for 0.11.0, 32 now decode.
+
+Output that did not run like the input, both lanes:
+
+- A function can be called before a `const`, `let` or `var` that it reads has its value. The output could
+  print the later value there, where the input throws an error or reads `undefined`. This happened when
+  the function and the variable are in different cases of a `switch`, when the function has a label
+  (`x: function f() {}`), and when it is exported.
+- A write to a `const` that holds the string decoder (`const v = decoder; try { v = 1 } catch (e) {}`)
+  now throws its `TypeError` again. Before, the output wrote to the decoder itself, so the error was lost
+  and later calls of the decoder could fail.
+
 ## [0.11.0] - 2026-12-27
 
 This release makes output more reliable. More layered obfuscator.io files decode fully, several kinds
