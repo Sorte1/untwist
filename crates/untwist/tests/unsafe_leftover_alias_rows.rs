@@ -73,6 +73,21 @@ const KEPT: [(&str, &str); 7] = [
     ),
 ];
 
+const PLAIN_HELPERS: [(&str, &str); 3] = [
+    (
+        "bundled-helper-with-a-five-letter-word-key",
+        r#"(function(){var helper$1={scale:function(n,k){return n*k}};var helper=helper$1;function twice(n){return helper.scale(n,2)}console.log(twice(4),twice(5));globalThis.twice=twice})();"#,
+    ),
+    (
+        "bundled-helper-with-a-short-word-key",
+        r#"(function(){var helper$1={add:function(n,k){return n+k}};var helper=helper$1;function next(n){return helper.add(n,1)}console.log(next(4),next(5));globalThis.next=next})();"#,
+    ),
+    (
+        "bundled-helper-with-two-word-keys",
+        r#"(function(){var helper$1={add:function(n,k){return n+k},scale:function(n,k){return n*k}};var helper=helper$1;function next(n){return helper.add(helper.scale(n,2),1)}console.log(next(4),next(5));globalThis.next=next})();"#,
+    ),
+];
+
 fn wrong_rows(programs: &[(&str, &str)]) -> Vec<String> {
     let Some(node) = node_or_skip() else {
         return Vec::new();
@@ -99,7 +114,12 @@ fn an_alias_set_before_every_read_folds_into_its_control_flow_object() {
 
 #[test]
 fn folding_an_alias_keeps_what_the_program_prints() {
-    let wrong = [wrong_rows(&FOLDED), wrong_rows(&KEPT)].concat();
+    let wrong = [
+        wrong_rows(&FOLDED),
+        wrong_rows(&KEPT),
+        wrong_rows(&PLAIN_HELPERS),
+    ]
+    .concat();
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
@@ -109,6 +129,16 @@ fn an_alias_a_function_may_read_too_early_stays() {
         .iter()
         .map(|(label, source)| (label, lane(source, true)))
         .filter(|(_, code)| !code.contains("p = d"))
+        .collect();
+    assert!(folded.is_empty(), "{folded:#?}");
+}
+
+#[test]
+fn an_alias_of_a_helper_with_word_keys_stays() {
+    let folded: Vec<_> = PLAIN_HELPERS
+        .iter()
+        .map(|(label, source)| (label, lane(source, true)))
+        .filter(|(_, code)| !code.contains("helper = helper$1"))
         .collect();
     assert!(folded.is_empty(), "{folded:#?}");
 }
