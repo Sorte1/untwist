@@ -205,3 +205,12 @@ fn a_dispatcher_that_writes_its_const_output_still_throws() {
     assert_each_kept(&[&source]);
     assert!(!lane(DISPATCHER, false).contains("dispatcher"));
 }
+
+const DEAD_BRANCH_WRITE: &str = include_str!("data/const_write/dead_branch_write.js");
+
+#[test]
+fn a_const_object_written_only_in_dead_code_is_still_decoded_under_unsafe() {
+    let out = lane(DEAD_BRANCH_WRITE, true);
+    assert!(out.contains("console.log(\"fruit\""), "{out}");
+    assert!(!out.contains("fromCharCode"), "{out}");
+}

@@ -14,7 +14,9 @@ use untwist_core::ast_util::respan::synthetic_spans_exhausted;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::printed_slot::quoted_reads;
 use untwist_core::semantic::pins::keeps_script_top_level;
-use untwist_core::semantic::{is_never_written, read_reference_count, scope_hazard};
+use untwist_core::semantic::{
+    is_constant_binding, is_written_constant, read_reference_count, scope_hazard,
+};
 
 use crate::bindings::{
     reference_symbol, refuse_annex_b_writes, resolved_symbol, unexposed_globals,
@@ -24,8 +26,10 @@ use crate::fused::{Fused, Member, Walk};
 use crate::init_order::{
     lend_order, pass_done, reads_are_initialised, refuse_read_before_declaration, InitOrder,
 };
+use crate::legacy_reach::{defer_escapes, speculates_escapes};
 use crate::notes;
 use crate::string_array::bare_template_text;
+use crate::wrapper_speculation::branched_writes_outside;
 
 mod fold;
 mod inert;
@@ -338,7 +342,42 @@ fn is_a_candidate(statement: Span, symbol: SymbolId, scoping: &Scoping) -> bool 
     statement.start < statement.end
         && scoping.symbol_name(symbol) != PROTO_SHORTHAND
         && read_reference_count(scoping, symbol) == 1
-        && is_never_written(scoping, symbol)
+        && is_constant_binding(scoping, symbol)
+}
+
+fn branched_constant_writes(
+    program: &Program<'_>,
+    candidates: &[(Span, SymbolId)],
+    cx: &Cx<'_, '_>,
+) -> FxHashMap<Span, Vec<Span>> {
+    if !cx.opts.unsafe_transforms || !speculates_escapes() {
+        return FxHashMap::default();
+    }
+    let written: FxHashSet<SymbolId> = candidates
+        .iter()
+        .map(|(_, symbol)| *symbol)
+        .filter(|symbol| is_written_constant(cx.scoping(), *symbol))
+        .collect();
+    if written.is_empty() {
+        return FxHashMap::default();
+    }
+    let writes = branched_writes_outside(program, cx.scoping(), &written, &FxHashMap::default());
+    candidates
+        .iter()
+        .filter_map(|(statement, symbol)| Some((*statement, writes.get(symbol)?.clone())))
+        .collect()
+}
+
+fn defer_constant_writes(plans: &[InlinePlan], branched: &FxHashMap<Span, Vec<Span>>) {
+    let writes: Vec<Span> = plans
+        .iter()
+        .filter_map(|plan| branched.get(&plan.statement))
+        .flatten()
+        .copied()
+        .collect();
+    if !writes.is_empty() {
+        defer_escapes(&writes);
+    }
 }
 
 fn reachable_reference(facts: &InlineFacts, symbol: SymbolId) -> Option<Span> {
@@ -423,6 +462,10 @@ fn plan_inline(
         .into_iter()
         .filter(|(statement, symbol)| is_a_candidate(*statement, *symbol, cx.scoping()))
         .collect();
+    let branched = branched_constant_writes(program, &reachable, cx);
+    reachable.retain(|(statement, symbol)| {
+        branched.contains_key(statement) || !is_written_constant(cx.scoping(), *symbol)
+    });
     refuse_annex_b_writes(
         &mut reachable,
         |(statement, symbol)| (*statement, *symbol),
@@ -451,6 +494,7 @@ fn plan_inline(
     if plans.is_empty() {
         order.give_back(program, cx);
     }
+    defer_constant_writes(&plans, &branched);
     plans
 }
 

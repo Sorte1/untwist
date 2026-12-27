@@ -147,10 +147,6 @@ pub fn is_constant_binding(scoping: &Scoping, symbol: SymbolId) -> bool {
     })
 }
 
-pub fn is_never_written(scoping: &Scoping, symbol: SymbolId) -> bool {
-    is_constant_binding(scoping, symbol) && !is_written_constant(scoping, symbol)
-}
-
 pub fn is_written_constant(scoping: &Scoping, symbol: SymbolId) -> bool {
     scoping.symbol_flags(symbol).is_const_variable()
         && scoping
