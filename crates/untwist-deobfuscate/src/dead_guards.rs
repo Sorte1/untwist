@@ -144,6 +144,19 @@ pub fn enclosing_guards(
     scan.found
 }
 
+pub fn calls_in_dead_branches<'c>(
+    calls: impl Iterator<Item = &'c Span>,
+    guards: &FxHashMap<Span, Vec<BranchGuard>>,
+    values: &FxHashMap<Span, &Decoded>,
+) -> bool {
+    let mut calls = calls;
+    calls.all(|call| {
+        guards
+            .get(call)
+            .is_some_and(|guards| guards.iter().any(|guard| never_taken(guard, values)))
+    })
+}
+
 fn text_of(operand: &GuardOperand, values: &FxHashMap<Span, &Decoded>) -> Option<JsString> {
     match operand {
         GuardOperand::Text(text) => Some(JsString::from(text.as_str())),

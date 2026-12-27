@@ -121,6 +121,8 @@ pub struct InterpEvaluator {
     pub proto_reads: Vec<ProtoRead>,
     pub builtin_roots: Vec<&'static str>,
     pub thrown_calls: FxHashSet<usize>,
+    pub excusable_calls: FxHashSet<usize>,
+    pub excused_calls: FxHashSet<usize>,
 }
 
 impl InterpEvaluator {
@@ -132,6 +134,8 @@ impl InterpEvaluator {
             proto_reads: Vec::new(),
             builtin_roots: Vec::new(),
             thrown_calls: FxHashSet::default(),
+            excusable_calls: FxHashSet::default(),
+            excused_calls: FxHashSet::default(),
         }
     }
 }
@@ -550,6 +554,7 @@ impl<'a> Session<'a> {
 }
 
 const CALL_THREW: &str = "a decoder call threw";
+const MAX_EXCUSING_PASSES: usize = 8;
 const REPEAT_DIFFERED: &str = "a memoised decoder call returned another value when repeated";
 
 impl<'a> Session<'a> {
@@ -619,6 +624,19 @@ impl<'a> Session<'a> {
     }
 }
 
+pub fn is_thrown_call(bail: &Bail) -> bool {
+    matches!(bail, Bail::Unsupported(reason) if **reason == CALL_THREW)
+}
+
+fn decoded_values(result: EvalResult<Vec<Option<Value<'_>>>>) -> EvalResult<Vec<Option<Decoded>>> {
+    result.map(|values| {
+        values
+            .into_iter()
+            .map(|value| value.map(Decoded::of))
+            .collect()
+    })
+}
+
 #[inline(never)]
 fn candidate_shape(
     program: &DecoderProgram<'_>,
@@ -663,6 +681,11 @@ impl InterpEvaluator {
         escaped_decoders: &FxHashSet<usize>,
     ) -> EvalResult<Vec<Option<Decoded>>> {
         self.thrown_calls.clear();
+        self.excused_calls.clear();
+        if !self.excusable_calls.is_empty() {
+            let result = self.decode_unit(program, calls, memo, escaped_decoders);
+            return decoded_values(result);
+        }
         let start = kept::Start::of(self, memo.counters());
         let unit = (program, calls, escaped_decoders);
         let early = memo.units.early_key(&start, unit);
@@ -674,12 +697,7 @@ impl InterpEvaluator {
         let result = self.decode_unit(program, calls, memo, escaped_decoders);
         #[cfg(feature = "test-hooks")]
         mark.finish(self, memo, &result);
-        let result = result.map(|values| {
-            values
-                .into_iter()
-                .map(|value| value.map(Decoded::of))
-                .collect()
-        });
+        let result = decoded_values(result);
         let now = memo.counters();
         memo.units.keep((early, start), (unit, now), self, &result);
         result
@@ -696,13 +714,7 @@ impl InterpEvaluator {
         let now = memo.counters();
         let fresh = (kept::auditing() && memo.units.replays_held(key, (start, now))).then(|| {
             kept::Fresh::of(self, memo, |fresh, memo| {
-                let result = fresh.decode_unit(program, calls, memo, escaped_decoders);
-                result.map(|values| {
-                    values
-                        .into_iter()
-                        .map(|value| value.map(Decoded::of))
-                        .collect()
-                })
+                decoded_values(fresh.decode_unit(program, calls, memo, escaped_decoders))
             })
         });
         let kept = memo.units.replay(key, (start, now), self)?;
@@ -724,6 +736,9 @@ impl InterpEvaluator {
         crate::heap::spent_run_budget()?;
         let shape = candidate_shape(program, escaped_decoders)?;
         let mut skipped: FxHashSet<usize> = FxHashSet::default();
+        let mut excused: FxHashSet<usize> = FxHashSet::default();
+        let mut excusing_passes = 0;
+        let mut skips_quiet_throws = false;
         let result = loop {
             let pass = match &shape {
                 Some(shape) => {
@@ -736,10 +751,20 @@ impl InterpEvaluator {
             match pass {
                 Ok((values, thrown)) if thrown.is_empty() => {
                     self.thrown_calls = skipped;
+                    self.excused_calls = excused;
                     break Ok(values);
                 }
+                Ok((_, thrown)) if self.excuses_any(&thrown) => {
+                    if excusing_passes == MAX_EXCUSING_PASSES {
+                        break Err(Bail::Unsupported(&CALL_THREW));
+                    }
+                    excusing_passes += 1;
+                    let excusable = thrown.intersection(&self.excusable_calls).copied();
+                    excused.extend(excusable);
+                    skipped.extend(&excused);
+                }
                 Ok((_, thrown))
-                    if skipped.is_empty()
+                    if !skips_quiet_throws
                         && match &shape {
                             None => true,
                             Some(shape) => {
@@ -747,7 +772,8 @@ impl InterpEvaluator {
                             }
                         } =>
                 {
-                    skipped = thrown
+                    skips_quiet_throws = true;
+                    skipped.extend(thrown);
                 }
                 Ok(_) => break Err(Bail::Unsupported(&CALL_THREW)),
                 Err(bail) => break Err(bail),
@@ -757,6 +783,10 @@ impl InterpEvaluator {
         self.builtin_roots.extend(object::take_builtin_roots());
         object::set_tracing(false);
         result
+    }
+
+    fn excuses_any(&self, thrown: &FxHashSet<usize>) -> bool {
+        !thrown.is_disjoint(&self.excusable_calls)
     }
 
     fn throw_alone<'a>(
@@ -819,6 +849,7 @@ impl InterpEvaluator {
         let result = self.decode_with_memo_traced(program, calls, memo, dead_terms, skipped);
         match (result, crate::state::take_violation()) {
             (Ok(evaluated), None) => Ok(evaluated),
+            (Ok(evaluated), Some(_)) if self.excuses_any(&evaluated.1) => Ok(evaluated),
             (_, Some(reason)) => Err(Bail::Unsupported(reason)),
             (Err(bail), None) => Err(bail),
         }
@@ -846,7 +877,7 @@ impl InterpEvaluator {
             return Err(bail);
         }
         object::set_tracing(true);
-        let values = eval_calls_until_spent(&mut session, calls, skipped);
+        let values = eval_calls_until_spent(&mut session, calls, skipped, &self.excusable_calls);
         self.budget = session.interp.budget;
         let evaluated = values?;
         if evaluated.1.is_empty() {
@@ -862,9 +893,11 @@ fn eval_calls_until_spent<'a>(
     session: &mut Session<'a>,
     calls: &[Call<'a>],
     skipped: &FxHashSet<usize>,
+    excusable: &FxHashSet<usize>,
 ) -> EvalResult<Evaluated<'a>> {
     let mut values = Vec::with_capacity(calls.len());
     let mut thrown = FxHashSet::default();
+    let mut state_is_spoiled = false;
     for (index, call) in calls.iter().enumerate() {
         crate::heap::spent_run_budget()?;
         if skipped.contains(&index) {
@@ -877,8 +910,14 @@ fn eval_calls_until_spent<'a>(
                 thrown.insert(index);
                 values.push(None);
             }
+            Ok(CallOutcome::StatefulThrow) if excusable.contains(&index) => {
+                thrown.insert(index);
+                values.push(None);
+                state_is_spoiled = true;
+            }
             Ok(CallOutcome::StatefulThrow) => return Err(Bail::Unsupported(&CALL_THREW)),
             Err(Bail::Budget) => break,
+            Err(Bail::Unsupported(_)) if state_is_spoiled => break,
             Err(bail) => return Err(bail),
         }
     }
