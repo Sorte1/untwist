@@ -35,10 +35,11 @@ const WRITES: [&str; 26] = [
     "if(n==2){v=n}",
 ];
 
-const LOCAL_ALIASES: [&str; 5] = [
+const LOCAL_ALIASES: [&str; 6] = [
     "const v=L;",
     "const q=1,v=L;",
     "const y=L;const v=y;",
+    "const d={f:L};const v=d.f;",
     "let v=L;",
     "var v=L;",
 ];
