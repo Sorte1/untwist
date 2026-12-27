@@ -14,7 +14,7 @@ use untwist_core::ast_util::respan::synthetic_spans_exhausted;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::printed_slot::quoted_reads;
 use untwist_core::semantic::pins::keeps_script_top_level;
-use untwist_core::semantic::{is_constant_binding, read_reference_count, scope_hazard};
+use untwist_core::semantic::{is_never_written, read_reference_count, scope_hazard};
 
 use crate::bindings::{
     reference_symbol, refuse_annex_b_writes, resolved_symbol, unexposed_globals,
@@ -338,7 +338,7 @@ fn is_a_candidate(statement: Span, symbol: SymbolId, scoping: &Scoping) -> bool 
     statement.start < statement.end
         && scoping.symbol_name(symbol) != PROTO_SHORTHAND
         && read_reference_count(scoping, symbol) == 1
-        && is_constant_binding(scoping, symbol)
+        && is_never_written(scoping, symbol)
 }
 
 fn reachable_reference(facts: &InlineFacts, symbol: SymbolId) -> Option<Span> {
