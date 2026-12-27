@@ -17,6 +17,9 @@ pub(crate) trait Member<'a> {
     fn enter_statements(&mut self, _it: &AVec<'a, Statement<'a>>) -> Self::Saved {
         Self::Saved::default()
     }
+    fn enter_case_statements(&mut self, it: &AVec<'a, Statement<'a>>) -> Self::Saved {
+        self.enter_statements(it)
+    }
     fn leave_statements(&mut self, _saved: Self::Saved) {}
     fn enter_statement(&mut self, _it: &Statement<'a>) -> Self::Saved {
         Self::Saved::default()
@@ -178,6 +181,20 @@ impl<'a, A: Member<'a>, B: Member<'a>> Member<'a> for Fused<A, B> {
         enter_class_element, leave_class_element();
         enter_property_key, leave_property_key();
         enter_nested, leave_nested();
+    }
+
+    #[inline(always)]
+    fn enter_case_statements(&mut self, it: &AVec<'a, Statement<'a>>) -> Self::Saved {
+        let first = self
+            .first_on()
+            .then(|| self.first.enter_case_statements(it));
+        let second = self
+            .second_on()
+            .then(|| self.second.enter_case_statements(it));
+        (
+            first.map_or(Slot::Off, Slot::On),
+            second.map_or(Slot::Off, Slot::On),
+        )
     }
 
     #[inline(always)]

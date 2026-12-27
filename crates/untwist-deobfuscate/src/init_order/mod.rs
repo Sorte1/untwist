@@ -351,7 +351,7 @@ impl InitOrder {
             .get(at(list).saturating_add(1))
             .map_or(self.slots.len(), |next| at(next.start));
         let len = end.saturating_sub(at(entry.start));
-        count.min(len) <= at(entry.leading_inert)
+        some(entry.leading_inert).is_some_and(|inert| count.min(len) <= at(inert))
     }
 
     fn prefix_cannot_call(&self, declaration: DeclarationSlot) -> bool {

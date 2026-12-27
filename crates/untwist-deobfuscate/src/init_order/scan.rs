@@ -223,20 +223,20 @@ impl<'s> Scan<'s> {
         (top && !imports && !foreign).then_some(self.scoping)
     }
 
-    #[inline(always)]
-    fn enter_list(&mut self, it: &AVec<'_, Statement<'_>>) {
+    fn leading_inert(&mut self, it: &AVec<'_, Statement<'_>>) -> usize {
         let mut prefix = InertPrefix {
             arrays: self.fresh_arrays_allowed(it),
             reads: (builtins_assumed_pristine() && !self.hazard).then_some(self.scoping),
             initialised: FxHashSet::default(),
         };
-        let leading = it
-            .iter()
+        it.iter()
             .take_while(|stmt| prefix.statement_cannot_call(stmt))
-            .count();
-        let (Some(start), Some(leading_inert)) =
-            (self.fresh(self.order.slots.len()), self.fresh(leading))
-        else {
+            .count()
+    }
+
+    #[inline(always)]
+    fn enter_list(&mut self, it: &AVec<'_, Statement<'_>>, leading_inert: u32) {
+        let Some(start) = self.fresh(self.order.slots.len()) else {
             return;
         };
         self.order.lists.push(StatementList {
@@ -281,7 +281,16 @@ impl<'a> Member<'a> for Scan<'_> {
 
     #[inline(always)]
     fn enter_statements(&mut self, it: &AVec<'a, Statement<'a>>) -> Saved {
-        self.enter_list(it);
+        let leading = self.leading_inert(it);
+        if let Some(leading_inert) = self.fresh(leading) {
+            self.enter_list(it, leading_inert);
+        }
+        (None, None)
+    }
+
+    #[inline(always)]
+    fn enter_case_statements(&mut self, it: &AVec<'a, Statement<'a>>) -> Saved {
+        self.enter_list(it, NONE);
         (None, None)
     }
 

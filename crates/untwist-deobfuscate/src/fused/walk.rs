@@ -38,6 +38,15 @@ impl<'a, M: Member<'a>> VisitJs<'a> for Walk<M> {
         self.0.leave_statements(saved);
     }
 
+    fn visit_switch_case(&mut self, it: &SwitchCase<'a>) {
+        if let Some(test) = &it.test {
+            self.visit_expression(test);
+        }
+        let saved = self.0.enter_case_statements(&it.consequent);
+        walk_js::walk_statements(self, &it.consequent);
+        self.0.leave_statements(saved);
+    }
+
     fn visit_statement(&mut self, it: &Statement<'a>) {
         let saved = self.0.enter_statement(it);
         walk_js::walk_statement(self, it);
