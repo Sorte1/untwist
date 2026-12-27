@@ -15,8 +15,10 @@ fn decoded_excusing(source: &str, excusable: &[usize]) -> EvalResult<Excused> {
     common::with_program(source, |program| {
         let decoder_program = common::decoder_program(program, "a", &["b"], None);
         let calls = common::calls_for(program, 0);
-        let mut evaluator = InterpEvaluator::default();
-        evaluator.excusable_calls = excusable.iter().copied().collect();
+        let mut evaluator = InterpEvaluator {
+            excusable_calls: excusable.iter().copied().collect(),
+            ..InterpEvaluator::default()
+        };
         let values = evaluator.decode_partial_with_memo(
             &decoder_program,
             &calls,
