@@ -1,3 +1,6 @@
+use std::cell::OnceCell;
+use std::ops::Deref;
+
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
@@ -10,6 +13,9 @@ use crate::matcher::{const_member, literal_id, Factory};
 use crate::webpack::buildin::Buildin;
 use crate::webpack::require_form::Record;
 use crate::webpack::runtime_module::own_arguments;
+
+#[cfg(test)]
+mod tests;
 
 const MODULE_PARAM: usize = 0;
 const REQUIRE_PARAM: usize = 2;
@@ -42,8 +48,40 @@ enum Held {
     Polyfilled(Buildin),
 }
 
+pub struct ProgramScopes {
+    scoping: Scoping,
+    dynamic: OnceCell<bool>,
+}
+
+impl Deref for ProgramScopes {
+    type Target = Scoping;
+
+    fn deref(&self) -> &Scoping {
+        &self.scoping
+    }
+}
+
+impl ProgramScopes {
+    pub fn of(scoping: Scoping) -> Self {
+        Self {
+            scoping,
+            dynamic: OnceCell::new(),
+        }
+    }
+
+    fn has_dynamic(&self) -> bool {
+        *self.dynamic.get_or_init(|| {
+            self.scoping.scope_descendants_from_root().any(|scope| {
+                self.scoping
+                    .scope_flags(scope)
+                    .intersects(ScopeFlags::DirectEval | ScopeFlags::With)
+            })
+        })
+    }
+}
+
 struct ModuleUses<'s> {
-    scoping: &'s Scoping,
+    scoping: &'s ProgramScopes,
     symbol: SymbolId,
     require: Option<SymbolId>,
     buildins: &'s FxHashMap<String, Buildin>,
@@ -327,12 +365,7 @@ impl ModuleUses<'_> {
             .scoping
             .get_resolved_references(symbol)
             .all(|reference| !reference.is_read());
-        unread
-            && !self.scoping.scope_descendants_from_root().any(|scope| {
-                self.scoping
-                    .scope_flags(scope)
-                    .intersects(ScopeFlags::DirectEval | ScopeFlags::With)
-            })
+        unread && !self.scoping.has_dynamic()
     }
 
     fn receiver(&mut self, callee: &Expression<'_>) {
@@ -621,7 +654,7 @@ fn param_symbol(factory: &Factory<'_, '_>, at: usize) -> Option<SymbolId> {
 }
 
 pub fn module_object_use(
-    scoping: &Scoping,
+    scoping: &ProgramScopes,
     factory: &Factory<'_, '_>,
     (buildins, record, trust_builtins): (&FxHashMap<String, Buildin>, Record, bool),
 ) -> Result<PolyfillUse, String> {
@@ -661,7 +694,7 @@ pub fn module_object_use(
 }
 
 pub fn module_param_use(
-    scoping: &Scoping,
+    scoping: &ProgramScopes,
     body: &FunctionBody<'_>,
     module: SymbolId,
     kept: &[&str],

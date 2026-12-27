@@ -7,6 +7,9 @@ use untwist_core::ast_util::respan::SYNTHETIC_BASE;
 
 use crate::model::{Bundle, Module};
 
+#[cfg(test)]
+mod tests;
+
 struct SloppyFunctions<'t> {
     text: &'t str,
     strict: bool,
@@ -105,12 +108,12 @@ pub fn first_sloppy_function(program: &Program<'_>) -> Option<String> {
 }
 
 struct StrictRegions {
-    regions: Vec<Region>,
+    spans: Vec<Span>,
 }
 
 impl StrictRegions {
     fn own(&mut self, span: Span) {
-        self.regions.push(Region { span, whole: false });
+        self.spans.push(span);
     }
 }
 
@@ -138,33 +141,65 @@ fn wholly_strict(program: &Program<'_>) -> bool {
     program.source_type.is_module() || program.has_use_strict_directive()
 }
 
-fn strict_regions(program: &Program<'_>) -> Vec<Region> {
+fn strict_regions(program: &Program<'_>) -> Regions {
     if wholly_strict(program) {
-        return vec![Region {
-            span: program.span,
-            whole: true,
-        }];
+        return Regions::Whole(program.span);
     }
-    let mut found = StrictRegions {
-        regions: Vec::new(),
-    };
+    let mut found = StrictRegions { spans: Vec::new() };
     found.visit_program(program);
-    found.regions
+    Regions::within(found.spans)
 }
 
 #[derive(Clone, Copy)]
-struct Region {
-    span: Span,
-    whole: bool,
+struct Reach {
+    start: u32,
+    furthest_end: u32,
 }
 
-impl Region {
-    fn encloses(self, span: Span) -> bool {
-        self.span.contains_inclusive(span) && (self.whole || self.span != span)
+enum Regions {
+    Whole(Span),
+    Parts(Vec<Reach>),
+}
+
+impl Regions {
+    fn within(mut spans: Vec<Span>) -> Self {
+        spans.sort_unstable_by_key(|span| span.start);
+        let mut furthest_end = 0;
+        let reaches = spans
+            .into_iter()
+            .map(|span| {
+                furthest_end = span.end.max(furthest_end);
+                Reach {
+                    start: span.start,
+                    furthest_end,
+                }
+            })
+            .collect();
+        Self::Parts(reaches)
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Parts(reaches) if reaches.is_empty())
+    }
+
+    fn encloses(&self, span: Span) -> bool {
+        let reaches = match self {
+            Self::Whole(whole) => return whole.contains_inclusive(span),
+            Self::Parts(reaches) => reaches,
+        };
+        let not_after = reaches.partition_point(|reach| reach.start <= span.start);
+        let Some(last) = not_after.checked_sub(1).map(|at| reaches[at]) else {
+            return false;
+        };
+        if last.furthest_end != span.end {
+            return last.furthest_end > span.end;
+        }
+        let before = reaches[..not_after].partition_point(|reach| reach.start < span.start);
+        before > 0 && reaches[before - 1].furthest_end == span.end
     }
 }
 
-fn inside(module: &Module<'_>, regions: &[Region]) -> bool {
+fn inside(module: &Module<'_>, regions: &Regions) -> bool {
     let mut spans = module
         .program()
         .body
@@ -172,7 +207,7 @@ fn inside(module: &Module<'_>, regions: &[Region]) -> bool {
         .map(GetSpan::span)
         .filter(|span| !span.is_empty() && span.start < SYNTHETIC_BASE)
         .peekable();
-    spans.peek().is_some() && spans.all(|span| regions.iter().any(|region| region.encloses(span)))
+    spans.peek().is_some() && spans.all(|span| regions.encloses(span))
 }
 
 pub fn mark_strict_sources(program: &Program<'_>, bundle: &mut Bundle<'_>) {
@@ -206,7 +241,7 @@ pub fn mark_from_inputs(programs: &[Program<'_>], bundle: &mut Bundle<'_>) {
         }
         return;
     }
-    let regions: Vec<(usize, Vec<Region>)> = programs
+    let regions: Vec<(usize, Regions)> = programs
         .iter()
         .map(|program| {
             (
