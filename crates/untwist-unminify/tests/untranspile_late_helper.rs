@@ -383,3 +383,181 @@ fn an_alias_is_proved_only_beside_a_late_helper() {
         "{running}{SPREAD}{SPREAD_USE}{SHOW}"
     )));
 }
+
+const TRY_NAME: &str = "function attempt(f) { try { return JSON.stringify(f({ b: 1 })); } catch (e) { return e.name; } }\n";
+
+const LABELLED_USERS: [(&str, &str); 3] = [
+    ("later: function make(S) {", "}"),
+    ("first: second: function make(S) {", "}"),
+    (
+        "later: function make(S) { return inner(S); }\nfirst: second: function inner(S) {",
+        "}",
+    ),
+];
+
+#[test]
+fn a_labelled_function_the_code_in_front_calls_keeps_the_helper() {
+    let uses = [
+        (ASSIGN, "return __assign(__assign({}, S), { a: 1 });"),
+        (
+            SPREAD,
+            "return __spreadProps(__spreadValues({}, S), { a: 1 });",
+        ),
+    ];
+    for (helper, call) in uses {
+        for (open, close) in LABELLED_USERS {
+            for (front, converts) in [
+                ("console.log(attempt(make));\n", false),
+                ("console.log(1);\n", true),
+            ] {
+                let body = format!("{TRY_NAME}{front}{helper}{open} {call} {close}\n{SHOW}");
+                for source in [body.clone(), wrapped(&body)] {
+                    if !converts || source == body {
+                        let code = run(&source, true, Kind::CommonJs);
+                        assert_eq!(converted(&code), converts, "{source}\n{code}");
+                        assert_commonjs_agrees(&source, &code);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn functions_in_front_in_blocks_and_behind_labels_are_followed() {
+    for front in [
+        "{ later: function inner(S) { return make(S); }\nconsole.log(attempt(inner)); }\n",
+        "if (Date) function inner(S) { return make(S); }\nconsole.log(attempt(inner));\n",
+        "switch (1) { case 1: later: function inner(S) { return make(S); } }\nconsole.log(attempt(inner));\n",
+        "(function () { return attempt(inner); first: second: function inner(S) { return make(S); } })();\n",
+        "first: second: function inner(S) { return make(S); }\nconsole.log(attempt(inner));\n",
+    ] {
+        for (helper, user) in helpers() {
+            let source = format!("{TRY_NAME}{front}{helper}{user}{SHOW}");
+            let code = run(&source, true, Kind::CommonJs);
+            assert!(!converted(&code), "{source}\n{code}");
+            assert_commonjs_agrees(&source, &code);
+        }
+    }
+}
+
+fn assert_script_keeps(front: &str, back: &str) {
+    for (helper, user) in helpers() {
+        let source = format!("{TRY_NAME}{front}{helper}{user}{back}{SHOW}");
+        let code = run(&source, true, Kind::Script);
+        assert!(!converted(&code), "{source}\n{code}");
+        if let Some(expected) = printed_by_node(&source) {
+            assert_eq!(printed_by_node(&code), Some(expected), "{front}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn a_name_read_off_this_in_front_keeps_a_script_helper() {
+    for front in [
+        "console.log(attempt((this && this.make)));\n",
+        "var held = (this && this.make) || 1;\nconsole.log(attempt(held));\n",
+        "(function () { var make = (this && this.make) || 1; console.log(attempt(make)); })();\n",
+        "var root = (this && this.globalThis) || 1;\nconsole.log(attempt(root[\"ma\" + \"ke\"]));\n",
+        "var self = (this && this.self) || globalThis;\nconsole.log(attempt(self[\"ma\" + \"ke\"]));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nvar Function = (this && this.Function) || 1;\nconsole.log(attempt(Function(\"return \" + text)()));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nconsole.log(attempt(globalThis.Function(\"return \" + text)()));\n",
+        "var text = String.fromCharCode(109, 97, 107, 101);\nconsole.log(attempt(globalThis.eval(text)));\n",
+    ] {
+        assert_script_keeps(front, "");
+    }
+}
+
+#[test]
+fn this_held_in_front_keeps_a_script_helper() {
+    for front in [
+        "var held = this;\nconsole.log(attempt(held[\"ma\" + \"ke\"]));\n",
+        "console.log(attempt((function () { return this; })()[\"ma\" + \"ke\"]));\n",
+    ] {
+        assert_script_keeps(front, "");
+    }
+}
+
+#[test]
+fn strings_that_can_spell_a_code_runner_keep_a_script_helper() {
+    for front in [
+        "var text = String.fromCharCode(109, 97, 107, 101);\nvar key = \"constructor\";\nconsole.log(attempt(attempt[key](\"return \" + text)()));\n",
+        "var text = \"return m\\\\u0061ke\";\nvar key = \"construct\" + \"or\";\nconsole.log(attempt(attempt[key](text)()));\n",
+    ] {
+        assert_script_keeps(front, "");
+    }
+}
+
+#[test]
+fn a_function_reached_by_name_is_read_for_what_it_reaches() {
+    let other = "function () { return { other: 1 }; }";
+    let setup = format!("function setup() {{ globalThis[\"__as\" + \"sign\"] = {other}; }}\n");
+    let source = format!("globalThis.setup();\n{ASSIGN}{ASSIGN_USE}{setup}{SHOW}");
+    let code = run(&source, true, Kind::Script);
+    assert!(!converted(&code), "{code}");
+}
+
+#[test]
+fn a_key_on_exports_the_scan_cannot_read_keeps_the_this_form() {
+    let other = "{ value: function () { return { other: 1 }; } }";
+    let key = "var key = [\"__as\", \"sign\"].join(\"\");\n";
+    for (front, converts) in [
+        (
+            format!("Object.defineProperty(exports, key, {other});\n"),
+            false,
+        ),
+        (
+            format!("Object.defineProperty(module.exports, key, {other});\n"),
+            false,
+        ),
+        (
+            format!("Object.defineProperty(exports, `${{key}}`, {other});\n"),
+            false,
+        ),
+        (
+            format!("Object.defineProperties(exports, {{ [key]: {other} }});\n"),
+            false,
+        ),
+        (
+            format!("Reflect.defineProperty(exports, key, {other});\n"),
+            false,
+        ),
+        (
+            format!("Object.assign(module.exports, {{ [key]: {other}.value }});\n"),
+            false,
+        ),
+        (
+            format!("Object.defineProperty(exports, \"other\", {other});\n"),
+            true,
+        ),
+        (
+            "Object.defineProperty(exports, Symbol.toStringTag, { value: \"Module\" });\n"
+                .to_string(),
+            true,
+        ),
+    ] {
+        let source = format!("{key}{front}{ASSIGN}{ASSIGN_USE}{SHOW}");
+        let code = run(&source, true, Kind::CommonJs);
+        assert_eq!(converted(&code), converts, "{front}\n{code}");
+        assert_commonjs_agrees(&source, &code);
+    }
+}
+
+#[test]
+fn the_name_of_an_objects_class_read_in_front_does_not_keep_the_helper() {
+    for (front, converts) in [
+        (
+            "try { null.x; } catch (e) { console.log(e.constructor.name); }\n",
+            true,
+        ),
+        ("console.log([].constructor.constructor.name);\n", false),
+        ("console.log([].constructor.length);\n", false),
+        ("[].constructor.name = 1;\n", false),
+    ] {
+        for (helper, user) in helpers() {
+            let source = format!("{front}{helper}{user}{SHOW}");
+            let code = run(&source, true, Kind::Script);
+            assert_eq!(converted(&code), converts, "{front}\n{code}");
+        }
+    }
+}

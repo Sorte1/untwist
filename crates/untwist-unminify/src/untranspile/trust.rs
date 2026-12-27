@@ -201,6 +201,20 @@ fn exports_boilerplate(expression: &Expression<'_>) -> bool {
     }
 }
 
+fn is_readable_key(argument: &Argument<'_>) -> bool {
+    match argument
+        .as_expression()
+        .map(Expression::without_parentheses)
+    {
+        Some(Expression::StringLiteral(_)) => true,
+        Some(Expression::StaticMemberExpression(member)) => {
+            matches!(member.object.without_parentheses(),
+                Expression::Identifier(id) if id.name.as_str() == "Symbol")
+        }
+        _ => false,
+    }
+}
+
 pub(super) fn is_exports_definition(call: &CallExpression<'_>) -> bool {
     matches!(call.callee.without_parentheses(), Expression::StaticMemberExpression(member)
         if member.property.name.as_str() == "defineProperty"
@@ -212,6 +226,7 @@ pub(super) fn is_exports_definition(call: &CallExpression<'_>) -> bool {
             .first()
             .and_then(Argument::as_expression)
             .is_some_and(is_exports)
+        && call.arguments.get(1).is_some_and(is_readable_key)
 }
 
 impl Gather<'_> {

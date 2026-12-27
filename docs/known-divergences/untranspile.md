@@ -30,10 +30,16 @@ callers is an `--unsafe` rewrite, and each such assumption gets a bullet below.
   declaration can hold the helper before its declaration runs, so nothing else can call it early.
   Two more rules apply then. At the top level of a script, a function declaration that reads the
   helper is a property of the global object, so the helper is kept when the code in front holds the
-  global object as a value, can turn text into code (`Function`, `eval` or a read of `constructor`)
-  or spells the function's name as a property or in a string, and always when other scripts are
-  given beside it. The `(this && this.X) || function` form is kept when the code in front lets
-  `this`, `exports` or `module` escape or spells `X` as a property or in a string. Otherwise the
+  global object as a value, can turn text into code (`Function`, `eval` or a read of `constructor`
+  other than `x.constructor.name`) or spells the function's name as a property or in a string, and
+  always when other scripts are given beside it. What a value read by a key the scan cannot resolve
+  is taken for is in [Safe and unsafe lanes](../lanes.md). The `(this && this.X) || function` form
+  is kept when the code in front lets `this`, `exports` or `module` escape or spells `X` as a
+  property or in a string. `Object.defineProperty(exports, key, …)` with a key that is not a string
+  literal or a `Symbol.x` counts as an escape. A write of `X` that reaches this file's exports in
+  another way (`require.cache`, or another file through `require.main.exports` or a circular
+  `require`) is not looked for: the `--unsafe` assumption on top-level `this` below covers it.
+  Otherwise the
   initialiser may not have run when a call arrives. TypeScript's `var __x = (this && this.__x) ||
   function …` form is recognised in the default mode only in an ES module, where top-level `this` is
   undefined; in a script or CommonJS file the left side may hold another value (`--unsafe`

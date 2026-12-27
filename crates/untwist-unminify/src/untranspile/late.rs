@@ -5,6 +5,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::host_globals::NODE_BUILTIN_MODULES;
 
 use super::early::{Seen, Unit};
+use super::for_of::unlabelled;
 use super::identify::{self, Definition};
 use super::shapes::Kind;
 
@@ -108,7 +109,7 @@ fn candidates<'k>(
 }
 
 fn declared_function<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k Function<'a>> {
-    match statement {
+    match unlabelled(statement) {
         Statement::FunctionDeclaration(function) => Some(function),
         Statement::ExportDeclaration(export) => match &export.declaration {
             Declaration::FunctionDeclaration(function) => Some(function),

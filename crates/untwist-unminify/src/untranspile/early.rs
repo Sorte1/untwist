@@ -11,6 +11,7 @@ use super::trust::{is_exports, is_exports_definition, GLOBAL_OBJECTS};
 const MODULE_NAMES: [&str; 2] = ["exports", "module"];
 const CODE_BUILDERS: [&str; 2] = ["eval", "Function"];
 const CONSTRUCTOR: &str = "constructor";
+const CLASS_NAME: &str = "name";
 const WRAPPER_ARGUMENTS: &str = "arguments";
 
 #[derive(Clone, Copy)]
@@ -39,7 +40,10 @@ impl<'a> Seen<'a> {
         };
         match unit {
             Unit::Function(function) => walk.visit_function(function, ScopeFlags::Function),
-            Unit::Declarator(declarator) => walk.visit_variable_declarator(declarator),
+            Unit::Declarator(declarator) => match own_name_or(declarator) {
+                Some(right) => walk.visit_expression(right),
+                None => walk.visit_variable_declarator(declarator),
+            },
             Unit::Statement(statement) => walk.visit_statement(statement),
         }
     }
@@ -54,7 +58,7 @@ impl<'a> Seen<'a> {
             return;
         }
         let name = id.name.as_str();
-        self.global_escapes |= GLOBAL_OBJECTS.contains(&name) || CODE_BUILDERS.contains(&name);
+        self.global_escapes |= hands_out_code_or_globals(name);
         self.exports_escape |= MODULE_NAMES.contains(&name);
     }
 
@@ -82,11 +86,54 @@ fn is_this(expression: &Expression<'_>) -> bool {
     )
 }
 
-fn asks_this_for_a_helper(logical: &LogicalExpression<'_>) -> bool {
-    logical.operator == LogicalOperator::And
+fn asked_of_this<'k, 'a>(
+    logical: &'k LogicalExpression<'a>,
+) -> Option<&'k StaticMemberExpression<'a>> {
+    let Expression::StaticMemberExpression(member) = logical.right.without_parentheses() else {
+        return None;
+    };
+    let asks = logical.operator == LogicalOperator::And
         && is_this(&logical.left)
-        && matches!(logical.right.without_parentheses(),
-            Expression::StaticMemberExpression(member) if is_this(&member.object))
+        && is_this(&member.object);
+    asks.then_some(member)
+}
+
+fn own_name_or<'k, 'a>(declarator: &'k VariableDeclarator<'a>) -> Option<&'k Expression<'a>> {
+    let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+        return None;
+    };
+    let Expression::LogicalExpression(either) = declarator.init.as_ref()?.without_parentheses()
+    else {
+        return None;
+    };
+    let Expression::LogicalExpression(left) = either.left.without_parentheses() else {
+        return None;
+    };
+    let name = asked_of_this(left)?.property.name.as_str();
+    let is_own = either.operator == LogicalOperator::Or
+        && name == id.name.as_str()
+        && !hands_out_code_or_globals(name);
+    is_own.then_some(&either.right)
+}
+
+fn hands_out_code_or_globals(name: &str) -> bool {
+    GLOBAL_OBJECTS.contains(&name) || CODE_BUILDERS.contains(&name)
+}
+
+fn class_named_by<'k, 'a>(
+    member: &'k StaticMemberExpression<'a>,
+) -> Option<&'k StaticMemberExpression<'a>> {
+    if member.property.name.as_str() != CLASS_NAME {
+        return None;
+    }
+    match member.object.without_parentheses() {
+        Expression::StaticMemberExpression(class)
+            if class.property.name.as_str() == CONSTRUCTOR =>
+        {
+            Some(class)
+        }
+        _ => None,
+    }
 }
 
 impl Walk<'_, '_, '_> {
@@ -105,7 +152,7 @@ impl<'a> Walk<'_, 'a, '_> {
     fn member(&mut self, it: &StaticMemberExpression<'a>) {
         let name = it.property.name.as_str();
         self.seen.words.insert(name);
-        let is_named_member = !GLOBAL_OBJECTS.contains(&name)
+        let is_named_member = !hands_out_code_or_globals(name)
             && (self.is_plain_global(&it.object) || (self.own_this > 0 && is_this(&it.object)));
         if !is_named_member {
             self.visit_expression(&it.object);
@@ -152,8 +199,9 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
     }
 
     fn visit_logical_expression(&mut self, it: &LogicalExpression<'a>) {
-        if !asks_this_for_a_helper(it) {
-            walk_js::walk_logical_expression(self, it);
+        match asked_of_this(it) {
+            Some(member) => self.visit_static_member_expression(member),
+            None => walk_js::walk_logical_expression(self, it),
         }
     }
 
@@ -200,6 +248,10 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
     }
 
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
+        if let Some(class) = class_named_by(it) {
+            self.visit_expression(&class.object);
+            return;
+        }
         self.seen.global_escapes |= it.property.name.as_str() == CONSTRUCTOR;
         self.member(it);
     }

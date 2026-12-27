@@ -74,7 +74,9 @@ included, as does a read of the global object by a key the scan cannot resolve, 
 top-level name is a word that a string of the file spells, also when the string is joined
 through a constant binding (`Function("return typeof a")`). A value read by a key the scan
 cannot resolve is not taken to be a code runner, so calls made with it are not judged as code
-text (a runner read by name or by a key the scan resolves still is). No code observes or
+text (a runner read by name or by a key the scan resolves still is); the scan of the code in
+front of a transpiler helper relies on this too
+([untranspile](known-divergences/untranspile.md)). No code observes or
 replaces the obfuscator's machinery, protections or decoder aliases through the global object,
 reflection or global code text (so a top-level string array, decoder, decoder alias,
 self-defending or debug-protection binding of a classic script is removed, and calls through it
