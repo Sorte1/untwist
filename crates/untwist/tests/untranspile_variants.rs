@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 
 use untwist::{Options, Pipeline};
 use untwist_unminify::untranspile::identify::{
-    record_prints_for_tests, take_prints_for_tests, SeenPrint,
+    record_prints_for_tests, take_prints_for_tests, SeenPrint, Size,
 };
-use untwist_unminify::untranspile::shapes::{variants, BARE_HASHES};
+use untwist_unminify::untranspile::shapes::{known, variants, BARE_HASHES};
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -117,6 +117,25 @@ fn bare_rows() -> BTreeSet<(u128, u128, String)> {
         }
     }
     rows
+}
+
+#[test]
+fn the_table_of_bare_functions_is_sorted_without_repeats() {
+    assert!(BARE_HASHES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+}
+
+#[test]
+fn every_known_variant_is_found_by_its_hash_and_size() {
+    for variant in variants() {
+        let size = Size {
+            params: variant.params,
+            statements: variant.statements,
+            lead: variant.lead,
+            focus: variant.focus,
+        };
+        assert!(known(variant.hash, size).is_some_and(|it| it.hash == variant.hash));
+        assert!(known(variant.hash ^ 1, size).is_none());
+    }
 }
 
 #[test]

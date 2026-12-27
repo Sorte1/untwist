@@ -207,15 +207,45 @@ pub fn sized_cap(size: Size) -> Option<u32> {
         .max()
 }
 
+static BY_HASH: [(u128, u8, u8); variant_count()] = by_hash();
+
+const fn by_hash() -> [(u128, u8, u8); variant_count()] {
+    let mut sorted = [(0, 0, 0); variant_count()];
+    let mut filled = 0;
+    let mut family = 0;
+    while family < FAMILIES.len() {
+        let mut at = 0;
+        while at < FAMILIES[family].len() {
+            let row = (FAMILIES[family][at].hash, family as u8, at as u8);
+            let mut place = filled;
+            while place > 0 && sorted[place - 1].0 > row.0 {
+                sorted[place] = sorted[place - 1];
+                place -= 1;
+            }
+            sorted[place] = row;
+            filled += 1;
+            at += 1;
+        }
+        family += 1;
+    }
+    sorted
+}
+
 pub fn known(hash: u128, size: Size) -> Option<&'static Variant> {
-    variants().find(|variant| variant.hash == hash && sized(variant, size))
+    let first = BY_HASH.partition_point(|(known, _, _)| *known < hash);
+    BY_HASH
+        .iter()
+        .skip(first)
+        .take_while(|(known, _, _)| *known == hash)
+        .filter_map(|(_, family, at)| FAMILIES.get(usize::from(*family))?.get(usize::from(*at)))
+        .find(|variant| sized(variant, size))
 }
 
 pub fn known_bare(hash: u128, size: Size, named: Option<&str>) -> Option<&'static Variant> {
-    bare::HASHES
-        .iter()
-        .filter(|(bare, _, name)| *bare == hash && named.is_none_or(|named| named == *name))
-        .find_map(|(_, shared, _)| known(*shared, size))
+    let first = bare::HASHES.partition_point(|(bare, _, _)| *bare < hash);
+    let (bare, shared, name) = bare::HASHES.get(first)?;
+    let wanted = *bare == hash && named.is_none_or(|named| named == *name);
+    wanted.then(|| known(*shared, size)).flatten()
 }
 
 pub const HELPER_NAMES: [(&str, Kind); 75] = [
