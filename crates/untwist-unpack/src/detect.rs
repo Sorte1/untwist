@@ -1,7 +1,6 @@
 use oxc_allocator::{Allocator, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, walk_js_mut, VisitJs, VisitJsMut};
-use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::semantic::build_scoping;
@@ -37,7 +36,7 @@ use crate::webpack::detect5::{
 };
 use crate::webpack::extract::WEBPACK_PARAMS;
 use crate::webpack::injection_proof::reads_own_this;
-use crate::webpack::module_object::{module_object_use, DynamicScopes};
+use crate::webpack::module_object::{module_object_use, ProgramScopes};
 use crate::webpack::proof::Proving;
 use crate::webpack::require_form::Record;
 use crate::UnpackOptions;
@@ -56,8 +55,7 @@ struct Extract<'a, 'p, 'b> {
     bodies: &'b mut Bodies<'a>,
     options: UnpackOptions,
     bundle: Option<Bundle<'a>>,
-    scoping: Option<Scoping>,
-    dynamic: DynamicScopes,
+    scoping: Option<ProgramScopes>,
     unproven: &'b mut Option<String>,
     merged: bool,
     plain: Vec<String>,
@@ -98,9 +96,9 @@ impl<'a> Extract<'a, '_, '_> {
             return true;
         }
         let source = self.source;
-        let scoping = self
+        let scoping = &*self
             .scoping
-            .get_or_insert_with(|| build_scoping(source).scoping);
+            .get_or_insert_with(|| ProgramScopes::of(build_scoping(source).scoping));
         let webpack = targets == WEBPACK_PARAMS;
         let host_require = || match webpack {
             true => first_host_require_use(scoping, factories.iter().cloned()),
@@ -142,7 +140,7 @@ impl<'a> Extract<'a, '_, '_> {
         let lane = (&buildins, record, self.options.trust_builtins);
         let mut plain = Vec::new();
         for (id, factory) in &factories {
-            match module_object_use((scoping, &self.dynamic), factory, lane) {
+            match module_object_use(scoping, factory, lane) {
                 Ok(uses) if !uses.record => plain.push(id.clone()),
                 Ok(_) => {}
                 Err(what) => {
@@ -212,10 +210,10 @@ impl Extract<'_, '_, '_> {
             return true;
         }
         let source = self.source;
-        let scoping = self
+        let scoping = &*self
             .scoping
-            .get_or_insert_with(|| build_scoping(source).scoping);
-        let Some((id, what)) = host_object_use((scoping, &self.dynamic), factories) else {
+            .get_or_insert_with(|| ProgramScopes::of(build_scoping(source).scoping));
+        let Some((id, what)) = host_object_use(scoping, factories) else {
             return true;
         };
         self.unproven.get_or_insert_with(|| host_object(id, &what));
@@ -276,7 +274,7 @@ impl<'a> Extract<'a, '_, '_> {
         if self.closed(webpack5_factories(body))
             && self.module_kept(webpack5_factories(body), webpack5_record(body))
         {
-            let proving = Proving::new(self.scoping.as_ref(), self.unproven);
+            let proving = Proving::new(self.scoping.as_deref(), self.unproven);
             let found = attempt(self.bodies, |bodies| {
                 detect_webpack5_noted(alloc, source, body, bodies, options, proving)
             });
@@ -287,7 +285,7 @@ impl<'a> Extract<'a, '_, '_> {
             && self.module_kept(exports_chunk_factories(source, body), Record::default())
         {
             let proving =
-                Proving::new(self.scoping.as_ref(), self.unproven).with_merged(self.merged);
+                Proving::new(self.scoping.as_deref(), self.unproven).with_merged(self.merged);
             let found = attempt(self.bodies, |bodies| {
                 detect_exports_chunk_noted(alloc, source, body, bodies, options, proving)
             });
@@ -300,7 +298,7 @@ impl<'a> Extract<'a, '_, '_> {
         if self.closed(webpack4_factories(expr))
             && self.module_kept(webpack4_factories(expr), webpack4_record(expr))
         {
-            let proving = Proving::new(self.scoping.as_ref(), self.unproven);
+            let proving = Proving::new(self.scoping.as_deref(), self.unproven);
             let found = attempt(self.bodies, |bodies| {
                 detect_webpack4_noted(alloc, source, expr, bodies, options, proving)
             });
@@ -311,7 +309,7 @@ impl<'a> Extract<'a, '_, '_> {
             && self.module_kept(chunk_factories(expr), Record::default())
         {
             let proving =
-                Proving::new(self.scoping.as_ref(), self.unproven).with_merged(self.merged);
+                Proving::new(self.scoping.as_deref(), self.unproven).with_merged(self.merged);
             let found = attempt(self.bodies, |bodies| {
                 detect_webpack_chunk_noted(alloc, source, expr, bodies, options, proving)
             });
@@ -714,7 +712,6 @@ fn extract_with<'a>(
             options,
             bundle: None,
             scoping: None,
-            dynamic: DynamicScopes::default(),
             unproven,
             merged: links.merged,
             plain: Vec::new(),
@@ -731,7 +728,8 @@ fn extract_with<'a>(
     } = detector.finder;
     if let Some(mut bundle) = bundle {
         if let Some(site) = site.filter(|_| !options.conservative) {
-            let scoping = scoping.unwrap_or_else(|| build_scoping(program).scoping);
+            let scoping =
+                scoping.unwrap_or_else(|| ProgramScopes::of(build_scoping(program).scoping));
             bundle.around = crate::beside::around(
                 alloc,
                 program,

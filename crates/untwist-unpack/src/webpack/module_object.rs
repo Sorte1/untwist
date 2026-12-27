@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::ops::Deref;
 
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
@@ -47,16 +48,31 @@ enum Held {
     Polyfilled(Buildin),
 }
 
-#[derive(Default)]
-pub struct DynamicScopes {
-    found: OnceCell<bool>,
+pub struct ProgramScopes {
+    scoping: Scoping,
+    dynamic: OnceCell<bool>,
 }
 
-impl DynamicScopes {
-    fn exist(&self, scoping: &Scoping) -> bool {
-        *self.found.get_or_init(|| {
-            scoping.scope_descendants_from_root().any(|scope| {
-                scoping
+impl Deref for ProgramScopes {
+    type Target = Scoping;
+
+    fn deref(&self) -> &Scoping {
+        &self.scoping
+    }
+}
+
+impl ProgramScopes {
+    pub fn of(scoping: Scoping) -> Self {
+        Self {
+            scoping,
+            dynamic: OnceCell::new(),
+        }
+    }
+
+    fn has_dynamic(&self) -> bool {
+        *self.dynamic.get_or_init(|| {
+            self.scoping.scope_descendants_from_root().any(|scope| {
+                self.scoping
                     .scope_flags(scope)
                     .intersects(ScopeFlags::DirectEval | ScopeFlags::With)
             })
@@ -65,8 +81,7 @@ impl DynamicScopes {
 }
 
 struct ModuleUses<'s> {
-    scoping: &'s Scoping,
-    dynamic: &'s DynamicScopes,
+    scoping: &'s ProgramScopes,
     symbol: SymbolId,
     require: Option<SymbolId>,
     buildins: &'s FxHashMap<String, Buildin>,
@@ -350,7 +365,7 @@ impl ModuleUses<'_> {
             .scoping
             .get_resolved_references(symbol)
             .all(|reference| !reference.is_read());
-        unread && !self.dynamic.exist(self.scoping)
+        unread && !self.scoping.has_dynamic()
     }
 
     fn receiver(&mut self, callee: &Expression<'_>) {
@@ -639,7 +654,7 @@ fn param_symbol(factory: &Factory<'_, '_>, at: usize) -> Option<SymbolId> {
 }
 
 pub fn module_object_use(
-    (scoping, dynamic): (&Scoping, &DynamicScopes),
+    scoping: &ProgramScopes,
     factory: &Factory<'_, '_>,
     (buildins, record, trust_builtins): (&FxHashMap<String, Buildin>, Record, bool),
 ) -> Result<PolyfillUse, String> {
@@ -648,7 +663,6 @@ pub fn module_object_use(
     };
     let mut uses = ModuleUses {
         scoping,
-        dynamic,
         symbol,
         require: param_symbol(factory, REQUIRE_PARAM),
         buildins,
@@ -680,7 +694,7 @@ pub fn module_object_use(
 }
 
 pub fn module_param_use(
-    (scoping, dynamic): (&Scoping, &DynamicScopes),
+    scoping: &ProgramScopes,
     body: &FunctionBody<'_>,
     module: SymbolId,
     kept: &[&str],
@@ -688,7 +702,6 @@ pub fn module_param_use(
     let buildins = FxHashMap::default();
     let mut uses = ModuleUses {
         scoping,
-        dynamic,
         symbol: module,
         require: None,
         buildins: &buildins,

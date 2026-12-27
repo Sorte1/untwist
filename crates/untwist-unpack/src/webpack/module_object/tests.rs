@@ -4,7 +4,7 @@ use rustc_hash::FxHashMap;
 use untwist_core::parse::parse_program;
 use untwist_core::semantic::build_scoping;
 
-use super::{module_object_use, module_param_use, DynamicScopes, KEPT_MEMBERS, MODULE_PARAM};
+use super::{module_object_use, module_param_use, ProgramScopes, KEPT_MEMBERS, MODULE_PARAM};
 use crate::matcher::Factory;
 use crate::webpack::require_form::Record;
 
@@ -73,7 +73,6 @@ fn answers(bodies: &[&str], shared: bool) -> Vec<(Result<bool, String>, Option<S
     let source = format!("[{}];", listed.join(", "));
     let alloc = Allocator::default();
     let program = parse_program(&alloc, &source).program;
-    let scoping = build_scoping(&program).scoping;
     let Some(Statement::ExpressionStatement(statement)) = program.body.first() else {
         panic!("no list in {source}");
     };
@@ -81,18 +80,18 @@ fn answers(bodies: &[&str], shared: bool) -> Vec<(Result<bool, String>, Option<S
         panic!("no list in {source}");
     };
     let buildins = FxHashMap::default();
-    let once = DynamicScopes::default();
+    let scopes = || ProgramScopes::of(build_scoping(&program).scoping);
+    let once = scopes();
     let found: Vec<_> = factories(modules)
         .iter()
         .map(|factory| {
-            let fresh = DynamicScopes::default();
-            let dynamic = if shared { &once } else { &fresh };
-            let scopes = (&scoping, dynamic);
+            let fresh = scopes();
+            let scoping = if shared { &once } else { &fresh };
             let symbol = super::param_symbol(factory, MODULE_PARAM).expect("a module parameter");
             (
-                module_object_use(scopes, factory, (&buildins, Record::default(), false))
+                module_object_use(scoping, factory, (&buildins, Record::default(), false))
                     .map(|uses| uses.record),
-                module_param_use(scopes, factory.body, symbol, &KEPT_MEMBERS),
+                module_param_use(scoping, factory.body, symbol, &KEPT_MEMBERS),
             )
         })
         .collect();

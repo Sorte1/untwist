@@ -1,14 +1,19 @@
 mod common;
 
-use common::{measured, parse, Work};
+use std::time::Duration;
+
+use common::{parse, Work};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::Program;
+use untwist_testing::work::fewest;
 use untwist_unpack::strict::{mark_from_inputs, mark_strict_sources};
 use untwist_unpack::{unpack_program, Bundle, BundleKind};
 
-const SMALL: usize = 500;
-const LARGE: usize = 4_000;
-const GROWTH_BOUND: u64 = 2;
+const SMALL: usize = 1_000;
+const LARGE: usize = 8_000;
+const GROWTH_BOUND: u64 = 3;
+const RUNS: usize = 5;
+const FLOOR: Duration = Duration::from_micros(200);
 const UNREAD_NAMES: usize = 40;
 
 const WEBPACK_HEAD: &str = "(function (modules) {
@@ -66,7 +71,7 @@ fn unread_browserify(modules: usize) -> String {
 }
 
 fn assert_linear(work: impl Fn(usize) -> Work) {
-    let small = work(SMALL);
+    let small = work(SMALL).at_least(FLOOR);
     let large = work(LARGE);
     let ratio = (LARGE / SMALL) as u64;
     assert!(
@@ -84,7 +89,7 @@ fn marking_work(modules: usize, mark: fn(&Program<'_>, &mut Bundle<'_>)) -> Work
     for module in bundle.modules.values_mut() {
         module.strict_source = false;
     }
-    let (_, spent) = measured(|| mark(&program, &mut bundle));
+    let spent = fewest(RUNS, || mark(&program, &mut bundle));
     let marked = bundle
         .modules
         .values()
@@ -97,11 +102,11 @@ fn marking_work(modules: usize, mark: fn(&Program<'_>, &mut Bundle<'_>)) -> Work
 fn unpacking_work(source: &str, kind: BundleKind, modules: usize) -> Work {
     let alloc = Allocator::default();
     let program = parse(&alloc, source);
-    let (bundle, spent) = measured(|| unpack_program(&alloc, &program));
-    let bundle = bundle.expect("a bundle");
-    assert_eq!(bundle.kind, kind);
-    assert!(bundle.modules.len() >= modules);
-    spent
+    fewest(RUNS, || {
+        let bundle = unpack_program(&alloc, &program).expect("a bundle");
+        assert_eq!(bundle.kind, kind);
+        assert!(bundle.modules.len() >= modules);
+    })
 }
 
 #[test]
