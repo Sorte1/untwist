@@ -605,18 +605,23 @@ fn replaced_before_rotation(
     })
 }
 
+fn only_read_the_array(inputs: &UnitInputs<'_, '_>) -> Result<(), Refusal> {
+    let refused = inputs
+        .decoders
+        .iter()
+        .find_map(|decoder| decoder_refusal(inputs.scoping, decoder, inputs.array.symbol));
+    match refused {
+        Some(refusal) => Err(refusal),
+        None => Ok(()),
+    }
+}
+
 fn quiet_rotation<'p>(
     inputs: &UnitInputs<'_, 'p>,
     (site, rotator): (RotatorSite, &'p Expression<'p>),
     patches: &[PatchSite<'p>],
 ) -> Result<QuietRotation<'p>, Refusal> {
-    let refused = inputs
-        .decoders
-        .iter()
-        .find_map(|decoder| decoder_refusal(inputs.scoping, decoder, inputs.array.symbol));
-    if let Some(refusal) = refused {
-        return Err(refusal);
-    }
+    only_read_the_array(inputs)?;
     let allowed = machinery_symbols(inputs);
     let first = runs_before_any_code(inputs.program, inputs.scoping, (site, rotator), &allowed)?;
     let used = used_names(inputs.scoping, &inputs.decoders, Some(rotator));
@@ -641,7 +646,10 @@ fn uncalled_rotation<'p>(
     evidence: &Evidence<'_, 'p>,
     patches: &[PatchSite<'p>],
 ) -> Option<Result<QuietRotation<'p>, Refusal>> {
-    let rotator = inputs.rotator.filter(|_| !builtins_assumed_pristine())?;
+    let rotator = inputs.rotator?;
+    if builtins_assumed_pristine() {
+        return Some(only_read_the_array(inputs).map(|()| QuietRotation::default()));
+    }
     let site = evidence
         .rotator_sites
         .iter()

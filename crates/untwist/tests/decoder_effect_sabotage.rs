@@ -1,7 +1,10 @@
 #[path = "common/decoder_effects.rs"]
 mod decoder_effects;
 
-use decoder_effects::{default_lane, effect_rows, endless_rows, keeps_the_rotator};
+use decoder_effects::{
+    builtin_effect_rows, default_lane, effect_rows, endless_rows, keeps_the_rotator, unsafe_lane,
+    NEEDS_THE_BUILT_IN_PREMISE,
+};
 use untwist_deobfuscate::mutants::trust_uncalled_rotations_for_tests;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
@@ -18,15 +21,30 @@ fn every_effect_row_loses_its_effect_when_an_uncalled_rotation_is_trusted() {
         .map(|(label, _)| label)
         .collect();
     assert!(kept.is_empty(), "{kept:?}");
-    let Some(node) = node_or_skip() else {
-        return;
-    };
-    let rows: Vec<(String, String)> = effect_rows()
+    let rows = effect_rows()
         .into_iter()
         .filter(|(label, _)| label != KEPT_BY_ITS_CALL)
         .collect();
-    let modes: [Mode<'_>; 1] = [("mutant", &default_lane)];
-    let wrong = node_rows::mismatches(&node, &rows, &modes);
+    assert_every_row_diverges(rows, ("mutant", &default_lane));
+}
+
+#[test]
+fn every_effect_row_loses_its_effect_under_unsafe_when_an_uncalled_rotation_is_trusted() {
+    trust_uncalled_rotations_for_tests(true);
+    let rows = effect_rows()
+        .into_iter()
+        .filter(|(label, _)| label != KEPT_BY_ITS_CALL)
+        .filter(|(label, _)| !NEEDS_THE_BUILT_IN_PREMISE.contains(&label.as_str()))
+        .chain(builtin_effect_rows())
+        .collect();
+    assert_every_row_diverges(rows, ("unsafe mutant", &unsafe_lane));
+}
+
+fn assert_every_row_diverges(rows: Vec<(String, String)>, mode: Mode<'_>) {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let wrong = node_rows::mismatches(&node, &rows, &[mode]);
     let same: Vec<&String> = rows
         .iter()
         .map(|(label, _)| label)

@@ -51,6 +51,7 @@ Output that did not run like the input, default lane:
   the program does. Before, a counter or `console.log` inside the decoder was lost, and a program whose rotator
   never reaches its checksum ended instead of looping. The string array, its decoders and the rotator now stay
   in the output in these cases, and `--report` says why. Ordinary obfuscator.io decoders are removed as before.
+  `--unsafe` now keeps them too when a decoder has such an effect. It still assumes that a rotator ends.
 
 ## [0.11.0] - 2026-12-27
 

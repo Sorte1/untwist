@@ -1,7 +1,8 @@
 use untwist::{Options, Pipeline};
 
-const ROTATOR: &str = "(function(a,b){var c=L,d=a();while(!![]){try{var e=parseInt(c(0))/1+parseInt(c(1))/2;if(e===b)break;else d['push'](d['shift']());}catch(f){d['push'](d['shift']());}}}(A,6));\n";
-const ARRAY: &str = "function A(){var u=['2x','8y','zz'];A=function(){return u;};return A();}\n";
+pub const ROTATOR: &str = "(function(a,b){var c=L,d=a();while(!![]){try{var e=parseInt(c(0))/1+parseInt(c(1))/2;if(e===b)break;else d['push'](d['shift']());}catch(f){d['push'](d['shift']());}}}(A,6));\n";
+pub const ARRAY: &str =
+    "function A(){var u=['2x','8y','zz'];A=function(){return u;};return A();}\n";
 pub const END: &str = "console.log('end');\n";
 pub const LOG: &str = "console.log('in decoder');";
 
@@ -103,11 +104,62 @@ pub fn endless_rows() -> [(&'static str, String); 4] {
     ]
 }
 
+pub const NEEDS_THE_BUILT_IN_PREMISE: [&str; 4] = [
+    "parseInt replaced before",
+    "parseInt replaced before a nested unit",
+    "shift replaced through an alias",
+    "index setter",
+];
+
+pub fn builtin_effect_rows() -> Vec<(String, String)> {
+    let effects = [
+        ("Math", "Math.zed=1;", "Math.zed"),
+        ("Math on one call", "if(a==1)Math.zed=1;", "Math.zed"),
+        ("prototype", "String.prototype.zed=1;", "''.zed"),
+        ("this", "this.zed=1;", "globalThis.zed"),
+        ("code text", "Function('zed=5')();", "globalThis.zed"),
+        (
+            "assign",
+            "Object.assign(Object.prototype,{zed:1});",
+            "({}).zed",
+        ),
+        (
+            "after a long loop",
+            "for(var i=0;i<1e6;i++);Math.zed=1;",
+            "Math.zed",
+        ),
+        ("freeze", "Object.freeze(Math);", "Object.isFrozen(Math)"),
+    ];
+    let skipped_term = unit("if(c[a]=='qq'&&a==1)Function('zed=5')();return c[a];")
+        .replace("{if(", "{a=a-0;var c=A();if(")
+        .replace("'2x','8y','zz'", "'zz','qq','ww','2x','8y'");
+    effects
+        .into_iter()
+        .map(|(label, effect, seen)| {
+            let source = format!("{}console.log('end',{seen});\n", unit(effect));
+            (label.to_string(), source)
+        })
+        .chain([(
+            "code text on a call the checksum does not need".to_string(),
+            format!("{skipped_term}console.log('end',globalThis.zed);\n"),
+        )])
+        .collect()
+}
+
+fn lane(unsafe_transforms: bool, source: &str) -> String {
+    let options = Options {
+        unsafe_transforms,
+        ..Options::default()
+    };
+    Pipeline::new(options).run(source).code().to_string()
+}
+
 pub fn default_lane(source: &str) -> String {
-    Pipeline::new(Options::default())
-        .run(source)
-        .code()
-        .to_string()
+    lane(false, source)
+}
+
+pub fn unsafe_lane(source: &str) -> String {
+    lane(true, source)
 }
 
 pub fn keeps_the_rotator(code: &str) -> bool {

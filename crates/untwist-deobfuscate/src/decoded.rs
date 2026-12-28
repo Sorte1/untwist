@@ -680,7 +680,7 @@ fn decode_program(
         defer_all,
         heap,
     );
-    let unproven = uncalled::judge_uncalled(&plan, (program, scoping), limits.fuel, (memo, heap));
+    let unproven = uncalled::judge_uncalled(&plan, (program, scoping), limits.fuel, heap);
     decoded.notes.extend(unproven);
     if fuel_spent {
         decoded.notes.push((notes::DECODE_FUEL_SPENT.into(), None));

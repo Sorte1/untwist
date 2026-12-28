@@ -1518,9 +1518,10 @@
   same check as for decoding, the rotator is evaluated and reaches its checksum, and the program (or another input) cannot
   have replaced a built-in it uses before it runs. Otherwise the whole unit stays, with the note `ROTATION_NOT_QUIET` and a
   second note with the reason. A unit with a decoder that has an effect is kept even when the rotator never calls that
-  decoder. A unit without a rotator runs nothing and is removed as before. `--unsafe` removes the unit without this check:
-  its premise that a rotator reaches its checksum covers the endless loop, but no premise covers an effect inside a
-  decoder, so such an effect is still lost there. Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
+  decoder. A unit without a rotator runs nothing and is removed as before. `--unsafe` assumes that
+  the rotator ends and that the built-ins are untouched, and checks the rest: a decoder that is refused, or that does
+  something the evaluator does not do before the rotator's own loop reaches its iteration cap (at least four full turns
+  of the array), keeps the unit there too. Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
   check switched off, `decoder_effect_sabotage.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,

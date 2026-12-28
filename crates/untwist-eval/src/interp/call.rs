@@ -43,14 +43,21 @@ impl<'a> Interp<'a> {
         self.budget.enter_call()?;
         if stack::has_room() {
             let result = self.dispatch(kind, callee, obj, this, args);
-            self.budget.leave_call();
-            return result;
+            return self.left_call(result);
         }
         let result = stack::grow(CALL_STACK_GROWTH, || {
             self.dispatch(kind, callee, obj, this, args)
         });
+        self.left_call(result)
+    }
+
+    #[inline]
+    fn left_call(&mut self, result: Eval<'a, Value<'a>>) -> Eval<'a, Value<'a>> {
         self.budget.leave_call();
-        result
+        match result {
+            Err(abrupt) if self.budget.call_depth() > 0 => Err(abrupt.out_of_callee()),
+            result => result,
+        }
     }
 
     fn dispatch(
