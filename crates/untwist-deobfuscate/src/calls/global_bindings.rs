@@ -5,7 +5,7 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashSet;
 use untwist_core::pass::Cx;
 
-use super::agnostic::{global_reach, ReachWatch};
+use super::agnostic::{global_reach_with_texts, ReachWatch};
 use crate::mutants::global_binding_writes_trusted;
 
 #[derive(Default)]
@@ -65,7 +65,7 @@ pub(super) fn global_bindings(
         fns: &[],
         observe: !props.is_empty(),
     };
-    let found = global_reach(program, scoping, (None, &[]), watch);
+    let found = global_reach_with_texts(program, scoping, None, watch);
     GlobalBindings {
         reached: found.reach,
         observed: found.observed.is_some(),
