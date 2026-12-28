@@ -4,6 +4,7 @@ use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::semantic::is_bound_outside;
 
 use crate::branch_reach::in_branches;
 use crate::notes;
@@ -174,6 +175,7 @@ pub(crate) fn branched_writes_outside(
     for (symbol, span) in &outside {
         held.entry(*symbol).or_default().push(*span);
     }
+    held.retain(|symbol, _| !is_bound_outside(scoping, *symbol));
     for (symbol, span) in &outside {
         if !branched.contains(span) {
             held.remove(symbol);

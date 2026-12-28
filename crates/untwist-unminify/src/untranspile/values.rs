@@ -3,12 +3,16 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::UnaryOperator;
-use oxc_syntax::symbol::SymbolFlags;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use untwist_core::ast_util::global::is_global_undefined;
-use untwist_core::semantic::is_constant_binding;
+use untwist_core::semantic::{is_constant_binding, is_written_constant};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use untwist_core::pass::Cx;
+
+pub fn is_plain_temporary(scoping: &Scoping, symbol: SymbolId) -> bool {
+    scoping.symbol_redeclarations(symbol).is_empty() && !is_written_constant(scoping, symbol)
+}
 
 pub fn is_skipped_source(expression: &Expression<'_>, scoping: &Scoping) -> bool {
     let expression = expression.without_parentheses();

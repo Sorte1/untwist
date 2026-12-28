@@ -147,6 +147,21 @@ pub fn is_constant_binding(scoping: &Scoping, symbol: SymbolId) -> bool {
     })
 }
 
+pub fn is_written_constant(scoping: &Scoping, symbol: SymbolId) -> bool {
+    scoping.symbol_flags(symbol).is_const_variable()
+        && scoping
+            .get_resolved_references(symbol)
+            .any(|reference| reference.is_write())
+}
+
+pub fn is_bound_outside(scoping: &Scoping, symbol: SymbolId) -> bool {
+    let name = scoping.symbol_ident(symbol);
+    scoping
+        .scope_ancestors(scoping.symbol_scope_id(symbol))
+        .skip(1)
+        .any(|scope| scoping.get_binding(scope, name).is_some())
+}
+
 pub fn never_rebound(scoping: &Scoping, symbol: SymbolId) -> bool {
     never_rebound_by(scoping, symbol, |symbol| {
         is_hoisted_block_function(scoping, symbol)

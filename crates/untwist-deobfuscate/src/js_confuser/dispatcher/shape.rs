@@ -4,6 +4,7 @@ use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashMap;
+use untwist_core::semantic::is_written_constant;
 
 use super::super::strings::lifted::rest_symbol;
 pub(super) use super::lifted::lifted_head;
@@ -105,6 +106,7 @@ pub(super) fn assignment<'k, 'a>(
 type Declared<'k, 'a> = Vec<(SymbolId, Option<&'k Expression<'a>>)>;
 
 fn leading_vars<'k, 'a>(
+    cx: &Ctx<'_>,
     statements: &'k [Statement<'a>],
     lifted: bool,
 ) -> Option<(Declared<'k, 'a>, usize)> {
@@ -126,7 +128,11 @@ fn leading_vars<'k, 'a>(
             let BindingPattern::BindingIdentifier(id) = &declarator.id else {
                 return None;
             };
-            declared.push((id.symbol_id.get()?, declarator.init.as_ref()));
+            let symbol = id.symbol_id.get()?;
+            if is_written_constant(cx.scoping, symbol) {
+                return None;
+            }
+            declared.push((symbol, declarator.init.as_ref()));
         }
         used += 1;
     }
@@ -308,7 +314,7 @@ fn create_function(
     } else {
         0
     };
-    let (declared, used) = leading_vars(&body.statements[start..], l.lifted)?;
+    let (declared, used) = leading_vars(cx, &body.statements[start..], l.lifted)?;
     let [(fn_symbol, Some(fn_value)), (length, Some(length_value))] = declared.as_slice() else {
         return None;
     };
@@ -590,7 +596,7 @@ fn locals<'k, 'a>(
     if !body.directives.is_empty() {
         return None;
     }
-    let (declared, used) = leading_vars(&body.statements[start..], lifted)?;
+    let (declared, used) = leading_vars(cx, &body.statements[start..], lifted)?;
     let [(output, output_init), (fns, Some(table))] = declared.as_slice() else {
         return None;
     };

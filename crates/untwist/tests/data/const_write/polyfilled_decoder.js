@@ -1,0 +1,3 @@
+var arr=["bG9n","aGVsbG8="];
+var dec=function(i,k){i=i-0;var v=arr[i];if(dec.init===undefined){let x=0;try{x=Function('return (function() {}.constructor("return this")( ));')()}catch(e){x=window}x.atob||(x.atob=function(t){for(var n,r,o=String(t).replace(/=+$/,""),e=0,c=0,i="";r=o.charAt(c++);~r&&(n=e%4?64*n+r:r,e++%4)&&(i+=String.fromCharCode(255&n>>(-2*e&6))))r="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=".indexOf(r);return i});dec.b=function(s){for(var t=atob(s),n=[],e=0,r=t.length;e<r;e++)n+="%"+("00"+t.charCodeAt(e).toString(16)).slice(-2);return decodeURIComponent(n)};dec.data={};dec.init=true}var q=dec.data[i];if(q===undefined){v=dec.b(v);dec.data[i]=v}else{v=q}return v};
+console[dec("0x0")](dec("0x1"));

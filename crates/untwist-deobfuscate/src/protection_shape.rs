@@ -14,7 +14,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::global::{global_is_written, is_global_reference};
 use untwist_core::ast_util::js_text::js_text;
 use untwist_core::parse::{parse_with, SourceType};
-use untwist_core::semantic::build_scoping;
+use untwist_core::semantic::{build_scoping, is_written_constant};
 use untwist_eval::value::JsString;
 
 use crate::exact_constant::{Constants, Exact};
@@ -208,12 +208,7 @@ impl Shape<'_> {
             self.poisoned = true;
             return;
         };
-        let reassigned_constant = self
-            .scoping
-            .symbol_flags(symbol)
-            .contains(SymbolFlags::ConstVariable)
-            && self.scoping.symbol_is_mutated(symbol);
-        self.poisoned |= reassigned_constant;
+        self.poisoned |= is_written_constant(self.scoping, symbol);
         if !self.scoping.symbol_redeclarations(symbol).is_empty() {
             self.bound_redeclared.insert(symbol);
         }

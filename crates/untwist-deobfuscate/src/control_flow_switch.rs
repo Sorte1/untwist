@@ -10,7 +10,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::matcher::{call_parts, infinite_loop_body};
 use untwist_core::ast_util::prop::{identifier_name, member_parts};
 use untwist_core::pass::{Cx, Interest, Pass};
-use untwist_core::semantic::{eval_payload_names, has_module_syntax, may_call_eval, AnnexBWrites};
+use untwist_core::semantic::{
+    eval_payload_names, has_module_syntax, is_written_constant, may_call_eval, AnnexBWrites,
+};
 use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{fold_to_const, Const, FoldOptions};
 
@@ -542,6 +544,10 @@ fn plan(stmts: &[Statement<'_>], reach: &Reach, cx: &mut Cx<'_, '_>) -> Option<P
     let switch = prelude.switch;
     let labels = case_labels(switch)?;
     let scope = switch.scope_id.get()?;
+    let [_, iterator] = prelude.bindings;
+    if is_written_constant(cx.scoping(), iterator) {
+        return None;
+    }
     let speculated = private_or_speculated(&prelude, cx)?;
     if let Some(note) = binding_hazard(&prelude.bindings, &reach.writes, cx.scoping()) {
         cx.note(note, Some(switch.span));

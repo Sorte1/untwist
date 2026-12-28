@@ -12,8 +12,8 @@ use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::ast_util::search::{expression_at, expressions_at, statement_at};
 use untwist_core::pass::Cx;
 use untwist_core::semantic::{
-    is_constant_binding, is_constant_binding_in, read_reference_count, write_reference_count,
-    AnnexBWrites,
+    is_constant_binding, is_constant_binding_in, is_written_constant, read_reference_count,
+    write_reference_count, AnnexBWrites,
 };
 
 use crate::call_checks::call_checks_apply;
@@ -262,10 +262,11 @@ fn inline_constant_variable<'a>(
     if !facts.members.contains_key(&declaration) {
         return;
     }
-    if facts.references.len() != read_reference_count(cx.scoping(), symbol) {
-        return;
+    let is_unused = facts.references.len() == read_reference_count(cx.scoping(), symbol)
+        && !is_written_constant(cx.scoping(), symbol);
+    if is_unused {
+        removals.remove(declaration);
     }
-    removals.remove(declaration);
 }
 
 struct AssignmentSlot {
