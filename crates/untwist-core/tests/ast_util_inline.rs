@@ -2,7 +2,7 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::Statement;
 use oxc_ast::builder::AstBuilder;
 use oxc_codegen::Codegen;
-use untwist_core::ast_util::inline::inline_function_call;
+use untwist_core::ast_util::inline::{inline_function_call, returned_expression};
 use untwist_core::ast_util::matcher::{call_parts, var_function_or_declaration};
 use untwist_core::parse::parse_program;
 
@@ -124,4 +124,55 @@ fn a_parameter_substituted_into_a_shorthand_property_keeps_its_key() {
         inline("function w(__proto__, b) { return { __proto__, b }; }\nw(p, 2);"),
         "({\n\t[\"__proto__\"]: p,\n\tb: 2\n})"
     );
+}
+
+#[test]
+fn empty_vars_nothing_reads_do_not_hide_the_returned_expression() {
+    for body in [
+        "var D; return b - 938;",
+        "var D, E; var F; return b - 938;",
+        "var D; { var E; { return b - 938; } }",
+    ] {
+        assert_eq!(
+            inline(&format!("function w(a, b) {{ {body} }}\nw(1071, 1077);")),
+            "1077 - 938",
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn a_declaration_that_matters_keeps_the_call() {
+    for body in [
+        "var D = b; return b - 938;",
+        "let D; return b - 938;",
+        "var [D] = b; return b - 938;",
+        "var D; return b - D;",
+        "var D; return () => D;",
+        "var b; return b - 938;",
+        "var D; return eval(b);",
+        "var D; return () => eval(b);",
+        "return b - 938; var D;",
+        "var D; D++; return b - 938;",
+        "function D() {} return b - 938;",
+        "var D; return;",
+        "var D;",
+        "",
+    ] {
+        assert_eq!(
+            try_inline(&format!("function w(a, b) {{ {body} }}\nw(1071, 1077);")),
+            None,
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn an_empty_var_a_parameter_default_names_keeps_the_function() {
+    let alloc = Allocator::default();
+    let source = "function w(a, b = D) { var D; return a + b; }";
+    let parsed = parse_program(&alloc, source);
+    let declaration =
+        var_function_or_declaration(&parsed.program.body[0]).expect("function declaration");
+    assert!(returned_expression(declaration.function).is_none());
 }
