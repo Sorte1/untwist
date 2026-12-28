@@ -1,6 +1,7 @@
 use untwist::{Options, Output, Pipeline};
 
 const UNITS: usize = 40;
+const SLOW_LOOP: &str = "for(var x=0;x<2000;x++){for(var y=0;y<1000;y++){a=a+1-1;}}";
 const MOST_STEPS: u64 = 40_000_000;
 
 fn endless_units(count: usize) -> String {
@@ -65,4 +66,27 @@ fn each_input_of_a_run_has_its_own_step_budget() {
     assert!(names_the_budget(&first));
     assert!(!names_the_budget(&second), "{:?}", second.notes);
     assert_eq!(rotators_left(&second), 0);
+}
+
+fn long_unit(number: usize, terms: usize, (target, effort): (usize, &str)) -> String {
+    let sum: Vec<String> = (0..terms)
+        .map(|term| format!("parseInt(c({}))/{}", term % 3, term + 1))
+        .collect();
+    format!(
+        "(function(a,b){{var c=L{number},d=a();while(!![]){{try{{var e={};if(e===b)break;else d['push'](d['shift']());}}catch(f){{d['push'](d['shift']());}}}}}}(A{number},{target}));\n\
+         function L{number}(a,b){{a=a-0;{effort}var c=A{number}();var d=c[a];return d;}}\n\
+         function A{number}(){{var u=['2x','8y','zz'];A{number}=function(){{return u;}};return A{number}();}}\n",
+        sum.join("+")
+    )
+}
+
+#[test]
+fn a_rotator_that_needs_more_than_the_steps_left_is_kept() {
+    let slow = long_unit(9, 2, (6, SLOW_LOOP));
+    let endless = [long_unit(0, 4, (7, "")), long_unit(1, 4, (7, ""))].concat();
+    let alone = Pipeline::new(unsafe_options()).run(&slow);
+    assert_eq!(rotators_left(&alone), 0);
+    let result = Pipeline::new(unsafe_options()).run(&format!("{endless}{slow}"));
+    assert!(names_the_budget(&result), "{:?}", result.notes);
+    assert_eq!(rotators_left(&result), 1);
 }

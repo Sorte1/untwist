@@ -46,17 +46,18 @@ fn live_call_rows() -> Vec<(String, String)> {
         .collect()
 }
 
+fn late(effect: &str) -> String {
+    format!(
+        "{}function L(a,b){{{effect}a=a-0;var c=A();var d=c[a];return d;}}\n{ARRAY}",
+        ROTATOR
+            .replace("d=a();", "d=a(),k=0;")
+            .replace("{try{", "{k++;try{")
+            .replace("c(0)", "c(0,k)")
+            .replace("e===b", "e===b&&k>110000")
+    )
+}
+
 fn late_rows() -> Vec<(String, String)> {
-    let late = |effect: &str| {
-        format!(
-            "{}function L(a,b){{{effect}a=a-0;var c=A();var d=c[a];return d;}}\n{ARRAY}",
-            ROTATOR
-                .replace("d=a();", "d=a(),k=0;")
-                .replace("{try{", "{k++;try{")
-                .replace("c(0)", "c(0,k)")
-                .replace("e===b", "e===b&&k>110000")
-        )
-    };
     let effects = [
         ("write to a built-in", "if(b>105000)Math.zed=1;", "Math.zed"),
         (
@@ -111,6 +112,26 @@ fn late_rows() -> Vec<(String, String)> {
             "Math.zed",
         ),
         ("a log", "if(b==105001)console.log('late');", "1"),
+        (
+            "a method that writes",
+            "if(b==105001)[].constructor.prototype.push('x');",
+            "Array.prototype.length",
+        ),
+        (
+            "a call of eval",
+            "if(b==105001)eval('zed=1');",
+            "globalThis.zed",
+        ),
+        (
+            "a delete of its own reach",
+            "if(b==105001)delete ''.constructor.prototype.charAt;",
+            "typeof ''.charAt",
+        ),
+        (
+            "a tagged template",
+            "if(b==105001)[].constructor.prototype.push`x`;",
+            "Array.prototype.length",
+        ),
     ];
     effects
         .into_iter()
@@ -225,6 +246,18 @@ fn a_rotator_freed_of_a_nested_protection_still_leaves_with_the_protection_besid
 #[test]
 fn an_effect_after_the_evaluator_stops_is_kept_in_both_lanes() {
     let rows = late_rows();
+    assert_like_node(&rows, ("default", &default_lane));
+    assert_like_node(&rows, ("unsafe", &unsafe_lane));
+}
+
+#[test]
+fn a_getter_read_after_the_evaluator_stops_is_kept_in_both_lanes() {
+    let getter =
+        "Object.defineProperty(globalThis,'zed',{get(){console.log('read');return 1;}});\n";
+    let rows = [(
+        "a read of an unbound name".to_string(),
+        format!("{getter}{}{END}", late("if(b==105001)zed;")),
+    )];
     assert_like_node(&rows, ("default", &default_lane));
     assert_like_node(&rows, ("unsafe", &unsafe_lane));
 }

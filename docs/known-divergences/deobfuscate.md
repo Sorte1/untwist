@@ -1797,6 +1797,13 @@
 - **Known gap: an input from obfuscator.io 0.18.8 that fails its own self-defending check can loop under `--unsafe`.**
   Such an input ends with a stack overflow in node. Of 28 files with that version, `target: "browser"` or
   `"browser-no-eval"`, minified with uglify-js, one `--unsafe` output loops; the other 27 print what the source prints.
+- **Known gap: a file made of many slow, unused rotators takes long and is decoded less, in both lanes.** Checking the
+  rotators no call needs costs at most 512 million steps per input. Endless rotators use that up in about a second,
+  but rotators that end just before the evaluator would stop do not count extra. Files of 200 such units took 4 to 15
+  seconds natively and 6 to 22 seconds in wasm (0.1 seconds natively before this check existed), depending on what the
+  decoder does. Once the steps are spent, every later unused unit stays, and in the default lane a later unit
+  that is used is not decoded either, because the kept code runs before its rotator. The output still runs like the
+  input. No fixture and no file of the 7,732-file obfuscator.io sweep is affected.
 - **Known gap: an error message can name the string decoder instead of its wrapper, in both lanes.** When a program
   fails by calling a missing method, the error message may name the string decoder, or show the string it returned,
   where the input's message names a wrapper or alias of the decoder. With `function w(x) { return dec(x - 5); }`, a

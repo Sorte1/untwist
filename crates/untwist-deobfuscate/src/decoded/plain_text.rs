@@ -191,3 +191,64 @@ pub(super) fn is_plain(functions: &[&Function<'_>], scoping: &Scoping) -> bool {
     }
     text.plain
 }
+
+#[cfg(test)]
+mod tests {
+    use oxc_allocator::Allocator;
+    use oxc_ast::ast::{Function, Statement};
+    use untwist_core::parse::parse_program;
+    use untwist_core::semantic::build_scoping;
+
+    use super::is_plain;
+
+    fn is_plain_decoder(body: &str) -> bool {
+        let source = format!("var outer; function decoder(a, b) {{ {body} }}");
+        let allocator = Allocator::default();
+        let program = parse_program(&allocator, &source).program;
+        let scoping = build_scoping(&program).scoping;
+        let functions: Vec<&Function<'_>> = program
+            .body
+            .iter()
+            .filter_map(|statement| match statement {
+                Statement::FunctionDeclaration(function) => Some(&**function),
+                _ => None,
+            })
+            .collect();
+        is_plain(&functions, &scoping)
+    }
+
+    #[test]
+    fn only_listed_forms_are_plain() {
+        let plain = [
+            "a = a - 0; var c = [1, 'x']; return c[a];",
+            "return parseInt('1') + 'x'.charCodeAt(0) + String.fromCharCode(a);",
+            "decoder = function () { return undefined; }; return decoder(a);",
+        ];
+        let refused = [
+            "return zed;",
+            "return typeof zed;",
+            "return outer;",
+            "return this;",
+            "return { a: 1 };",
+            "return new decoder();",
+            "return a`x`;",
+            "try { a = 1; } catch (e) {}",
+            "throw a;",
+            "return [...a];",
+            "return delete a.b;",
+            "return zed(a);",
+            "return a.push(1);",
+            "a.b = 1;",
+            "a.b++;",
+            "[a.b] = [1];",
+            "for (a of b);",
+            "outer = 1;",
+        ];
+        for body in plain {
+            assert!(is_plain_decoder(body), "{body}");
+        }
+        for body in refused {
+            assert!(!is_plain_decoder(body), "{body}");
+        }
+    }
+}
