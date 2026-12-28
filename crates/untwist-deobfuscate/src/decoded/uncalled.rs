@@ -16,8 +16,14 @@ use crate::proof::{alias_refusal, builtins_assumed_pristine, UsedNames};
 
 type UnitKey = (usize, Span);
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Proof {
+    Decoded,
+    Judged,
+}
+
 thread_local! {
-    static QUIET: RefCell<FxHashSet<UnitKey>> = RefCell::new(FxHashSet::default());
+    static QUIET: RefCell<FxHashMap<UnitKey, Proof>> = RefCell::new(FxHashMap::default());
 }
 
 pub(crate) fn forget_quiet_rotations() {
@@ -38,12 +44,29 @@ pub(crate) fn quiet_rotations_digest() -> u64 {
 pub(crate) fn rotates_quietly(unit: usize, array: &Function<'_>) -> bool {
     builtins_assumed_pristine()
         || uncalled_rotations_trusted()
-        || QUIET.with(|quiet| quiet.borrow().contains(&(unit, array.span)))
+        || QUIET.with(|quiet| quiet.borrow().contains_key(&(unit, array.span)))
 }
 
-pub(super) fn record_quiet(request: &DecodeRequest<'_>) {
-    let key = (request.unit, request.program.string_array.function.span);
-    QUIET.with(|quiet| quiet.borrow_mut().insert(key));
+fn key_of(request: &DecodeRequest<'_>) -> UnitKey {
+    (request.unit, request.program.string_array.function.span)
+}
+
+pub(super) fn record_decoded(request: &DecodeRequest<'_>) {
+    QUIET.with(|quiet| quiet.borrow_mut().insert(key_of(request), Proof::Decoded));
+}
+
+fn is_decoded(request: &DecodeRequest<'_>) -> bool {
+    QUIET.with(|quiet| quiet.borrow().get(&key_of(request)) == Some(&Proof::Decoded))
+}
+
+fn settle(request: &DecodeRequest<'_>, is_quiet: bool) {
+    QUIET.with(|quiet| {
+        let mut quiet = quiet.borrow_mut();
+        match is_quiet {
+            true => quiet.insert(key_of(request), Proof::Judged),
+            false => quiet.remove(&key_of(request)),
+        };
+    });
 }
 
 fn rotate(
@@ -94,13 +117,21 @@ fn rotation_refusal(
         return Some((message, Some(span)));
     }
     match rotate(request, fuel, memo, heap) {
-        Ok(()) => {
-            record_quiet(request);
-            None
-        }
+        Ok(()) => None,
         Err(Bail::Budget) => Some((notes::DECODE_BUDGET_SPENT.to_string(), None)),
         Err(bail) => Some((notes::decode_bailed(bail), None)),
     }
+}
+
+fn judged(
+    request: &DecodeRequest<'_>,
+    view: (&Program<'_>, &Scoping),
+    fuel: UnitFuel,
+    state: (&mut RotationMemo, &mut InputHeap),
+) -> Option<(String, Option<Span>)> {
+    let refusal = rotation_refusal(request, view, fuel, state);
+    settle(request, refusal.is_none() && request.uncalled.is_some());
+    refusal
 }
 
 pub(super) fn judge_uncalled(
@@ -111,7 +142,7 @@ pub(super) fn judge_uncalled(
 ) -> Vec<(String, Option<Span>)> {
     plan.requests
         .iter()
-        .filter(|request| !rotates_quietly(request.unit, request.program.string_array.function))
-        .filter_map(|request| rotation_refusal(request, view, fuel, (&mut *memo, &mut *heap)))
+        .filter(|request| request.calls.is_empty() && !is_decoded(request))
+        .filter_map(|request| judged(request, view, fuel, (&mut *memo, &mut *heap)))
         .collect()
 }

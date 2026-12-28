@@ -17,7 +17,7 @@ pub(super) struct Snapshot {
     pub(super) defer_budget: u32,
     pub(super) heap: HeapMark,
     pub(super) run: RunMark,
-    pub(super) aliases: u64,
+    pub(super) verdicts: u64,
 }
 
 const STATS_LEN: usize = 4;
@@ -52,7 +52,7 @@ impl Snapshot {
         values.extend(self.run.started.values());
         values.extend([self.run.needed, self.run.spent]);
         values.extend(stats_values(self.run.stats));
-        values.push(self.aliases);
+        values.push(self.verdicts);
         values
     }
 
@@ -74,7 +74,7 @@ impl Snapshot {
                 spent,
                 stats: parse_stats(stats)?,
             },
-            aliases: *rest.first()?,
+            verdicts: *rest.first()?,
         })
     }
 }
@@ -116,7 +116,7 @@ fn heap_holds(to: &Snapshot, at: &Snapshot) -> bool {
 
 fn resumed(from: &Snapshot, to: &Snapshot, at: &Snapshot) -> Option<Snapshot> {
     let fresh = from.run == RunMark::default() && at.run == RunMark::default();
-    let same = fresh && from.defer_budget == at.defer_budget && at.aliases == to.aliases;
+    let same = fresh && from.defer_budget == at.defer_budget && at.verdicts == to.verdicts;
     (same && heap_holds(to, at)).then(|| Snapshot {
         defer_budget: to.defer_budget,
         heap: HeapMark {
@@ -128,7 +128,7 @@ fn resumed(from: &Snapshot, to: &Snapshot, at: &Snapshot) -> Option<Snapshot> {
             started: at.heap,
             ..to.run
         },
-        aliases: to.aliases,
+        verdicts: to.verdicts,
     })
 }
 
@@ -153,7 +153,7 @@ mod tests {
             defer_budget: 5,
             heap: heap(fuel, peak),
             run: RunMark::default(),
-            aliases: 3,
+            verdicts: 3,
         }
     }
 
@@ -176,7 +176,7 @@ mod tests {
                     peak_call_depth: 2,
                 },
             },
-            aliases: 3,
+            verdicts: 3,
         }
     }
 
@@ -227,13 +227,13 @@ mod tests {
     }
 
     #[test]
-    fn a_skip_needs_the_alias_refusals_the_run_left() {
+    fn a_skip_needs_the_verdicts_the_run_left() {
         let from = fresh(1000, 0);
         let mut to = ran(heap(1000, 0), 400, 300);
-        to.aliases = 4;
+        to.verdicts = 4;
         assert_eq!(replay(&from, &to, &fresh(700, 100)), None);
         let mut now = fresh(700, 100);
-        now.aliases = 4;
+        now.verdicts = 4;
         assert!(replay(&from, &to, &now).is_some());
     }
 

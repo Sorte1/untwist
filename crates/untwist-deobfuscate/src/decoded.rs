@@ -871,6 +871,11 @@ fn alias_refusals_digest() -> u64 {
     })
 }
 
+fn verdicts_digest() -> u64 {
+    use std::hash::BuildHasher;
+    rustc_hash::FxBuildHasher.hash_one((alias_refusals_digest(), quiet_rotations_digest()))
+}
+
 fn alias_key(run: &UnitRun<'_, '_>) -> AliasKey {
     (
         run.request.unit,
@@ -1048,7 +1053,7 @@ fn judge_runs<'p>(
         );
         let untouched = decoded.substitutions.len() == substituted;
         if decoded_unit {
-            uncalled::record_quiet(request);
+            uncalled::record_decoded(request);
             decoding.push(unit);
             if let Some(name) = deferred {
                 crate::legacy_reach::verify(name);
@@ -1130,7 +1135,7 @@ impl InlineDecodedStrings {
             defer_budget: self.defer_budget.get(),
             heap: self.heap.borrow().mark(),
             run: self.run,
-            aliases: alias_refusals_digest(),
+            verdicts: verdicts_digest(),
         }
     }
 
@@ -1230,7 +1235,6 @@ impl<'a> Pass<'a> for InlineDecodedStrings {
             u64::from(untwist_core::budget::tripped()),
             u64::from(self.applied),
             self.spans_recorded,
-            quiet_rotations_digest(),
         ];
         skip::carried(&self.snapshot(), &fixed)
     }
