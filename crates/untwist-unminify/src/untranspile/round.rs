@@ -65,7 +65,7 @@ impl Default for View {
 }
 
 pub fn gather(program: &Program<'_>, scoping: &Scoping, module: bool, unsafe_: bool) -> Trust {
-    trust::gather(program, scoping, module, module || unsafe_)
+    trust::gather(program, scoping, module, unsafe_)
 }
 
 pub fn trusted(

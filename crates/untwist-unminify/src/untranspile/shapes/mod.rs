@@ -1,6 +1,7 @@
 use super::identify::Size;
 
 mod array;
+mod bare;
 mod class;
 mod destructure;
 #[cfg(feature = "test-hooks")]
@@ -11,6 +12,8 @@ mod object;
 
 #[cfg(feature = "test-hooks")]
 pub use fired::{note, take, Shape};
+
+pub use bare::HASHES as BARE_HASHES;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Kind {
@@ -155,6 +158,39 @@ const fn size_masks() -> [u64; MASKED_PARAMS] {
 
 const SIZE_MASKS: [u64; MASKED_PARAMS] = size_masks();
 
+const fn packed(params: u8, statements: u8, lead: u8, focus: u8) -> u32 {
+    u32::from_le_bytes([params, statements, lead, focus])
+}
+
+const fn variant_count() -> usize {
+    let mut count = 0;
+    let mut family = 0;
+    while family < FAMILIES.len() {
+        count += FAMILIES[family].len();
+        family += 1;
+    }
+    count
+}
+
+static SIZE_CAPS: [(u32, u32); variant_count()] = size_caps();
+
+const fn size_caps() -> [(u32, u32); variant_count()] {
+    let mut caps = [(0, 0); variant_count()];
+    let mut filled = 0;
+    let mut family = 0;
+    while family < FAMILIES.len() {
+        let mut at = 0;
+        while at < FAMILIES[family].len() {
+            let it = &FAMILIES[family][at];
+            caps[filled] = (packed(it.params, it.statements, it.lead, it.focus), it.cap);
+            filled += 1;
+            at += 1;
+        }
+        family += 1;
+    }
+    caps
+}
+
 pub fn sized_cap(size: Size) -> Option<u32> {
     let sized_like_one = size.statements < 64
         && SIZE_MASKS
@@ -163,14 +199,53 @@ pub fn sized_cap(size: Size) -> Option<u32> {
     if !sized_like_one {
         return None;
     }
-    variants()
-        .filter(|variant| sized(variant, size))
-        .map(|variant| variant.cap)
+    let wanted = packed(size.params, size.statements, size.lead, size.focus);
+    SIZE_CAPS
+        .iter()
+        .filter(|(size, _)| *size == wanted)
+        .map(|(_, cap)| *cap)
         .max()
 }
 
+static BY_HASH: [(u128, u8, u8); variant_count()] = by_hash();
+
+const fn by_hash() -> [(u128, u8, u8); variant_count()] {
+    let mut sorted = [(0, 0, 0); variant_count()];
+    let mut filled = 0;
+    let mut family = 0;
+    while family < FAMILIES.len() {
+        let mut at = 0;
+        while at < FAMILIES[family].len() {
+            let row = (FAMILIES[family][at].hash, family as u8, at as u8);
+            let mut place = filled;
+            while place > 0 && sorted[place - 1].0 > row.0 {
+                sorted[place] = sorted[place - 1];
+                place -= 1;
+            }
+            sorted[place] = row;
+            filled += 1;
+            at += 1;
+        }
+        family += 1;
+    }
+    sorted
+}
+
 pub fn known(hash: u128, size: Size) -> Option<&'static Variant> {
-    variants().find(|variant| variant.hash == hash && sized(variant, size))
+    let first = BY_HASH.partition_point(|(known, _, _)| *known < hash);
+    BY_HASH
+        .iter()
+        .skip(first)
+        .take_while(|(known, _, _)| *known == hash)
+        .filter_map(|(_, family, at)| FAMILIES.get(usize::from(*family))?.get(usize::from(*at)))
+        .find(|variant| sized(variant, size))
+}
+
+pub fn known_bare(hash: u128, size: Size, named: Option<&str>) -> Option<&'static Variant> {
+    let first = bare::HASHES.partition_point(|(bare, _, _)| *bare < hash);
+    let (bare, shared, name) = bare::HASHES.get(first)?;
+    let wanted = *bare == hash && named.is_none_or(|named| named == *name);
+    wanted.then(|| known(*shared, size)).flatten()
 }
 
 pub const HELPER_NAMES: [(&str, Kind); 75] = [

@@ -462,12 +462,20 @@ fn a_var_helper_a_call_can_reach_before_it_runs_is_left_alone() {
 }
 
 #[test]
-fn a_var_helper_at_the_top_of_a_module_still_converts() {
-    let source = format!(
-        "import x from \"x\";\nvar a = 1, b = {{ c: [2] }};\n{TSLIB_SPREAD_ARRAY}\nexport function run(a, b) {{ return __spreadArray([a], [b], false).length + x; }}\n"
-    );
-    let code = run(&source, true);
-    assert!(code.contains("return [a, b].length"), "{code}");
+fn a_var_helper_at_the_top_of_a_module_converts_unless_an_importer_can_call_its_user_early() {
+    for (import, export, converts) in [
+        ("import x from \"x\";", "", true),
+        ("import x from \"node:path\";", "export ", true),
+        ("import x from \"x\";", "export ", false),
+    ] {
+        let source = format!(
+            "{import}\nvar a = 1, b = {{ c: [2] }};\n{TSLIB_SPREAD_ARRAY}\n{export}function run(a, b) {{ return __spreadArray([a], [b], false).length + x; }}\nconsole.log(run(1, 2));\n"
+        );
+        for unsafe_transforms in [false, true] {
+            let code = run(&source, unsafe_transforms);
+            assert_eq!(code.contains("return [a, b].length"), converts, "{code}");
+        }
+    }
 }
 
 #[test]
