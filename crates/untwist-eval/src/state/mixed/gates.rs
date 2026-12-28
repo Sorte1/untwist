@@ -5,7 +5,7 @@ use oxc_ast::ast::{
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
 
-use super::super::collect::{gate_guard, member_peel_from, FinalKey, MemberPeel};
+use super::super::collect::{member_peel_from, FinalKey, MemberPeel, RecognizedGate};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Held {
@@ -32,6 +32,7 @@ pub(super) struct Gate<'a> {
 pub(super) struct Own<'c, 'a> {
     pub(super) name: &'a str,
     pub(super) functions: &'c [&'a str],
+    pub(super) gates: &'c [RecognizedGate<'a>],
 }
 
 type Item<'n, 'a> = Option<&'n Expression<'a>>;
@@ -132,13 +133,13 @@ impl<'a> Own<'_, 'a> {
         region: Span,
         items: &[Item<'_, 'a>],
     ) -> Option<Gate<'a>> {
-        let peel = gate_guard(test).filter(|peel| peel.root == self.name)?;
-        let (None, FinalKey::Static(flag)) = (peel.segment, peel.final_key) else {
+        let recognized = self.gates.iter().find(|gate| gate.test == test.span())?;
+        if recognized.root != self.name || recognized.segment.is_some() {
             return None;
-        };
+        }
         let writes = self.closing_writes(items);
         Some(Gate {
-            flag,
+            flag: recognized.flag_key,
             nullish: matches!(test.without_parentheses(), Expression::BinaryExpression(_)),
             region,
             only_writes: writes.len() == items.len(),

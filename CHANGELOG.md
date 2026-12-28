@@ -29,6 +29,9 @@ Output that did not run like the input, both lanes:
   print the later value there, where the input throws an error or reads `undefined`. This happened when
   the function and the variable are in different cases of a `switch`, when the function has a label
   (`x: function f() {}`), and when it is exported.
+- A string decoder that declares its own `undefined`, as a variable or a parameter, and compares its state
+  with it is no longer decoded. Its result can depend on which call runs first, and the output printed a
+  string where the input throws a `TypeError`.
 - A write to a `const` that holds the string decoder (`const v = decoder; try { v = 1 } catch (e) {}`)
   now throws its `TypeError` again. Before, the output wrote to the decoder itself, so the error was lost
   and later calls of the decoder could fail.

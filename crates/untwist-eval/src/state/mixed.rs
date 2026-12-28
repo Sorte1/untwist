@@ -214,6 +214,7 @@ fn prove(program: &DecoderProgram<'_>, index: usize, collected: &Collected<'_>) 
     let own = Own {
         name: decoder.name,
         functions: &functions,
+        gates: &collected.gates,
     };
     let init = own.init_gate(statements)?;
     let reset = find_named(statements, decoder.name, program.string_array.name)?;

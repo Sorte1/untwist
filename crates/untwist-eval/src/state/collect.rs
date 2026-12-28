@@ -15,6 +15,8 @@ use judge::Walker;
 use scope::FrameKind;
 pub(super) use self_rewrite::{self_rewrite_target, template_rewrite};
 
+const UNDEFINED: &str = "undefined";
+
 pub(super) struct Trigger<'a> {
     pub(super) span: Span,
     pub(super) kind: TriggerKind<'a>,
@@ -211,7 +213,7 @@ fn member_peel<'a>(expr: &Expression<'a>) -> Option<MemberPeel<'a>> {
     member_peel_from(expr.as_member_expression()?)
 }
 
-pub(super) fn gate_guard<'a>(test: &Expression<'a>) -> Option<MemberPeel<'a>> {
+fn gate_guard<'a>(test: &Expression<'a>, undefined_is_global: bool) -> Option<MemberPeel<'a>> {
     match test {
         Expression::BinaryExpression(node) => {
             use oxc_syntax::operator::BinaryOperator;
@@ -221,9 +223,9 @@ pub(super) fn gate_guard<'a>(test: &Expression<'a>) -> Option<MemberPeel<'a>> {
             ) {
                 return None;
             }
-            if is_undefined(&node.left) {
+            if is_undefined(&node.left, undefined_is_global) {
                 member_peel(&node.right)
-            } else if is_undefined(&node.right) {
+            } else if is_undefined(&node.right, undefined_is_global) {
                 member_peel(&node.left)
             } else {
                 None
@@ -232,14 +234,16 @@ pub(super) fn gate_guard<'a>(test: &Expression<'a>) -> Option<MemberPeel<'a>> {
         Expression::UnaryExpression(node) if node.operator == UnaryOperator::LogicalNot => {
             member_peel(&node.argument)
         }
-        Expression::ParenthesizedExpression(node) => gate_guard(&node.expression),
+        Expression::ParenthesizedExpression(node) => {
+            gate_guard(&node.expression, undefined_is_global)
+        }
         _ => None,
     }
 }
 
-fn is_undefined(expr: &Expression<'_>) -> bool {
+fn is_undefined(expr: &Expression<'_>, undefined_is_global: bool) -> bool {
     match unwrap_parens(expr) {
-        Expression::Identifier(id) => id.name.as_str() == "undefined",
+        Expression::Identifier(id) => undefined_is_global && id.name.as_str() == UNDEFINED,
         Expression::UnaryExpression(node) if node.operator == UnaryOperator::Void => {
             void_operands_unchecked() || runs_no_code(&node.argument)
         }
