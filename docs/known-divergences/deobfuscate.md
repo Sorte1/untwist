@@ -289,7 +289,9 @@
   would drop, and no `--unsafe` premise says the name exists or is initialised. The `--unsafe`
   premise for the rest is that an argument of a decoder wrapper call runs no code and throws
   nothing when it is coerced: `w(1, 7, o + 1)` with an `o` whose `valueOf` prints, and `+s` with
-  `s` a Symbol, lose the print and the `TypeError` when the parameter is unused. Rows:
+  `s` a Symbol, lose the print and the `TypeError` when the parameter is unused; a wrapper that uses the
+  parameter twice prints twice, and one that uses its parameters in another order prints in that
+  order. Rows:
   `crates/untwist/tests/data/fuzz_differential_rows.txt`, `crates/untwist/tests/data/wrapper_dead_zone_rows.txt`. Effect: Untwist decodes fewer sites on hand-written inputs; obfuscator.io
   passes literals and `const` string literals, which the rule accepts. Pinned by
   `crates/untwist/tests/decoder_call_soundness_rows.rs`.
