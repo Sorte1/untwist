@@ -15,7 +15,9 @@ pub const WEBCRACK: &str = "webcrack";
 pub const UNTWIST_LANES: [&str; 2] = [SAFE, UNSAFE];
 pub const CHECKS: [&str; 4] = ["runs", "machinery", "simplified", "node"];
 const NOTE_CHARS: usize = 240;
-const MACHINERY_LEFT: &str = "obfuscator machinery is left in the output, so it is not run";
+pub const MACHINERY_LEFT: &str =
+    "obfuscator machinery is left in the output, which behaves like the input";
+const MACHINERY_LEFT_UNRUN: &str = "obfuscator machinery is left in the output, so it is not run";
 pub const NO_ARRAY: &str = "find-string-array: no string array found";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -77,9 +79,36 @@ fn describe(ran: &Option<Ran>) -> String {
     }
 }
 
+pub fn changed_from_input(runner: &Runner, input: &Path, output: &Path) -> Result<Option<String>> {
+    if read_lossy(input).trim_end() == read_lossy(output).trim_end() {
+        return Ok(None);
+    }
+    let ran = runner.run_node(output)?;
+    let want = runner.run_node(input)?;
+    Ok((ran != want).then(|| {
+        format!(
+            "machinery left, node {} vs input {}",
+            describe(&ran),
+            describe(&want)
+        )
+    }))
+}
+
+pub fn behaviour_with_machinery_left(
+    runner: &Runner,
+    input: &Path,
+    output: &Path,
+) -> Result<Behaviour> {
+    Ok(match changed_from_input(runner, input, output)? {
+        Some(detail) => Behaviour::Differs(detail),
+        None => Behaviour::Skipped(MACHINERY_LEFT.to_string()),
+    })
+}
+
 pub fn behaviour_of(
     runner: &Runner,
     entry: &Entry,
+    input: Option<&Path>,
     found: &Found,
     exit: Option<i32>,
     output: &Path,
@@ -89,7 +118,10 @@ pub fn behaviour_of(
         return Ok(Behaviour::Skipped(format!("residue-only: {reason}")));
     }
     if !found.present(&all_machinery()).is_empty() {
-        return Ok(Behaviour::Skipped(MACHINERY_LEFT.to_string()));
+        return match input {
+            Some(input) => behaviour_with_machinery_left(runner, input, output),
+            None => Ok(Behaviour::Skipped(MACHINERY_LEFT_UNRUN.to_string())),
+        };
     }
     if exit != Some(0) {
         return Ok(Behaviour::Differs(format!("deobfuscator exit {exit:?}")));
@@ -150,7 +182,15 @@ pub fn observe_untwist(
         notes.insert(0, format!("note: {NO_ARRAY}"));
     }
     let spans = super::blockers::spans_of(&stderr);
-    let behaviour = behaviour_of(runner, entry, &found, observed.exit, &output, expected)?;
+    let behaviour = behaviour_of(
+        runner,
+        entry,
+        Some(input),
+        &found,
+        observed.exit,
+        &output,
+        expected,
+    )?;
     Ok(LaneRun {
         exit: observed.exit,
         found,
@@ -180,6 +220,43 @@ mod tests {
         let skipped = run(Behaviour::Skipped("x".into()), "console.log('a');");
         assert!(skipped.perfect());
         assert_eq!(skipped.checks().len(), 3);
+    }
+
+    fn left(input: &str, output: &str) -> Behaviour {
+        let dir = tempfile::tempdir().expect("a work dir");
+        let paths = [("in.js", input), ("out.js", output)].map(|(name, text)| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, text).expect("written");
+            path
+        });
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("a root")
+            .to_path_buf();
+        let runner = Runner {
+            untwist: root.clone(),
+            node: untwist_testing::node::node(),
+            root,
+            timeout: std::time::Duration::from_secs(5),
+            env: Vec::new(),
+        };
+        behaviour_with_machinery_left(&runner, &paths[0], &paths[1]).expect("node runs")
+    }
+
+    #[test]
+    fn an_output_with_machinery_left_must_print_and_exit_like_its_input() {
+        if untwist_testing::node::node().is_none() {
+            return;
+        }
+        let input = "console.log('a'); process.exitCode = 2;";
+        let same = "process.exitCode = 2; console.log('a');";
+        assert!(matches!(left(input, same), Behaviour::Skipped(_)));
+        for changed in ["console.log('a');", "process.exitCode = 2;", "for (;;) {}"] {
+            assert!(
+                matches!(left(input, changed), Behaviour::Differs(_)),
+                "{changed}"
+            );
+        }
     }
 
     #[test]

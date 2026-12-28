@@ -121,7 +121,7 @@ pub fn run(
         };
         let found = measure(&read_lossy(&output));
         let want = expected.get(entry.program()).map_or("", String::as_str);
-        let behaviour = behaviour_of(runner, &entry, &found, exit, &output, want);
+        let behaviour = behaviour_of(runner, &entry, None, &found, exit, &output, want);
         (entry.file.clone(), exit, found, behaviour, notes)
     });
     let mut out = BTreeMap::new();

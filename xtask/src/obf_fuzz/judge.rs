@@ -7,7 +7,9 @@ use super::ledger::{self, Known, Refusal};
 use super::spec::Spec;
 use crate::obf_matrix::cell::{read_lossy, Cell, Ran, Runner};
 use crate::obf_matrix::notes::class_of;
-use crate::obf_options::lanes::{notes_of, Behaviour, LaneRun, UNSAFE};
+use crate::obf_options::lanes::{
+    behaviour_with_machinery_left, notes_of, Behaviour, LaneRun, UNSAFE,
+};
 use crate::obf_options::machinery::{measure, MACHINERY};
 use crate::obf_options::suggest::{cause_of, Failed, Shape};
 
@@ -96,15 +98,6 @@ fn behaviour(
     if let Some(reason) = spec.residue_only() {
         return Ok(Behaviour::Skipped(format!("residue-only: {reason}")));
     }
-    if !lane.found.present(&MACHINERY).is_empty() {
-        return Ok(Behaviour::Skipped("machinery left".to_string()));
-    }
-    if lane.exit != Some(0) {
-        return Ok(Behaviour::Differs(format!(
-            "deobfuscator exit {:?}",
-            lane.exit
-        )));
-    }
     let runnable = if spec.is_module() {
         let copy = output.with_extension("mjs");
         std::fs::copy(output, &copy)?;
@@ -112,6 +105,15 @@ fn behaviour(
     } else {
         output.to_path_buf()
     };
+    if !lane.found.present(&MACHINERY).is_empty() {
+        return behaviour_with_machinery_left(runner, &spec.sample(), &runnable);
+    }
+    if lane.exit != Some(0) {
+        return Ok(Behaviour::Differs(format!(
+            "deobfuscator exit {:?}",
+            lane.exit
+        )));
+    }
     let ran = runner.run_node(&runnable)?;
     Ok(match ran {
         Some(r) if &r == expected => Behaviour::Same,
