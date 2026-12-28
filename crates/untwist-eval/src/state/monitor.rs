@@ -60,7 +60,6 @@ struct Frame {
     last_read: Option<Canon>,
     first_reads: Vec<(usize, PropKey)>,
     missed: Vec<(usize, PropKey)>,
-    entered: Vec<Span>,
 }
 
 #[derive(Clone)]
@@ -306,7 +305,6 @@ fn push_frame(decoder: usize, args: &[Value<'_>], awaiting_forward: bool) {
             last_read: None,
             first_reads: Vec::new(),
             missed: Vec::new(),
-            entered: Vec::new(),
         })
     });
 }
@@ -355,9 +353,6 @@ pub fn enter_invocation(container: Option<&ObjRef<'_>>, args: &[Value<'_>]) -> b
     }
     if takes_the_forward(decoder) {
         return false;
-    }
-    if mixed_calls::is_reentered(decoder) {
-        breach();
     }
     let awaiting_forward =
         is_template(decoder) && !super::registry::is_rewritten(address_of(container));
@@ -577,9 +572,6 @@ fn finish_self_write(container: &ObjRef<'_>, owner: usize, key: &PropKey, value:
     }
     mixed_calls::note_state(owner, key, value);
     if mixed_calls::is_unwatched(owner, key) {
-        if !value.as_object().is_some_and(is_fresh_plain) {
-            breach();
-        }
         return;
     }
     if overwrites_sub(container, key) && !resets_memo(key, value) {
@@ -915,7 +907,6 @@ pub fn enter_gate(span: Span) -> bool {
         return false;
     }
     super::probe::note_gate_entered(span);
-    mixed_calls::note_gate(span);
     GATE_DEPTH.with(|depth| depth.set(depth.get() + 1));
     GATE_FLAGS.with(|flags| flags.borrow_mut().push(flag));
     let memo = reset_memo_at(span);

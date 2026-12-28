@@ -2,8 +2,12 @@ mod common;
 
 use oxc_ast::ast::{Argument, Expression, Program, Statement};
 use oxc_span::GetSpan;
+use rustc_hash::FxHashSet;
 use untwist_eval::budget::Budget;
 use untwist_eval::decode::{Call, Decoded, Evaluator, InterpEvaluator};
+use untwist_eval::rotation::RotationMemo;
+use untwist_eval::state::{shape_with_mixed_names, MachineryState};
+use untwist_eval::test_hooks::keep_units_from_steps;
 
 const ROWS: &str = include_str!("../../untwist/tests/data/decoder_state_name_rows.txt");
 
@@ -171,4 +175,54 @@ fn mixed_state_names_are_refused_unless_the_decoder_is_named() {
         });
         assert!(refused, "{}", real.label);
     }
+}
+
+fn accepts(real: &Real, mixed_names: bool, memo: &mut RotationMemo) -> bool {
+    common::with_program(real.source, |program| {
+        let rotator = rotator(program, real.array);
+        let unit = common::decoder_program(program, real.array, real.decoders, rotator);
+        let calls = common::decoder_calls_anywhere(program, real.decoders);
+        let mut evaluator = InterpEvaluator::new(Budget::default());
+        if mixed_names {
+            evaluator.mixed_state = (0..real.decoders.len()).collect();
+        }
+        evaluator
+            .decode_with_memo(&unit, &calls, memo, &FxHashSet::default())
+            .is_ok()
+    })
+}
+
+#[test]
+fn a_kept_result_does_not_carry_the_verdict_on_mixed_names_over() {
+    keep_units_from_steps(Some(0));
+    for real in &REAL {
+        for order in [[true, true, false, false], [false, false, true, true]] {
+            let mut memo = RotationMemo::default();
+            let accepted = order.map(|mixed_names| accepts(real, mixed_names, &mut memo));
+            assert_eq!(accepted, order, "{}", real.label);
+            assert!(memo.failed_unit_hits() > 0, "{}: nothing kept", real.label);
+        }
+    }
+}
+
+#[test]
+fn a_decoder_whose_state_another_decoder_reads_is_refused() {
+    let rows = include_str!("data/mixed_names_read_by_another_decoder.txt");
+    for (label, program) in rows.lines().filter_map(|line| line.split_once('|')) {
+        let values = decoded(program, "A", &["L", "N"], 0);
+        assert!(values.is_err(), "{label}: {values:?}");
+    }
+}
+
+#[test]
+fn no_checksum_term_is_skipped_when_a_decoder_has_mixed_names() {
+    let source = include_str!("data/mixed_names_beside_a_template.js");
+    common::with_program(source, |program| {
+        let unit = common::decoder_program(program, "A", &["L", "N"], rotator(program, "A"));
+        let shape = shape_with_mixed_names(&unit, &(0..2).collect());
+        let MachineryState::Candidate(shape) = shape else {
+            panic!("refused");
+        };
+        assert_eq!((shape.mixed.len(), shape.miss_paths_proven), (1, false));
+    });
 }

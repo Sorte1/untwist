@@ -132,16 +132,9 @@ fn used_as_values(collected: &Collected<'_>, sites: &Sites) -> FxHashSet<(usize,
 }
 
 fn only_called_decoders(
-    scoping: &Scoping,
     used: &FxHashSet<(usize, usize)>,
     (unit, decoders): (usize, usize),
 ) -> FxHashSet<usize> {
-    let read_by_text = scoping
-        .scope_flags(scoping.root_scope_id())
-        .contains_direct_eval();
-    if read_by_text {
-        return FxHashSet::default();
-    }
     (0..decoders)
         .filter(|decoder| !used.contains(&(unit, *decoder)))
         .collect()
@@ -934,10 +927,7 @@ pub fn build_requests_in_lane<'p>(
         )
         .map(|request| DecodeRequest {
             escape_guards: guarded.remove(&unit).unwrap_or_default(),
-            only_called: match unsafe_lane {
-                true => only_called_decoders(scoping, &used, (unit, positions.len())),
-                false => FxHashSet::default(),
-            },
+            only_called: only_called_decoders(&used, (unit, positions.len())),
             ..request
         });
         push_outcome(&mut plan, outcome);

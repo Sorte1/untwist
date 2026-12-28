@@ -2,7 +2,6 @@ mod judge;
 mod prefix;
 mod scope;
 mod self_rewrite;
-mod stored;
 mod template_arguments;
 mod uses;
 mod walk;
@@ -13,10 +12,8 @@ use oxc_syntax::operator::UnaryOperator;
 
 use crate::mutants::void_operands_unchecked;
 use judge::Walker;
-pub(super) use prefix::runs_straight;
 use scope::FrameKind;
 pub(super) use self_rewrite::{self_rewrite_target, template_rewrite};
-pub(super) use stored::Stored;
 
 pub(super) struct Trigger<'a> {
     pub(super) span: Span,
@@ -119,7 +116,6 @@ pub(super) struct RecognizedGate<'a> {
     pub(super) region: Span,
     pub(super) test: Span,
     pub(super) conditional: bool,
-    pub(super) nullish: bool,
 }
 
 pub(super) struct MemberAccess<'a> {
@@ -143,8 +139,6 @@ pub(super) struct BareUse<'a> {
 }
 
 pub(super) struct StoredValue<'a> {
-    pub(super) span: Span,
-    pub(super) stored: Stored,
     pub(super) root: &'a str,
     pub(super) key: &'a str,
     pub(super) function: bool,
@@ -159,7 +153,6 @@ pub(super) struct Collected<'a> {
     pub(super) arguments_stores: Vec<(&'a str, &'a str)>,
     pub(super) captures: Vec<Span>,
     pub(super) bare_uses: Vec<BareUse<'a>>,
-    pub(super) calls: Vec<&'a str>,
     pub(super) receivers: Vec<(&'a str, &'a str)>,
     pub(super) function_writes: Vec<StoredValue<'a>>,
     pub(super) rewrite: Option<Span>,

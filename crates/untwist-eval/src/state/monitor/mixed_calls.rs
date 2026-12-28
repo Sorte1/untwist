@@ -1,10 +1,9 @@
 use std::cell::{Cell, RefCell};
 
-use oxc_span::Span;
 use rustc_hash::FxHashMap;
 
 use super::super::mixed::MixedShape;
-use super::{Frame, ACTIVE_SHAPE, FRAME_STACK};
+use super::{Frame, ACTIVE_SHAPE};
 use crate::value::{PropKey, Value};
 
 thread_local! {
@@ -34,31 +33,7 @@ fn state_is_text(decoder: usize) -> bool {
 }
 
 pub(super) fn is_breached_by(frame: &Frame) -> bool {
-    is_watching()
-        && with_mixed(frame.decoder, |mixed| {
-            let mut gates = mixed.every_call.iter();
-            !gates.all(|gate| frame.entered.contains(gate)) || !state_is_text(frame.decoder)
-        })
-        .unwrap_or(false)
-}
-
-fn is_open(decoder: usize) -> bool {
-    FRAME_STACK.with(|stack| stack.borrow().iter().any(|frame| frame.decoder == decoder))
-}
-
-pub(super) fn is_reentered(decoder: usize) -> bool {
-    is_watching() && is_open(decoder) && with_mixed(decoder, |_| ()).is_some()
-}
-
-pub(super) fn note_gate(span: Span) {
-    if !is_watching() {
-        return;
-    }
-    FRAME_STACK.with(|stack| {
-        if let Some(frame) = stack.borrow_mut().last_mut() {
-            frame.entered.push(span);
-        }
-    });
+    is_watching() && with_mixed(frame.decoder, |_| ()).is_some() && !state_is_text(frame.decoder)
 }
 
 pub(super) fn is_unwatched(owner: usize, key: &PropKey) -> bool {

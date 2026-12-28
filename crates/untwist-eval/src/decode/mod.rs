@@ -865,8 +865,7 @@ impl InterpEvaluator {
         skipped: &FxHashSet<usize>,
     ) -> EvalResult<Evaluated<'a>> {
         let _guard = crate::state::set_state_tracing(Some(shape));
-        let dead_terms = if shape.memos.is_empty() && !shape.captured_memo && shape.mixed.is_empty()
-        {
+        let dead_terms = if shape.memos.is_empty() && !shape.captured_memo {
             DeadTerms::Skip
         } else {
             DeadTerms::Probe {

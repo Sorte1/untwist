@@ -9,7 +9,7 @@ pub mod notes;
 mod observe;
 pub mod packer;
 pub mod probe;
-mod scope;
+pub(crate) mod scope;
 
 use oxc_ast::ast::Program;
 use oxc_semantic::Scoping;

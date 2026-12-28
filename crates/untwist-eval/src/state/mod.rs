@@ -143,9 +143,6 @@ pub fn shape_with_mixed_names(
     allowed: &FxHashSet<usize>,
 ) -> MachineryState {
     let owned = collect_owned(program);
-    if let Some(reason) = refuse_on_non_member_triggers(&owned) {
-        return MachineryState::Refused(reason);
-    }
     let mixed = mixed::find(program, &owned, allowed);
     if mixed.is_empty() {
         return MachineryState::Refused(&UNPROVEN_GENERIC);

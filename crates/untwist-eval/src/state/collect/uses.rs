@@ -3,7 +3,7 @@ use oxc_span::Span;
 
 use super::judge::Walker;
 use super::scope::Freshness;
-use super::{Allowance, BareUse, Stored, StoredValue, TriggerKind};
+use super::{Allowance, BareUse, StoredValue, TriggerKind};
 
 #[derive(Clone, Copy)]
 pub(super) enum UseKind {
@@ -17,15 +17,6 @@ pub(super) struct PendingUse<'a> {
     kind: UseKind,
     in_region: bool,
     at: u32,
-}
-
-pub(super) struct PendingWrite<'a> {
-    pub(super) root: &'a str,
-    pub(super) key: &'a str,
-    pub(super) span: Span,
-    pub(super) function: Option<usize>,
-    pub(super) inert: bool,
-    pub(super) stored: Option<Stored>,
 }
 
 impl<'a> Walker<'a, '_> {
@@ -93,21 +84,14 @@ impl<'a> Walker<'a, '_> {
                 allowance,
             });
         }
-        for write in std::mem::take(&mut self.pending_writes) {
-            let function = write
-                .function
+        for (root, key, value, inert) in std::mem::take(&mut self.pending_writes) {
+            let function = value
                 .is_some_and(|binding| binding == usize::MAX || self.is_local_function(binding));
             self.out.function_writes.push(StoredValue {
-                span: write.span,
-                stored: match write.stored {
-                    Some(_) if function => Stored::Function,
-                    Some(stored) => stored,
-                    None => Stored::Other,
-                },
-                root: write.root,
-                key: write.key,
+                root,
+                key,
                 function,
-                settled: function || write.inert,
+                settled: function || inert,
             });
         }
     }

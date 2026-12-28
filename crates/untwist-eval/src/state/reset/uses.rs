@@ -30,14 +30,10 @@ impl<'a> Uses<'_, 'a> {
             && self.array_bindings == 1
             && self.value_refs == 2
             && self.array_writes == 0
-            && self.state_accesses == self.keys.state_accesses
+            && self.state_accesses == 2
             && self.memo_reads == 0
             && !self.opaque
             && !self.shadows.unresolved
-    }
-
-    fn is_state(&self, key: Option<&str>) -> bool {
-        key == Some(self.keys.state) || key == Some(self.keys.stored)
     }
 
     fn is_own_memo(&self, expr: &Expression<'a>) -> bool {
@@ -144,8 +140,8 @@ impl<'a> VisitJs<'a> for Uses<'_, 'a> {
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         let written = target_key_of(&it.left, self.keys.decoder);
-        if self.is_state(written) || written == Some(self.keys.memo) {
-            self.state_accesses += u32::from(self.is_state(written));
+        if written == Some(self.keys.state) || written == Some(self.keys.memo) {
+            self.state_accesses += u32::from(written == Some(self.keys.state));
             self.visit_expression(&it.right);
             return;
         }
@@ -160,7 +156,7 @@ impl<'a> VisitJs<'a> for Uses<'_, 'a> {
             }
         }
         let key = own_key(it, self.keys.decoder);
-        self.state_accesses += u32::from(self.is_state(key));
+        self.state_accesses += u32::from(key == Some(self.keys.state));
         self.memo_reads += u32::from(key == Some(self.keys.memo));
         walk_js::walk_member_expression(self, it);
     }

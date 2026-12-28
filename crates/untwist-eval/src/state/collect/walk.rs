@@ -21,10 +21,7 @@ use super::scope::{
     declared_in_for_init, declared_in_switch, own_expression_name, push_pattern, Declared,
     FrameKind, Freshness,
 };
-use super::uses::PendingWrite;
-use super::{
-    gate_guard, member_peel_from, FinalKey, MemberAccess, RecognizedGate, Stored, TriggerKind,
-};
+use super::{gate_guard, member_peel_from, FinalKey, MemberAccess, RecognizedGate, TriggerKind};
 use crate::mutants::{template_prefix_trusted, value_gates_recognized};
 use crate::stack;
 
@@ -223,11 +220,7 @@ impl<'a> Walker<'a, '_> {
                 self.calling = true;
                 self.note_reference(id, true);
                 self.calling = false;
-                let local = self.resolve(id.name.as_str());
-                if local.is_none() && self.watched.contains(&id.name.as_str()) {
-                    self.out.calls.push(id.name.as_str());
-                }
-                local
+                self.resolve(id.name.as_str())
             }
             other => {
                 self.note_receiver(other);
@@ -256,9 +249,8 @@ impl<'a> Walker<'a, '_> {
         }
     }
 
-    fn note_function_write(&mut self, it: &AssignmentExpression<'a>) {
-        let value = &it.right;
-        let Some(peel) = it.left.as_member_expression().and_then(member_peel_from) else {
+    fn note_function_write(&mut self, target: &AssignmentTarget<'a>, value: &Expression<'a>) {
+        let Some(peel) = target.as_member_expression().and_then(member_peel_from) else {
             return;
         };
         let (None, FinalKey::Static(key)) = (peel.segment, peel.final_key) else {
@@ -274,14 +266,12 @@ impl<'a> Walker<'a, '_> {
             Expression::Identifier(id) => self.resolve(id.name.as_str()),
             _ => None,
         };
-        self.pending_writes.push(PendingWrite {
-            root: peel.root,
+        self.pending_writes.push((
+            peel.root,
             key,
-            span: it.span,
             function,
-            inert: !self.in_region() || is_inert_value(value),
-            stored: (it.operator == AssignmentOperator::Assign).then(|| Stored::of(value)),
-        });
+            !self.in_region() || is_inert_value(value),
+        ));
     }
 
     fn recognize_gate(&mut self, test: &Expression<'a>, region: Span) -> bool {
@@ -299,7 +289,6 @@ impl<'a> Walker<'a, '_> {
             region,
             test: test.span(),
             conditional,
-            nullish: matches!(test.without_parentheses(), Expression::BinaryExpression(_)),
         });
         true
     }
@@ -426,7 +415,7 @@ impl<'a> VisitJs<'a> for Walker<'a, '_> {
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
         let bare = it.operator == AssignmentOperator::Assign && is_bare_arguments(&it.right);
-        self.note_function_write(it);
+        self.note_function_write(&it.left, &it.right);
         let mut exempt = self.note_target(&it.left, it.span, bare);
         if bare && !exempt {
             exempt = self.note_arguments_store(&it.left);

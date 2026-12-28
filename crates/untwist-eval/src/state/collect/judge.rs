@@ -6,7 +6,7 @@ use rustc_hash::FxHashMap;
 use super::prefix::prefix_gate_tests;
 use super::scope::{declared_in_body, Binding, Declared, Frame, FrameKind, Freshness};
 use super::template_arguments::ArgumentScope;
-use super::uses::{PendingUse, PendingWrite};
+use super::uses::PendingUse;
 use super::{unwrap_parens, Collected, FinalKey, MemberPeel, Trigger, TriggerKind};
 use crate::mutants::{gate_state_trusted, template_parameters_trusted};
 
@@ -45,7 +45,7 @@ pub(super) struct Walker<'a, 'm> {
     pub(super) inner_params: (usize, usize),
     pub(super) calling: bool,
     pub(super) pending_bare: Vec<PendingUse<'a>>,
-    pub(super) pending_writes: Vec<PendingWrite<'a>>,
+    pub(super) pending_writes: Vec<(&'a str, &'a str, Option<usize>, bool)>,
     pub(super) creation: Option<Span>,
     pub(super) exempt_self: Option<&'a str>,
     pub(super) call_target: Option<Span>,

@@ -596,7 +596,8 @@ fn run_decode_units<'a, 'r>(
                 }
             }
         }
-        if unsafe_lane && !heap.is_spent() && mixed_names::is_worth_trying(request, &result) {
+        if unsafe_lane && !heap.is_spent() && mixed_names::is_worth_trying((request, main), &result)
+        {
             let program = replaced.as_ref().unwrap_or(&request.program);
             let again = heap
                 .unit_fuel(fuel.for_unit(request))
