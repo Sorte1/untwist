@@ -12,6 +12,7 @@ const HASH: &str =
 const TARGET: &str = "function add(a,b){return a+b}";
 const OTHER: &str = "function mul(a,b){return a*b}";
 const HANG: &str = "while(true){}";
+const UNRELATED_VALUES: usize = 200;
 
 fn digest(text: &str) -> i32 {
     text.encode_utf16().fold(7i32, |hash, unit| {
@@ -85,6 +86,7 @@ fn hand_written() -> Vec<(String, String)> {
         ("text by a template", format!("if(digest(`${{add}}`)!=={number}){HANG}\n{used}")),
         ("text by a borrowed method", format!("if(digest(Function.prototype.toString.call(add))!=={number}){HANG}\n{used}")),
         ("text in a variable", format!("var t=add.toString();var h=digest(t);\nif(h!=={number}){HANG}\n{used}")),
+        ("text through a property", format!("var o={{}};o.t=add.toString();var u=o.t;var v=u+'';\nif(digest(v)!=={number}){HANG}\n{used}")),
         ("hash in the open", format!("var t=add.toString(),h=7;for(var i=0;i<t.length;i++)h=(h*31+t.charCodeAt(i))|0;\nif(h!=={number}){HANG}\n{used}")),
         ("as text", format!("if(check(add).toString(16)!==({number}).toString(16)){HANG}\n{used}")),
         ("as stored text", format!("if(String(check(add))!=='{number}'){HANG}\n{used}")),
@@ -125,6 +127,12 @@ fn hand_written() -> Vec<(String, String)> {
         ),
     ));
     rows
+}
+
+fn unrelated_values() -> String {
+    (0..UNRELATED_VALUES)
+        .map(|at| format!("var spare{at}={at};\n"))
+        .collect()
 }
 
 fn ordinary() -> Vec<(&'static str, String)> {
@@ -194,6 +202,20 @@ fn a_lock_with_its_comparison_turned_around_prints_like_the_input() {
 #[test]
 fn a_lock_of_any_other_make_prints_like_the_input() {
     assert_like_node(&hand_written());
+}
+
+#[test]
+fn a_lock_in_a_large_program_passes_the_input_through_with_a_note() {
+    for (label, lock) in hand_written() {
+        let source = format!("{}{lock}", unrelated_values());
+        for unsafe_transforms in [false, true] {
+            let (code, passed) = run(&source, unsafe_transforms);
+            assert!(
+                passed && code == source,
+                "{label}, unsafe {unsafe_transforms}"
+            );
+        }
+    }
 }
 
 #[test]
