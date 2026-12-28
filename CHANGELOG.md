@@ -59,6 +59,12 @@ Output that did not run like the input, default lane:
   `--unsafe` now keeps them too when a decoder has such an effect. It still assumes that a rotator ends.
   A file with many such rotators that never end keeps the ones left when a shared step budget is spent.
 
+Documentation:
+
+- The docs now state an `--unsafe` premise that decoding already relied on: no other module calls an
+  exported function of an obfuscated module before that module's own top-level code has finished, which a
+  circular import can do. It covers only the string decoder, its aliases, the string array and its rotator.
+
 ## [0.11.0] - 2026-12-27
 
 This release makes output more reliable. More layered obfuscator.io files decode fully, several kinds

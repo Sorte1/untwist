@@ -131,6 +131,10 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
 - a string-array rotator reaches its checksum, an obfuscator.io domain lock passes, and no block
   function or direct `eval` overwrites a decoder alias, wrapper or decoder argument through
   Annex B hoisting;
+- no other module calls an exported function of an obfuscated module before that module's own
+  top-level code has finished (a circular import can). This covers only recognised string-decoder
+  machinery: the decoder, its aliases, the string array and its rotator
+  ([deobfuscate](known-divergences/deobfuscate.md));
 - no read of a function's caller or arguments reaches a bundled module's function, so sloppy
   bundles are split; inputs given beside a bundle are the files its relative imports load;
 - no code reads the RegExp legacy statics after a removed self-defending callback would have
