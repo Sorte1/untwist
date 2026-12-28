@@ -74,3 +74,15 @@ fn an_array_no_importer_can_read_early_is_decoded_in_both_lanes() {
         }
     }
 }
+
+#[test]
+fn an_exported_function_that_does_not_reach_the_array_keeps_nothing() {
+    let source = "var _0x4a1b = [\"1\", \"3\", \"hello\", \"world\"]; function _0x2c3d(index) { index = index - 0; var word = _0x4a1b[index]; return word; } export function plain(x) { return x + 1; } console.log(_0x2c3d(2), plain(1)); import \"./partner.mjs\";";
+    for unsafe_transforms in [false, true] {
+        let code = lane(source, unsafe_transforms);
+        assert!(
+            !code.contains("_0x4a1b") && code.contains("\"hello\""),
+            "unsafe {unsafe_transforms}\n{code}"
+        );
+    }
+}
