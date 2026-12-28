@@ -283,7 +283,8 @@
   the earlier rule for the arguments of plain wrappers. It also refuses a wrapper that is not plain, a
   site with `in` or `instanceof` in an argument, and a site that writes to anything but a variable that
   takes the value (not a `const`, a function's or class's name, an undeclared name, or a top-level
-  `NaN`, `undefined` or `Infinity`). A site whose substituted argument reads a name no declaration
+  `NaN`, `undefined` or `Infinity`). A write to a `catch` variable, a function declaration's name or an
+  import is refused as well, although the first two take the value. A site whose substituted argument reads a name no declaration
   binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`), or reads a `let`,
   `const` or `class` binding (`typeof` included) unless the read follows the end of the declaration
   in the function body or program that declares it, or reads a parameter from inside the
