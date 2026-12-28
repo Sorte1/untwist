@@ -330,9 +330,27 @@ fixture that then joins the differential.
   the check is kept and the printed text differs from the checked one, the input is passed
   through (`INTEGRITY_TEXT_CHANGED`). Such a check is found by its data flow: the text of a
   function bound to a name reaches a function that reads code units (`charCodeAt`,
-  `codePointAt`), and the result reaches an equality or `switch` with a literal. A hash called
-  through a member or an object, a target held only in an object or array, and a check in an
-  unpacked module are not seen. The
+  `codePointAt`), and the result reaches an equality or `switch` with a literal. js-confuser's
+  own check is also found when the text read is hidden (`stringSplitting`, `stringConcealing`, the
+  presets): its guard keeps the hash in a property of the function it guards and compares it with a
+  number, and that number is the hash of the function's text in the input. Checks of another make
+  are not seen, so the output may fail them, when:
+  - the read is hidden or spelled another way: a method name that is split, in a variable or
+    escaped (`f["toStr" + "ing"]()`, `s["charCode" + "At"](i)`, `s.char\u0043odeAt(i)`), `f?.toString()`,
+    an alias of `String` or of a saved `toString`, `globalThis.String(f)`, `"".concat(f)`,
+    `[f].join("")`, `t += f`;
+  - the function is a class, or is reached through an alias, `this`, `arguments`, a destructured
+    parameter, a choice, a returned value, an object or an array;
+  - the hash is computed in a function without a name or in a callback (`[...text].reduce(…)`),
+    called through a member or an object, or the hash or the text is returned by another function;
+  - the hash is passed to the function that compares it, is compared with a value that is not a
+    literal chain (held in an object or array, `parseInt("…")`), or without `==`, `===` or
+    `switch` (`h - N`, `h ^ N`, `[N].includes(h)`, `Object.is`);
+  - the check (js-confuser's own too) is split over two input scripts or sits in an unpacked module,
+    or it passes its values on
+    through more than 16 assignments written in reverse order.
+
+  The
   protections stage removes these checks where it proves the callback is obfuscator.io's own; the
   one-line print and the pass-through are for the lanes and programs where it does not.
 - **A file is read as a script unless only the module goal makes sense of it, as node 22 reads a `.js` file.**

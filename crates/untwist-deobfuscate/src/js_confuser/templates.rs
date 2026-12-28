@@ -45,7 +45,7 @@ pub const PRELUDE_LENGTHS: [usize; 2] = [9, 3];
 
 const INTEGRITY: [(usize, &str); 1] = [(6, include_str!("templates/integrity-6.txt"))];
 
-pub const INTEGRITY_LENGTHS: [usize; 1] = [6];
+pub const INTEGRITY_STATEMENTS: usize = 4;
 
 fn template_source(text: &str) -> String {
     let text = text.trim().replace(TABLE, "\"%TABLE%\"");

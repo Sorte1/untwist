@@ -1,12 +1,12 @@
 use std::ops::Range;
 
 use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
-use untwist_core::visit_js::{walk_js, VisitJs};
 
 use super::source_facts::{holder_of, Facts, HashCall, Holder};
 use super::source_index::{Chains, Starts};
@@ -104,12 +104,6 @@ struct Mentions<'m, 'f, 's, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Mentions<'_, '_, '_, 'a> {
-    untwist_core::hooks!(
-        visit_function,
-        visit_arrow_function_expression,
-        visit_expression
-    );
-
     fn visit_function(&mut self, _it: &Function<'a>, _flags: ScopeFlags) {}
 
     fn visit_arrow_function_expression(&mut self, _it: &ArrowFunctionExpression<'a>) {}
@@ -300,13 +294,6 @@ impl<'f, 's, 'a> Flow<'f, 's, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Flow<'_, '_, 'a> {
-    untwist_core::hooks!(
-        visit_variable_declarator,
-        visit_assignment_expression,
-        visit_binary_expression,
-        visit_switch_statement
-    );
-
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             if let Some(symbol) = id.symbol_id.get() {
@@ -350,8 +337,6 @@ struct Near<'m, 'f, 's, 'a> {
 }
 
 impl<'a> VisitJs<'a> for Near<'_, '_, '_, 'a> {
-    untwist_core::hooks!(visit_statement, visit_expression);
-
     fn visit_statement(&mut self, it: &Statement<'a>) {
         if self.starts.any_within(it.span()) {
             walk_js::walk_statement(self, it);

@@ -91,6 +91,7 @@ fn hand_written() -> Vec<(String, String)> {
         ("as text", format!("if(check(add).toString(16)!==({number}).toString(16)){HANG}\n{used}")),
         ("as stored text", format!("if(String(check(add))!=='{number}'){HANG}\n{used}")),
         ("one reader calls another", format!("function outer(q){{return check(q)}}\nif(outer(add)!=={number}){HANG}\n{used}")),
+        ("steps in reverse order", format!("var t,u,v;\nfunction last(){{if(v!=={number}){HANG}}}\nfunction third(){{v=u}}\nfunction second(){{u=digest(t)}}\nfunction first(){{t=add.toString()}}\nfirst();second();third();last();\n{used}")),
         ("two locks", format!("if(check(add)!=={number}){HANG}\nif(check(mul)!=={}){HANG}\nconsole.log(add(1,2),mul(2,3));\n", digest(OTHER))),
     ];
     let mut rows: Vec<(String, String)> = locks
@@ -143,8 +144,30 @@ fn ordinary() -> Vec<(&'static str, String)> {
         ("a function handed to a sorter", format!("{HASH}{TARGET}\nif([2,1].sort(add).length===2){{console.log('two')}}\n{rest}")),
         ("a function's text searched", format!("{HASH}{TARGET}\nif(add.toString().indexOf('native code')===-1){{console.log('own')}}\n{rest}")),
         ("a value that has a text", format!("{HASH}{TARGET}\nfunction key(v){{return digest(v.toString())}}\nif(key(5)==={}){{console.log('five')}}\n{rest}", digest("5"))),
+        ("a hash compared with a value the program does not store", format!("{HASH}{TARGET}\nvar other=process.argv.length;\nif(check(add)===other){{console.log('same')}}\n{rest}")),
         ("two hashes compared", format!("{HASH}{TARGET}\n{OTHER}\nif(check(add)===check(mul)){{console.log('same')}}\n{rest}")),
     ]
+}
+
+fn hidden_reads() -> Vec<(String, String)> {
+    let number = digest(TARGET);
+    let digest_of_text = "digest(f.toString())";
+    let locked = |head: &str, read: &str| {
+        let hash = HASH.replacen(digest_of_text, &format!("digest({read})"), 1);
+        assert_ne!(hash, HASH);
+        format!(
+            "{head}{hash}{TARGET}\nif(check(add)!=={number}){{console.log('TAMPERED')}}\nconsole.log(add(1,2));var note='al'+'pha';console.log(note);\n"
+        )
+    };
+    let array = "var names=['log','toString','length'];";
+    let decoder = "function names(){var list=['log','toString','length'];names=function(){return list};return names()}function name(i){i=i-3;var list=names();return list[i]}";
+    [
+        ("split", locked("", "f['toStr'+'ing']()")),
+        ("in an array", locked(array, "f[names[1]]()")),
+        ("behind a decoder", locked(decoder, "f[name(4)]()")),
+    ]
+    .map(|(label, source)| (label.to_string(), source))
+    .to_vec()
 }
 
 fn assert_like_node(rows: &[(String, String)]) {
@@ -229,6 +252,21 @@ fn a_lock_whose_checked_text_would_change_passes_the_input_through_with_a_note()
             );
         }
     }
+}
+
+#[test]
+fn a_lock_whose_text_read_is_hidden_until_it_is_decoded_passes_the_input_through() {
+    let rows = hidden_reads();
+    for (label, source) in &rows {
+        for unsafe_transforms in [false, true] {
+            let (code, passed) = run(source, unsafe_transforms);
+            assert!(
+                passed && code == *source,
+                "{label}, unsafe {unsafe_transforms}:\n{code}"
+            );
+        }
+    }
+    assert_like_node(&rows);
 }
 
 #[test]

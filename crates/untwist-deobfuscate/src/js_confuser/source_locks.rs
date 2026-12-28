@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::BinaryOperator;
 use oxc_syntax::symbol::SymbolId;
-use untwist_core::visit_js::VisitJs;
 
 use super::source_facts::Facts;
 use super::source_flow::{a_hash_reaches_a_text, Flow};
@@ -15,6 +15,18 @@ pub(super) struct SourceLock {
     pub(super) test: Span,
     pub(super) checked: Span,
     pub(super) reader: Option<Span>,
+}
+
+pub(super) struct StoredHash {
+    pub(super) test: Span,
+    pub(super) checked: Span,
+}
+
+#[derive(Default)]
+pub(super) struct SourceLocks {
+    pub(super) traced: Vec<SourceLock>,
+    pub(super) stored: Vec<StoredHash>,
+    pub(super) may_hide_a_read: bool,
 }
 
 pub(super) fn symbol_of(expr: &Expression<'_>, scoping: &Scoping) -> Option<SymbolId> {
@@ -77,6 +89,22 @@ pub(super) fn text_read_by_call(call: &CallExpression<'_>, scoping: &Scoping) ->
     }
 }
 
+pub(super) fn text_read_by_hidden_key(
+    call: &CallExpression<'_>,
+    scoping: &Scoping,
+) -> Option<SymbolId> {
+    let Expression::ComputedMemberExpression(member) = call.callee.without_parentheses() else {
+        return None;
+    };
+    let is_hidden = !matches!(
+        member.expression.without_parentheses(),
+        Expression::StringLiteral(_) | Expression::NumericLiteral(_)
+    );
+    (is_hidden && call.arguments.is_empty())
+        .then(|| symbol_of(&member.object, scoping))
+        .flatten()
+}
+
 pub(super) fn text_read_by_new(call: &NewExpression<'_>, scoping: &Scoping) -> Option<SymbolId> {
     is_free(&call.callee, "String", scoping)
         .then(|| argument(&call.arguments, scoping))
@@ -123,17 +151,26 @@ fn mentions_hashing(source: &str) -> bool {
         .any(|name| untwist_core::text::contains(source, name))
 }
 
-pub(super) fn source_locks(program: &Program<'_>, scoping: &Scoping) -> Vec<SourceLock> {
+pub(super) fn source_locks(program: &Program<'_>, scoping: &Scoping) -> SourceLocks {
     if !mentions_hashing(program.source_text) {
+        return SourceLocks::default();
+    }
+    let facts = Facts::of(program, scoping);
+    SourceLocks {
+        stored: facts.stored_hashes(program.source_text),
+        may_hide_a_read: facts.may_hide_a_read(),
+        traced: facts
+            .with_hash_calls()
+            .map(|facts| traced_locks(program, &facts))
+            .unwrap_or_default(),
+    }
+}
+
+fn traced_locks(program: &Program<'_>, facts: &Facts<'_, '_>) -> Vec<SourceLock> {
+    if facts.hash_calls.is_empty() && !a_hash_reaches_a_text(program, facts) {
         return Vec::new();
     }
-    let Some(facts) = Facts::of(program, scoping) else {
-        return Vec::new();
-    };
-    if facts.hash_calls.is_empty() && !a_hash_reaches_a_text(program, &facts) {
-        return Vec::new();
-    }
-    let mut flow = Flow::new(&facts);
+    let mut flow = Flow::new(facts);
     flow.visit_program(program);
     let mut locks: Vec<SourceLock> = flow
         .tests()

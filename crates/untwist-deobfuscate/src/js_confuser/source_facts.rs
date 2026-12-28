@@ -1,15 +1,16 @@
 use oxc_ast::ast::*;
+use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
-use untwist_core::visit_js::{walk_js, VisitJs};
 
+use super::integrity_guard::{guard, Guard};
 use super::source_index::{Chains, Starts};
 use super::source_locks::{
-    symbol_of, text_key, text_read_by_call, text_read_by_new, text_read_by_sum,
-    texts_read_by_template, CODE_UNIT_READS, MAX_ROUNDS,
+    symbol_of, text_key, text_read_by_call, text_read_by_hidden_key, text_read_by_new,
+    text_read_by_sum, texts_read_by_template, StoredHash, CODE_UNIT_READS, MAX_ROUNDS,
 };
 
 struct FunctionFact {
@@ -59,9 +60,11 @@ pub(super) struct Facts<'s, 'a> {
     is_bound: Vec<bool>,
     params: Vec<Option<(usize, usize)>>,
     texts_read: Vec<SymbolId>,
+    hidden_reads: Vec<SymbolId>,
     calls: Vec<CallFact>,
     sites: Vec<CallSite>,
     code_unit_reads: Vec<u32>,
+    guards: Vec<Guard>,
     pub(super) values: Vec<ValueFact<'a>>,
     pub(super) hash_calls: Vec<HashCall>,
 }
@@ -103,7 +106,7 @@ pub(super) fn holder_of<'a>(
 }
 
 impl<'s, 'a> Facts<'s, 'a> {
-    pub(super) fn of(program: &Program<'a>, scoping: &'s Scoping) -> Option<Self> {
+    pub(super) fn of(program: &Program<'a>, scoping: &'s Scoping) -> Self {
         let mut facts = Self {
             scoping,
             functions: Vec::new(),
@@ -114,18 +117,47 @@ impl<'s, 'a> Facts<'s, 'a> {
             is_bound: vec![false; scoping.symbols_len()],
             params: vec![None; scoping.symbols_len()],
             texts_read: Vec::new(),
+            hidden_reads: Vec::new(),
             calls: Vec::new(),
             sites: Vec::new(),
             code_unit_reads: Vec::new(),
+            guards: Vec::new(),
             values: Vec::new(),
             hash_calls: Vec::new(),
         };
         FactScan { facts: &mut facts }.visit_program(program);
+        facts
+    }
+
+    pub(super) fn stored_hashes(&self, source: &str) -> Vec<StoredHash> {
+        self.guards
+            .iter()
+            .filter_map(|guard| {
+                let bound = self.bound.get(&guard.target)?;
+                let mut spans = bound.iter().map(|index| self.function_at(*index));
+                let checked = spans.find(|span| guard.passes(source, *span))?;
+                Some(StoredHash {
+                    test: guard.test,
+                    checked,
+                })
+            })
+            .collect()
+    }
+
+    pub(super) fn may_hide_a_read(&self) -> bool {
+        self.hidden_reads
+            .iter()
+            .any(|symbol| self.is_bound[symbol.index()])
+            || !self.reading_calls(&self.hidden_reads).is_empty()
+    }
+
+    pub(super) fn with_hash_calls(mut self) -> Option<Self> {
+        let facts = &mut self;
         let reads_a_function = facts
             .texts_read
             .iter()
             .any(|symbol| facts.is_bound[symbol.index()]);
-        let reading_calls = facts.reading_calls();
+        let reading_calls = facts.reading_calls(&facts.texts_read);
         if reading_calls.is_empty() && !reads_a_function {
             return None;
         }
@@ -135,7 +167,7 @@ impl<'s, 'a> Facts<'s, 'a> {
             .filter(|(callee, _)| facts.hashing(*callee))
             .map(|(_, call)| call)
             .collect();
-        (reads_a_function || !facts.hash_calls.is_empty()).then_some(facts)
+        (reads_a_function || !facts.hash_calls.is_empty()).then_some(self)
     }
 
     pub(super) fn function_at(&self, index: usize) -> Span {
@@ -245,9 +277,8 @@ impl<'s, 'a> Facts<'s, 'a> {
         bound.find(|function| read.contains(&(*function, at)))
     }
 
-    fn params_read(&self) -> FxHashSet<(usize, usize)> {
-        let mut read: FxHashSet<(usize, usize)> = self
-            .texts_read
+    fn params_read(&self, texts_read: &[SymbolId]) -> FxHashSet<(usize, usize)> {
+        let mut read: FxHashSet<(usize, usize)> = texts_read
             .iter()
             .filter_map(|symbol| self.params[symbol.index()])
             .collect();
@@ -277,8 +308,8 @@ impl<'s, 'a> Facts<'s, 'a> {
         read
     }
 
-    fn reading_calls(&self) -> Vec<(SymbolId, HashCall)> {
-        let read = self.params_read();
+    fn reading_calls(&self, texts_read: &[SymbolId]) -> Vec<(SymbolId, HashCall)> {
+        let read = self.params_read(texts_read);
         if read.is_empty() {
             return Vec::new();
         }
@@ -336,24 +367,13 @@ fn reads_code_units(it: &MemberExpression<'_>) -> bool {
 }
 
 impl<'a> VisitJs<'a> for FactScan<'_, '_, 'a> {
-    untwist_core::hooks!(
-        visit_function,
-        visit_arrow_function_expression,
-        visit_variable_declarator,
-        visit_assignment_expression,
-        visit_member_expression,
-        visit_call_expression,
-        visit_new_expression,
-        visit_binary_expression,
-        visit_template_literal,
-        visit_switch_statement
-    );
-
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         self.facts.enter(it.span, &it.params);
         if let Some(symbol) = it.id.as_ref().and_then(|id| id.symbol_id.get()) {
             self.facts.bind(symbol, self.facts.functions.len() - 1);
         }
+        let guard = guard(it, self.facts.scoping);
+        self.facts.guards.extend(guard);
         walk_js::walk_function(self, it, flags);
         self.facts.open.pop();
     }
@@ -393,7 +413,12 @@ impl<'a> VisitJs<'a> for FactScan<'_, '_, 'a> {
         let scoping = self.facts.scoping;
         match symbol_of(&it.callee, scoping) {
             Some(callee) => self.facts.call(it, callee),
-            None => self.facts.texts_read.extend(text_read_by_call(it, scoping)),
+            None => {
+                self.facts.texts_read.extend(text_read_by_call(it, scoping));
+                self.facts
+                    .hidden_reads
+                    .extend(text_read_by_hidden_key(it, scoping));
+            }
         }
         walk_js::walk_call_expression(self, it);
     }

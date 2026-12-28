@@ -4,7 +4,6 @@ use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
-use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
@@ -16,13 +15,15 @@ use untwist_core::semantic::{
 use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{const_to_expression, Const};
 
+use super::integrity_guard::{guard, hashed, symbol_of, text_of, without_sensitive, Guard};
 use super::names::{names, Names};
+use super::property_reach::HarmlessUses;
 use super::refs::{
     inside, judge_replaced, names_observed, scan, shared_elsewhere, Refs, FUNCTION_KEYS,
 };
-use super::source_locks::source_locks;
+use super::source_locks::{source_locks, SourceLock, SourceLocks, StoredHash};
 use super::templates::{
-    matches_integrity, matches_integrity_after_the_fallback, INTEGRITY_LENGTHS,
+    matches_integrity, matches_integrity_after_the_fallback, INTEGRITY_STATEMENTS,
 };
 use super::tokens::FIXED;
 use crate::pure_calls::literal_data;
@@ -30,7 +31,6 @@ use crate::pure_calls::literal_data;
 pub const PASS: &str = "remove-js-confuser-integrity";
 
 const MARK: &str = "|\\\\{|\\\\}|\\\\(|\\\\)|";
-const SENSITIVE: [char; 11] = [' ', '\n', ';', ',', '{', '}', '(', ')', '.', '[', ']'];
 const KEY_MENTIONS: usize = 2;
 
 static HASHED: Reliance = Reliance {
@@ -39,32 +39,21 @@ static HASHED: Reliance = Reliance {
 };
 
 #[derive(Default)]
+enum Look {
+    #[default]
+    First,
+    Again,
+    Settled,
+}
+
+#[derive(Default)]
 pub struct RemoveIntegrity {
-    settled: bool,
+    look: Look,
+    hidden: Vec<Span>,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(RemoveIntegrity::default())
-}
-
-pub(super) fn cyrb53(text: &str, seed: u32) -> f64 {
-    let mut h1: u32 = 0xdead_beef ^ seed;
-    let mut h2: u32 = 0x41c6_ce57 ^ seed;
-    for unit in text.encode_utf16() {
-        h1 = (h1 ^ u32::from(unit)).wrapping_mul(2_654_435_761);
-        h2 = (h2 ^ u32::from(unit)).wrapping_mul(1_597_334_677);
-    }
-    h1 = (h1 ^ (h1 >> 16)).wrapping_mul(2_246_822_507)
-        ^ (h2 ^ (h2 >> 13)).wrapping_mul(3_266_489_909);
-    h2 = (h2 ^ (h2 >> 16)).wrapping_mul(2_246_822_507)
-        ^ (h1 ^ (h1 >> 13)).wrapping_mul(3_266_489_909);
-    4_294_967_296.0 * f64::from(h2 & 0x001f_ffff) + f64::from(h1)
-}
-
-fn text_of(source: &str, span: Span) -> &str {
-    source
-        .get(span.start as usize..span.end as usize)
-        .unwrap_or("")
 }
 
 struct Region {
@@ -97,152 +86,42 @@ fn unread_fallback(run: &[Statement<'_>], scoping: &Scoping) -> Option<Span> {
     only_the_choice_reads_it.then(|| fallback.span())
 }
 
+fn helpers_from<'k, 'a>(body: &'k [Statement<'a>], index: usize) -> Option<&'k [Statement<'a>]> {
+    let rest = body.get(index..)?;
+    let (last, _) = rest
+        .iter()
+        .enumerate()
+        .filter(|(_, statement)| !matches!(statement, Statement::EmptyStatement(_)))
+        .nth(INTEGRITY_STATEMENTS - 1)?;
+    rest.get(..=last)
+}
+
 fn find_region(program: &Program<'_>, scoping: &Scoping, names: &Names) -> Option<Region> {
     let body = &program.body;
     for (index, statement) in body.iter().enumerate() {
         if !matches!(statement, Statement::FunctionDeclaration(_)) {
             continue;
         }
-        for length in INTEGRITY_LENGTHS {
-            let Some(run) = body.get(index..index + length) else {
-                continue;
-            };
-            let span = Span::new(run[0].span().start, run[length - 1].span().end);
-            let unmatched_fallback = match matches_integrity(run, names) {
-                true => None,
-                false if matches_integrity_after_the_fallback(run, names) => {
-                    Some(unread_fallback(run, scoping)?)
-                }
-                false => continue,
-            };
-            return Some(Region {
-                span,
-                statements: run.iter().map(GetSpan::span).collect(),
-                hash: function_symbol(&run[length - 1])?,
-                last_index: index + length - 1,
-                unmatched_fallback,
-            });
-        }
+        let Some(run) = helpers_from(body, index) else {
+            break;
+        };
+        let last = run.last()?;
+        let unmatched_fallback = match matches_integrity(run, names) {
+            true => None,
+            false if matches_integrity_after_the_fallback(run, names) => {
+                Some(unread_fallback(run, scoping)?)
+            }
+            false => continue,
+        };
+        return Some(Region {
+            span: Span::new(run.first()?.span().start, last.span().end),
+            statements: run.iter().map(GetSpan::span).collect(),
+            hash: function_symbol(last)?,
+            last_index: index + run.len() - 1,
+            unmatched_fallback,
+        });
     }
     None
-}
-
-struct Guard {
-    owner: SymbolId,
-    key: String,
-    cache: Span,
-    test: Span,
-    target: SymbolId,
-    seed: f64,
-    expected: f64,
-    local: SymbolId,
-}
-
-fn symbol_of(expr: &Expression<'_>, scoping: &Scoping) -> Option<SymbolId> {
-    match expr.without_parentheses() {
-        Expression::Identifier(id) => scoping.get_reference(id.reference_id.get()?).symbol_id(),
-        _ => None,
-    }
-}
-
-fn own_member<'k>(expr: &'k Expression<'_>, scoping: &Scoping) -> Option<(SymbolId, &'k str)> {
-    match expr.without_parentheses() {
-        Expression::StaticMemberExpression(member) => Some((
-            symbol_of(&member.object, scoping)?,
-            member.property.name.as_str(),
-        )),
-        _ => None,
-    }
-}
-
-fn cached_hash<'k, 'a>(
-    init: &'k Expression<'a>,
-    scoping: &Scoping,
-) -> Option<(SymbolId, &'k str, &'k CallExpression<'a>)> {
-    let Expression::LogicalExpression(logical) = init.without_parentheses() else {
-        return None;
-    };
-    if logical.operator != LogicalOperator::Or {
-        return None;
-    }
-    let (owner, key) = own_member(&logical.left, scoping)?;
-    let Expression::AssignmentExpression(assign) = logical.right.without_parentheses() else {
-        return None;
-    };
-    let AssignmentTarget::StaticMemberExpression(target) = &assign.left else {
-        return None;
-    };
-    let same_target =
-        symbol_of(&target.object, scoping) == Some(owner) && target.property.name.as_str() == key;
-    let Expression::CallExpression(call) = assign.right.without_parentheses() else {
-        return None;
-    };
-    (assign.operator == AssignmentOperator::Assign && same_target).then_some((owner, key, call))
-}
-
-fn plain_params<'k>(function: &'k Function<'_>) -> Option<Vec<&'k str>> {
-    if function.params.rest.is_some() {
-        return None;
-    }
-    function
-        .params
-        .items
-        .iter()
-        .map(|param| match (&param.pattern, &param.initializer) {
-            (BindingPattern::BindingIdentifier(id), None) => Some(id.name.as_str()),
-            _ => None,
-        })
-        .collect()
-}
-
-fn guard(function: &Function<'_>, hash: SymbolId, scoping: &Scoping) -> Option<Guard> {
-    let own = function.id.as_ref()?.symbol_id.get()?;
-    let params = plain_params(function)?;
-    let body = function.body.as_ref()?;
-    let [Statement::VariableDeclaration(cache), Statement::IfStatement(check)] =
-        body.statements.as_slice()
-    else {
-        return None;
-    };
-    let [declarator] = cache.declarations.as_slice() else {
-        return None;
-    };
-    let BindingPattern::BindingIdentifier(local) = &declarator.id else {
-        return None;
-    };
-    if params.contains(&local.name.as_str()) {
-        return None;
-    }
-    let (owner, key, call) = cached_hash(declarator.init.as_ref()?, scoping)?;
-    let [Argument::Identifier(target), Argument::NumericLiteral(seed)] = call.arguments.as_slice()
-    else {
-        return None;
-    };
-    let Expression::BinaryExpression(test) = check.test.without_parentheses() else {
-        return None;
-    };
-    let Expression::NumericLiteral(expected) = &test.right else {
-        return None;
-    };
-    let local = local.symbol_id.get()?;
-    let linked = owner == own
-        && symbol_of(&call.callee, scoping) == Some(hash)
-        && test.operator == BinaryOperator::StrictEquality
-        && symbol_of(&test.left, scoping) == Some(local);
-    linked.then(|| {
-        Some(Guard {
-            owner,
-            key: key.to_string(),
-            cache: cache.span,
-            test: test.span,
-            target: scoping
-                .get_reference(target.reference_id.get()?)
-                .symbol_id()?,
-            seed: seed.value,
-            expected: expected.value,
-            local,
-        })
-    })?
 }
 
 struct Guards<'s> {
@@ -256,7 +135,7 @@ impl<'a> VisitJs<'a> for Guards<'_> {
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
         if it.is_declaration() {
-            if let Some(found) = guard(it, self.hash, self.scoping) {
+            if let Some(found) = guard(it, self.scoping).filter(|found| found.hash == self.hash) {
                 self.found.push(found);
             }
         }
@@ -275,14 +154,6 @@ fn closed(refs: &Refs<'_>, scoping: &Scoping, region: &Region) -> bool {
             None => FIXED.contains(name) && !is_foreign_global(name),
             Some(symbol) => inside(region, scoping.symbol_span(symbol)),
         })
-}
-
-fn without_sensitive(text: &str) -> String {
-    text.chars().filter(|c| !SENSITIVE.contains(c)).collect()
-}
-
-fn hashed(source: &str, span: Span) -> String {
-    without_sensitive(text_of(source, span))
 }
 
 fn runs_no_code(statement: &Statement<'_>) -> bool {
@@ -369,8 +240,24 @@ struct CheckedText {
     verbatim: bool,
 }
 
+impl CheckedText {
+    fn judged_against(self, input: &str) -> Self {
+        let stripped = without_sensitive(input);
+        let read = if self.verbatim { input } else { &stripped };
+        match read.contains(self.text.as_str()) {
+            true => self,
+            false => Self {
+                text: NEVER_PRINTED.to_string(),
+                verbatim: false,
+                ..self
+            },
+        }
+    }
+}
+
 thread_local! {
     static KEPT_TEXTS: RefCell<Vec<CheckedText>> = const { RefCell::new(Vec::new()) };
+    static HIDDEN_READ: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub fn integrity_text_changed(output: &str) -> bool {
@@ -387,12 +274,32 @@ pub fn integrity_text_changed(output: &str) -> bool {
     })
 }
 
+pub fn look_after_decoding(program: &Program<'_>, scoping: &Scoping) {
+    let Some(input) = HIDDEN_READ.with(|hidden| hidden.borrow_mut().take()) else {
+        return;
+    };
+    let locks = source_locks(program, scoping).traced;
+    let checked = traced_texts(program.source_text, locks)
+        .into_iter()
+        .map(|checked| checked.judged_against(&input))
+        .collect();
+    keep_checked_texts(checked);
+}
+
 pub fn forget_kept_integrity() {
+    HIDDEN_READ.with(|hidden| drop(hidden.borrow_mut().take()));
     KEPT_TEXTS.with(|kept| drop(std::mem::take(&mut *kept.borrow_mut())));
 }
 
 fn keep_checked_texts(texts: Vec<CheckedText>) {
     KEPT_TEXTS.with(|kept| kept.borrow_mut().extend(texts));
+}
+
+fn forget_checked_texts(removed: &[Span]) {
+    KEPT_TEXTS.with(|kept| {
+        kept.borrow_mut()
+            .retain(|checked| !removed.contains(&checked.test));
+    });
 }
 
 fn unlisted_targets(program: &Program<'_>, scoping: &Scoping, found: &[Guard]) -> Vec<CheckedText> {
@@ -415,11 +322,10 @@ fn strips_sensitive(reader: &str) -> bool {
     STRIPPING_READS.iter().any(|read| reader.contains(read))
 }
 
-fn checked_texts(program: &Program<'_>, scoping: &Scoping) -> Vec<CheckedText> {
-    source_locks(program, scoping)
+fn traced_texts(source: &str, locks: Vec<SourceLock>) -> Vec<CheckedText> {
+    locks
         .into_iter()
         .map(|lock| {
-            let source = program.source_text;
             let strips = lock
                 .reader
                 .is_some_and(|reader| strips_sensitive(text_of(source, reader)));
@@ -435,25 +341,37 @@ fn checked_texts(program: &Program<'_>, scoping: &Scoping) -> Vec<CheckedText> {
         .collect()
 }
 
-struct Analysed {
-    plan: Result<Plan, &'static str>,
-    checked: Vec<CheckedText>,
+fn stored_texts(source: &str, stored: &[StoredHash]) -> Vec<CheckedText> {
+    stored
+        .iter()
+        .map(|stored| CheckedText {
+            test: stored.test,
+            text: hashed(source, stored.checked),
+            verbatim: false,
+        })
+        .collect()
 }
 
-fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analysed {
-    let mut checked = checked_texts(program, scoping);
-    if has_module_syntax(program) || !untwist_core::text::contains(program.source_text, MARK) {
-        return Analysed {
-            plan: Ok(Plan::default()),
-            checked,
-        };
+struct Analysed {
+    plan: Result<Plan, &'static str>,
+    unlisted: Vec<CheckedText>,
+}
+
+fn analyse(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    (nested_root, lane_trusts_the_cache): (bool, bool),
+) -> Analysed {
+    let nothing = || Analysed {
+        plan: Ok(Plan::default()),
+        unlisted: Vec::new(),
+    };
+    if has_module_syntax(program) {
+        return nothing();
     }
     let names = names(program, scoping);
     let Some(region) = find_region(program, scoping, &names) else {
-        return Analysed {
-            plan: Ok(Plan::default()),
-            checked,
-        };
+        return nothing();
     };
     let mut guards = Guards {
         scoping,
@@ -461,17 +379,21 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
         found: Vec::new(),
     };
     guards.visit_program(program);
-    checked.extend(unlisted_targets(program, scoping, &guards.found));
     Analysed {
-        plan: judge(program, scoping, nested_root, (&region, &guards.found)),
-        checked,
+        plan: judge(
+            program,
+            scoping,
+            (nested_root, lane_trusts_the_cache),
+            (&region, &guards.found),
+        ),
+        unlisted: unlisted_targets(program, scoping, &guards.found),
     }
 }
 
 fn judge(
     program: &Program<'_>,
     scoping: &Scoping,
-    nested_root: bool,
+    (nested_root, lane_trusts_the_cache): (bool, bool),
     (region, found_guards): (&Region, &[Guard]),
 ) -> Result<Plan, &'static str> {
     let refs = scan(program, scoping);
@@ -500,6 +422,7 @@ fn judge(
     {
         return Err("code before its hash functions may call a checked function");
     }
+    let uses = (!lane_trusts_the_cache).then(|| HarmlessUses::of(program));
     let functions = function_spans(program, scoping);
     let mut plan = Plan::default();
     for found in found_guards {
@@ -511,14 +434,12 @@ fn judge(
         };
         let target_uses_inside = refs.of(found.target).iter().all(|r| inside(*owner, r.span));
         let mentions = program.source_text.matches(found.key.as_str()).count();
-        let cyrb_seed =
-            found.seed.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&found.seed);
         if FUNCTION_KEYS.contains(&found.key.as_str()) {
             return Err("a cache key is a property functions already have");
         }
         if !target_uses_inside
             || mentions != KEY_MENTIONS
-            || !cyrb_seed
+            || !found.has_a_cyrb_seed()
             || refs.of(found.local).len() != 1
             || !refs.declared_once(found.local, scoping)
         {
@@ -527,8 +448,16 @@ fn judge(
         if !refs.stable(found.target, scoping) || !refs.stable(found.owner, scoping) {
             return Err("a checked function is reassigned");
         }
-        if cyrb53(&hashed(program.source_text, *target), found.seed as u32) != found.expected {
+        if !found.passes(program.source_text, *target) {
             return Err("a checked function's source text does not hash to its expected value, so the check fails on the input");
+        }
+        if uses
+            .as_ref()
+            .is_some_and(|uses| !uses.only_call(&refs, found, *owner))
+        {
+            return Err(
+                "code outside a guard may reach the property the guard caches its hash under",
+            );
         }
         plan.tests.push(found.test);
         plan.caches.push(found.cache);
@@ -570,18 +499,65 @@ impl<'a> Pass<'a> for RemoveIntegrity {
     }
 
     fn enter_program(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
-        if self.settled {
-            return;
+        match self.look {
+            Look::First => self.look_first(program, cx),
+            Look::Again => self.look_again(program, cx),
+            Look::Settled => {}
         }
-        self.settled = true;
-        let Analysed { plan, checked } = analyse(program, cx.scoping(), cx.opts.nested_root);
-        let removed = remove_checks(plan, program, cx);
-        keep_checked_texts(
-            checked
-                .into_iter()
-                .filter(|checked| !removed.contains(&checked.test))
-                .collect(),
+    }
+}
+
+impl RemoveIntegrity {
+    fn look_first<'a>(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        let source = program.source_text;
+        let SourceLocks {
+            traced,
+            stored,
+            may_hide_a_read,
+        } = source_locks(program, cx.scoping());
+        if may_hide_a_read {
+            HIDDEN_READ.with(|hidden| {
+                hidden
+                    .borrow_mut()
+                    .get_or_insert_with(|| source.to_string());
+            });
+        }
+        let mut checked = traced_texts(source, traced);
+        checked.extend(stored_texts(source, &stored));
+        let removed = match !stored.is_empty() || untwist_core::text::contains(source, MARK) {
+            true => {
+                let Analysed { plan, unlisted } = analyse(
+                    program,
+                    cx.scoping(),
+                    (cx.opts.nested_root, cx.opts.unsafe_transforms),
+                );
+                checked.extend(unlisted);
+                remove_checks(plan, program, cx)
+            }
+            false => Vec::new(),
+        };
+        keep_checked_texts(checked);
+        self.hidden = stored.into_iter().map(|stored| stored.test).collect();
+        self.wait_for(&removed);
+    }
+
+    fn look_again<'a>(&mut self, program: &mut Program<'a>, cx: &mut Cx<'a, '_>) {
+        let Analysed { plan, .. } = analyse(
+            program,
+            cx.scoping(),
+            (cx.opts.nested_root, cx.opts.unsafe_transforms),
         );
+        let removed = remove_checks(plan, program, cx);
+        self.wait_for(&removed);
+    }
+
+    fn wait_for(&mut self, removed: &[Span]) {
+        forget_checked_texts(removed);
+        self.hidden.retain(|test| !removed.contains(test));
+        self.look = match self.hidden.is_empty() {
+            true => Look::Settled,
+            false => Look::Again,
+        };
     }
 }
 
@@ -662,17 +638,4 @@ fn remove_checks<'a>(
         cx.note(format!("{} js-confuser integrity check(s) removed: each checked function's source text hashes to its expected value, so the check passes on the input", plan.tests.len()), None);
     }
     plan.tests
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cyrb53_matches_js_confuser() {
-        let source =
-            "function __p_1lka(first,second){return function(value){return second(first(value))}}";
-        let text = hashed(source, Span::new(0, source.len() as u32));
-        assert_eq!(cyrb53(&text, 8_843_169), 1_724_188_293_286_704.0);
-    }
 }

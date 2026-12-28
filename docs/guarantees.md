@@ -138,6 +138,11 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
   (`function pick(i) { return words[i]; }`) ([deobfuscate](known-divergences/deobfuscate.md));
 - no read of a function's caller or arguments reaches a bundled module's function, so sloppy
   bundles are split; inputs given beside a bundle are the files its relative imports load;
+- no code outside a js-confuser `lock.integrity` check reads, lists or sets the property the check
+  caches its hash under on the function it guards, so the check is removed although the function is
+  used other than called: with `function greet() { var h = greet.pyRM7J || (greet.pyRM7J = hash(…)); … }`,
+  a later `console.log(Object.keys(greet).length)` prints `0` where the input prints `1`, and
+  `greet["pyR" + "M7J"] = 5` before the first call no longer sets the check off;
 - no code reads the RegExp legacy statics after a removed self-defending callback would have
   changed them;
 - a top-level `var` of a whole-program eval layer may become a script binding

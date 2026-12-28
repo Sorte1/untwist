@@ -3,14 +3,8 @@ use untwist_testing::js_files_in;
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const UNPROVEN: &str = "strings";
-const SAMPLES: [&str; 6] = [
-    "control",
-    "functions",
-    "mixed",
-    "objects",
-    "greeting",
-    "numbers",
-];
+const PASSED_AS_A_VALUE: &str = "control";
+const SAMPLES: [&str; 5] = ["functions", "mixed", "objects", "greeting", "numbers"];
 const HANG: &str = "else{while(true){}}";
 const THROW: &str = "else{throw new Error('changed')}";
 const FALLBACK: &str = "MathImulPolyfill";
@@ -128,6 +122,14 @@ fn a_lock_whose_built_ins_are_not_proven_stays_in_the_default_lane() {
 }
 
 #[test]
+fn a_lock_on_a_function_that_is_passed_as_a_value_stays_in_the_default_lane() {
+    let source = flattened(PASSED_AS_A_VALUE);
+    assert_eq!(default_lane(&source), source);
+    assert!(!holds_the_lock(&unsafe_lane(&source)));
+    assert_like_node(&[(PASSED_AS_A_VALUE.to_string(), source)], &LANES);
+}
+
+#[test]
 fn a_fallback_that_code_can_see_or_run_keeps_the_lock() {
     let rows = fallback_seen_otherwise();
     for (label, source) in &rows {
@@ -155,8 +157,7 @@ fn a_fallback_read_through_the_global_object_keeps_the_lock() {
     }
 }
 
-#[test]
-fn a_replaced_built_in_keeps_the_lock_in_the_default_lane() {
+fn built_ins_replaced() -> Vec<(String, String)> {
     let source = throwing();
     let broken = source.replacen(
         &format!("function {FALLBACK}(opA,opB){{"),
@@ -164,7 +165,7 @@ fn a_replaced_built_in_keeps_the_lock_in_the_default_lane() {
         1,
     );
     assert_ne!(broken, source);
-    let rows = vec![
+    vec![
         (
             "missing".to_string(),
             format!("Math.imul=undefined;{broken}"),
@@ -177,8 +178,19 @@ fn a_replaced_built_in_keeps_the_lock_in_the_default_lane() {
             "through an alias".to_string(),
             format!("var m=Math;m['im'+'ul']=null;{broken}"),
         ),
-    ];
-    assert_like_node(&rows, &LANES[..1]);
+    ]
+}
+
+#[test]
+fn a_replaced_built_in_keeps_the_lock_in_both_lanes() {
+    let rows = built_ins_replaced();
+    for (label, source) in &rows {
+        for (lane, transform) in LANES {
+            let code = transform(source);
+            assert!(holds_the_lock(&code), "{label} ({lane}):\n{code}");
+        }
+    }
+    assert_like_node(&rows, &LANES);
 }
 
 #[test]
