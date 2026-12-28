@@ -2,6 +2,7 @@ use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
 
 const ROWS: &str = include_str!("data/decoder_state_name_rows.txt");
+const TIMERS_THAT_RUN_TEXT: &str = r#"for(const n of ["setTimeout","setInterval"]){const real=globalThis[n];globalThis[n]=(run,...rest)=>real(typeof run==="string"?()=>(0,eval)(run):run,...rest);}"#;
 
 fn rows(prefix: &str) -> Vec<(String, String)> {
     let found: Vec<_> = ROWS
@@ -68,5 +69,38 @@ fn decoders_with_mixed_names_print_what_the_program_prints() {
         &rows("premise-"),
         &in_both[..1],
     ));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_decoder_that_a_text_run_as_code_may_reach_is_kept() {
+    let decoded = labels(rows("text-"), |source| !keeps_the_array(source, true));
+    assert!(decoded.is_empty(), "{decoded:#?}");
+}
+
+#[test]
+fn a_text_run_as_code_still_reaches_the_decoder_in_a_script() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let in_a_page = |program: &str| {
+        let page = format!("{TIMERS_THAT_RUN_TEXT}{program}");
+        node_rows::printed(&node, dir.path(), &page).expect("the program finishes")
+    };
+    let mut wrong = Vec::new();
+    for (label, source) in rows("text-") {
+        let before = in_a_page(&source);
+        assert!(
+            before.ends_with("olleh\ndlrow olleh\nexit 0\n--\n"),
+            "{label}: {before}"
+        );
+        for unsafe_transforms in [false, true] {
+            let after = in_a_page(&lane(&source, unsafe_transforms));
+            if after != before {
+                wrong.push(format!("{label} (unsafe: {unsafe_transforms}): {after}"));
+            }
+        }
+    }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
