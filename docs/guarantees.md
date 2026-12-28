@@ -132,9 +132,10 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
   function or direct `eval` overwrites a decoder alias, wrapper or decoder argument through
   Annex B hoisting;
 - no other module calls an exported function of an obfuscated module before that module's own
-  top-level code has finished (a circular import can). This covers only recognised string-decoder
-  machinery: the decoder, its aliases, the string array and its rotator
-  ([deobfuscate](known-divergences/deobfuscate.md));
+  top-level code has finished (a circular import can). This covers only string-decoder
+  machinery: the decoder, wrappers around it, aliases of either, an object that holds the decoder,
+  the string array and its rotator, and ordinary code of the same shape
+  (`function pick(i) { return words[i]; }`) ([deobfuscate](known-divergences/deobfuscate.md));
 - no read of a function's caller or arguments reaches a bundled module's function, so sloppy
   bundles are split; inputs given beside a bundle are the files its relative imports load;
 - no code reads the RegExp legacy statics after a removed self-defending callback would have
@@ -395,7 +396,7 @@ here is not in a catalogue.
 - `SIMPLE_ARRAY_NAME_OBSERVED`: code may list the global object's names, so the declaration was kept and only its reads inlined.
 - `LEGACY_ARRAY_REACHED`: an old-style string array may be reached by name through the global object, `with` or direct eval. `--unsafe` assumes no code observes the machinery that way.
 - `LEGACY_ARRAY_SHARED_GLOBAL`: another input of the run may reach the old-style array. Give the input on its own if the files do not share a page.
-- `LEGACY_DECODER_BEFORE_ARRAY`: code that may call the decoder runs before the array is declared.
+- `LEGACY_DECODER_BEFORE_ARRAY`: code that may call the decoder, such as an imported file, runs before the array is declared.
 - `LEGACY_ROTATOR_AFTER_CODE`: code that runs before the rotator may replace the array methods it uses.
 - `STRING_ARRAY_ESCAPES`: the array is reachable from code other than its decoders and rotator, which may change it.
 - `STRING_ARRAY_DECLARED_UNDEFINED`: an entry reads an `undefined` that a scope, `with` or direct eval may supply.

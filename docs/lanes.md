@@ -93,7 +93,9 @@ Annex B hoisting, and no direct `eval` redeclares one in its own scope (`var d =
 `var d = dec; eval("function d() {}"); d(1)` are each decoded as a call of `dec`). No other
 module calls an exported function of an obfuscated module before that module's own top-level code
 has finished, as a file it imports can do when it imports the module back. This is assumed only for
-recognised string-decoder machinery: the decoder, its aliases, the string array and its rotator. An
+string-decoder machinery: the decoder, wrappers around it, aliases of either, an object that holds the
+decoder, the string array and its rotator. Ordinary code of the same shape, an array read by a function
+that returns the element at its argument (`function pick(i) { return words[i]; }`), counts as such an array. An
 early call that reads an alias throws in the input, and one that runs before the rotator gets
 another string; the output returns the decoded string. The default lane keeps the machinery there
 ([deobfuscate](known-divergences/deobfuscate.md)). No code reads the RegExp legacy statics (`RegExp.$1`, `lastMatch`, `input`, ...) after a removed self-defending callback's regexp searches would have changed them; the default lane keeps the block when the program may read them. A few passes that rest on

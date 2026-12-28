@@ -16,6 +16,7 @@ use untwist_core::ast_util::respan::SYNTHETIC_BASE;
 use untwist_core::ast_util::search::statements_at;
 use untwist_core::parse::{has_error, parse_with, SourceType};
 use untwist_core::pass::Cx;
+use untwist_core::semantic::importers::called_by_importers;
 use untwist_core::semantic::is_shared_global;
 
 use super::array_declaration;
@@ -32,7 +33,7 @@ use crate::array_rotator::push_shift_target;
 use crate::calls::agnostic::{global_reach, ReachWatch};
 use crate::decoded::syntactic_global_reach;
 use crate::legacy_reach;
-use crate::mutants::legacy_array_guards_dropped;
+use crate::mutants::{legacy_array_guards_dropped, legacy_array_imports_trusted};
 use crate::notes;
 use crate::stamp::{declaration_symbol, string_array_unit, DynamicScopes};
 
@@ -668,6 +669,11 @@ fn runs_code_before(body: &[Statement<'_>], index: usize) -> bool {
     })
 }
 
+fn importers_may_read(program: &Program<'_>, scoping: &Scoping, array: SymbolId) -> bool {
+    !legacy_array_imports_trusted()
+        && called_by_importers(&program.body, scoping).is_none_or(|named| named.contains(&array))
+}
+
 fn reached_by_name(program: &Program<'_>, cx: &Cx<'_, '_>, legacy: &Legacy) -> Option<Span> {
     let scoping = cx.scoping();
     let script = !cx.opts.nested_root && !untwist_core::semantic::has_module_syntax(program);
@@ -717,7 +723,9 @@ fn refusal(
         }
         *deferred = true;
     }
-    if legacy.hoisted && legacy.body_code_before {
+    let read_early = legacy.body_code_before
+        || (!cx.opts.unsafe_transforms && importers_may_read(program, scoping, legacy.symbol));
+    if legacy.hoisted && read_early {
         return Some((notes::LEGACY_DECODER_BEFORE_ARRAY.to_string(), statement));
     }
     let rotator = legacy.rotator.filter(|(_, count)| *count > 0);

@@ -119,7 +119,7 @@ impl<'s> Scan<'s> {
         walk.visit_program(program);
         walk.0
             .finish()
-            .map(|order| order.with_reentry(program, scoping))
+            .and_then(|order| order.with_reentry(program, scoping))
     }
 
     pub(super) fn run_with<'a, M: Member<'a>>(
@@ -134,7 +134,7 @@ impl<'s> Scan<'s> {
         (
             first
                 .finish()
-                .map(|order| order.with_reentry(program, scoping)),
+                .and_then(|order| order.with_reentry(program, scoping)),
             second,
         )
     }

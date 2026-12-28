@@ -10,6 +10,8 @@ try { seen = show(1); } catch (e) { seen = `${e.name}: ${e.message}`; }
 console.log("early", seen);
 export const other = "partner";
 "#;
+pub const QUIET_PARTNER: &str = "export const other = \"partner\";\n";
+const ARRAY_ROWS: &str = include_str!("../data/early_array_read_rows.txt");
 const ROWS: &str = include_str!("../data/early_object_read_rows.txt");
 
 pub fn lane(source: &str, unsafe_transforms: bool) -> String {
@@ -39,6 +41,13 @@ pub fn rows(prefix: &str) -> Vec<(&'static str, String)> {
         .filter_map(|line| line.split_once('|'))
         .filter(|(label, _)| label.starts_with(prefix))
         .map(|(label, program)| (label, format!("{program}\n{IMPORT}")))
+        .collect()
+}
+
+pub fn array_rows() -> Vec<(&'static str, &'static str)> {
+    ARRAY_ROWS
+        .lines()
+        .filter_map(|line| line.split_once('|'))
         .collect()
 }
 

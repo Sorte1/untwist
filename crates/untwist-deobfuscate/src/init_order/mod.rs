@@ -19,7 +19,7 @@ use crate::fused::Member;
 
 use crate::mutants::early_read_guards_dropped;
 use crate::notes;
-use importers::EarlyReads;
+use importers::early_reads;
 use tables::{at, id, some, Site, Sites, SpanSlots};
 
 pub use kept::{audit_orders_for_tests, clear_kept_order, pass_done};
@@ -77,7 +77,7 @@ pub struct InitOrder {
     values: Vec<FunctionValue>,
     hazard: bool,
     reentrant: bool,
-    early_reads: EarlyReads,
+    early_reads: FxHashSet<u32>,
     exhausted: Cell<usize>,
     requested: ScanLengths,
 }
@@ -136,7 +136,7 @@ impl DeclarationSlot {
 }
 
 impl InitOrder {
-    fn with_reentry(mut self, program: &Program<'_>, scoping: &Scoping) -> Self {
+    fn with_reentry(mut self, program: &Program<'_>, scoping: &Scoping) -> Option<Self> {
         let declarations = || {
             program
                 .body
@@ -161,9 +161,9 @@ impl InitOrder {
                 )
             });
         if self.reentrant && !with_observes() {
-            self.early_reads = EarlyReads::of(program, scoping, &self.sites);
+            self.early_reads = early_reads(program, scoping, &self.sites)?;
         }
-        self
+        Some(self)
     }
 
     pub fn budget_exhausted(&self) -> usize {
