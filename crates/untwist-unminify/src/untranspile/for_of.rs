@@ -6,6 +6,7 @@ use oxc_span::SPAN;
 use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
+use untwist_core::ast_util::statements::unlabelled;
 use untwist_core::pass::Cx;
 
 use super::identify::{resolved, Table};
@@ -88,13 +89,6 @@ pub(super) fn resolved_id(id: &IdentifierReference<'_>, scoping: &Scoping) -> Op
 
 fn finally_closes(block: &BlockStatement<'_>, iterator: SymbolId, scoping: &Scoping) -> bool {
     only_expression(block).is_some_and(|expression| bare_call(expression, iterator, "f", scoping))
-}
-
-pub(super) fn unlabelled<'k, 'a>(statement: &'k Statement<'a>) -> &'k Statement<'a> {
-    match statement {
-        Statement::LabeledStatement(labelled) => unlabelled(&labelled.body),
-        other => other,
-    }
 }
 
 pub(super) fn unlabelled_mut<'k, 'a>(statement: &'k mut Statement<'a>) -> &'k mut Statement<'a> {

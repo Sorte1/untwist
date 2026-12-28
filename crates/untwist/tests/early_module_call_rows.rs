@@ -1,7 +1,8 @@
-use std::path::Path;
+#[path = "common/circular.rs"]
+#[allow(dead_code)]
+mod circular;
 
-use untwist::{Options, Pipeline};
-use untwist_testing::node::run;
+use circular::{lane, printed};
 use untwist_testing::node_rows::node_or_skip;
 
 const DECODER: &str = r#"function decoder(index) { index = index - 0; const words = table(); return words[index]; }
@@ -89,28 +90,6 @@ fn beside_the_decoder(declared: &str, shown: &str) -> String {
     format!(
         "{DECODER}const alias = decoder;\n{declared}\n{IMPORT}export function show() {{ return {shown}; }}\nconsole.log(alias(3), show(), partner);\n"
     )
-}
-
-fn lane(source: &str, unsafe_transforms: bool) -> String {
-    Pipeline::new(Options {
-        unsafe_transforms,
-        ..Options::default()
-    })
-    .run(source)
-    .code()
-    .to_string()
-}
-
-fn printed(node: &Path, main: &str, others: &[(&str, &str)]) -> String {
-    let dir = tempfile::tempdir().unwrap();
-    for (name, text) in others {
-        std::fs::write(dir.path().join(name), text).unwrap();
-    }
-    let path = dir.path().join("main.mjs");
-    std::fs::write(&path, main).unwrap();
-    let seen = run(node, &path).unwrap().expect("the program finishes");
-    assert_eq!(seen.exit, Some(0), "{main}\n{}", seen.stderr);
-    seen.stdout
 }
 
 fn calls_left(code: &str) -> usize {

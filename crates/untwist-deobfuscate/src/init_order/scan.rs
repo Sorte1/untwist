@@ -114,9 +114,12 @@ impl<'s> Scan<'s> {
     }
 
     pub(super) fn run(self, program: &Program<'_>) -> Option<InitOrder> {
+        let scoping = self.scoping;
         let mut walk = Walk(self);
         walk.visit_program(program);
-        walk.0.finish().map(|order| order.with_reentry(program))
+        walk.0
+            .finish()
+            .map(|order| order.with_reentry(program, scoping))
     }
 
     pub(super) fn run_with<'a, M: Member<'a>>(
@@ -124,11 +127,14 @@ impl<'s> Scan<'s> {
         program: &Program<'a>,
         other: M,
     ) -> (Option<InitOrder>, M) {
+        let scoping = self.scoping;
         let mut walk = Walk(Fused::new(self, other));
         walk.visit_program(program);
         let Fused { first, second, .. } = walk.0;
         (
-            first.finish().map(|order| order.with_reentry(program)),
+            first
+                .finish()
+                .map(|order| order.with_reentry(program, scoping)),
             second,
         )
     }

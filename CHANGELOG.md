@@ -49,6 +49,10 @@ Output that did not run like the input, `--unsafe`:
 - An assignment inside a branch to a wrapper function or to an object of obfuscator code is kept
   when a variable outside has the same name. Before, the declaration was removed, the assignment then went to
   the outer variable, and both could disappear although the assignment runs.
+- In an ES module that imports another file, an object, an array or a control-flow object that an exported
+  function reads is no longer replaced by its values, and a variable passed to the string decoder stays.
+  With a circular import the other file can call that function before the variable has its value, and the
+  output returned a result where the input throws an error. Strings are still decoded.
 
 Output that did not run like the input, default lane:
 

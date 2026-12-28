@@ -5,6 +5,7 @@ use oxc_syntax::operator::{AssignmentOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashSet;
+use untwist_core::semantic::importers::called_by_importers;
 use untwist_core::semantic::{other_inputs_given, top_level_is_local};
 
 use super::identify;
@@ -244,7 +245,7 @@ impl Gather<'_> {
             self.trust.settled.extend(late);
         }
         if root == Root::Module && !self.trust.settled.is_empty() {
-            match late::called_by_importers(statements, self.scoping) {
+            match called_by_importers(statements, self.scoping) {
                 Some(called) => self.trust.settled.retain(|symbol| !called.contains(symbol)),
                 None => self.trust.settled.clear(),
             }

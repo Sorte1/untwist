@@ -607,3 +607,14 @@ pub fn keep_escaped_objects_for_tests(on: bool) {
 pub(crate) fn escaped_objects_kept() -> bool {
     ESCAPED_OBJECTS_KEPT.load(Ordering::Relaxed)
 }
+
+static IMPORTER_READS_TRUSTED: AtomicBool = AtomicBool::new(false);
+
+#[doc(hidden)]
+pub fn trust_reads_by_importers_for_tests(on: bool) {
+    IMPORTER_READS_TRUSTED.store(on, Ordering::SeqCst);
+}
+
+pub(crate) fn importer_reads_trusted() -> bool {
+    IMPORTER_READS_TRUSTED.load(Ordering::Relaxed)
+}
