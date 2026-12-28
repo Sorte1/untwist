@@ -53,6 +53,10 @@ Output that did not run like the input, `--unsafe`:
 - A variable passed to the string decoder is no longer replaced by a value from an assignment that may not
   run, as in `x = 5; c && (x = 6); decode(x)`. Before, the output printed the string for 6 also when `c`
   is false.
+- A call to a wrapper around the string decoder now stays when removing it could change the result: when the
+  wrapper has two parameters with the same name, or a default or rest parameter, when an argument assigns to
+  a name that does not take the value (`w(1, NaN = 6)`), and when an argument uses `in` or `instanceof`. A function
+  that is called where it is written is also kept when an argument reads a name that may not exist.
 
 Output that did not run like the input, default lane:
 

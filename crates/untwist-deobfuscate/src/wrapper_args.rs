@@ -8,6 +8,7 @@ use untwist_core::ast_util::inline::{param_names, returned_expression};
 
 use crate::call_checks::is_under_with;
 use crate::primitive_names::{is_stable, PrimitiveNames};
+use crate::wrapper_declared::ALWAYS_DECLARED;
 
 const UNDEFINED: &str = "undefined";
 const FORWARDED_CALLS: usize = 1;
@@ -287,11 +288,28 @@ impl<'s> SiteView<'s> {
     }
 
     pub fn is_plain_local(&self, id: &IdentifierReference<'_>) -> bool {
+        self.writable_variable(id)
+            .is_some_and(|symbol| !self.is_script_variable(symbol))
+    }
+
+    pub fn takes_a_write(&self, id: &IdentifierReference<'_>) -> bool {
+        self.writable_variable(id).is_some_and(|symbol| {
+            !(self.is_script_variable(symbol) && ALWAYS_DECLARED.contains(&id.name.as_str()))
+        })
+    }
+
+    fn is_script_variable(&self, symbol: SymbolId) -> bool {
+        self.scoping
+            .symbol_flags(symbol)
+            .contains(SymbolFlags::FunctionScopedVariable)
+            && self.scoping.symbol_scope_id(symbol) == self.scoping.root_scope_id()
+    }
+
+    fn writable_variable(&self, id: &IdentifierReference<'_>) -> Option<SymbolId> {
         let Binding::Bound(symbol) = self.binding(id) else {
-            return false;
+            return None;
         };
         let flags = self.scoping.symbol_flags(symbol);
-        let scope = self.scoping.symbol_scope_id(symbol);
         let is_variable = flags
             .intersects(SymbolFlags::FunctionScopedVariable | SymbolFlags::BlockScopedVariable);
         let is_fixed = flags.intersects(
@@ -301,9 +319,7 @@ impl<'s> SiteView<'s> {
                 | SymbolFlags::Import
                 | SymbolFlags::CatchVariable,
         );
-        let is_global = flags.contains(SymbolFlags::FunctionScopedVariable)
-            && scope == self.scoping.root_scope_id();
-        is_variable && !is_fixed && !is_global
+        (is_variable && !is_fixed).then_some(symbol)
     }
 
     fn is_hoisted(&self, symbol: SymbolId) -> bool {

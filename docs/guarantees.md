@@ -471,6 +471,8 @@ here is not in a catalogue.
 - `WRAPPER_NESTED_FUNCTION`: the wrapper returns a call holding a function or class whose bindings substitution would capture.
 - `WRAPPER_SITE_SCOPED_ARGUMENT`: an argument holds a function or class the substituted copy cannot carry.
 - `WRAPPER_SITE_UNDECLARED_ARGUMENT`: an argument reads an undeclared name, whose ReferenceError substitution may drop.
+- `WRAPPER_SITE_OBJECT_TEST`: an argument uses `in` or `instanceof`, which can throw or run code.
+- `WRAPPER_SITE_IGNORED_WRITE`: an argument assigns to a name that may not take the value, such as `NaN` or a function expression's own name.
 - `WRAPPER_SITE_IMPURE_ARGUMENT`: an argument has side effects that substitution would repeat, drop or reorder.
 - `WRAPPER_BODY_NOT_SELF_CONTAINED`: the wrapper reads more than its parameters and the machinery.
 - `WRAPPER_BINDING_UNSTABLE`: the wrapper's binding is written again or reachable from outside its block.

@@ -280,7 +280,10 @@
   forwards to. A site whose arguments still contain an unresolved wrapper call is deferred, so
   nested wrappers keep flattening across iterations. The reference deobfuscator substitutes
   regardless, so `w(i++, 0)` leaves `i` at 2 where the program leaves it at 1. `--unsafe` keeps
-  the earlier rule, except that a site whose substituted argument reads a name no declaration
+  the earlier rule for the arguments of plain wrappers. It also refuses a wrapper that is not plain, a
+  site with `in` or `instanceof` in an argument, and a site that writes to anything but a variable that
+  takes the value (not a `const`, a function's or class's name, an undeclared name, or a top-level
+  `NaN`, `undefined` or `Infinity`). A site whose substituted argument reads a name no declaration
   binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`), or reads a `let`,
   `const` or `class` binding (`typeof` included) unless the read follows the end of the declaration
   in the function body or program that declares it, or reads a parameter from inside the

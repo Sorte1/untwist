@@ -125,6 +125,31 @@ impl<'p> untwist_core::visit_js::VisitJs<'p> for Access<'p> {
     }
 }
 
+struct WriteTargets<'v> {
+    view: &'v SiteView<'v>,
+    ignored: bool,
+}
+
+impl<'a> VisitJs<'a> for WriteTargets<'_> {
+    fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
+        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(target) = it {
+            self.ignored |= !self.view.takes_a_write(target);
+        }
+        walk_js::walk_simple_assignment_target(self, it);
+    }
+}
+
+pub fn every_write_is_kept(arguments: &AVec<'_, Argument<'_>>, view: &SiteView<'_>) -> bool {
+    let mut targets = WriteTargets {
+        view,
+        ignored: false,
+    };
+    for argument in arguments {
+        targets.visit_argument(argument);
+    }
+    !targets.ignored
+}
+
 fn is_constant(expr: &Expression<'_>) -> bool {
     match expr.without_parentheses() {
         Expression::NumericLiteral(_)
