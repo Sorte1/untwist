@@ -39,6 +39,9 @@ Output that did not run like the input, both lanes:
 - An assignment in a default value of a destructuring assignment, as in `({ q = (x = 6) } = o)`, only runs when
   `o.q` is `undefined`. A variable passed to the string decoder is no longer replaced by the value of such an
   assignment.
+- A function in strict code that is handed on as such a default value, as in `({ q = callback } = o)`, can be called
+  with the global object as `this`. Untwist now takes this into account before it trusts that the program does
+  not replace built-in functions.
 
 Output that did not run like the input, `--unsafe`:
 

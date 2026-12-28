@@ -441,6 +441,16 @@ impl<'a> VisitJs<'a> for Escapes<'_> {
         walk_js::walk_assignment_target_with_default(self, it);
     }
 
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        it: &AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        if let Some(init) = &it.init {
+            self.escapes(init);
+        }
+        walk_js::walk_assignment_target_property_identifier(self, it);
+    }
+
     fn visit_export_default_declaration(&mut self, it: &ExportDefaultDeclaration<'a>) {
         match &it.declaration {
             ExportDefaultDeclarationKind::FunctionDeclaration(function) => {
