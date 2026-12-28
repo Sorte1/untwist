@@ -36,6 +36,9 @@ Output that did not run like the input, both lanes:
 - In an ES module that imports another file, a helper `var` such as `__spreadArray` stays when an exported
   function uses it. With a circular import the other file can call that function before the helper has its
   value, and the output returned a result where the input throws a `TypeError`.
+- An assignment in a default value of a destructuring assignment, as in `({ q = (x = 6) } = o)`, only runs when
+  `o.q` is `undefined`. A variable passed to the string decoder is no longer replaced by the value of such an
+  assignment.
 
 Output that did not run like the input, `--unsafe`:
 
