@@ -1,6 +1,6 @@
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentExpression, AssignmentOperator, Class, Expression, Function,
-    IdentifierReference, IfStatement, MemberExpression, Statement, ThisExpression,
+    IdentifierReference, MemberExpression, Statement, ThisExpression,
 };
 use oxc_span::Span;
 use oxc_syntax::scope::ScopeFlags;
@@ -71,7 +71,7 @@ impl<'c, 'a> Uses<'c, 'a> {
         let [write] = &gate.writes[..] else {
             return;
         };
-        if self.is_ready(gate.region) && write.held == Held::True {
+        if self.is_ready(gate.region) && gate.only_writes && write.held == Held::True {
             self.explained += 2;
             self.once.push(gate);
         }
@@ -107,7 +107,6 @@ impl<'c, 'a> Uses<'c, 'a> {
     fn note_expression(&mut self, it: &Expression<'a>) {
         match it {
             Expression::CallExpression(node) => self.note_call(&node.callee),
-            Expression::LogicalExpression(node) => self.note_once(self.own.gate_of_and(node)),
             other => self.note_entry(other.as_member_expression(), false),
         }
     }
@@ -117,7 +116,6 @@ impl<'a> VisitJs<'a> for Uses<'_, 'a> {
     untwist_core::hooks!(
         visit_expression,
         visit_statement,
-        visit_if_statement,
         visit_assignment_expression,
         visit_function,
         visit_arrow_function_expression,
@@ -134,12 +132,10 @@ impl<'a> VisitJs<'a> for Uses<'_, 'a> {
     }
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
-        stack::maybe_grow_dyn(&mut || walk_js::walk_statement(self, it));
-    }
-
-    fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
-        self.note_once(self.own.gate_of_if(it));
-        walk_js::walk_if_statement(self, it);
+        stack::maybe_grow_dyn(&mut || {
+            self.note_once(self.own.gate_of(it));
+            walk_js::walk_statement(self, it);
+        });
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {

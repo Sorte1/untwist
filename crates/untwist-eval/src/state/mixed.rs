@@ -72,9 +72,15 @@ impl<'a> Roles<'a> {
         !(gates_agree && reset_agrees && memos_agree) || self.shares_one_flag()
     }
 
-    fn once_flags_are_apart(&self) -> bool {
-        let shared = [self.init.flag, self.reset.tested, self.reset.stored];
-        self.once.iter().all(|gate| !shared.contains(&gate.flag))
+    fn once_names_are_apart(&self) -> bool {
+        let shared: Vec<&str> = memos_of(&self.init, &self.reset)
+            .into_iter()
+            .chain([self.init.flag, self.reset.tested, self.reset.stored])
+            .collect();
+        self.once
+            .iter()
+            .flat_map(|gate| gate.writes.iter().map(|write| write.key).chain([gate.flag]))
+            .all(|name| !shared.contains(&name))
     }
 
     fn entries_share_a_key(&self, source_text: &str) -> bool {
@@ -86,7 +92,7 @@ impl<'a> Roles<'a> {
 
     fn proven(&self, source_text: &str) -> bool {
         self.has_mixed_names()
-            && self.once_flags_are_apart()
+            && self.once_names_are_apart()
             && (self.init.nullish || !self.shares_one_flag())
             && self.entries_share_a_key(source_text)
     }

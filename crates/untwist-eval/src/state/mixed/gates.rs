@@ -24,6 +24,7 @@ pub(super) struct Gate<'a> {
     pub(super) flag: &'a str,
     pub(super) nullish: bool,
     pub(super) region: Span,
+    pub(super) only_writes: bool,
     pub(super) writes: Vec<Write<'a>>,
 }
 
@@ -135,15 +136,17 @@ impl<'a> Own<'_, 'a> {
         let (None, FinalKey::Static(flag)) = (peel.segment, peel.final_key) else {
             return None;
         };
+        let writes = self.closing_writes(items);
         Some(Gate {
             flag,
             nullish: matches!(test.without_parentheses(), Expression::BinaryExpression(_)),
             region,
-            writes: self.closing_writes(items),
+            only_writes: writes.len() == items.len(),
+            writes,
         })
     }
 
-    pub(super) fn gate_of_if(&self, node: &IfStatement<'a>) -> Option<Gate<'a>> {
+    fn gate_of_if(&self, node: &IfStatement<'a>) -> Option<Gate<'a>> {
         if node.alternate.is_some() {
             return None;
         }
@@ -154,7 +157,7 @@ impl<'a> Own<'_, 'a> {
         )
     }
 
-    pub(super) fn gate_of_and(&self, node: &LogicalExpression<'a>) -> Option<Gate<'a>> {
+    fn gate_of_and(&self, node: &LogicalExpression<'a>) -> Option<Gate<'a>> {
         if node.operator != LogicalOperator::And {
             return None;
         }
@@ -163,19 +166,20 @@ impl<'a> Own<'_, 'a> {
         self.gate(&node.left, node.right.span(), &items)
     }
 
+    pub(super) fn gate_of(&self, statement: &Statement<'a>) -> Option<Gate<'a>> {
+        match statement {
+            Statement::IfStatement(node) => self.gate_of_if(node),
+            Statement::ExpressionStatement(node) => match node.expression.without_parentheses() {
+                Expression::LogicalExpression(logical) => self.gate_of_and(logical),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     pub(super) fn init_gate(&self, statements: &[Statement<'a>]) -> Option<Gate<'a>> {
         statements
             .iter()
-            .filter_map(|statement| match statement {
-                Statement::IfStatement(node) => self.gate_of_if(node),
-                Statement::ExpressionStatement(node) => {
-                    match node.expression.without_parentheses() {
-                        Expression::LogicalExpression(logical) => self.gate_of_and(logical),
-                        _ => None,
-                    }
-                }
-                _ => None,
-            })
-            .find(|gate| gate.writes.iter().any(|write| write.held != Held::True))
+            .find_map(|statement| self.gate_of(statement))
     }
 }
