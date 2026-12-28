@@ -561,3 +561,24 @@ fn the_name_of_an_objects_class_read_in_front_does_not_keep_the_helper() {
         }
     }
 }
+
+#[test]
+fn a_prototype_set_on_exports_in_front_keeps_the_this_form() {
+    let named = "{ __assign: function () { return { other: 1 }; } }";
+    let spelled = "{ [[\"__as\", \"sign\"].join(\"\")]: function () { return { other: 1 }; } }";
+    for held in [named, spelled] {
+        for front in [
+            format!("exports.__proto__ = {held};\n"),
+            format!("module.exports.__proto__ = {held};\n"),
+            format!("exports.other = exports.__proto__ = {held};\n"),
+            format!("exports[\"__proto__\"] = {held};\n"),
+            format!("Object.setPrototypeOf(exports, {held});\n"),
+            format!("Reflect.setPrototypeOf(module.exports, {held});\n"),
+        ] {
+            let source = format!("{front}{ASSIGN}{ASSIGN_USE}{SHOW}");
+            let code = run(&source, true, Kind::CommonJs);
+            assert!(!converted(&code), "{front}\n{code}");
+            assert_commonjs_agrees(&source, &code);
+        }
+    }
+}

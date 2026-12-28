@@ -6,7 +6,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::visit_js::{walk_js, VisitJs};
 
-use super::trust::{is_exports, is_exports_definition, GLOBAL_OBJECTS};
+use super::trust::{is_exports, is_exports_definition, GLOBAL_OBJECTS, PROTOTYPE};
 
 const MODULE_NAMES: [&str; 2] = ["exports", "module"];
 const CODE_BUILDERS: [&str; 2] = ["eval", "Function"];
@@ -223,6 +223,7 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
             AssignmentTarget::StaticMemberExpression(member)
                 if it.operator == AssignmentOperator::Assign && is_exports(&member.object) =>
             {
+                self.seen.exports_escape |= member.property.name.as_str() == PROTOTYPE;
                 if self.seen.keeps_words {
                     self.seen.words.insert(member.property.name.as_str());
                 }

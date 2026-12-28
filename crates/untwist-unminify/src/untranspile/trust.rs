@@ -10,6 +10,8 @@ use untwist_core::semantic::{other_inputs_given, top_level_is_local};
 use super::identify;
 use super::late::{self, Root, Start};
 
+pub(super) const PROTOTYPE: &str = "__proto__";
+
 pub(super) const GLOBAL_OBJECTS: [&str; 7] = [
     "globalThis",
     "window",
@@ -186,7 +188,7 @@ fn exports_boilerplate(expression: &Expression<'_>) -> bool {
         Expression::AssignmentExpression(assignment) => {
             assignment.operator == AssignmentOperator::Assign
                 && matches!(&assignment.left, AssignmentTarget::StaticMemberExpression(member)
-                    if is_exports(&member.object))
+                    if is_exports(&member.object) && member.property.name.as_str() != PROTOTYPE)
                 && (inert(&assignment.right) || exports_boilerplate(&assignment.right))
         }
         Expression::CallExpression(call) => {
