@@ -1,7 +1,7 @@
 use untwist_core::pass::Carried;
 use untwist_eval::stats::DecodeStats;
 
-use super::budget::HeapMark;
+use super::budget::{HeapMark, JUDGING_STEPS};
 use crate::skip_state;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -17,7 +17,7 @@ pub(super) struct Snapshot {
     pub(super) defer_budget: u32,
     pub(super) heap: HeapMark,
     pub(super) run: RunMark,
-    pub(super) aliases: u64,
+    pub(super) verdicts: u64,
 }
 
 const STATS_LEN: usize = 4;
@@ -52,7 +52,7 @@ impl Snapshot {
         values.extend(self.run.started.values());
         values.extend([self.run.needed, self.run.spent]);
         values.extend(stats_values(self.run.stats));
-        values.push(self.aliases);
+        values.push(self.verdicts);
         values
     }
 
@@ -74,7 +74,7 @@ impl Snapshot {
                 spent,
                 stats: parse_stats(stats)?,
             },
-            aliases: *rest.first()?,
+            verdicts: *rest.first()?,
         })
     }
 }
@@ -104,6 +104,15 @@ fn fuel_holds(recorded: Option<u64>, now: Option<u64>, needed: u64) -> bool {
     }
 }
 
+fn judged_by(to: &Snapshot) -> u64 {
+    to.heap.judged.saturating_sub(to.run.started.judged)
+}
+
+fn judging_holds(to: &Snapshot, at: &Snapshot) -> bool {
+    to.run.started.judged == at.heap.judged
+        || (to.heap.judged < JUDGING_STEPS && at.heap.judged + judged_by(to) < JUDGING_STEPS)
+}
+
 fn heap_holds(to: &Snapshot, at: &Snapshot) -> bool {
     let started = to.run.started;
     let now = at.heap;
@@ -112,29 +121,31 @@ fn heap_holds(to: &Snapshot, at: &Snapshot) -> bool {
         && (now.limit, now.live, now.inline) == (started.limit, started.live, started.inline)
         && to.heap.live == started.live
         && fuel_holds(started.fuel, now.fuel, to.run.needed)
+        && judging_holds(to, at)
 }
 
 fn resumed(from: &Snapshot, to: &Snapshot, at: &Snapshot) -> Option<Snapshot> {
     let fresh = from.run == RunMark::default() && at.run == RunMark::default();
-    let same = fresh && from.defer_budget == at.defer_budget && at.aliases == to.aliases;
+    let same = fresh && from.defer_budget == at.defer_budget && at.verdicts == to.verdicts;
     (same && heap_holds(to, at)).then(|| Snapshot {
         defer_budget: to.defer_budget,
         heap: HeapMark {
             fuel: at.heap.fuel.map(|left| left.saturating_sub(to.run.spent)),
             peak: at.heap.peak.max(to.heap.peak),
+            judged: at.heap.judged.saturating_add(judged_by(to)),
             ..to.heap
         },
         run: RunMark {
             started: at.heap,
             ..to.run
         },
-        aliases: to.aliases,
+        verdicts: to.verdicts,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{carried, carry, replayed, HeapMark, RunMark, Snapshot};
+    use super::{carried, carry, replayed, HeapMark, RunMark, Snapshot, JUDGING_STEPS};
     use untwist_eval::stats::DecodeStats;
 
     fn heap(fuel: u64, peak: u64) -> HeapMark {
@@ -145,6 +156,7 @@ mod tests {
             peak,
             inline: 1 << 10,
             fuel: Some(fuel),
+            judged: 0,
         }
     }
 
@@ -153,7 +165,7 @@ mod tests {
             defer_budget: 5,
             heap: heap(fuel, peak),
             run: RunMark::default(),
-            aliases: 3,
+            verdicts: 3,
         }
     }
 
@@ -176,7 +188,7 @@ mod tests {
                     peak_call_depth: 2,
                 },
             },
-            aliases: 3,
+            verdicts: 3,
         }
     }
 
@@ -189,6 +201,31 @@ mod tests {
     fn a_snapshot_survives_its_carried_form() {
         let snapshot = ran(heap(1000, 0), 400, 300);
         assert_eq!(carry(&carried(&snapshot, &[9])), Some(snapshot));
+    }
+
+    fn judged(from: u64, to: u64) -> Snapshot {
+        let mut run = ran(heap(1000, 0), 400, 300);
+        run.run.started.judged = from;
+        run.heap.judged = to;
+        run
+    }
+
+    fn fresh_judged(judged: u64) -> Snapshot {
+        let mut now = fresh(1000, 0);
+        now.heap.judged = judged;
+        now
+    }
+
+    #[test]
+    fn a_skip_judges_again_only_while_the_shared_judging_steps_last() {
+        let from = fresh(1000, 0);
+        let run = judged(0, 10);
+        let again = replay(&from, &run, &fresh_judged(5)).expect("replayable");
+        assert_eq!(again.heap.judged, 15);
+        assert!(replay(&from, &run, &fresh_judged(JUDGING_STEPS - 10)).is_none());
+        let clamped = judged(JUDGING_STEPS - 10, JUDGING_STEPS);
+        assert!(replay(&from, &clamped, &fresh_judged(0)).is_none());
+        assert!(replay(&from, &clamped, &fresh_judged(JUDGING_STEPS - 10)).is_some());
     }
 
     #[test]
@@ -227,13 +264,13 @@ mod tests {
     }
 
     #[test]
-    fn a_skip_needs_the_alias_refusals_the_run_left() {
+    fn a_skip_needs_the_verdicts_the_run_left() {
         let from = fresh(1000, 0);
         let mut to = ran(heap(1000, 0), 400, 300);
-        to.aliases = 4;
+        to.verdicts = 4;
         assert_eq!(replay(&from, &to, &fresh(700, 100)), None);
         let mut now = fresh(700, 100);
-        now.aliases = 4;
+        now.verdicts = 4;
         assert!(replay(&from, &to, &now).is_some());
     }
 

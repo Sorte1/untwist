@@ -20,9 +20,10 @@ use oxc_syntax::symbol::SymbolId;
 
 use crate::array_rotator::{find_rotators, rotator_unit};
 use crate::calls::agnostic::{global_reach, ReachWatch};
+use crate::decoded::{quiet_rotations_digest, rotates_quietly};
 use crate::mutants::{decoder_name_watch_dropped, unsealed_rotators_removed};
 use crate::notes;
-use crate::proof::rotator_sealed;
+use crate::proof::{decoder_refusal, rotator_sealed};
 use crate::stamp::{
     find_stamped, find_stamped_named_remembered, is_unedited, original_name, string_array_name,
     Stamped, StampedFn,
@@ -154,6 +155,7 @@ pub struct Machinery {
     pub rotator: Option<Span>,
     pub rotator_sealed: bool,
     pub rotator_protected: bool,
+    pub rotates_quietly: bool,
     pub aliases: Vec<(Span, String)>,
 }
 
@@ -181,7 +183,18 @@ pub(crate) fn removable_machinery(program: &Program<'_>, scoping: &Scoping) -> V
     let owned = Owned::of(&stamped);
     let mut units = units_owned(program, Some(scoping), &stamped, &owned);
     seal_rotators(program, scoping, &owned, &mut units);
+    for machinery in &mut units {
+        machinery.rotates_quietly |= decoders_reach_no_name(scoping, &owned, machinery.unit);
+    }
     plan(program, (&owned, &units)).spans
+}
+
+fn decoders_reach_no_name(scoping: &Scoping, owned: &Owned<'_, '_>, unit: usize) -> bool {
+    let array = owned.arrays.get(&unit).and_then(|array| array.symbol);
+    owned
+        .decoders_of(unit)
+        .iter()
+        .all(|decoder| decoder_refusal(scoping, decoder, array).is_none())
 }
 
 struct Owned<'s, 'p> {
@@ -255,6 +268,7 @@ fn units_owned(
             rotator: rotator.map(|(span, _)| span),
             rotator_sealed: true,
             rotator_protected: false,
+            rotates_quietly: true,
         });
     }
     units
@@ -601,6 +615,11 @@ impl Plan {
                 .push((notes::machinery_references_kept(outstanding.len()), *first));
             return;
         }
+        if let Some(rotator) = machinery.rotator.filter(|_| !machinery.rotates_quietly) {
+            self.kept
+                .push((notes::ROTATION_NOT_QUIET.to_string(), rotator));
+            return;
+        }
         let spans = machinery.statements();
         match spans.iter().find(|span| !members.contains(span)) {
             Some(stray) => self
@@ -638,6 +657,10 @@ fn seal_rotators(
         let statement = statement_at(program, span);
         machinery.rotator_sealed =
             statement.is_some_and(|statement| rotator_sealed(statement, scoping, &allowed));
+        machinery.rotates_quietly = owned
+            .arrays
+            .get(&machinery.unit)
+            .is_some_and(|array| rotates_quietly(machinery.unit, array.function));
         machinery.rotator_protected = !machinery.rotator_sealed
             && statement.is_some_and(|statement| {
                 crate::probe::contains_expression(
@@ -794,7 +817,7 @@ impl<'a> Pass<'a> for RemoveDecoderMachinery {
             .observed
             .as_ref()
             .map_or(u64::MAX, |observed| observed.digest());
-        skip_state::carried(&[], &[observed])
+        skip_state::carried(&[], &[observed, quiet_rotations_digest()])
     }
 
     fn carry(&mut self, carried: &Carried) {

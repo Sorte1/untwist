@@ -39,6 +39,7 @@ mod budget;
 mod conflict;
 mod latent_keys;
 mod layered;
+mod plain_text;
 mod reach;
 mod root_keys;
 mod skip;
@@ -46,10 +47,12 @@ mod syntactic_reach;
 pub(crate) use layered::settle as settle_layered;
 pub use layered::settle_observations as settle_layered_observations;
 pub(crate) use syntactic_reach::syntactic_global_reach;
+pub(crate) use uncalled::{forget_quiet_rotations, quiet_rotations_digest, rotates_quietly};
+mod uncalled;
 mod values;
 
 use budget::UnitFuel;
-pub(crate) use budget::{InputHeap, SharedHeap};
+pub(crate) use budget::{forget_judged_steps, InputHeap, SharedHeap};
 use conflict::{describe_write, prototype_conflict};
 use values::{decoded_strings, judge_resolved_roots, value_map_for};
 
@@ -678,6 +681,8 @@ fn decode_program(
         defer_all,
         heap,
     );
+    let unproven = uncalled::judge_uncalled(&plan, (program, scoping), limits.fuel, heap);
+    decoded.notes.extend(unproven);
     if fuel_spent {
         decoded.notes.push((notes::DECODE_FUEL_SPENT.into(), None));
     }
@@ -867,6 +872,11 @@ fn alias_refusals_digest() -> u64 {
     })
 }
 
+fn verdicts_digest() -> u64 {
+    use std::hash::BuildHasher;
+    rustc_hash::FxBuildHasher.hash_one((alias_refusals_digest(), quiet_rotations_digest()))
+}
+
 fn alias_key(run: &UnitRun<'_, '_>) -> AliasKey {
     (
         run.request.unit,
@@ -1044,6 +1054,7 @@ fn judge_runs<'p>(
         );
         let untouched = decoded.substitutions.len() == substituted;
         if decoded_unit {
+            uncalled::record_decoded(request);
             decoding.push(unit);
             if let Some(name) = deferred {
                 crate::legacy_reach::verify(name);
@@ -1125,7 +1136,7 @@ impl InlineDecodedStrings {
             defer_budget: self.defer_budget.get(),
             heap: self.heap.borrow().mark(),
             run: self.run,
-            aliases: alias_refusals_digest(),
+            verdicts: verdicts_digest(),
         }
     }
 

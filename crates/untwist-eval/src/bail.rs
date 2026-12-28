@@ -25,6 +25,8 @@ pub enum Bail {
     Fuel,
     #[error("loop iteration cap exceeded")]
     LoopCap,
+    #[error("loop iteration cap exceeded")]
+    CalleeLoopCap,
     #[error("call depth cap exceeded")]
     CallDepth,
     #[error("nesting depth cap exceeded")]
@@ -112,6 +114,14 @@ impl<'a> Abrupt<'a> {
 
     pub fn is_bail(&self) -> bool {
         matches!(*self.0, AbruptKind::Bail(_))
+    }
+
+    #[cold]
+    pub(crate) fn out_of_callee(self) -> Self {
+        match *self.0 {
+            AbruptKind::Bail(Bail::LoopCap) => Bail::CalleeLoopCap.into(),
+            _ => self,
+        }
     }
 
     pub fn into_thrown(self) -> Result<Value<'a>, Self> {

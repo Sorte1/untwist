@@ -673,6 +673,19 @@ impl InterpEvaluator {
             .collect()
     }
 
+    pub fn run_only_the_rotator<'a>(&mut self, program: &DecoderProgram<'a>) -> EvalResult<()> {
+        crate::heap::spent_run_budget()?;
+        let Some(iife) = program.rotator else {
+            return Ok(());
+        };
+        let mut session = self.instantiate(program)?;
+        object::set_decoding(true);
+        let ran = session.run_rotator(iife);
+        object::set_decoding(false);
+        self.budget = session.interp.budget;
+        ran
+    }
+
     pub fn decode_partial_with_memo<'a>(
         &mut self,
         program: &DecoderProgram<'a>,

@@ -1513,6 +1513,23 @@
   `a_decoder_replaced_through_global_enumeration_is_refused_and_prints_like_node` and
   `a_decoder_name_built_in_its_own_unit_is_refused_and_prints_like_node`.
 
+- **A rotator that no call needs any more is removed only when running it changes nothing.** When no call uses a string
+  array, its rotator still runs and calls the decoders. The default lane removes the unit only when its decoders pass the
+  same check as for decoding, the rotator is evaluated and reaches its checksum, and the program (or another input) cannot
+  have replaced a built-in it uses before it runs. Otherwise the whole unit stays, with the note `ROTATION_NOT_QUIET` and a
+  second note with the reason. A decoder whose text writes to a name outside it or reads one keeps
+  the unit even when the rotator never calls that decoder; an effect that only running the decoder shows (code text, a
+  write to a built-in, a throw) does not, because it never happens. A unit without a rotator runs nothing and is removed
+  as before. `--unsafe` assumes that the rotator ends and that the built-ins are untouched, and checks the rest: a decoder
+  that is refused, or that does something the evaluator does not do, keeps the unit there too. When the rotator's own
+  loop reaches the evaluator's iteration cap (at least four full turns of the array), `--unsafe` removes the unit only if
+  the text of the array function and the decoders writes nothing but their own variables and calls nothing but themselves
+  and a short list of functions without effects. All units of one input share 512 million steps for this check, and the
+  steps of a rotator that reaches the cap count sixteen times; when they are spent, the remaining units stay in both
+  lanes, with the note `ROTATION_STEPS_SPENT`.
+  Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
+  check switched off, `decoder_effect_sabotage.rs`.
+
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,
   decoder or rotator is a property of the global object, so removing it changes what
   `Object.keys(this).length`, `Object.getOwnPropertyNames(globalThis)`, `'a' in this` or a
@@ -1780,6 +1797,13 @@
 - **Known gap: an input from obfuscator.io 0.18.8 that fails its own self-defending check can loop under `--unsafe`.**
   Such an input ends with a stack overflow in node. Of 28 files with that version, `target: "browser"` or
   `"browser-no-eval"`, minified with uglify-js, one `--unsafe` output loops; the other 27 print what the source prints.
+- **Known gap: a file made of many slow, unused rotators takes long and is decoded less, in both lanes.** Checking the
+  rotators no call needs costs at most 512 million steps per input. Endless rotators use that up in about a second,
+  but rotators that end just before the evaluator would stop do not count extra. Files of 200 such units took 4 to 15
+  seconds natively and 6 to 22 seconds in wasm (0.1 seconds natively before this check existed), depending on what the
+  decoder does. Once the steps are spent, every later unused unit stays, and in the default lane a later unit
+  that is used is not decoded either, because the kept code runs before its rotator. The output still runs like the
+  input. No fixture and no file of the 7,732-file obfuscator.io sweep is affected.
 - **Known gap: an error message can name the string decoder instead of its wrapper, in both lanes.** When a program
   fails by calling a missing method, the error message may name the string decoder, or show the string it returned,
   where the input's message names a wrapper or alias of the decoder. With `function w(x) { return dec(x - 5); }`, a

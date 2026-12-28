@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use untwist_core::ast_util::js_text::js_text;
 
@@ -27,6 +27,37 @@ const SCAN_CHUNK: usize = 1024;
 const ESCAPE_EXTRA: u16 = 5;
 
 const SPENT: u64 = 1 << 63;
+
+pub(crate) const JUDGING_STEPS: u64 = 512_000_000;
+const ENDLESS_WEIGHT: u64 = 16;
+
+thread_local! {
+    static JUDGED: Cell<u64> = const { Cell::new(0) };
+}
+
+pub(crate) fn forget_judged_steps() {
+    JUDGED.with(|judged| judged.set(0));
+}
+
+pub(crate) fn judging_fuel() -> Option<u64> {
+    JUDGING_STEPS
+        .checked_sub(judged_steps())
+        .filter(|left| *left > 0)
+}
+
+pub(crate) fn spend_judging(steps: u64, ran: &EvalResult<()>) {
+    let weight = match ran {
+        Err(Bail::LoopCap | Bail::CalleeLoopCap) => ENDLESS_WEIGHT,
+        _ => 1,
+    };
+    let charged = steps.saturating_mul(weight);
+    let judged = judged_steps().saturating_add(charged).min(JUDGING_STEPS);
+    JUDGED.with(|spent| spent.set(judged));
+}
+
+pub(crate) fn judged_steps() -> u64 {
+    JUDGED.with(Cell::get)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum UnitFuel {
@@ -111,10 +142,11 @@ pub(crate) struct HeapMark {
     pub(crate) peak: u64,
     pub(crate) inline: u64,
     pub(crate) fuel: Option<u64>,
+    pub(crate) judged: u64,
 }
 
 impl HeapMark {
-    pub(crate) const LEN: usize = 7;
+    pub(crate) const LEN: usize = 8;
 
     pub(crate) fn values(self) -> [u64; Self::LEN] {
         [
@@ -125,11 +157,12 @@ impl HeapMark {
             self.inline,
             u64::from(self.fuel.is_some()),
             self.fuel.unwrap_or(0),
+            self.judged,
         ]
     }
 
     pub(crate) fn parse(values: &[u64]) -> Option<Self> {
-        let [ledger, limit, live, peak, inline, fueled, fuel] = *values else {
+        let [ledger, limit, live, peak, inline, fueled, fuel, judged] = *values else {
             return None;
         };
         Some(Self {
@@ -139,6 +172,7 @@ impl HeapMark {
             peak,
             inline,
             fuel: (fueled == 1).then_some(fuel),
+            judged,
         })
     }
 }
@@ -215,6 +249,7 @@ impl InputHeap {
             peak: ledger.map_or(0, |ledger| ledger.peak()),
             inline: self.inline,
             fuel: self.fuel_left,
+            judged: judged_steps(),
         }
     }
 
@@ -230,6 +265,7 @@ impl InputHeap {
     pub(crate) fn resume(&mut self, mark: HeapMark) {
         self.fuel_left = mark.fuel;
         self.inline = mark.inline;
+        JUDGED.with(|judged| judged.set(mark.judged));
         if let Some(ledger) = &self.ledger {
             ledger.raise_peak(mark.peak);
         }
@@ -355,6 +391,7 @@ mod tests {
         mark.fuel = Some(7);
         mark.peak = 500;
         mark.inline = 3;
+        mark.judged = 11;
         heap.resume(mark);
         assert_eq!(heap.mark(), mark);
     }

@@ -45,6 +45,15 @@ Output that did not run like the input, `--unsafe`:
   when a variable outside has the same name. Before, the declaration was removed, the assignment then went to
   the outer variable, and both could disappear although the assignment runs.
 
+Output that did not run like the input, default lane:
+
+- A string decoder that only its own rotator calls is no longer removed when that changes what
+  the program does. Before, a counter or `console.log` inside the decoder was lost, and a program whose rotator
+  never reaches its checksum ended instead of looping. The string array, its decoders and the rotator now stay
+  in the output in these cases, and `--report` says why. Ordinary obfuscator.io decoders are removed as before.
+  `--unsafe` now keeps them too when a decoder has such an effect. It still assumes that a rotator ends.
+  A file with many such rotators that never end keeps the ones left when a shared step budget is spent.
+
 ## [0.11.0] - 2026-12-27
 
 This release makes output more reliable. More layered obfuscator.io files decode fully, several kinds

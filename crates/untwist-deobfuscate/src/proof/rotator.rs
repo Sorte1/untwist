@@ -447,6 +447,30 @@ pub fn rotator_sealed(
     sealed(statement, scoping, allowed).is_none()
 }
 
+type Placed<'s, 'a> = Result<Option<SiteList<'s, 'a>>, Refusal>;
+
+fn placed_list<'s, 'a>(
+    program: &'s Program<'a>,
+    scoping: &Scoping,
+    sites: &[RotatorSite],
+    allowed: &FxHashSet<SymbolId>,
+) -> Placed<'s, 'a> {
+    let mut first: Option<SiteList<'_, 'a>> = None;
+    for site in sites {
+        let Some(list) = site.locate(program) else {
+            return Err(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, site.span));
+        };
+        let placed = rotator_placement_dropped()
+            || (list.binds_all(scoping, allowed)
+                && first.as_ref().is_none_or(|first| first.same_list(&list)));
+        if !placed {
+            return Err(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, site.span));
+        }
+        first.get_or_insert(list);
+    }
+    Ok(first)
+}
+
 pub fn rotator_refusal_at<'a>(
     program: &Program<'a>,
     scoping: &Scoping,
@@ -454,20 +478,10 @@ pub fn rotator_refusal_at<'a>(
     allowed: &FxHashSet<SymbolId>,
     context: PrefixContext<'_, '_, 'a>,
 ) -> Option<Refusal> {
-    let mut first: Option<SiteList<'_, 'a>> = None;
-    for site in sites {
-        let Some(list) = site.locate(program) else {
-            return Some(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, site.span));
-        };
-        let placed = rotator_placement_dropped()
-            || (list.binds_all(scoping, allowed)
-                && first.as_ref().is_none_or(|first| first.same_list(&list)));
-        if !placed {
-            return Some(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, site.span));
-        }
-        first.get_or_insert(list);
-    }
-    let list = first?;
+    let list = match placed_list(program, scoping, sites, allowed) {
+        Ok(first) => first?,
+        Err(refusal) => return Some(refusal),
+    };
     let prefix = list.statements.get(..list.index)?;
     if let Some(statement) = first_active(program, scoping, (prefix, list.scope), context) {
         return Some(Refusal::at(notes::CODE_BEFORE_ROTATOR, statement.span()));
@@ -476,11 +490,40 @@ pub fn rotator_refusal_at<'a>(
     if let Some(statement) = later.iter().find(|s| with_observes() && imports(s)) {
         return Some(Refusal::at(notes::CODE_BEFORE_ROTATOR, statement.span()));
     }
+    unready(&list, scoping, allowed)
+}
+
+fn unready(
+    list: &SiteList<'_, '_>,
+    scoping: &Scoping,
+    allowed: &FxHashSet<SymbolId>,
+) -> Option<Refusal> {
+    let prefix = list.statements.get(..list.index)?;
     if let Some(span) = uninitialised(scoping, allowed, &declared_before(prefix)) {
         return Some(Refusal::at(notes::MACHINERY_NOT_INITIALISED, span));
     }
     let statement = list.statements.get(list.index)?;
     sealed(statement, scoping, allowed).map(|span| Refusal::at(notes::ROTATOR_NOT_SEALED, span))
+}
+
+pub fn runs_before_any_code(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    (site, rotator): (RotatorSite, &Expression<'_>),
+    allowed: &FxHashSet<SymbolId>,
+) -> Result<bool, Refusal> {
+    let unplaced = || Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, site.span);
+    if !site.holds(program, rotator) {
+        return Err(unplaced());
+    }
+    let list = placed_list(program, scoping, &[site], allowed)?.ok_or_else(unplaced)?;
+    if let Some(refusal) = unready(&list, scoping, allowed) {
+        return Err(refusal);
+    }
+    let prefix = list.statements.get(..list.index).ok_or_else(unplaced)?;
+    let context = (None, &FxHashSet::default(), false);
+    let active = first_active(program, scoping, (prefix, list.scope), context);
+    Ok(list.scope.is_none() && active.is_none())
 }
 
 fn index_in_program(program: &Program<'_>, list: &SiteList<'_, '_>) -> usize {
