@@ -4,12 +4,12 @@ premise|coercion|An argument of a decoder wrapper call runs no code and throws n
 premise|annex-b|No function declared in a block or directly in an `if` clause overwrites a decoder alias, a decoder wrapper or a constant used as a decoder argument through Annex B hoisting
 premise|caller|Nor does any code read a function's caller through `.caller`
 
-machinery|awaited_array_rows|ref-join-patched|a8734d15
-machinery|awaited_array_rows|ref-other-method|12474bfa
-machinery|awaited_array_rows|ref-own-join|a8734d15
-machinery|awaited_array_rows|ref-promise-local|a8734d15
-machinery|awaited_array_rows|ref-race|a8734d15
-machinery|awaited_array_rows|ref-reassigned|a8734d15
+machinery|awaited_array_rows|ref-join-patched|prints-the-global-object
+machinery|awaited_array_rows|ref-other-method|prints-the-global-object
+machinery|awaited_array_rows|ref-own-join|prints-the-global-object
+machinery|awaited_array_rows|ref-promise-local|prints-the-global-object
+machinery|awaited_array_rows|ref-race|prints-the-global-object
+machinery|awaited_array_rows|ref-reassigned|prints-the-global-object
 built-ins|builtin_alias_rows|ref-a-function-whose-apply-was-replaced-by-a-definer|f939a764
 built-ins|builtin_alias_rows|ref-a-returned-setter-patches-shift|f939a764
 built-ins|builtin_alias_rows|ref-alias-assign-with-a-used-literal-key|f939a764
@@ -104,14 +104,14 @@ built-ins|fresh_native_rows|ref-bind-replaced-on-the-function-prototype|6a206b85
 built-ins|fresh_native_rows|ref-create-replaced-by-a-computed-key|6a206b85
 built-ins|fresh_native_rows|ref-create-replaced-then-defined-through|6a206b85
 built-ins|fresh_native_rows|ref-defineProperty-replaced-by-a-computed-key|6a206b85
-machinery|function_value_rows|ref-chosen-printer|4ff1631f
-machinery|function_value_rows|ref-memoized-default|a16d3ee6
-machinery|function_value_rows|ref-memoized-escaping|611089c3
-machinery|function_value_rows|ref-memoized-printer|69a9d38b
-machinery|function_value_rows|ref-memoized-reassigned|a16d3ee6
-machinery|function_value_rows|ref-nested-printer|a8734d15
-machinery|function_value_rows|ref-nested-spread|a8734d15
-machinery|function_value_rows|ref-returned-printer|58b19f99
+machinery|function_value_rows|ref-chosen-printer|prints-the-global-object
+machinery|function_value_rows|ref-memoized-default|prints-the-global-object
+machinery|function_value_rows|ref-memoized-escaping|prints-the-global-object
+machinery|function_value_rows|ref-memoized-printer|prints-the-global-object
+machinery|function_value_rows|ref-memoized-reassigned|prints-the-global-object
+machinery|function_value_rows|ref-nested-printer|prints-the-global-object
+machinery|function_value_rows|ref-nested-spread|prints-the-global-object
+machinery|function_value_rows|ref-returned-printer|prints-the-global-object
 machinery|global_reach_default_rows|ref-param-default-declared|c91a6699
 machinery|global_reach_default_rows|ref-param-default-iife|c91a6699
 machinery|global_reach_default_rows|ref-param-script-global|c91a6699

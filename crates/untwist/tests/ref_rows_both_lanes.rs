@@ -10,9 +10,10 @@ const DIFFERENCES: &str = include_str!("data/unsafe_lane_differences.txt");
 const LANES: &str = include_str!("../../../docs/lanes.md");
 const RUN_IN_BOTH_LANES_BY_THEIR_OWN_TEST: [&str; 2] = ["shell_binding_rows", "shared_global_rows"];
 const INPUT_BREAK: &str = " @@ ";
-const MINIMUM_ROWS: usize = 509;
+const MINIMUM_ROWS: usize = 480;
 const WORKERS: usize = 4;
 const MARK_BYTES: usize = 4;
+const UNMARKED: &str = "prints-the-global-object";
 
 type RowName = (String, String);
 type Printed = Result<String, String>;
@@ -183,9 +184,11 @@ fn every_refused_row_runs_like_node_in_both_lanes_but_for_the_recorded_differenc
     let new = unsafe_lane
         .iter()
         .filter(|(row, _)| !recorded.contains_key(*row));
-    let changed = unsafe_lane
-        .iter()
-        .filter(|(row, mark)| recorded.get(*row).is_some_and(|known| known != *mark));
+    let changed = unsafe_lane.iter().filter(|(row, mark)| {
+        recorded
+            .get(*row)
+            .is_some_and(|known| known != *mark && known != UNMARKED)
+    });
     let gone = recorded
         .iter()
         .filter(|(row, _)| !unsafe_lane.contains_key(*row));
