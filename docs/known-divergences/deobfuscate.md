@@ -93,7 +93,7 @@
   `REFERENCE_NOT_DOMINATED`, because a closure can run at a time source order does not predict:
   the reference deobfuscator's `getNearestAssignment` (`ast-utils/inline.ts:45-47`) picks the nearest *textually*
   preceding assignment and so rewrites `var k; k = 1; function g() { return d(k); } k = 0;` to
-  read `1` where the program reads `0`. Without `--unsafe` every write must also be one its
+  read `1` where the program reads `0`. In both lanes every write must also be one its
   statement always performs: a write under `&&`, `||`, `??`, `?:`, a logical assignment, an
   optional chain, a default value, a loop or any other position that may be skipped or repeated,
   as in `var k; k = 1; c && (k = 2); d(k)`, makes the variable unknown and refuses it with

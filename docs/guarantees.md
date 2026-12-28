@@ -450,7 +450,7 @@ here is not in a catalogue.
 - `GLOBAL_BINDING_REACHED`: code that may hold the global object may write that top-level binding, so its value was not inlined.
 - `ASSIGNMENT_NOT_BESIDE_THE_DECLARATION`: the external variable's declaration and assignment are in different statement lists.
 - `USE_BEFORE_INITIALISATION`: the external constant may be read before its initialiser runs.
-- `NON_LITERAL_WRITE`: the external variable is also written with a non-literal value.
+- `NON_LITERAL_WRITE`: the external variable is also written with a non-literal value, or by a write that may be skipped or repeated.
 - `REFERENCE_NOT_DOMINATED`: the external reference is not later in the assignment's statement list.
 - `INIT_ORDER_BUDGET`: the init-order analysis ran out of budget, so candidates that need it were refused.
 

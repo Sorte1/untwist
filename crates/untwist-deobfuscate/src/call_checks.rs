@@ -9,7 +9,11 @@ use crate::stamp::{is_machinery_name, may_name_machinery, original_name};
 pub const CALL_SOUNDNESS_CHECKS: &str = "decoder-calls/soundness-checks";
 
 pub fn call_checks_apply(opts: &PassOptions) -> bool {
-    !opts.unsafe_transforms && !opts.rule_disabled(CALL_SOUNDNESS_CHECKS)
+    !opts.unsafe_transforms && write_checks_apply(opts)
+}
+
+pub fn write_checks_apply(opts: &PassOptions) -> bool {
+    !opts.rule_disabled(CALL_SOUNDNESS_CHECKS)
 }
 
 pub fn is_plain_function(function: &Function<'_>) -> bool {

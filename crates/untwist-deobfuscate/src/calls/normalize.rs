@@ -16,7 +16,7 @@ use untwist_core::semantic::{
     write_reference_count, AnnexBWrites,
 };
 
-use crate::call_checks::call_checks_apply;
+use crate::call_checks::{call_checks_apply, write_checks_apply};
 use crate::init_order::{scan_init_order, DeclarationSlot, InitOrder};
 use crate::mutants::external_write_order_trusted;
 use crate::notes;
@@ -431,7 +431,7 @@ fn assigned_refusal(
     }
     if assignments.len() != write_reference_count(cx.scoping(), symbol)
         || initialised_beside_an_assignment(facts, assignments)
-        || (facts.conditional && call_checks_apply(cx.opts))
+        || (facts.conditional && write_checks_apply(cx.opts))
     {
         return Some(notes::NON_LITERAL_WRITE);
     }

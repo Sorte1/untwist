@@ -44,6 +44,9 @@ Output that did not run like the input, `--unsafe`:
 - An assignment inside a branch to a wrapper function or to an object of obfuscator code is kept
   when a variable outside has the same name. Before, the declaration was removed, the assignment then went to
   the outer variable, and both could disappear although the assignment runs.
+- A variable passed to the string decoder is no longer replaced by a value from an assignment that may not
+  run, as in `x = 5; c && (x = 6); decode(x)`. Before, the output printed the string for 6 also when `c`
+  is false.
 
 Output that did not run like the input, default lane:
 
