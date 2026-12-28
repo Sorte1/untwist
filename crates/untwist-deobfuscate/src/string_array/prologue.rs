@@ -1,10 +1,13 @@
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_mut, VisitMut};
+use oxc_semantic::Scoping;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, LogicalOperator, UnaryOperator};
 use oxc_syntax::scope::ScopeFlags;
+use untwist_core::ast_util::global::is_global_reference;
 use untwist_core::ast_util::matcher::{call_parts, iife};
 use untwist_core::ast_util::prop::{identifier_name, member_parts};
 use untwist_core::pass::Cx;
+use untwist_core::visit_js::VisitJs;
 
 const GRAB_TEXTS: [&str; 2] = [
     "return (function() {}.constructor(\"return this\")( ));",
@@ -12,6 +15,7 @@ const GRAB_TEXTS: [&str; 2] = [
 ];
 
 const POLYFILLED: &str = "atob";
+const CODE_MAKER: &str = "Function";
 
 fn literal_text(expr: &Expression<'_>, into: &mut String) -> bool {
     match expr.without_parentheses() {
@@ -56,7 +60,7 @@ fn assigns<'k, 'a>(stmt: &'k Statement<'a>, name: &str) -> Option<&'k Expression
 
 fn makes_grab_function(expr: &Expression<'_>) -> bool {
     call_parts(expr.without_parentheses()).is_some_and(|(inner, text)| {
-        identifier_name(inner) == Some("Function") && is_grab_text(text)
+        identifier_name(inner) == Some(CODE_MAKER) && is_grab_text(text)
     })
 }
 
@@ -378,7 +382,32 @@ impl<'a> VisitMut<'a> for Strip<'_, 'a, '_> {
     }
 }
 
+struct LocalCodeMaker<'s> {
+    scoping: &'s Scoping,
+    found: bool,
+}
+
+impl<'a> VisitJs<'a> for LocalCodeMaker<'_> {
+    untwist_core::hooks!(visit_identifier_reference);
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        self.found |= it.name == CODE_MAKER && !is_global_reference(self.scoping, it);
+    }
+}
+
+fn uses_a_local_code_maker(decoder: &Statement<'_>, scoping: &Scoping) -> bool {
+    let mut scan = LocalCodeMaker {
+        scoping,
+        found: false,
+    };
+    scan.visit_statement(decoder);
+    scan.found
+}
+
 pub(super) fn strip_atob_prologues<'a>(decoder: &mut Statement<'a>, cx: &Cx<'a, '_>) -> usize {
+    if uses_a_local_code_maker(decoder, cx.scoping()) {
+        return 0;
+    }
     let mut strip = Strip {
         cx,
         depth: 0,

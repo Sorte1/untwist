@@ -19,6 +19,9 @@ obfuscator.io output that did not decode fully:
 
 - `--unsafe`: more files with two or more layers decode fully. Of the 63 files that still held obfuscator
   code in the test for 0.11.0, 32 now decode.
+- `--unsafe`: a string decoder that keeps its cache and its flags under names that do not match (one name
+  when it writes, another when it reads) now decodes. A second layer with `renameProperties` makes such
+  decoders. Of the 63 files, 11 more decode.
 
 Output that did not run like the input, both lanes:
 
@@ -26,6 +29,9 @@ Output that did not run like the input, both lanes:
   print the later value there, where the input throws an error or reads `undefined`. This happened when
   the function and the variable are in different cases of a `switch`, when the function has a label
   (`x: function f() {}`), and when it is exported.
+- A string decoder that declares its own `undefined`, as a variable or a parameter, and compares its state
+  with it is no longer decoded. Its result can depend on which call runs first, and the output printed a
+  string where the input throws a `TypeError`.
 - A write to a `const` that holds the string decoder (`const v = decoder; try { v = 1 } catch (e) {}`)
   now throws its `TypeError` again. Before, the output wrote to the decoder itself, so the error was lost
   and later calls of the decoder could fail.
@@ -57,6 +63,8 @@ Output that did not run like the input, `--unsafe`:
   function reads is no longer replaced by its values, and a variable passed to the string decoder stays.
   With a circular import the other file can call that function before the variable has its value, and the
   output returned a result where the input throws an error. Strings are still decoded.
+- The start code of a base64 or RC4 string decoder that sets up `atob` is no longer removed when the
+  program has its own variable or parameter `Function` there. The output lost the call of that function.
 
 Output that did not run like the input, default lane:
 

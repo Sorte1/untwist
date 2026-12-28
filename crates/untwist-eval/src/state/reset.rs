@@ -1,3 +1,4 @@
+mod named;
 mod uses;
 
 use oxc_ast::ast::{
@@ -10,6 +11,7 @@ use oxc_syntax::operator::BinaryOperator;
 use super::collect::{Collected, FinalKey, MemberPeel, TriggerKind};
 use super::recipe::{fold_constant, Prim};
 use super::{span_contains, Owner};
+pub(super) use named::{find_named, NamedReset};
 use uses::uses_are_exact;
 
 pub(super) struct ResetGate<'a> {
@@ -191,17 +193,16 @@ fn declared_before<'n, 'a>(
         })
 }
 
-fn keys_of<'a>(
+fn named_keys_of<'a>(
     statements: &[Statement<'a>],
     found: &Candidate<'_, 'a>,
     decoder: &'a str,
     string_array: &str,
-) -> Option<Keys<'a>> {
+) -> Option<(Keys<'a>, &'a str)> {
     let (state, value) = state_test(found.test, decoder)?;
     let memo = target_key(found.reset, decoder)?;
     let stored = target_key(found.store, decoder)?;
     let shaped = memo != state
-        && stored == state
         && is_empty_object(&found.reset.right)
         && identifier(&found.store.right) == Some(value);
     if !shaped {
@@ -210,13 +211,24 @@ fn keys_of<'a>(
     let (value_at, value_init) = declared_before(&statements[..found.index], value)?;
     let array = first_element_of(value_init)?;
     let (_, array_init) = declared_before(&statements[..value_at], array)?;
-    calls_array(array_init, string_array).then_some(Keys {
+    let keys = Keys {
         decoder,
         value,
         array,
         state,
         memo,
-    })
+    };
+    calls_array(array_init, string_array).then_some((keys, stored))
+}
+
+fn keys_of<'a>(
+    statements: &[Statement<'a>],
+    found: &Candidate<'_, 'a>,
+    decoder: &'a str,
+    string_array: &str,
+) -> Option<Keys<'a>> {
+    let (keys, stored) = named_keys_of(statements, found, decoder, string_array)?;
+    (stored == keys.state).then_some(keys)
 }
 
 fn target_key_of<'a>(target: &AssignmentTarget<'a>, decoder: &str) -> Option<&'a str> {
