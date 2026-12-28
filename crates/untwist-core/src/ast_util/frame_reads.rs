@@ -12,6 +12,12 @@ const FRAME_PROPERTIES: [&str; 2] = ["arguments", "caller"];
 const ARGUMENTS_PROPERTY: [&str; 1] = ["arguments"];
 const CALLER: &str = "caller";
 const PROTOTYPE_SETTERS: [&str; 2] = ["__proto__", "setPrototypeOf"];
+const ACCESSOR_DEFINERS: [&str; 4] = [
+    "defineProperty",
+    "defineProperties",
+    "__defineGetter__",
+    "__defineSetter__",
+];
 
 const KEYED_READERS: [(&str, usize); 3] = [
     ("get", 1),
@@ -31,25 +37,27 @@ const CODE_REACHING_MEMBERS: [&str; 5] = [
 ];
 const TEXT_MODULE_SCHEMES: [&str; 2] = ["data:", "blob:"];
 const SETTERS_MEMO: &str = "frame_reads::prototype_setters";
+const DEFINERS_MEMO: &str = "frame_reads::accessor_definers";
 
-#[derive(Default)]
-struct PrototypeSetters {
+struct Spelled {
+    names: &'static [&'static str],
     found: bool,
 }
 
-impl PrototypeSetters {
+impl Spelled {
     fn spelled(&mut self, name: &str) {
-        self.found |= PROTOTYPE_SETTERS.contains(&name);
+        self.found |= self.names.contains(&name);
     }
 
     fn contained(&mut self, text: &str) {
-        self.found |= PROTOTYPE_SETTERS
+        self.found |= self
+            .names
             .iter()
             .any(|name| crate::text::contains(text, name));
     }
 }
 
-impl<'a> VisitJs<'a> for PrototypeSetters {
+impl<'a> VisitJs<'a> for Spelled {
     fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
         self.spelled(it.name.as_str());
     }
@@ -372,12 +380,23 @@ impl<'a> VisitJs<'a> for FrameReads<'_> {
     }
 }
 
-fn spells_prototype_setters(program: &Program<'_>) -> bool {
-    crate::pass::memo::remembered(SETTERS_MEMO, program, || {
-        let mut setters = PrototypeSetters::default();
-        setters.visit_program(program);
-        setters.found
+fn spells(program: &Program<'_>, names: &'static [&'static str], memo: &'static str) -> bool {
+    crate::pass::memo::remembered(memo, program, || {
+        let mut spelled = Spelled {
+            names,
+            found: false,
+        };
+        spelled.visit_program(program);
+        spelled.found
     })
+}
+
+fn spells_prototype_setters(program: &Program<'_>) -> bool {
+    spells(program, &PROTOTYPE_SETTERS, SETTERS_MEMO)
+}
+
+pub fn spells_accessor_definers(program: &Program<'_>) -> bool {
+    spells(program, &ACCESSOR_DEFINERS, DEFINERS_MEMO)
 }
 
 fn scan(

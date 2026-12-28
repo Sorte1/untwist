@@ -6,6 +6,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
+use untwist_core::ast_util::frame_reads::spells_accessor_definers;
 use untwist_core::ast_util::global::{global_is_written, is_global_reference};
 use untwist_core::ast_util::literal::is_safe_literal;
 use untwist_core::ast_util::prop::prop_name;
@@ -36,8 +37,8 @@ mod inert;
 mod local;
 
 use fold::{
-    dynamic_key_symbol, empty_object_binding, fold_assignments, plain_assignment, property_target,
-    MergedKey, PROTO_KEY,
+    dynamic_key_symbol, empty_object_binding, fold_assignments, headed_object_binding,
+    plain_assignment, property_target, KeyRule, MergedKey, PROTO_KEY,
 };
 
 pub const PASS: &str = "merge-object-assignments";
@@ -263,14 +264,14 @@ pub(crate) fn fused_and_separate_keys(program: &Program<'_>, scoping: &Scoping) 
             .collect();
         digest_of(&(keys, found))
     };
-    let (keys, found) = keys_and_candidates(program, scoping, true);
-    let fused = digest(keys.unwrap_or_default(), found);
+    let facts = list_facts(program, scoping, true);
+    let fused = digest(facts.keys.unwrap_or_default(), facts.candidates);
     let mut keys = Walk(DynamicKeys {
         scoping,
         found: FxHashSet::default(),
     });
     keys.visit_program(program);
-    let (_, found) = keys_and_candidates(program, scoping, false);
+    let found = list_facts(program, scoping, false).candidates;
     (fused, digest(keys.0.found, found))
 }
 
@@ -328,6 +329,26 @@ impl<'a> Member<'a> for Candidates {
         if let Some(symbol) = inlineable_declaration(it) {
             self.found.push((it.span(), symbol));
         }
+    }
+}
+
+struct ReboundRuns<'s> {
+    scoping: &'s Scoping,
+    found: bool,
+}
+
+impl<'a> Member<'a> for ReboundRuns<'_> {
+    type Saved = ();
+
+    #[inline(always)]
+    fn enter_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
+        self.found = self.found
+            || it.windows(2).any(|pair| {
+                plain_assignment(&pair[1])
+                    .is_some_and(|assignment| property_target(&assignment.left).is_some())
+                    && headed_object_binding(&pair[0], self.scoping, true)
+                        .is_some_and(|(_, constant)| !constant)
+            });
     }
 }
 
@@ -422,24 +443,39 @@ fn inline_plan(
     })
 }
 
-fn keys_and_candidates(
-    program: &Program<'_>,
-    scoping: &Scoping,
-    extended: bool,
-) -> (Option<FxHashSet<SymbolId>>, Vec<(Span, SymbolId)>) {
+struct ListFacts {
+    keys: Option<FxHashSet<SymbolId>>,
+    candidates: Vec<(Span, SymbolId)>,
+    holds_a_rebound_run: bool,
+}
+
+fn list_facts(program: &Program<'_>, scoping: &Scoping, extended: bool) -> ListFacts {
+    let runs = ReboundRuns {
+        scoping,
+        found: false,
+    };
+    let lists = Fused::new(Candidates::default(), runs);
     if !extended {
-        let mut walk = Walk(Candidates::default());
+        let mut walk = Walk(lists);
         walk.visit_program(program);
-        return (None, walk.0.found);
+        return ListFacts {
+            keys: None,
+            candidates: walk.0.first.found,
+            holds_a_rebound_run: walk.0.second.found,
+        };
     }
     let keys = DynamicKeys {
         scoping,
         found: FxHashSet::default(),
     };
-    let mut walk = Walk(Fused::new(keys, Candidates::default()));
+    let mut walk = Walk(Fused::new(keys, lists));
     walk.visit_program(program);
     let Fused { first, second, .. } = walk.0;
-    (Some(first.found), second.found)
+    ListFacts {
+        keys: Some(first.found),
+        candidates: second.first.found,
+        holds_a_rebound_run: second.second.found,
+    }
 }
 
 fn folded_only(
@@ -677,6 +713,7 @@ pub struct MergeObjectAssignments {
     memo: FxHashMap<SymbolId, bool>,
     hazard: bool,
     literal_heads: bool,
+    keeps_rebound: bool,
 }
 
 pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
@@ -709,7 +746,12 @@ impl<'a> Pass<'a> for MergeObjectAssignments {
         if self.hazard {
             return;
         }
-        let (keys, found) = keys_and_candidates(program, cx.scoping(), cx.opts.extended);
+        let ListFacts {
+            keys,
+            candidates: found,
+            holds_a_rebound_run,
+        } = list_facts(program, cx.scoping(), cx.opts.extended);
+        self.keeps_rebound = !holds_a_rebound_run || spells_accessor_definers(program);
         if let Some(keys) = keys.as_ref() {
             let pristine = cx.opts.unsafe_transforms;
             self.resolved =
@@ -741,12 +783,14 @@ impl<'a> Pass<'a> for MergeObjectAssignments {
         if self.hazard {
             return;
         }
-        let folded = fold_assignments(
-            stmts,
-            &mut self.folded,
-            (&self.resolved, self.literal_heads),
-            cx,
-        );
+        let rule = KeyRule {
+            conservative: !cx.opts.extended,
+            pristine: cx.opts.unsafe_transforms,
+            literal_heads: self.literal_heads,
+            keeps_rebound: self.keeps_rebound,
+            resolved: &self.resolved,
+        };
+        let folded = fold_assignments(stmts, &mut self.folded, &rule, cx);
         crate::fold_chains::note_object_merges(folded);
         cx.changed_by(folded);
     }

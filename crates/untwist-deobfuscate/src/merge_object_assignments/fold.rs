@@ -2,7 +2,7 @@ use oxc_allocator::{Box as ABox, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span, SPAN};
-use oxc_syntax::symbol::SymbolId;
+use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::FxHashSet;
 use std::borrow::Cow;
 use untwist_core::ast_util::global::{global_is_written, is_global_reference};
@@ -15,7 +15,7 @@ use untwist_core::semantic::{is_constant_binding, write_reference_count};
 use super::inert::{Inert, Settled};
 use super::local::{function_local_site, Captured, Local, Site};
 use crate::bindings::{reference_symbol, resolved_symbol};
-use crate::control_flow_object::single_declarator;
+use crate::control_flow_object::{single_declarator, OBJECT_PROTOTYPE_KEYS};
 use crate::notes;
 use crate::probe::expression_contains;
 
@@ -47,7 +47,7 @@ fn is_plain_head(object: &ObjectExpression<'_>) -> bool {
     })
 }
 
-fn headed_object_binding(
+pub(super) fn headed_object_binding(
     stmt: &Statement<'_>,
     scoping: &Scoping,
     literal_heads: bool,
@@ -199,6 +199,7 @@ pub(crate) struct KeyRule<'k> {
     pub(crate) conservative: bool,
     pub(crate) pristine: bool,
     pub(crate) literal_heads: bool,
+    pub(crate) keeps_rebound: bool,
     pub(crate) resolved: &'k FxHashSet<SymbolId>,
 }
 
@@ -306,6 +307,27 @@ fn every_write_follows_an_inert_run(
     after == write_reference_count(scoping, fold.symbol)
 }
 
+fn is_a_script_variable(symbol: SymbolId, scoping: &Scoping) -> bool {
+    scoping.symbol_scope_id(symbol) == scoping.root_scope_id()
+        && scoping
+            .symbol_flags(symbol)
+            .contains(SymbolFlags::FunctionScopedVariable)
+}
+
+fn creates_its_own_property(stmt: &Statement<'_>) -> bool {
+    let key = plain_assignment(stmt).and_then(|assignment| property_target(&assignment.left));
+    match key {
+        Some((_, MergedKey::Named(name))) => !OBJECT_PROTOTYPE_KEYS.contains(&name.as_ref()),
+        Some((_, MergedKey::Numeric)) => true,
+        _ => false,
+    }
+}
+
+fn nothing_runs_inside_the_run(stmts: &[Statement<'_>], fold: &Fold, scoping: &Scoping) -> bool {
+    let run = fold.index + 1..fold.index + 1 + fold.count;
+    !is_a_script_variable(fold.symbol, scoping) && stmts[run].iter().all(creates_its_own_property)
+}
+
 struct Fold {
     index: usize,
     count: usize,
@@ -358,7 +380,10 @@ fn plan_at(
         symbol,
         adopted,
     };
-    (constant || every_write_follows_an_inert_run(stmts, &fold, scoping)).then_some(fold)
+    let merges = constant
+        || every_write_follows_an_inert_run(stmts, &fold, scoping)
+        || (!rule.keeps_rebound && nothing_runs_inside_the_run(stmts, &fold, scoping));
+    merges.then_some(fold)
 }
 
 fn plan_fold(
@@ -502,15 +527,9 @@ fn commit_fold<'a>(stmts: &mut AVec<'a, Statement<'a>>, plan: &Fold, cx: &Cx<'a,
 pub(super) fn fold_assignments<'a>(
     stmts: &mut AVec<'a, Statement<'a>>,
     folded: &mut FxHashSet<Span>,
-    (resolved, literal_heads): (&FxHashSet<SymbolId>, bool),
+    rule: &KeyRule<'_>,
     cx: &mut Cx<'a, '_>,
 ) -> usize {
-    let rule = KeyRule {
-        conservative: !cx.opts.extended,
-        pristine: cx.opts.unsafe_transforms,
-        literal_heads,
-        resolved,
-    };
     let mut from = 0usize;
     let mut total = 0usize;
     let mut memo = Memo {
@@ -518,7 +537,7 @@ pub(super) fn fold_assignments<'a>(
         site: function_local_site(cx),
         captured: None,
     };
-    while let Some(plan) = plan_fold(stmts, from, cx.scoping(), &rule, &mut memo) {
+    while let Some(plan) = plan_fold(stmts, from, cx.scoping(), rule, &mut memo) {
         let Some(count) = fold_one(stmts, &plan, folded, cx) else {
             break;
         };
