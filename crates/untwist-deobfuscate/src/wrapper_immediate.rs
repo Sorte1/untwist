@@ -10,13 +10,14 @@ use untwist_core::ast_util::matcher::call_parts;
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::pass::Cx;
 
-use crate::call_checks::{call_checks_apply, is_plain_function};
+use crate::call_checks::{both_lane_checks_apply, call_checks_apply, is_plain_function};
 use crate::primitive_names::PrimitiveNames;
 use crate::stamp::decoder_index;
 use crate::wrapper_args::{body_uses, Kind, SiteView};
 use crate::wrapper_calls::{
     arguments_are_substitutable, arguments_hold_a_scope, body_is_self_contained, uses_any_param,
 };
+use crate::wrapper_declared::{any_argument_tests_an_object, lexical_ends, Declared, LexicalEnds};
 use crate::wrapper_sites::called_expression;
 
 const IMMEDIATE_PARAMETER_FLOOR: usize = 2;
@@ -69,6 +70,8 @@ struct ImmediateSearch<'s, 'c, 'a, 'x> {
     scoping: &'s Scoping,
     cx: &'c Cx<'a, 'x>,
     checked: bool,
+    sound: bool,
+    lexical: LexicalEnds,
     primitives: PrimitiveNames,
     parameters: usize,
     edits: ExprEdits<'a>,
@@ -76,10 +79,20 @@ struct ImmediateSearch<'s, 'c, 'a, 'x> {
 
 impl ImmediateSearch<'_, '_, '_, '_> {
     fn passes_the_call_checks(&self, (function, arguments, forwards): Immediate<'_, '_>) -> bool {
-        if !self.checked {
+        if !self.sound {
             return true;
         }
         let view = SiteView::new(self.scoping, &self.primitives);
+        if !self.checked {
+            let declared = Declared {
+                scoping: self.scoping,
+                lexical: &self.lexical,
+                view: &view,
+            };
+            return is_plain_function(function)
+                && !any_argument_tests_an_object(arguments)
+                && !declared.any_argument(arguments);
+        }
         let in_parameters = self.parameters > 0;
         let pure = || {
             view.kinds_of(arguments, in_parameters)
@@ -117,15 +130,21 @@ pub fn inline_immediate_wrappers<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, 
     let edits = {
         let view: &Program<'_> = program;
         let checked = call_checks_apply(cx.opts);
-        let primitives = if checked {
-            PrimitiveNames::collect(view, cx.scoping())
-        } else {
-            PrimitiveNames::default()
+        let sound = both_lane_checks_apply(cx.opts);
+        let primitives = match sound {
+            true => PrimitiveNames::collect(view, cx.scoping()),
+            false => PrimitiveNames::default(),
+        };
+        let lexical = match sound && !checked {
+            true => lexical_ends(view),
+            false => LexicalEnds::default(),
         };
         let mut search = ImmediateSearch {
             scoping: cx.scoping(),
             cx: &*cx,
             checked,
+            sound,
+            lexical,
             primitives,
             parameters: 0,
             edits: ExprEdits::new(),

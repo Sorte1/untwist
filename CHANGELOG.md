@@ -51,6 +51,12 @@ Output that did not run like the input, both lanes:
   any call in its value, and `--unsafe` could remove the string table while an edited helper still read it,
   so the output threw a `ReferenceError`. The flattening is also kept when code in that same `var` can run
   it before the tables have their values.
+- An assignment in a default value of a destructuring assignment, as in `({ q = (x = 6) } = o)`, only runs when
+  `o.q` is `undefined`. A variable passed to the string decoder is no longer replaced by the value of such an
+  assignment.
+- A function in strict code that is handed on as such a default value, as in `({ q = callback } = o)`, can be called
+  with the global object as `this`. Untwist now takes this into account before it trusts that the program does
+  not replace built-in functions.
 
 Output that did not run like the input, `--unsafe`:
 
@@ -65,6 +71,16 @@ Output that did not run like the input, `--unsafe`:
   output returned a result where the input throws an error. Strings are still decoded.
 - The start code of a base64 or RC4 string decoder that sets up `atob` is no longer removed when the
   program has its own variable or parameter `Function` there. The output lost the call of that function.
+- A variable passed to the string decoder is no longer replaced by a value from an assignment that may not
+  run, as in `x = 5; c && (x = 6); decode(x)`. Before, the output printed the string for 6 also when `c`
+  is false.
+- A call to a wrapper around the string decoder now stays when removing it could change the result: when the
+  wrapper has two parameters with the same name, or a default or rest parameter, when an argument assigns to
+  a name that does not take the value (`w(1, NaN = 6)`), and when an argument uses `in` or `instanceof`. A function
+  that is called where it is written is also kept when an argument reads a name that may not exist.
+- A variable passed to the string decoder is no longer replaced by its first value when code text can write to
+  it, as in `var k = 1; (0, eval)('k = 2'); decode(k)`.
+- A file that itself declares `__STRING_ARRAY__` or `__DECODE_0__`, names that Untwist uses, is no longer decoded.
 
 Output that did not run like the input, default lane:
 

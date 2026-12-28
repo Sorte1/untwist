@@ -74,6 +74,10 @@ pub const WRAPPER_SITE_SCOPED_ARGUMENT: &str =
 pub const WRAPPER_SITE_UNDECLARED_ARGUMENT: &str =
     "an argument reads a name no declaration binds or a binding it may reach in its dead zone, \
      which throws a ReferenceError the substituted body may drop or move";
+pub const WRAPPER_SITE_OBJECT_TEST: &str =
+    "an argument uses in or instanceof, which throws for a wrong operand and may run code";
+pub const WRAPPER_SITE_IGNORED_WRITE: &str =
+    "an argument assigns to a name whose value the assignment may not change";
 pub const WRAPPER_SITE_IMPURE_ARGUMENT: &str =
     "an argument is not side-effect-free, so substituting the body would run it again, drop it, or \
      reorder it";
@@ -538,6 +542,14 @@ pub fn wrapper_site_undeclared_argument() -> String {
     format!("{WRAPPER_SITE_KEPT}: {WRAPPER_SITE_UNDECLARED_ARGUMENT}")
 }
 
+pub fn wrapper_site_object_test() -> String {
+    format!("{WRAPPER_SITE_KEPT}: {WRAPPER_SITE_OBJECT_TEST}")
+}
+
+pub fn wrapper_site_ignored_write() -> String {
+    format!("{WRAPPER_SITE_KEPT}: {WRAPPER_SITE_IGNORED_WRITE}")
+}
+
 pub fn wrapper_site_impure_argument() -> String {
     format!("{WRAPPER_SITE_KEPT}: {WRAPPER_SITE_IMPURE_ARGUMENT}")
 }
@@ -692,6 +704,8 @@ catalogue!(
     WRAPPER_NESTED_FUNCTION,
     WRAPPER_SITE_SCOPED_ARGUMENT,
     WRAPPER_SITE_UNDECLARED_ARGUMENT,
+    WRAPPER_SITE_OBJECT_TEST,
+    WRAPPER_SITE_IGNORED_WRITE,
     WRAPPER_SITE_IMPURE_ARGUMENT,
     WRAPPER_BODY_NOT_SELF_CONTAINED,
     WRAPPER_BINDING_UNSTABLE,

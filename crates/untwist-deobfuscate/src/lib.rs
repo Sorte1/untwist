@@ -82,6 +82,7 @@ mod wrapper_args;
 pub mod wrapper_calls;
 mod wrapper_chain;
 mod wrapper_consts;
+mod wrapper_declared;
 mod wrapper_effects;
 mod wrapper_immediate;
 mod wrapper_sites;

@@ -15,7 +15,7 @@ use untwist_core::pass::{
 use untwist_core::semantic::{assumed_hazard, rebuild_scoping, scope_hazard, Semantics};
 use untwist_eval::rotation::RotationMemo;
 
-use crate::call_checks::{call_checks_apply, input_binds_a_machinery_name};
+use crate::call_checks::{input_binds_a_machinery_name, reserved_name_check_applies};
 use crate::decoded::SharedHeap;
 use crate::init_order::clear_kept_order;
 use crate::note_set::NoteSet;
@@ -865,7 +865,8 @@ pub fn drop_cleared_observation(notes: &mut Vec<Note>, sweep: &RunReport) {
 }
 
 fn input_spells_the_stamp(program: &Program<'_>, sem: &Semantics, opts: &PassOptions) -> bool {
-    call_checks_apply(opts) && input_binds_a_machinery_name(program.source_text, &sem.scoping)
+    reserved_name_check_applies(opts)
+        && input_binds_a_machinery_name(program.source_text, &sem.scoping)
 }
 
 pub fn run_machinery_sweep<'a>(

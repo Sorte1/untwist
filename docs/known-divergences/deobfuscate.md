@@ -93,7 +93,7 @@
   `REFERENCE_NOT_DOMINATED`, because a closure can run at a time source order does not predict:
   the reference deobfuscator's `getNearestAssignment` (`ast-utils/inline.ts:45-47`) picks the nearest *textually*
   preceding assignment and so rewrites `var k; k = 1; function g() { return d(k); } k = 0;` to
-  read `1` where the program reads `0`. Without `--unsafe` every write must also be one its
+  read `1` where the program reads `0`. In both lanes every write must also be one its
   statement always performs: a write under `&&`, `||`, `??`, `?:`, a logical assignment, an
   optional chain, a default value, a loop or any other position that may be skipped or repeated,
   as in `var k; k = 1; c && (k = 2); d(k)`, makes the variable unknown and refuses it with
@@ -280,7 +280,10 @@
   forwards to. A site whose arguments still contain an unresolved wrapper call is deferred, so
   nested wrappers keep flattening across iterations. The reference deobfuscator substitutes
   regardless, so `w(i++, 0)` leaves `i` at 2 where the program leaves it at 1. `--unsafe` keeps
-  the earlier rule, except that a site whose substituted argument reads a name no declaration
+  the earlier rule for the arguments of plain wrappers. It also refuses a wrapper that is not plain, a
+  site with `in` or `instanceof` in an argument, and a site that writes to anything but a variable that
+  takes the value (not a `const`, a function's or class's name, an undeclared name, or a top-level
+  `NaN`, `undefined` or `Infinity`). A site whose substituted argument reads a name no declaration
   binds (other than `undefined`, `NaN` and `Infinity`, and outside `typeof`), or reads a `let`,
   `const` or `class` binding (`typeof` included) unless the read follows the end of the declaration
   in the function body or program that declares it, or reads a parameter from inside the
@@ -289,7 +292,9 @@
   would drop, and no `--unsafe` premise says the name exists or is initialised. The `--unsafe`
   premise for the rest is that an argument of a decoder wrapper call runs no code and throws
   nothing when it is coerced: `w(1, 7, o + 1)` with an `o` whose `valueOf` prints, and `+s` with
-  `s` a Symbol, lose the print and the `TypeError` when the parameter is unused. Rows:
+  `s` a Symbol, lose the print and the `TypeError` when the parameter is unused; a wrapper that uses the
+  parameter twice prints twice, and one that uses its parameters in another order prints in that
+  order. Rows:
   `crates/untwist/tests/data/fuzz_differential_rows.txt`, `crates/untwist/tests/data/wrapper_dead_zone_rows.txt`. Effect: Untwist decodes fewer sites on hand-written inputs; obfuscator.io
   passes literals and `const` string literals, which the rule accepts. Pinned by
   `crates/untwist/tests/decoder_call_soundness_rows.rs`.
@@ -1581,7 +1586,7 @@
   reference, so `typeof __STRING_ARRAY__` in the input keeps node's value. The spelling alone
   carries no trust either: an input that itself declares a binding spelled `__STRING_ARRAY__` or
   `__DECODE_n__` could have its own functions taken for marked machinery by the stages that find
-  machinery by name, so without `--unsafe` nothing is decoded in such an input and a note says
+  machinery by name, so nothing is decoded in such an input, in either lane, and a note says
   so. A
   `--report` note that the machinery was kept is dropped when a later sweep removes it. A site observes global names when it is an enumeration or name test of a base
   that may be the global object, or an unknown or printing call taking such a base as an argument.
