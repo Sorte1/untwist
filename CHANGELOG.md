@@ -8,6 +8,13 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Fixed
 
+TypeScript and esbuild helpers that were left in the output:
+
+- `--unsafe`: `__assign`, `__spreadValues`, `__awaiter` and similar helpers are now also turned back into
+  modern syntax when code runs before the helper's `var`, as long as that code cannot call the helper.
+- Both lanes: a helper is recognised in the form bundlers write,
+  `(undefined && undefined.__spreadArray) || function …`.
+
 obfuscator.io output that did not decode fully:
 
 - `--unsafe`: more files with two or more layers decode fully. Of the 63 files that still held obfuscator
@@ -26,6 +33,9 @@ Output that did not run like the input, both lanes:
   `const` holds an object literal, is passed to a string decoder, or is the counter or result variable of
   obfuscator code that Untwist removes. Before, the declaration was removed and the write with it, or the
   write was left without its declaration. The string decoder's calls are still decoded.
+- In an ES module that imports another file, a helper `var` such as `__spreadArray` stays when an exported
+  function uses it. With a circular import the other file can call that function before the helper has its
+  value, and the output returned a result where the input throws a `TypeError`.
 
 Output that did not run like the input, `--unsafe`:
 
