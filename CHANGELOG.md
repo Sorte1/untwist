@@ -50,6 +50,8 @@ Output that did not run like the input, `--unsafe`:
 - An assignment inside a branch to a wrapper function or to an object of obfuscator code is kept
   when a variable outside has the same name. Before, the declaration was removed, the assignment then went to
   the outer variable, and both could disappear although the assignment runs.
+- The start code of a base64 or RC4 string decoder that sets up `atob` is no longer removed when the
+  program has its own variable or parameter `Function` there. The output lost the call of that function.
 
 Output that did not run like the input, default lane:
 
