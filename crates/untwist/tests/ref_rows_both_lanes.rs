@@ -10,7 +10,7 @@ const DIFFERENCES: &str = include_str!("data/unsafe_lane_differences.txt");
 const LANES: &str = include_str!("../../../docs/lanes.md");
 const RUN_IN_BOTH_LANES_BY_THEIR_OWN_TEST: [&str; 2] = ["shell_binding_rows", "shared_global_rows"];
 const INPUT_BREAK: &str = " @@ ";
-const MINIMUM_ROWS: usize = 500;
+const MINIMUM_ROWS: usize = 509;
 const WORKERS: usize = 4;
 const MARK_BYTES: usize = 4;
 

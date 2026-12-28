@@ -3,10 +3,6 @@ premise|machinery|No code observes or replaces the obfuscator's machinery, prote
 premise|coercion|An argument of a decoder wrapper call runs no code and throws nothing when it is coerced
 premise|annex-b|No function declared in a block or directly in an `if` clause overwrites a decoder alias, a decoder wrapper or a constant used as a decoder argument through Annex B hoisting
 premise|caller|Nor does any code read a function's caller through `.caller`
-known-fault|UNSAFE-ARG-WRITTEN-BY-TEXT
-known-fault|UNSAFE-IGNORED-WRITE
-known-fault|UNSAFE-REPEATED-PARAMETER
-known-fault|UNSAFE-RESERVED-NAMES
 
 machinery|awaited_array_rows|ref-join-patched|a8734d15
 machinery|awaited_array_rows|ref-other-method|12474bfa
@@ -241,10 +237,3 @@ built-ins|value_flow_rows|ref-param-default|8f212c3b
 built-ins|value_flow_rows|ref-param-default-arrow|8f212c3b
 built-ins|value_flow_rows|ref-param-iife|8f212c3b
 
-fault|decoder_call_soundness_rows|ref-input-spells-the-reserved-names|UNSAFE-RESERVED-NAMES|4b8e3d89
-fault|decoder_call_soundness_rows|ref-wrapper-with-a-repeated-parameter|UNSAFE-REPEATED-PARAMETER|49fecb64
-fault|decoder_call_soundness_rows|ref-write-to-a-function-expression-name|UNSAFE-IGNORED-WRITE|7dddcb19
-fault|decoder_call_soundness_rows|ref-write-to-a-read-only-global|UNSAFE-IGNORED-WRITE|7dddcb19
-fault|global_binding_rows|ref-text-function-body-writes-the-constant|UNSAFE-ARG-WRITTEN-BY-TEXT|0382000d
-fault|global_binding_rows|ref-text-indirect-eval-writes-a-top-level-let|UNSAFE-ARG-WRITTEN-BY-TEXT|0382000d
-fault|global_binding_rows|ref-text-indirect-eval-writes-the-constant|UNSAFE-ARG-WRITTEN-BY-TEXT|0382000d
