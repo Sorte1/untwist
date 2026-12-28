@@ -36,6 +36,11 @@ Output that did not run like the input, both lanes:
 - In an ES module that imports another file, a helper `var` such as `__spreadArray` stays when an exported
   function uses it. With a circular import the other file can call that function before the helper has its
   value, and the output returned a result where the input throws a `TypeError`.
+- js-confuser: when control-flow flattening is undone, only the obfuscator's own tables leave the `var`
+  that declares them. Before, the whole `var` was removed: another variable declared in it was lost, with
+  any call in its value, and `--unsafe` could remove the string table while an edited helper still read it,
+  so the output threw a `ReferenceError`. The flattening is also kept when code in that same `var` can run
+  it before the tables have their values.
 
 Output that did not run like the input, `--unsafe`:
 

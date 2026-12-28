@@ -94,7 +94,8 @@ fn installer<'b, 'a>(
         spans: &analysis.spans,
         plans: &analysis.plans,
         strings: &helpers.strings,
-        helper_statements: &helpers.statements,
+        helper_functions: &helpers.functions,
+        helper_data: &helpers.data,
         root: analysis.root.0,
         remove_helpers: remove,
         lifted: match plain {
