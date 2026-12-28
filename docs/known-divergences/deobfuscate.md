@@ -219,7 +219,9 @@
   identifier reference in the returned expression is one of its own parameters or a stamped
   machinery name, and refuses the rest with a note; `untwist_core::ast_util::inline_function_call`
   refuses a body reading `this`, `super`, `new.target`, `arguments` or `import.meta` on its own so
-  the shared utility is safe for all four callers. Effect: on `function w(x, y) { return d(x + s,
+  the shared utility is safe for all four callers. Before the `return` the body may hold only
+  `var x;` without a value, when `x` is no parameter and is not read, and the returned expression
+  names no `eval`. Effect: on `function w(x, y) { return d(x + s,
   y); }` inlined into a caller that shadows `s`, the reference deobfuscator prints a different string (or throws);
   Untwist keeps the wrapper.
 - **A wrapper call site is inlined only when substitution keeps what the call evaluates, how
@@ -729,6 +731,10 @@
   class expression, and any call, `new`, tagged template, dynamic `import`, `await` or `yield`
   anywhere inside the value. The reference deobfuscator refuses nothing on this path, so
   `try { var o = {}; o.a = 1; o.b = missing; } catch (e) { use(o.a); }` loses `o.a` there.
+  A binding that is written anywhere else is folded only when the run cannot be interrupted: its
+  values are the ones above, every key is a name or a number written out, none is `__proto__` or a
+  name `Object.prototype` has, the binding is no top-level `var`, and the program never spells
+  `defineProperty`, `defineProperties`, `__defineGetter__` or `__defineSetter__`.
   One proof lets member reads and arithmetic in: when nothing but the run itself can name the
   object, a throw leaves the function with the object dead and code a getter or `valueOf` runs
   has no way to reach it. The object must be a `let` or `const` of a function body or of a block
