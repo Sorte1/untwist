@@ -59,6 +59,7 @@ Output that did not run like the input, `--unsafe`:
   that is called where it is written is also kept when an argument reads a name that may not exist.
 - A variable passed to the string decoder is no longer replaced by its first value when code text can write to
   it, as in `var k = 1; (0, eval)('k = 2'); decode(k)`.
+- A file that itself declares `__STRING_ARRAY__` or `__DECODE_0__`, names that Untwist uses, is no longer decoded.
 
 Output that did not run like the input, default lane:
 

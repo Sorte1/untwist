@@ -8,12 +8,18 @@ use crate::stamp::{is_machinery_name, may_name_machinery, original_name};
 
 pub const CALL_SOUNDNESS_CHECKS: &str = "decoder-calls/soundness-checks";
 
+pub const RESERVED_NAME_CHECK: &str = "decoder-calls/reserved-name-check";
+
 pub fn call_checks_apply(opts: &PassOptions) -> bool {
     !opts.unsafe_transforms && both_lane_checks_apply(opts)
 }
 
 pub fn both_lane_checks_apply(opts: &PassOptions) -> bool {
     !opts.rule_disabled(CALL_SOUNDNESS_CHECKS)
+}
+
+pub fn reserved_name_check_applies(opts: &PassOptions) -> bool {
+    both_lane_checks_apply(opts) && !opts.rule_disabled(RESERVED_NAME_CHECK)
 }
 
 pub fn is_plain_function(function: &Function<'_>) -> bool {

@@ -1548,7 +1548,7 @@
   reference, so `typeof __STRING_ARRAY__` in the input keeps node's value. The spelling alone
   carries no trust either: an input that itself declares a binding spelled `__STRING_ARRAY__` or
   `__DECODE_n__` could have its own functions taken for marked machinery by the stages that find
-  machinery by name, so without `--unsafe` nothing is decoded in such an input and a note says
+  machinery by name, so nothing is decoded in such an input, in either lane, and a note says
   so. A
   `--report` note that the machinery was kept is dropped when a later sweep removes it. A site observes global names when it is an enumeration or name test of a base
   that may be the global object, or an unknown or printing call taking such a base as an argument.
