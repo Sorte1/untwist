@@ -122,8 +122,8 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
 [Safe and unsafe lanes](lanes.md) lists them in full; in short:
 
 - built-in objects and prototypes are not patched, even when the program visibly patches one;
-- a direct `eval` reads and writes no local variable (the lexical passes still refuse a program
-  whose `eval` may);
+- a direct `eval` declares, reads and writes no local variable (the lexical passes still refuse a
+  program whose `eval` may);
 - no code observes a classic script's top-level bindings, or the obfuscator's string array,
   decoders, decoder aliases and protections, through the global object, reflection or global code
   text other than in the ways the scan sees, so they may be renamed or removed (a top-level `var`
