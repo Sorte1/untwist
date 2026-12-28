@@ -207,6 +207,23 @@ pub fn matches_integrity(run: &[Statement<'_>], names: &Names) -> bool {
     listed(&INTEGRITY.map(|(_, t)| t), text_of(run, names))
 }
 
+fn integrity_after_the_fallback() -> Option<&'static str> {
+    static COMPILED: OnceLock<Option<String>> = OnceLock::new();
+    COMPILED
+        .get_or_init(|| {
+            untwist_core::budget::outlasting(|| {
+                compile_with(&template_source(INTEGRITY[0].1), 1, false)
+            })
+        })
+        .as_deref()
+}
+
+pub fn matches_integrity_after_the_fallback(run: &[Statement<'_>], names: &Names) -> bool {
+    run.get(1..)
+        .and_then(|rest| text_of(rest, names))
+        .is_some_and(|found| integrity_after_the_fallback() == Some(found.as_str()))
+}
+
 pub fn cff_helper(statement: &Statement<'_>, names: &Names) -> Option<CffHelper> {
     let found = one(statement, names)?;
     CFF_HELPERS
@@ -269,6 +286,11 @@ mod tests {
         for template in all_templates() {
             assert_eq!(compiled(template), Some(template.trim()));
         }
+    }
+
+    #[test]
+    fn the_integrity_template_compiles_without_its_fallback() {
+        assert!(integrity_after_the_fallback().is_some_and(|text| text.contains("Math . imul")));
     }
 
     #[test]

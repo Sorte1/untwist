@@ -21,7 +21,9 @@ use super::refs::{
     inside, judge_replaced, names_observed, scan, shared_elsewhere, Refs, FUNCTION_KEYS,
 };
 use super::source_locks::source_locks;
-use super::templates::{matches_integrity, INTEGRITY_LENGTHS};
+use super::templates::{
+    matches_integrity, matches_integrity_after_the_fallback, INTEGRITY_LENGTHS,
+};
 use super::tokens::FIXED;
 use crate::pure_calls::literal_data;
 
@@ -70,9 +72,32 @@ struct Region {
     statements: Vec<Span>,
     hash: SymbolId,
     last_index: usize,
+    unmatched_fallback: Option<Span>,
 }
 
-fn find_region(program: &Program<'_>, names: &Names) -> Option<Region> {
+fn function_symbol(statement: &Statement<'_>) -> Option<SymbolId> {
+    match statement {
+        Statement::FunctionDeclaration(function) => function.id.as_ref()?.symbol_id.get(),
+        _ => None,
+    }
+}
+
+fn unread_fallback(run: &[Statement<'_>], scoping: &Scoping) -> Option<Span> {
+    let fallback = run.first()?;
+    let symbol = function_symbol(fallback)?;
+    let choice = run.iter().find_map(|statement| match statement {
+        Statement::VariableDeclaration(choice) => choice.declarations.first(),
+        _ => None,
+    })?;
+    let Expression::LogicalExpression(either) = choice.init.as_ref()?.without_parentheses() else {
+        return None;
+    };
+    let only_the_choice_reads_it = symbol_of(&either.right, scoping) == Some(symbol)
+        && scoping.get_resolved_references(symbol).count() == 1;
+    only_the_choice_reads_it.then(|| fallback.span())
+}
+
+fn find_region(program: &Program<'_>, scoping: &Scoping, names: &Names) -> Option<Region> {
     let body = &program.body;
     for (index, statement) in body.iter().enumerate() {
         if !matches!(statement, Statement::FunctionDeclaration(_)) {
@@ -83,17 +108,19 @@ fn find_region(program: &Program<'_>, names: &Names) -> Option<Region> {
                 continue;
             };
             let span = Span::new(run[0].span().start, run[length - 1].span().end);
-            if !matches_integrity(run, names) {
-                continue;
-            }
-            let Statement::FunctionDeclaration(hash) = &run[length - 1] else {
-                return None;
+            let unmatched_fallback = match matches_integrity(run, names) {
+                true => None,
+                false if matches_integrity_after_the_fallback(run, names) => {
+                    Some(unread_fallback(run, scoping)?)
+                }
+                false => continue,
             };
             return Some(Region {
                 span,
                 statements: run.iter().map(GetSpan::span).collect(),
-                hash: hash.id.as_ref()?.symbol_id.get()?,
+                hash: function_symbol(&run[length - 1])?,
                 last_index: index + length - 1,
+                unmatched_fallback,
             });
         }
     }
@@ -237,10 +264,13 @@ impl<'a> VisitJs<'a> for Guards<'_> {
     }
 }
 
-fn closed(refs: &Refs<'_>, scoping: &Scoping, region: Span) -> bool {
+fn closed(refs: &Refs<'_>, scoping: &Scoping, region: &Region) -> bool {
+    let never_run = region.unmatched_fallback;
+    let region = region.span;
     refs.all
         .iter()
         .filter(|(r, _)| inside(region, r.span))
+        .filter(|(r, _)| never_run.is_none_or(|span| !inside(span, r.span)))
         .all(|(r, name)| match r.symbol {
             None => FIXED.contains(name) && !is_foreign_global(name),
             Some(symbol) => inside(region, scoping.symbol_span(symbol)),
@@ -419,7 +449,7 @@ fn analyse(program: &Program<'_>, scoping: &Scoping, nested_root: bool) -> Analy
         };
     }
     let names = names(program, scoping);
-    let Some(region) = find_region(program, &names) else {
+    let Some(region) = find_region(program, scoping, &names) else {
         return Analysed {
             plan: Ok(Plan::default()),
             checked,
@@ -448,7 +478,7 @@ fn judge(
     if refs.has_with || may_call_eval(scoping) {
         return Err("the program has a with statement or may call eval");
     }
-    if !closed(&refs, scoping, region.span) {
+    if !closed(&refs, scoping, region) {
         return Err("its hash functions read a name from outside");
     }
     let region_symbols: Vec<SymbolId> = scoping

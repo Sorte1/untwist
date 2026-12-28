@@ -194,9 +194,10 @@ impl<'s> Facts<'s> {
                 .filter(|call| self.hashing(call.callee))
                 .filter_map(|call| call.owner)
                 .collect();
-            let changed = owners.into_iter().fold(false, |changed, owner| {
-                self.mark_hashing(Some(owner)) || changed
-            });
+            let mut changed = false;
+            for owner in owners {
+                changed |= self.mark_hashing(Some(owner));
+            }
             if !changed {
                 return;
             }

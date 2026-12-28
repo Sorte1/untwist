@@ -60,6 +60,8 @@ Output that did not run like the input, both lanes:
 - A check that compares a hash of a function's text with a stored value (js-confuser's `lock.integrity`) could
   fail on the output, which then ran forever or stopped early. When such a check stays and the output would
   change that text, the input is now passed through unchanged, with a note.
+- js-confuser's `lock.integrity` check is now also removed when control flow flattening changed its spare copy of
+  `Math.imul`, where nothing else can run or see that copy.
 
 Output that did not run like the input, `--unsafe`:
 
