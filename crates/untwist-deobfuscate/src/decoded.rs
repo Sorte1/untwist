@@ -531,12 +531,13 @@ fn without_dead_throws<'a>(
 }
 
 fn run_decode_units<'a, 'r>(
-    (plan, main, unsafe_lane): (&'r DecodePlan<'a>, &Program<'_>, bool),
+    (plan, main, unsafe_lane): (&'r DecodePlan<'a>, (&Program<'_>, &Scoping), bool),
     fuel: UnitFuel,
     memo: &mut RotationMemo,
     defer_all: bool,
     heap: &mut InputHeap,
 ) -> (Vec<UnitRun<'a, 'r>>, (bool, bool)) {
+    let (main, scoping) = main;
     let reprinted: OnceCell<Reprinted> = OnceCell::new();
     let parsed: OnceCell<Option<ParsedReprint<'_>>> = OnceCell::new();
     let mut runs = Vec::new();
@@ -596,7 +597,9 @@ fn run_decode_units<'a, 'r>(
                 }
             }
         }
-        if unsafe_lane && !heap.is_spent() && mixed_names::is_worth_trying((request, main), &result)
+        if unsafe_lane
+            && !heap.is_spent()
+            && mixed_names::is_worth_trying(request, (main, scoping), &result)
         {
             let program = replaced.as_ref().unwrap_or(&request.program);
             let again = heap
@@ -688,7 +691,7 @@ fn decode_program(
     );
     memo.hold_units(may_defer_aliased(&limits));
     let (runs, (deferred, fuel_spent)) = run_decode_units(
-        (&plan, program, limits.unsafe_lane),
+        (&plan, (program, scoping), limits.unsafe_lane),
         limits.fuel,
         memo,
         defer_all,

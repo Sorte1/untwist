@@ -2,7 +2,7 @@ use oxc_ast::ast::{
     Argument, AssignmentExpression, AssignmentTarget, AssignmentTargetPropertyIdentifier,
     AssignmentTargetPropertyProperty, BindingProperty, CallExpression, ComputedMemberExpression,
     Expression, IdentifierReference, ImportDeclaration, ImportExpression, NewExpression, Program,
-    PropertyKey, StaticMemberExpression,
+    PropertyKey, StaticMemberExpression, StringLiteral,
 };
 use oxc_ast_visit::{walk_js, VisitJs};
 use oxc_semantic::Scoping;
@@ -47,7 +47,14 @@ const TEXT_HAZARDS: [&str; 18] = [
     "compileFunction",
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Judge {
+    Text,
+    Names,
+}
+
 struct CodeText<'s> {
+    judge: Judge,
     scoping: Option<&'s Scoping>,
     found: bool,
     counters: Vec<SymbolId>,
@@ -55,7 +62,19 @@ struct CodeText<'s> {
 
 pub fn may_run_code_text(program: &Program<'_>, _scoping: &Scoping) -> bool {
     let mut scan = CodeText {
+        judge: Judge::Text,
         scoping: None,
+        found: false,
+        counters: Vec::new(),
+    };
+    scan.visit_program(program);
+    scan.found
+}
+
+pub fn names_a_code_runner(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let mut scan = CodeText {
+        judge: Judge::Names,
+        scoping: Some(scoping),
         found: false,
         counters: Vec::new(),
     };
@@ -70,6 +89,7 @@ pub(crate) struct CodeTextScan {
 
 pub(crate) fn code_text_scan(program: &Program<'_>, scoping: &Scoping) -> CodeTextScan {
     let mut scan = CodeText {
+        judge: Judge::Text,
         scoping: Some(scoping),
         found: false,
         counters: Vec::new(),
@@ -117,14 +137,16 @@ pub(crate) fn is_number(expression: &Expression<'_>) -> bool {
     }
 }
 
-fn key_may_run(key: &Expression<'_>) -> bool {
+fn key_may_run(key: &Expression<'_>, judge: Judge) -> bool {
     if is_number(key) {
         return false;
     }
-    literal_text(key).is_none_or(|name| RUNNERS.contains(&name.as_str()))
+    literal_text(key).map_or(judge == Judge::Text, |name| {
+        RUNNERS.contains(&name.as_str())
+    })
 }
 
-fn property_key_may_run(key: &PropertyKey<'_>, computed: bool) -> bool {
+fn property_key_may_run(key: &PropertyKey<'_>, computed: bool, judge: Judge) -> bool {
     match key {
         PropertyKey::StaticIdentifier(id) => RUNNERS.contains(&id.name.as_str()),
         PropertyKey::PrivateIdentifier(_) => false,
@@ -132,7 +154,9 @@ fn property_key_may_run(key: &PropertyKey<'_>, computed: bool) -> bool {
             .as_expression()
             .and_then(literal_text)
             .is_some_and(|name| RUNNERS.contains(&name.as_str())),
-        _ => key.as_expression().is_none_or(key_may_run),
+        _ => key
+            .as_expression()
+            .is_none_or(|key| key_may_run(key, judge)),
     }
 }
 
@@ -182,11 +206,11 @@ fn calls_back(first: Option<&Argument<'_>>, scoping: Option<&Scoping>) -> bool {
 
 const OPAQUE_KEY: &str = "constructor";
 
-fn runner_name<'e>(callee: &'e Expression<'_>) -> Option<&'e str> {
+fn runner_name<'e>(callee: &'e Expression<'_>, judge: Judge) -> Option<&'e str> {
     match callee.without_parentheses() {
         Expression::Identifier(id) => Some(id.name.as_str()),
         Expression::StaticMemberExpression(member) => Some(member.property.name.as_str()),
-        Expression::ComputedMemberExpression(member) if key_may_run(&member.expression) => {
+        Expression::ComputedMemberExpression(member) if key_may_run(&member.expression, judge) => {
             Some(OPAQUE_KEY)
         }
         _ => None,
@@ -200,11 +224,14 @@ impl CodeText<'_> {
     }
 
     fn harmless_call(&self, callee: &Expression<'_>, arguments: &[Argument<'_>]) -> bool {
-        let Some(name) = runner_name(callee) else {
+        let Some(name) = runner_name(callee, self.judge) else {
             return false;
         };
         if TIMERS.contains(&name) && calls_back(arguments.first(), self.scoping) {
             return true;
+        }
+        if self.judge == Judge::Names {
+            return false;
         }
         let texts = match TIMERS.contains(&name) {
             true => arguments.get(..1).unwrap_or_default(),
@@ -247,6 +274,14 @@ impl<'a> VisitJs<'a> for CodeText<'_> {
         self.found |= Self::is_runner(it);
     }
 
+    fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
+        self.found |= self.judge == Judge::Names
+            && it
+                .value
+                .as_str()
+                .is_some_and(|text| RUNNERS.contains(&text));
+    }
+
     fn visit_static_member_expression(&mut self, it: &StaticMemberExpression<'a>) {
         if RUNNERS.contains(&it.property.name.as_str()) {
             self.found = true;
@@ -260,7 +295,7 @@ impl<'a> VisitJs<'a> for CodeText<'_> {
             scan.scoping
                 .is_some_and(|scoping| counter_symbols(scoping, &it.expression, &mut scan.counters))
         };
-        if key_may_run(&it.expression) && !deferred(self) {
+        if key_may_run(&it.expression, self.judge) && !deferred(self) {
             self.found = true;
             return;
         }
@@ -296,7 +331,7 @@ impl<'a> VisitJs<'a> for CodeText<'_> {
     }
 
     fn visit_binding_property(&mut self, it: &BindingProperty<'a>) {
-        self.found |= property_key_may_run(&it.key, it.computed);
+        self.found |= property_key_may_run(&it.key, it.computed, self.judge);
         walk_js::walk_binding_property(self, it);
     }
 
@@ -304,7 +339,7 @@ impl<'a> VisitJs<'a> for CodeText<'_> {
         &mut self,
         it: &AssignmentTargetPropertyProperty<'a>,
     ) {
-        self.found |= property_key_may_run(&it.name, it.computed);
+        self.found |= property_key_may_run(&it.name, it.computed, self.judge);
         walk_js::walk_assignment_target_property_property(self, it);
     }
 
