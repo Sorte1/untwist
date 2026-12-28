@@ -57,7 +57,7 @@ pub const SOURCE_READER_UNGUARDED: &str = "a self-defending check reads the sour
      function the output prints across lines (or one it cannot find), so the reformatted output \
      would hang where the input runs; it is passed through unchanged";
 
-pub const INTEGRITY_TEXT_CHANGED: &str = "a js-confuser integrity check that hashes a function's \
+pub const INTEGRITY_TEXT_CHANGED: &str = "an integrity check that hashes a function's \
      source text was kept, and the output changes that text, so the output would fail the check \
      where the input passes; it is passed through unchanged";
 

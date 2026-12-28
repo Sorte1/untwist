@@ -18,6 +18,7 @@ mod resolution;
 mod root;
 mod scrambler;
 mod slots;
+mod source_locks;
 mod strings;
 mod tamper;
 mod templates;

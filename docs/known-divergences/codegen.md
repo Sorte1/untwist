@@ -324,7 +324,15 @@ fixture that then joins the differential.
   differently after any print. The safe lane's behaviour-equality promise holds modulo function
   source text. The exceptions are the self-reading checks obfuscator.io emits: the G1-G3 read
   targets and the cookie check are printed on one line as the obfuscator emitted them, and a G1
-  reader whose target cannot be printed that way passes the input through (item above). The
+  reader whose target cannot be printed that way passes the input through (item above). A check
+  that compares a hash of a named function's text with a number or string stored in the program
+  (js-confuser's `lock.integrity` and checks that work the same way) is an exception too: where
+  the check is kept and the printed text differs from the checked one, the input is passed
+  through (`INTEGRITY_TEXT_CHANGED`). Such a check is found by its data flow: the text of a
+  function bound to a name reaches a function that reads code units (`charCodeAt`,
+  `codePointAt`), and the result reaches an equality or `switch` with a literal. A hash called
+  through a member or an object, a target held only in an object or array, and a check in an
+  unpacked module are not seen. The
   protections stage removes these checks where it proves the callback is obfuscator.io's own; the
   one-line print and the pass-through are for the lanes and programs where it does not.
 - **A file is read as a script unless only the module goal makes sense of it, as node 22 reads a `.js` file.**
