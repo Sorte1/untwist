@@ -1517,11 +1517,17 @@
   array, its rotator still runs and calls the decoders. The default lane removes the unit only when its decoders pass the
   same check as for decoding, the rotator is evaluated and reaches its checksum, and the program (or another input) cannot
   have replaced a built-in it uses before it runs. Otherwise the whole unit stays, with the note `ROTATION_NOT_QUIET` and a
-  second note with the reason. A unit with a decoder that has an effect is kept even when the rotator never calls that
-  decoder. A unit without a rotator runs nothing and is removed as before. `--unsafe` assumes that
-  the rotator ends and that the built-ins are untouched, and checks the rest: a decoder that is refused, or that does
-  something the evaluator does not do before the rotator's own loop reaches its iteration cap (at least four full turns
-  of the array), keeps the unit there too. Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
+  second note with the reason. A decoder whose text writes to a name outside it or reads one keeps
+  the unit even when the rotator never calls that decoder; an effect that only running the decoder shows (code text, a
+  write to a built-in, a throw) does not, because it never happens. A unit without a rotator runs nothing and is removed
+  as before. `--unsafe` assumes that the rotator ends and that the built-ins are untouched, and checks the rest: a decoder
+  that is refused, or that does something the evaluator does not do, keeps the unit there too. When the rotator's own
+  loop reaches the evaluator's iteration cap (at least four full turns of the array), `--unsafe` removes the unit only if
+  the text of the array function and the decoders writes nothing but their own variables and calls nothing but themselves
+  and a short list of functions without effects. All units of one input share 512 million steps for this check, and the
+  steps of a rotator that reaches the cap count sixteen times; when they are spent, the remaining units stay in both
+  lanes, with the note `ROTATION_STEPS_SPENT`.
+  Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
   check switched off, `decoder_effect_sabotage.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,

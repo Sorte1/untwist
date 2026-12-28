@@ -35,6 +35,7 @@ function b(c, d) { var e = a(); b = function (f, g) { f = f - 0x0; var t = e[f][
 console.log(b(0x0));";
 
 const SPINNING_UNIT_FUEL: u64 = 1_000_000;
+const ENDLESS_UNITS: usize = 5;
 const SPINNING_UNITS: usize = 40;
 
 fn spinning_units() -> String {
@@ -45,6 +46,19 @@ fn spinning_units() -> String {
                  function b{unit}(c, d) {{ var e = a{unit}(); b{unit} = function (f, g) {{ f = f - 0x0; var t = 0; \
                  for (var i = 0; i < 99999; i++) {{ for (var j = 0; j < 99999; j++) {{ t = t + 1 - 1; }} }} \
                  return e[f]; }}; return b{unit}(c, d); }}\nconsole.log(b{unit}(0x0));\n"
+            )
+        })
+        .collect()
+}
+
+fn rotators_that_never_end() -> String {
+    (0..ENDLESS_UNITS)
+        .map(|unit| {
+            format!(
+                "function a{unit}() {{ var h = ['2x', '8y', 'zz']; a{unit} = function () {{ return h; }}; return a{unit}(); }}\n\
+                 function b{unit}(c, d) {{ c = c - 0; var e = a{unit}(); return e[c]; }}\n\
+                 (function (c, d) {{ var k = b{unit}, f = c(); while (!![]) {{ try {{ if (parseInt(k(0)) / 1 + parseInt(k(1)) / 2 === d) break; \
+                 else f['push'](f['shift']()); }} catch (h) {{ f['push'](f['shift']()); }} }} }})(a{unit}, 7);\n"
             )
         })
         .collect()
@@ -906,6 +920,11 @@ pub const CASES: &[Case] = &[
     Case {
         source: Source::Whole(AN_UNCALLED_DECODER_WITH_AN_EFFECT),
         expects: notes::ROTATION_NOT_QUIET,
+        mode: Match::Contains,
+    },
+    Case {
+        source: Source::Built(rotators_that_never_end),
+        expects: notes::ROTATION_STEPS_SPENT,
         mode: Match::Contains,
     },
     Case {

@@ -128,6 +128,7 @@ pub fn reset_run_state() {
     write_only::forget_write_only_flags();
     decoded::forget_alias_refusals();
     decoded::forget_quiet_rotations();
+    decoded::forget_judged_steps();
     proof::forget_text_facts();
     string_array::legacy::forget_lifts();
     legacy_reach::forget();

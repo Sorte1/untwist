@@ -39,6 +39,7 @@ mod budget;
 mod conflict;
 mod latent_keys;
 mod layered;
+mod plain_text;
 mod reach;
 mod root_keys;
 mod skip;
@@ -51,7 +52,7 @@ mod uncalled;
 mod values;
 
 use budget::UnitFuel;
-pub(crate) use budget::{InputHeap, SharedHeap};
+pub(crate) use budget::{forget_judged_steps, InputHeap, SharedHeap};
 use conflict::{describe_write, prototype_conflict};
 use values::{decoded_strings, judge_resolved_roots, value_map_for};
 

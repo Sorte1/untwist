@@ -6,8 +6,8 @@ use oxc_span::Span;
 use rustc_hash::FxHashMap;
 use untwist_eval::bail::{Bail, EvalResult};
 
-use super::budget::UnitFuel;
-use super::{aliased_writes, InputHeap};
+use super::budget::{judging_fuel, spend_judging, UnitFuel};
+use super::{aliased_writes, plain_text, InputHeap};
 use crate::bridge::{DecodePlan, DecodeRequest};
 use crate::mutants::uncalled_rotations_trusted;
 use crate::notes;
@@ -67,15 +67,21 @@ fn settle(request: &DecodeRequest<'_>, is_quiet: bool) {
     });
 }
 
-fn rotate(request: &DecodeRequest<'_>, fuel: UnitFuel, heap: &mut InputHeap) -> EvalResult<()> {
+fn rotate(
+    request: &DecodeRequest<'_>,
+    (fuel, judging): (UnitFuel, u64),
+    heap: &mut InputHeap,
+) -> EvalResult<()> {
     let unit_fuel = heap
         .unit_fuel(fuel.for_unit(request))
         .filter(|_| !heap.is_spent())
-        .ok_or(Bail::Budget)?;
+        .ok_or(Bail::Budget)?
+        .min(judging);
     let mut evaluator = heap.evaluator(unit_fuel);
     let ran = evaluator.run_only_the_rotator(&request.program);
     untwist_eval::stats::record(&evaluator.budget);
     heap.spend_fuel(evaluator.budget.steps_used());
+    spend_judging(evaluator.budget.steps_used(), &ran);
     let values = ran.clone().map(|()| Vec::new());
     heap.settle(&values, &evaluator.thrown_calls);
     ran
@@ -109,9 +115,19 @@ fn rotation_refusal(
     if let Some((message, span)) = replaced {
         return Some((message, Some(span)));
     }
-    match rotate(request, fuel, heap) {
+    let spent = || Some((notes::ROTATION_STEPS_SPENT.to_string(), None));
+    let Some(judging) = judging_fuel() else {
+        return spent();
+    };
+    match rotate(request, (fuel, judging), heap) {
         Ok(()) => None,
-        Err(Bail::LoopCap) if builtins_assumed_pristine() => None,
+        Err(Bail::LoopCap)
+            if builtins_assumed_pristine()
+                && plain_text::is_plain(&request.program.functions(), view.1) =>
+        {
+            None
+        }
+        Err(Bail::Fuel) if judging_fuel().is_none() => spent(),
         Err(Bail::Budget) => Some((notes::DECODE_BUDGET_SPENT.to_string(), None)),
         Err(bail) => Some((notes::decode_bailed(bail), None)),
     }

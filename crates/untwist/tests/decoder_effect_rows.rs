@@ -46,6 +46,81 @@ fn live_call_rows() -> Vec<(String, String)> {
         .collect()
 }
 
+fn late_rows() -> Vec<(String, String)> {
+    let late = |effect: &str| {
+        format!(
+            "{}function L(a,b){{{effect}a=a-0;var c=A();var d=c[a];return d;}}\n{ARRAY}",
+            ROTATOR
+                .replace("d=a();", "d=a(),k=0;")
+                .replace("{try{", "{k++;try{")
+                .replace("c(0)", "c(0,k)")
+                .replace("e===b", "e===b&&k>110000")
+        )
+    };
+    let effects = [
+        ("write to a built-in", "if(b>105000)Math.zed=1;", "Math.zed"),
+        (
+            "write through this",
+            "if(b>105000)this.zed=1;",
+            "globalThis.zed",
+        ),
+        (
+            "write to a prototype",
+            "if(b>105000)''['constructor']['prototype'].zed=1;",
+            "''.zed",
+        ),
+        (
+            "write through a local",
+            "var m=[]['__pro'+'to__'];if(b>105000)m.zed=1;",
+            "[].zed",
+        ),
+        (
+            "code text",
+            "if(b>105000)Function('zed=1')();",
+            "globalThis.zed",
+        ),
+        (
+            "code text by a local",
+            "var f=''['sub']['constructor'];if(b>105000)f('zed=1')();",
+            "globalThis.zed",
+        ),
+        (
+            "a definer",
+            "if(b>105000)Object.defineProperty(Math,'zed',{value:1});",
+            "Math.zed",
+        ),
+        (
+            "a freeze",
+            "if(b>105000)Object.freeze(Math);",
+            "Object.isFrozen(Math)",
+        ),
+        (
+            "a delete",
+            "if(b>105000)delete Math.abs;",
+            "typeof Math.abs",
+        ),
+        ("a pattern", "if(b>105000)[Math.zed]=[1];", "Math.zed"),
+        (
+            "a loop head",
+            "if(b>105000)for(Math.zed of [1]);",
+            "Math.zed",
+        ),
+        (
+            "a throw",
+            "if(b>105000&&b<105002)throw Math.zed=1;",
+            "Math.zed",
+        ),
+        ("a log", "if(b==105001)console.log('late');", "1"),
+    ];
+    effects
+        .into_iter()
+        .map(|(label, effect, seen)| {
+            let source = format!("{}console.log('end',{seen});\n", late(effect));
+            (label.to_string(), source)
+        })
+        .collect()
+}
+
 fn assert_like_node(rows: &[(String, String)], mode: Mode<'_>) {
     let Some(node) = node_or_skip() else {
         return;
@@ -145,4 +220,106 @@ fn a_rotator_freed_of_a_nested_protection_still_leaves_with_the_protection_besid
         default_lane(BESIDE_A_PROTECTION).trim(),
         "console.log(\"\");"
     );
+}
+
+#[test]
+fn an_effect_after_the_evaluator_stops_is_kept_in_both_lanes() {
+    let rows = late_rows();
+    assert_like_node(&rows, ("default", &default_lane));
+    assert_like_node(&rows, ("unsafe", &unsafe_lane));
+}
+
+#[test]
+fn an_effect_behind_a_test_of_an_outer_name_is_kept_under_unsafe() {
+    let rows = [
+        (
+            "counter".to_string(),
+            format!(
+                "var hits=0;\n{}console.log('end',hits);\n",
+                unit("if(typeof hits!='undefined')hits++;")
+            ),
+        ),
+        (
+            "log".to_string(),
+            format!(
+                "{}{END}",
+                unit("if(typeof console!='undefined')console.log('in decoder');")
+            ),
+        ),
+    ];
+    assert_like_node(&rows, ("unsafe", &unsafe_lane));
+}
+
+#[test]
+fn a_built_in_replaced_inside_a_with_statement_keeps_the_rotator() {
+    let turned = unit("").replace("'2x','8y','zz'", "'8y','zz','2x'");
+    let shift = "shift=function(){console.log('shift');return s.call(this);};";
+    let writes = [
+        format!("with(Array.prototype){{{shift}}}"),
+        format!("with(Array.prototype){{var {shift}}}"),
+        format!("with([].__proto__)with({{}}){{var {shift}}}"),
+        format!("with(Array)prototype.{shift}"),
+        format!("with([])constructor.prototype.{shift}"),
+        format!(
+            "with([])__proto__['sh'+'ift']={}",
+            shift.trim_start_matches("shift=")
+        ),
+    ];
+    let rows: Vec<(String, String)> = writes
+        .into_iter()
+        .flat_map(|write| {
+            let before = format!("var s=Array.prototype.shift;{write}\n");
+            [
+                (
+                    format!("in a function: {write}"),
+                    format!("{before}(function(){{{turned}{END}}})();\n"),
+                ),
+                (
+                    format!("top level: {write}"),
+                    format!("{before}{turned}{END}"),
+                ),
+            ]
+        })
+        .collect();
+    assert_like_node(&rows, ("default", &default_lane));
+}
+
+#[test]
+fn a_built_in_another_script_replaces_keeps_a_rotator_with_private_names() {
+    let wrapped = format!("(function(){{{}{END}}})();\n", unit(""));
+    let module = format!("import x from 'node:fs';\n{}{END}", unit(""));
+    let second = |first: &str, source: &str| {
+        Pipeline::new(Options::default())
+            .run_many(&[first, source])
+            .codes[1]
+            .clone()
+    };
+    let patches = [
+        "var s=Array.prototype.shift;Array.prototype.shift=function(){console.log('shift');return s.call(this);};\n",
+        "var k='sh'+'ift',s=Array.prototype[k];Array.prototype[k]=function(){console.log('shift');return s.call(this);};\n",
+        "parseInt=function(x){console.log('pi',x);return +x[0];};\n",
+        "var o={shift:1};o.shift=2;\n",
+    ];
+    for source in [&wrapped, &module] {
+        let free = second("console.log('other');\n", source);
+        assert!(!keeps_the_rotator(&free), "{free}");
+        for patch in patches {
+            let code = second(patch, source);
+            assert!(keeps_the_rotator(&code), "{patch}{code}");
+        }
+    }
+}
+
+#[test]
+fn a_decoder_with_an_effect_the_rotator_never_calls_keeps_the_unit_in_both_lanes() {
+    let source = format!(
+        "var hits=0;\n{}function M(a,b){{hits++;a=a-0;var c=A();var d=c[a];return d;}}\n{END}",
+        unit("")
+    );
+    for (lane, code) in [
+        ("default", default_lane(&source)),
+        ("unsafe", unsafe_lane(&source)),
+    ] {
+        assert!(keeps_the_rotator(&code), "{lane}: {code}");
+    }
 }

@@ -52,6 +52,7 @@ Output that did not run like the input, default lane:
   never reaches its checksum ended instead of looping. The string array, its decoders and the rotator now stay
   in the output in these cases, and `--report` says why. Ordinary obfuscator.io decoders are removed as before.
   `--unsafe` now keeps them too when a decoder has such an effect. It still assumes that a rotator ends.
+  A file with many such rotators that never end keeps the ones left when a shared step budget is spent.
 
 ## [0.11.0] - 2026-12-27
 

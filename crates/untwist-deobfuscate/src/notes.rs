@@ -282,6 +282,9 @@ pub const MACHINERY_REFERENCES_KEPT: &str =
     " reference(s) to the string array or its decoders did not decode";
 pub const MACHINERY_NOT_A_LIST_MEMBER: &str =
     "decoder machinery kept: a machinery statement is not a member of a statement list";
+pub const ROTATION_STEPS_SPENT: &str = "this input's step budget for running rotators that no \
+     call needs is spent, so the units not checked yet were left as written";
+
 pub const ROTATION_NOT_QUIET: &str =
     "decoder machinery kept: no call uses the string array, but its rotator still runs, and it is \
      not proven that the rotator ends and that its decoder calls have no other effect";
@@ -758,6 +761,7 @@ catalogue!(
     MACHINERY_REFERENCES_KEPT,
     MACHINERY_NOT_A_LIST_MEMBER,
     ROTATION_NOT_QUIET,
+    ROTATION_STEPS_SPENT,
     CONTROL_FLOW_MISSING_PROP,
     CONTROL_FLOW_DUPLICATE_KEY,
     CONTROL_FLOW_NON_CONSTANT_KEY,

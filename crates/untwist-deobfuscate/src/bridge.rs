@@ -655,10 +655,9 @@ fn uncalled_rotation<'p>(
         .iter()
         .find(|(owner, _)| *owner == unit)
         .map(|(_, site)| *site);
-    Some(match (evidence.with_statement, site) {
-        (Some(span), _) => Err(Refusal::at(notes::WITH_STATEMENT, span)),
-        (None, None) => Err(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, rotator.span())),
-        (None, Some(site)) => quiet_rotation(inputs, (site, rotator), patches),
+    Some(match site {
+        None => Err(Refusal::at(notes::ROTATOR_NOT_TOP_LEVEL, rotator.span())),
+        Some(site) => quiet_rotation(inputs, (site, rotator), patches),
     })
     .filter(|judged| !left_to_the_removal(judged))
 }
