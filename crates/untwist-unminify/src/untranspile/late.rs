@@ -48,7 +48,12 @@ pub fn settled(
     if candidates.iter().all(|candidate| candidate.is_alias) {
         return Vec::new();
     }
-    let mut front = Front::new(statements, root, scoping);
+    let keeps_words = root == Root::Script
+        || (root != Root::Module
+            && candidates
+                .iter()
+                .any(|candidate| candidate.shared.is_some()));
+    let mut front = Front::new(statements, root, scoping, keeps_words);
     candidates
         .into_iter()
         .filter(|candidate| {
@@ -66,7 +71,7 @@ pub fn called_by_importers(
     if !asks_other_files(statements) {
         return Some(FxHashSet::default());
     }
-    let mut front = Front::new(statements, Root::Module, scoping);
+    let mut front = Front::new(statements, Root::Module, scoping, false);
     front.reach_exports(statements);
     (!front.seen.unresolved).then_some(front.reached)
 }
@@ -186,14 +191,19 @@ struct Front<'k, 'a, 's> {
 }
 
 impl<'k, 'a, 's> Front<'k, 'a, 's> {
-    fn new(statements: &'k [Statement<'a>], root: Root, scoping: &'s Scoping) -> Self {
+    fn new(
+        statements: &'k [Statement<'a>],
+        root: Root,
+        scoping: &'s Scoping,
+        keeps_words: bool,
+    ) -> Self {
         let hoisted = hoisted(statements);
         Self {
             scoping,
             root,
             callers: callers(&hoisted, root, scoping),
             hoisted,
-            seen: Seen::default(),
+            seen: Seen::with_words(keeps_words),
             reached: FxHashSet::default(),
             waiting: Vec::new(),
             at: (0, 0),

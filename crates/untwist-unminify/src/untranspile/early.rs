@@ -29,9 +29,17 @@ pub struct Seen<'a> {
     pub this_escapes: bool,
     pub exports_escape: bool,
     pub unresolved: bool,
+    keeps_words: bool,
 }
 
 impl<'a> Seen<'a> {
+    pub fn with_words(keeps_words: bool) -> Self {
+        Self {
+            keeps_words,
+            ..Self::default()
+        }
+    }
+
     pub fn walk(&mut self, unit: Unit<'_, 'a>, scoping: &Scoping) {
         let mut walk = Walk {
             seen: self,
@@ -63,6 +71,9 @@ impl<'a> Seen<'a> {
     }
 
     fn read(&mut self, text: &'a str) {
+        if !self.keeps_words {
+            return;
+        }
         self.global_escapes |= text.contains('\\') || text == CONSTRUCTOR;
         self.words
             .extend(text.split(is_outside_names).filter(|word| !word.is_empty()));
@@ -151,7 +162,9 @@ impl Walk<'_, '_, '_> {
 impl<'a> Walk<'_, 'a, '_> {
     fn member(&mut self, it: &StaticMemberExpression<'a>) {
         let name = it.property.name.as_str();
-        self.seen.words.insert(name);
+        if self.seen.keeps_words {
+            self.seen.words.insert(name);
+        }
         let is_named_member = !hands_out_code_or_globals(name)
             && (self.is_plain_global(&it.object) || (self.own_this > 0 && is_this(&it.object)));
         if !is_named_member {
@@ -210,7 +223,9 @@ impl<'a> VisitJs<'a> for Walk<'_, 'a, '_> {
             AssignmentTarget::StaticMemberExpression(member)
                 if it.operator == AssignmentOperator::Assign && is_exports(&member.object) =>
             {
-                self.seen.words.insert(member.property.name.as_str());
+                if self.seen.keeps_words {
+                    self.seen.words.insert(member.property.name.as_str());
+                }
                 self.visit_expression(&it.right);
             }
             AssignmentTarget::StaticMemberExpression(member)
