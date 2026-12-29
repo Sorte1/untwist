@@ -611,6 +611,7 @@ pub struct ControlFlowObject<'a> {
     pending: FxHashSet<Span>,
     collapsed: bool,
     block_functions: BlockFunctions,
+    last_resort: bool,
 }
 
 pub(super) const MAX_NEST: usize = 256;
@@ -702,6 +703,13 @@ pub fn boxed<'a>() -> Box<dyn Pass<'a> + 'a> {
     Box::new(ControlFlowObject::default())
 }
 
+pub fn boxed_last_resort<'a>() -> Box<dyn Pass<'a> + 'a> {
+    Box::new(ControlFlowObject {
+        last_resort: true,
+        ..ControlFlowObject::default()
+    })
+}
+
 const ACTED_ON_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
     ExpressionKind::CallExpression,
     ExpressionKind::StaticMemberExpression,
@@ -714,6 +722,9 @@ impl<'a> Pass<'a> for ControlFlowObject<'a> {
     }
 
     fn interest(&self) -> Interest {
+        if self.last_resort {
+            return Interest::ENTER_PROGRAM;
+        }
         (Interest::ENTER_PROGRAM
             | Interest::EXIT_STATEMENTS
             | Interest::ENTER_EXPRESSION
@@ -737,7 +748,7 @@ impl<'a> Pass<'a> for ControlFlowObject<'a> {
             let removed = remove_dead_rebinds(program, cx);
             cx.changed_by(removed);
         }
-        let applied = inline_declared_objects(program, cx);
+        let applied = inline_declared_objects(program, self.last_resort, cx);
         cx.changed_by(applied);
     }
 
