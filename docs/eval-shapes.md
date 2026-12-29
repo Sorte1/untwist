@@ -66,7 +66,9 @@ skipped call must not have an effect that the program can see, because the rotat
 decoding. A decoder without a cache is searched this way only when the text of the string-array
 function and the decoders writes nothing but their own variables, calls nothing but themselves and a
 short list of functions without effects, and (default lane) holds no loop; otherwise the search stops
-at the first term it would skip and the unit is not decoded. For a decoder with a cache the skipped
+at the first term it would skip and the unit is not decoded. A decoder that keeps other state on
+itself, such as a memo it writes and never reads, has its skipped terms evaluated when its text does
+not pass that test. For a decoder with a cache the skipped
 terms are either evaluated, or replaced by the cache keys they would add when the text of the
 decoder's miss path is proven; a call there of a value the scan cannot name is never proven.
 In the default lane a loop there is proven only when its end is evident from its form (`state/miss_path/ending.rs`).

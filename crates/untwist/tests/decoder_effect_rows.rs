@@ -3,8 +3,9 @@ mod decoder_effects;
 
 use decoder_effects::{
     builtin_effect_rows, caching_decoder, default_lane, effect_rows, endless_rows,
-    keeps_the_rotator, plain_decoder, second_unit, skipped_miss_rows, skipped_term_rows, unit,
-    unsafe_lane, ARRAY, END, LOG, NEEDS_THE_BUILT_IN_PREMISE, ROTATOR, SKIPPED_ARRAY,
+    keeps_the_rotator, plain_decoder, second_unit, skipped_miss_rows, skipped_term_rows,
+    skipped_write_only_memo_rows, unit, unsafe_lane, write_only_memo_decoder, ARRAY, END, LOG,
+    NEEDS_THE_BUILT_IN_PREMISE, ROTATOR, SKIPPED_ARRAY,
 };
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
@@ -360,7 +361,11 @@ fn a_decoder_with_an_effect_the_rotator_never_calls_keeps_the_unit_in_both_lanes
 
 #[test]
 fn an_effect_in_a_checksum_term_the_search_skips_is_kept_in_both_lanes() {
-    for rows in [skipped_term_rows(), skipped_miss_rows()] {
+    for rows in [
+        skipped_term_rows(),
+        skipped_miss_rows(),
+        skipped_write_only_memo_rows(),
+    ] {
         assert_like_node(&rows, ("default", &default_lane));
         assert_like_node(&rows, ("unsafe", &unsafe_lane));
     }
@@ -441,6 +446,15 @@ fn a_decoder_whose_skipped_terms_have_no_effect_is_still_decoded() {
             assert_eq!(code.trim(), "console.log(\"zz\", \"ww\");", "{source}");
         }
     }
+}
+
+#[test]
+fn a_decoder_that_writes_a_memo_it_never_reads_is_decoded_under_unsafe() {
+    let source = format!(
+        "{ROTATOR}{}{SKIPPED_ARRAY}console.log(L(2),L(4));\n",
+        write_only_memo_decoder("")
+    );
+    assert_eq!(unsafe_lane(&source).trim(), "console.log(\"zz\", \"ww\");");
 }
 
 #[test]

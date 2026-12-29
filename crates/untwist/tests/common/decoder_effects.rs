@@ -209,6 +209,10 @@ pub fn caching_decoder(effect: &str) -> String {
     format!("function L(a,b){{var c=A();L=function(a,b){{a=a-0;var d=c[a];if(L.init===undefined){{var f=function(s){{return s+'';}};L.dec=f;L.memo={{}};L.init=!![];}}var k=c[0];var h=a+k;var g=L.memo[h];if(!g){{if(d=='qq'&&a==1){{{effect}}}d=L.dec(d);L.memo[h]=d;}}else{{d=g;}}return d;}};return L(a,b);}}\n")
 }
 
+pub fn write_only_memo_decoder(effect: &str) -> String {
+    format!("function L(a,b){{a=a-0;var c=A();var d=c[a];if(L.init===undefined){{var f=function(s){{return s+'';}};L.dec=f;L.memo={{}};L.init=!![];}}var k=c[0];if(L.first!==k){{L.spare={{}};L.first=k;}}var g=L.memo[a];if(g===undefined){{if(d=='qq'&&a==1){{{effect}}}d=L.dec(d);L.spare[a]=d;}}else{{d=g;}}return d;}}\n")
+}
+
 fn skipped_rows(decoder: fn(&str) -> String) -> Vec<(String, String)> {
     SKIPPED_EFFECTS
         .into_iter()
@@ -228,6 +232,10 @@ pub fn skipped_term_rows() -> Vec<(String, String)> {
 
 pub fn skipped_miss_rows() -> Vec<(String, String)> {
     skipped_rows(caching_decoder)
+}
+
+pub fn skipped_write_only_memo_rows() -> Vec<(String, String)> {
+    skipped_rows(write_only_memo_decoder)
 }
 
 fn lane(unsafe_transforms: bool, source: &str) -> String {

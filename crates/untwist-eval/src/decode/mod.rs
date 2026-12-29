@@ -265,6 +265,10 @@ pub(crate) fn to_bail(abrupt: Abrupt<'_>) -> Bail {
     }
 }
 
+fn trusts_skipped_terms(program: &DecoderProgram<'_>) -> bool {
+    program.is_effect_free || crate::mutants::skipped_terms_trusted()
+}
+
 impl InterpEvaluator {
     pub fn instantiate<'a>(&mut self, program: &DecoderProgram<'a>) -> EvalResult<Session<'a>> {
         crate::interp::lexical::refuse_dead_zones(&program.functions(), &program.expressions())?;
@@ -299,7 +303,7 @@ impl InterpEvaluator {
             interp,
             dead_terms: DeadTerms::Skip,
             dead_tail_proven: false,
-            is_effect_free: program.is_effect_free || crate::mutants::skipped_terms_trusted(),
+            is_effect_free: trusts_skipped_terms(program),
             repeats_calls: false,
             env,
             array,
@@ -871,11 +875,12 @@ impl InterpEvaluator {
         skipped: &FxHashSet<usize>,
     ) -> EvalResult<Evaluated<'a>> {
         let _guard = crate::state::set_state_tracing(Some(shape));
-        let dead_terms = if shape.memos.is_empty() && !shape.captured_memo {
+        let reads_no_memo = shape.memos.is_empty() && !shape.captured_memo;
+        let dead_terms = if reads_no_memo && trusts_skipped_terms(program) {
             DeadTerms::Skip
         } else {
             DeadTerms::Probe {
-                miss_paths_proven: shape.miss_paths_proven,
+                miss_paths_proven: shape.miss_paths_proven && !reads_no_memo,
             }
         };
         let result = self.decode_with_memo_traced(program, calls, memo, dead_terms, skipped);
