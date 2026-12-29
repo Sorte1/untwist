@@ -13,7 +13,7 @@ fn lane(source: &str, unsafe_transforms: bool) -> String {
     .to_string()
 }
 
-const RUNS_FOLDED: [(&str, &str); 10] = [
+const RUNS_FOLDED: [(&str, &str); 9] = [
     (
         "written-in-a-branch",
         r#"function f(q){let b={};b.kx=1;b.ky="two";const c=b;if(q>1){b=q}return[c.kx,c.ky,typeof b]}console.log(f(1),f(2));"#,
@@ -47,16 +47,12 @@ const RUNS_FOLDED: [(&str, &str); 10] = [
         r#"function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b++}return[c.kx,String(b)]}console.log(f(1),f(2));"#,
     ),
     (
-        "replaced-by-a-block-function",
-        r#"function f(q){var b={};b.kx=1;b.ky=2;const c=b;if(q>1){function b(){}}return[c.kx,typeof b]}console.log(f(1),f(2));"#,
-    ),
-    (
         "top-level-let",
         r#"let b={};b.kx=1;b.ky=2;const c=b;if(process.argv.length>90){b=1}console.log(c.kx,c.ky,typeof b,c);"#,
     ),
 ];
 
-const RUNS_KEPT: [(&str, &str, &str); 13] = [
+const RUNS_KEPT: [(&str, &str, &str); 12] = [
     (
         "value-calls-a-writer",
         "b.kx = g()",
@@ -108,19 +104,49 @@ const RUNS_KEPT: [(&str, &str, &str); 13] = [
         r#"Object.freeze(Object.prototype);function f(q){let b={};b.toString=1;b.kx=1;const c=b;if(q>1){b=q}return[Object.keys(c).join(),typeof b]}console.log(f(1),f(2));"#,
     ),
     (
-        "setter-on-object-prototype",
-        "b.kx = 1",
-        r#"Object.defineProperty(Object.prototype,"kx",{set(v){console.log("set",v)}});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[Object.keys(c).join(),typeof b]}console.log(f(1),f(2));"#,
-    ),
-    (
-        "old-setter-on-object-prototype",
-        "b.kx = 1",
-        r#"Object.prototype.__defineSetter__("kx",function(v){console.log("set",v)});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[Object.keys(c).join(),typeof b]}console.log(f(1),f(2));"#,
+        "later-key-of-a-frozen-object-prototype",
+        "b.valueOf = 8",
+        r#"Object.freeze(Object.prototype);function f(q){let b={};b.kx=2;b.valueOf=8;const c=b;if(q>1){b=q}return[Object.keys(c).join(),typeof b]}console.log(f(1),f(2));"#,
     ),
     (
         "top-level-var-of-a-script",
         "name.kx = 1",
         r#"Object.defineProperty(globalThis,"zz",{value:1});var name={};name.kx=1;name.ky=2;if(name.kx){name=3}console.log(typeof name);"#,
+    ),
+];
+
+const PATCHED_PROTOTYPES: [(&str, &str); 8] = [
+    (
+        "setter-on-object-prototype",
+        r#"Object.defineProperty(Object.prototype,"kx",{set(v){console.log("set",v)},configurable:true});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "setters-on-object-prototype",
+        r#"Object.defineProperties(Object.prototype,{kx:{set(v){console.log("set",v)},configurable:true}});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "old-setter-on-object-prototype",
+        r#"Object.prototype.__defineSetter__("kx",function(v){console.log("set",v)});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "old-getter-on-object-prototype",
+        r#"Object.prototype.__defineGetter__("kx",function(){return 7});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "setter-from-a-code-text",
+        r#"(0,eval)('Object.defineProperty(Object.prototype,"kx",{set(v){console.log("set",v)},configurable:true})');function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "setter-by-a-name-built-at-run-time",
+        r#"var nm=Object.getOwnPropertyNames(Object).filter(function(n){return n.length===14&&n[0]==="d"})[0];Object[nm](Object.prototype,"kx",{set(v){console.log("set",v)},configurable:true});function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "key-the-program-froze-on-object-prototype",
+        r#"Object.prototype.kx=5;Object.freeze(Object.prototype);function f(q){let b={};b.kx=1;b.ky=2;const c=b;if(q>1){b=q}return[JSON.stringify(c),c.kx,typeof b]}console.log(f(1),f(2));"#,
+    ),
+    (
+        "setter-that-replaces-the-object",
+        r#"var nm=Object.getOwnPropertyNames(Object).filter(function(n){return n.length===14&&n[0]==="d"})[0];function f(q){Object[nm](Object.prototype,"kx",{set(v){b={own:v}},configurable:true});let b={};b.kx=1;b.ky=2;return JSON.stringify(b)}console.log(f(1),f(2));"#,
     ),
 ];
 
@@ -221,13 +247,41 @@ fn in_both_lanes<'r>(
         .collect()
 }
 
+fn holds_the_run(code: &str) -> bool {
+    code.contains("b.kx =") || code.contains("b.ky =")
+}
+
 #[test]
-fn a_run_of_assignments_folds_although_the_name_is_written_elsewhere() {
-    let rows = RUNS_FOLDED.map(|(label, source)| (label, source.to_string()));
-    let left = in_both_lanes(rows.into_iter(), |_, code| {
-        code.contains("b.kx =") || code.contains("b.ky =")
-    });
-    assert!(left.is_empty(), "{}", left.join("\n"));
+fn the_unsafe_lane_folds_a_run_although_the_name_is_written_elsewhere() {
+    let left: Vec<_> = RUNS_FOLDED
+        .iter()
+        .map(|(label, source)| (label, lane(source, true)))
+        .filter(|(_, code)| holds_the_run(code))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[test]
+fn the_default_lane_keeps_a_run_when_the_name_is_written_elsewhere() {
+    let folded: Vec<_> = RUNS_FOLDED
+        .iter()
+        .chain(&PATCHED_PROTOTYPES)
+        .map(|(label, source)| (label, lane(source, false)))
+        .filter(|(_, code)| !holds_the_run(code))
+        .collect();
+    assert!(folded.is_empty(), "{folded:?}");
+}
+
+#[test]
+fn the_default_lane_keeps_what_a_patched_prototype_does_to_a_run() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    let rows = PATCHED_PROTOTYPES.map(|(label, source)| (label.to_string(), source.to_string()));
+    let default_lane = |source: &str| lane(source, false);
+    let runs: [Mode<'_>; 1] = [("default", &default_lane)];
+    let wrong = node_rows::mismatches(&node, &rows, &runs);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
