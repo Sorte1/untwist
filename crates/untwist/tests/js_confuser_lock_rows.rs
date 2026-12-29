@@ -20,6 +20,8 @@ const REMOVED: [(&str, bool); 4] = [
 ];
 const HASH_CONSTANTS: [&str; 2] = ["1103547991", "0x41c6ce57"];
 const TARGET_NUMBER: &str = "=== ";
+const CONCEALED_HASH: &str = "8593034663274542";
+const OTHER_HASH: &str = "8593034663274543";
 const HANG: &str = "else{while(true){}}";
 const LOG: &str = "else{console.log('TAMPERED')}";
 const GUARD: &str = "||(";
@@ -190,6 +192,16 @@ fn a_hidden_lock_that_fires_in_the_input_is_kept() {
 fn a_cache_property_that_code_can_reach_keeps_the_lock_in_the_default_lane() {
     let rows: Vec<(String, String)> = locks().iter().flat_map(cache_uses).collect();
     assert_like_node(&rows, &LANES[..1]);
+}
+
+#[test]
+fn a_hidden_lock_that_stores_another_hash_does_not_stop_the_decode() {
+    let source = logging(&sample("concealed")).source;
+    let changed = source.replacen(CONCEALED_HASH, OTHER_HASH, 1);
+    assert_ne!(changed, source);
+    let (_, passed) = run(&changed, false);
+    assert!(!passed);
+    assert_like_node(&[("another hash".to_string(), changed)], &LANES);
 }
 
 #[test]

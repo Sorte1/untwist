@@ -29,6 +29,12 @@ struct CallFact {
     arguments: Range<usize>,
 }
 
+#[derive(Default)]
+struct Passed {
+    params: Vec<((usize, usize), SymbolId, usize)>,
+    functions: Vec<(SymbolId, SymbolId, usize, Span)>,
+}
+
 struct CallSite {
     callee: SymbolId,
     owner: Option<usize>,
@@ -66,6 +72,7 @@ pub(super) struct Facts<'s, 'a> {
     hidden_reads: Vec<SymbolId>,
     calls: Vec<CallFact>,
     arguments: Vec<(usize, SymbolId)>,
+    passed: Passed,
     sites: Vec<CallSite>,
     code_unit_reads: Vec<u32>,
     guards: Vec<Guard>,
@@ -127,6 +134,7 @@ impl<'s, 'a> Facts<'s, 'a> {
             hidden_reads: Vec::new(),
             calls: Vec::new(),
             arguments: Vec::new(),
+            passed: Passed::default(),
             sites: Vec::new(),
             code_unit_reads: Vec::new(),
             guards: Vec::new(),
@@ -142,7 +150,9 @@ impl<'s, 'a> Facts<'s, 'a> {
         if scan.lists.is_some_and(|lists| lists.is_empty()) {
             dispatcher::remember_none(program);
         }
-        scan.facts
+        let mut facts = scan.facts?;
+        facts.passed = facts.passed();
+        Some(facts)
     }
 
     #[inline(never)]
@@ -366,8 +376,22 @@ impl<'s, 'a> Facts<'s, 'a> {
         bound.find(|function| read.contains(&(*function, at)))
     }
 
-    fn arguments_of(&self, call: &CallFact) -> &[(usize, SymbolId)] {
-        &self.arguments[call.arguments.clone()]
+    #[inline(never)]
+    fn passed(&self) -> Passed {
+        let mut passed = Passed::default();
+        let to_a_function = |call: &&CallFact| self.is_bound[call.callee.index()];
+        for call in self.calls.iter().filter(to_a_function) {
+            for (at, symbol) in &self.arguments[call.arguments.clone()] {
+                if let Some(param) = self.params[symbol.index()] {
+                    passed.params.push((param, call.callee, *at));
+                }
+                if self.is_bound[symbol.index()] {
+                    let function = (*symbol, call.callee, *at, call.span);
+                    passed.functions.push(function);
+                }
+            }
+        }
+        passed
     }
 
     #[inline(never)]
@@ -379,16 +403,7 @@ impl<'s, 'a> Facts<'s, 'a> {
         if read.is_empty() {
             return read;
         }
-        let mut passed: Vec<((usize, usize), SymbolId, usize)> = self
-            .calls
-            .iter()
-            .filter(|call| self.is_bound[call.callee.index()])
-            .flat_map(|call| {
-                self.arguments_of(call).iter().filter_map(|(at, symbol)| {
-                    Some((self.params[symbol.index()]?, call.callee, *at))
-                })
-            })
-            .collect();
+        let mut passed = self.passed.params.clone();
         for _ in 0..MAX_ROUNDS {
             let (reading, rest): (Vec<_>, Vec<_>) = passed
                 .into_iter()
@@ -408,21 +423,17 @@ impl<'s, 'a> Facts<'s, 'a> {
         if read.is_empty() {
             return Vec::new();
         }
-        self.calls
+        self.passed
+            .functions
             .iter()
-            .flat_map(|call| {
-                self.arguments_of(call)
-                    .iter()
-                    .filter(|(_, target)| self.is_bound[target.index()])
-                    .filter_map(|(at, target)| {
-                        let reader = self.reading(&read, call.callee, *at)?;
-                        let found = HashCall {
-                            span: call.span,
-                            target: *target,
-                            reader: self.functions[reader].span,
-                        };
-                        Some((call.callee, found))
-                    })
+            .filter_map(|(target, callee, at, span)| {
+                let reader = self.reading(&read, *callee, *at)?;
+                let found = HashCall {
+                    span: *span,
+                    target: *target,
+                    reader: self.functions[reader].span,
+                };
+                Some((*callee, found))
             })
             .collect()
     }

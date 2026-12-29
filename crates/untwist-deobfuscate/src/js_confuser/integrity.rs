@@ -648,3 +648,30 @@ fn remove_checks<'a>(
     }
     plan.tests
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keep(text: &str, decoded: bool) {
+        forget_kept_integrity();
+        keep_checked_texts(vec![CheckedText {
+            test: Span::new(0, 1),
+            text: text.to_string(),
+            verbatim: true,
+            decoded,
+        }]);
+    }
+
+    #[test]
+    fn a_text_a_decoded_check_reads_must_be_in_the_input_and_in_the_output() {
+        let (first, second) = ("function f(){return 16}", "function f(){return 0x10}");
+        keep(first, true);
+        assert!(integrity_text_changed(second, first));
+        assert!(integrity_text_changed(first, second));
+        assert!(!integrity_text_changed(first, first));
+        keep(first, false);
+        assert!(!integrity_text_changed(second, first));
+        forget_kept_integrity();
+    }
+}
