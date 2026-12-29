@@ -71,6 +71,16 @@ impl LaneRun {
         }
     }
 
+    pub fn settled(self) -> Self {
+        let behaviour = match self.behaviour {
+            Behaviour::NotComparable(reason) => {
+                Behaviour::Differs(format!("not comparable when run alone: {reason}"))
+            }
+            known => known,
+        };
+        Self { behaviour, ..self }
+    }
+
     pub fn first_note(&self) -> Option<&str> {
         self.notes.first().map(String::as_str)
     }
@@ -207,6 +217,8 @@ mod tests {
         assert_eq!(open.checks().len(), 3);
         assert_eq!(open.not_comparable(), Some("x"));
         assert_eq!(skipped.not_comparable(), None);
+        assert_eq!(open.settled().checks()[3].0, "node");
+        assert_eq!(skipped.settled().checks().len(), 3);
     }
 
     #[test]

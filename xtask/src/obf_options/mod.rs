@@ -181,13 +181,16 @@ fn observe(
             jobs.push((index, lane));
         }
     }
-    let results = pool(jobs, request.jobs, |(index, lane)| {
+    let observed = |index: usize, lane| {
         let entry = &entries[index];
         let dir = work.join(format!("{index}-{lane}"));
         let want = expected.get(entry.program()).map_or("", String::as_str);
         let run = observe_untwist(&runner, entry, lane, &entry.path(root), &dir, want);
         let _ = std::fs::remove_dir_all(&dir);
-        (index, lane, run)
+        run
+    };
+    let results = pool(jobs, request.jobs, |(index, lane)| {
+        (index, lane, observed(index, lane))
     });
     let mut outcomes: Vec<Outcome> = entries
         .iter()
@@ -197,8 +200,16 @@ fn observe(
         })
         .collect();
     for (index, lane, run) in results {
-        let run = run.with_context(|| format!("{} {lane}", entries[index].file))?;
-        outcomes[index].lanes.insert(lane, run);
+        let named = || format!("{} {lane}", entries[index].file);
+        let run = run.with_context(named)?;
+        let settled = match run.not_comparable() {
+            Some(reason) => {
+                println!("not-comparable {} {reason}, run again alone", named());
+                observed(index, lane).with_context(named)?.settled()
+            }
+            None => run,
+        };
+        outcomes[index].lanes.insert(lane, settled);
     }
     if request.webcrack {
         let oracle = oracle::run(root, &runner, entries, expected, work, request.jobs)?;
@@ -362,17 +373,15 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
         &outcomes,
         &oracle,
     )?;
-    let not_comparable = report::print_not_comparable(&outcomes);
     for problem in &problems {
         println!("harness: {problem}");
     }
     let tally = report::tally(&judged);
     println!(
-        "obf-options: {} fixtures in {} cells, {} checks ok, {} not comparable, {} expected-fail, {} failed, {} unexpected-pass, wall {:.1} s",
+        "obf-options: {} fixtures in {} cells, {} checks ok, {} expected-fail, {} failed, {} unexpected-pass, wall {:.1} s",
         entries.len(),
         cells.len(),
         tally.ok,
-        not_comparable,
         tally.expected,
         tally.failed,
         tally.unexpected_pass,
