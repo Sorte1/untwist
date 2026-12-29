@@ -1593,8 +1593,10 @@
   to the function that holds the loop, get their start value once and are not written again but for the counter's own
   `i++`; a function inside that function that writes a variable of the same name counts as a write, even when the
   variable is its own. A name counts as a string only when every value written to it is proven to be one (a literal, a
-  `+` with a string, `String(…)`) and no property of it is written, so a parameter does not. With any other loop the call is evaluated, and the unit
-  stays when it does not end.
+  `+` with a string, `String(…)`) and no property of it is written. A parameter counts when the function is only ever
+  called, by its name or as the property the decoder keeps it on (`L.dec(…)`), and every call passes a string: a
+  literal, an entry of a string array that holds nothing else, or the result of a function that always returns one.
+  With any other loop the call is evaluated, and the unit stays when it does not end.
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,

@@ -438,6 +438,107 @@ const LOOPS_WITH_A_HIDDEN_WRITE: [&str; 14] = [
     "var t=['a'];t.charAt=function(){return 'a';};var z=function(){t.length=t.length+1;};for(var i=0;i<t.length;i++){t.charAt(i);z();}",
 ];
 
+const FAKE_TEXT: &str = "var q=['a'];q.charAt=function(){return 'a';};";
+const READS_ITS_PARAMETER: &str =
+    "var z=function(t){for(var i=0,x;x=t.charAt(i++);){}return t+'';};";
+
+const HELPERS_GIVEN_NO_TEXT: [&str; 15] = [
+    "z(q);",
+    "z('a');z(q);",
+    "z(...[q]);",
+    "z.call(0,q);",
+    "z.apply(0,[q]);",
+    "z.bind(0,q)();",
+    "var y=z;y(q);",
+    "new z(q);",
+    "[q].map(z);",
+    "var y=function(t){t=q;for(var i=0,x;x=t.charAt(i++);){}};y('a');",
+    "var y=function(){if(a==1){return q;}return 'a';};z(y());",
+    "var t='a';if(a==1){t=q;}z(t);",
+    "L.x=z;L.x(q);",
+    "L.x=z;var y=L;y.x(q);",
+    "L.x=z;L['x'].call(0,q);",
+];
+
+const HELPERS_GIVEN_A_TEXT: [&str; 5] = [
+    "z('a');",
+    "z(d);",
+    "z(c[0]);",
+    "z(z('a'));",
+    "z(decodeURIComponent('a'));",
+];
+
+const REPLACED_BUILT_INS: [(&str, &str); 4] = [
+    (
+        "String.prototype.charAt=function(){return 'a';};",
+        "z('a');",
+    ),
+    (
+        "decodeURIComponent=function(){return Q;};",
+        "z(decodeURIComponent('a'));",
+    ),
+    (
+        "String.fromCharCode=function(){return Q;};",
+        "z(String.fromCharCode(97));",
+    ),
+    ("String=function(){return Q;};", "z(String('a'));"),
+];
+
+#[test]
+fn a_loop_over_the_parameter_of_a_helper_ends_only_when_every_call_passes_a_text() {
+    for call in HELPERS_GIVEN_NO_TEXT {
+        let source = skipped_loop_source(&format!("{FAKE_TEXT}{READS_ITS_PARAMETER}{call}"));
+        assert!(keeps_the_rotator(&default_lane(&source)), "{call}");
+    }
+    for call in HELPERS_GIVEN_A_TEXT {
+        let source = skipped_loop_source(&format!("{READS_ITS_PARAMETER}{call}"));
+        assert!(!keeps_the_rotator(&default_lane(&source)), "{call}");
+    }
+}
+
+#[test]
+fn a_loop_in_the_helper_a_decoder_keeps_on_itself_ends_only_for_a_text() {
+    let looping = |effect: &str| {
+        let source = skipped_loop_source(effect);
+        let helper = "return s+'';";
+        assert!(source.contains(helper));
+        source.replace(helper, "for(var i=0,x;x=s.charAt(i++);){}return s+'';")
+    };
+    assert!(!keeps_the_rotator(&default_lane(&looping(""))));
+    for effect in ["d=q;", "L.dec(q);", "var y=L;y.dec(q);", "L['d'+'ec'](q);"] {
+        let source = looping(&format!("{FAKE_TEXT}{effect}"));
+        assert!(keeps_the_rotator(&default_lane(&source)), "{effect}");
+    }
+}
+
+#[test]
+fn a_loop_over_what_a_replaced_built_in_returns_is_not_said_to_end() {
+    for (replaces, call) in REPLACED_BUILT_INS {
+        let fake = "var Q=['a'];Q.charAt=function(){return 'a';};";
+        let unit = skipped_loop_source(&format!("{READS_ITS_PARAMETER}{call}"));
+        let source = format!("{fake}{replaces}\n{unit}");
+        assert!(keeps_the_rotator(&default_lane(&source)), "{replaces}");
+    }
+}
+
+#[test]
+fn a_loop_over_an_entry_that_is_no_text_is_not_said_to_end() {
+    let calls = "z(c[0]);z(c[1]);z(c[2]);z(c[3]);z(c[4]);z(c[5]);";
+    let source = skipped_loop_source(&format!("{READS_ITS_PARAMETER}{calls}"));
+    let entry = "'8y',{charAt:function(){return 'a';}}]";
+    assert!(!keeps_the_rotator(&default_lane(&source)));
+    let source = source.replace("'8y']", entry);
+    assert!(source.contains(entry));
+    assert!(keeps_the_rotator(&default_lane(&source)));
+}
+
+#[test]
+fn a_helper_the_program_sets_from_outside_is_not_said_to_end() {
+    let unit = skipped_loop_source(&format!("{READS_ITS_PARAMETER}if(!L.x){{L.x=z;}}L.x('a');"));
+    let source = format!("L.x=function(){{for(;;){{}}}};\n{unit}");
+    assert!(keeps_the_rotator(&default_lane(&source)));
+}
+
 #[test]
 fn a_caching_decoder_with_an_endless_loop_in_a_skipped_call_is_kept_by_default() {
     let written = ENDING_LOOPS.map(|(head, body)| format!("{head}{body}i=0;}}"));

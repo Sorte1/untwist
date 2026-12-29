@@ -207,7 +207,7 @@ struct Decoder<'s, 'a> {
     memo: Memo<'a>,
     machinery: &'s FxHashSet<&'a str>,
     array: &'a str,
-    loops_assumed_to_end: bool,
+    is_plain: Option<bool>,
 }
 
 fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
@@ -245,7 +245,16 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         return false;
     }
     let helpers = helpers::helpers(function, name);
-    let ending_loops = (!target.loops_assumed_to_end).then(|| ending::ending_loops(function));
+    let ending_loops = target.is_plain.map(|is_plain| {
+        ending::ending_loops(
+            function,
+            &ending::Unit {
+                decoder: name,
+                array: target.array,
+                is_plain,
+            },
+        )
+    });
     let rules = Rules {
         decoder: name,
         machinery: target.machinery,
@@ -288,6 +297,7 @@ pub(super) fn proven<'a>(program: &DecoderProgram<'a>, owned: &[(Owner, Collecte
     if !pollution::clean(&session_functions(program), &machinery) {
         return false;
     }
+    let is_plain = (!program.loops_assumed_to_end).then(|| ending::is_plain(program));
     owned.iter().all(|(owner, collected)| {
         let memo = match (memo_of(collected), owner) {
             (Ok(None), _) => return true,
@@ -303,7 +313,7 @@ pub(super) fn proven<'a>(program: &DecoderProgram<'a>, owned: &[(Owner, Collecte
             memo,
             machinery: &machinery,
             array: program.string_array.name,
-            loops_assumed_to_end: program.loops_assumed_to_end,
+            is_plain,
         })
     })
 }

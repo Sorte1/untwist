@@ -1,9 +1,13 @@
-mod facts;
+mod entries;
+mod frames;
+mod texts;
+mod values;
 
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
-    BindingIdentifier, BindingPattern, CallExpression, Expression, ForStatement, ForStatementInit,
-    Function, IdentifierReference, MemberExpression, SimpleAssignmentTarget, Statement,
+    BindingIdentifier, BindingPattern, CallExpression, Class, Expression, ForStatement,
+    ForStatementInit, Function, IdentifierReference, MemberExpression, SimpleAssignmentTarget,
+    Statement,
 };
 use oxc_span::Span;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator, UpdateOperator};
@@ -12,7 +16,9 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::stack;
-use facts::Facts;
+pub(super) use entries::is_plain;
+use frames::frames;
+use texts::{Scope, Texts};
 
 const LARGEST_CONSTANT: f64 = 4_294_967_296.0;
 const LENGTH: &str = "length";
@@ -106,6 +112,10 @@ impl<'a> VisitJs<'a> for Writes<'a> {
 }
 
 fn constant(expr: &Expression<'_>) -> Option<f64> {
+    stack::maybe_grow(|| constant_here(expr))
+}
+
+fn constant_here(expr: &Expression<'_>) -> Option<f64> {
     match expr.without_parentheses() {
         Expression::NumericLiteral(number) => Some(number.value),
         Expression::UnaryExpression(unary) if unary.operator == UnaryOperator::UnaryNegation => {
@@ -196,11 +206,11 @@ struct Judge<'l, 'a> {
     it: &'l ForStatement<'a>,
     begun: Writes<'a>,
     turned: Writes<'a>,
-    facts: &'l Facts<'a>,
+    facts: Scope<'l, 'a>,
 }
 
 impl<'l, 'a> Judge<'l, 'a> {
-    fn new(it: &'l ForStatement<'a>, facts: &'l Facts<'a>) -> Self {
+    fn new(it: &'l ForStatement<'a>, facts: Scope<'l, 'a>) -> Self {
         Self {
             it,
             begun: Writes::of(|writes| {
@@ -291,25 +301,13 @@ impl<'l, 'a> Judge<'l, 'a> {
     }
 }
 
-#[derive(Default)]
-struct Loops<'a> {
-    within: Vec<Facts<'a>>,
+struct Loops<'s, 'a> {
+    texts: &'s Texts<'a>,
+    within: Vec<Option<usize>>,
     ending: FxHashSet<Span>,
 }
 
-impl<'a> Loops<'a> {
-    fn judge(&mut self, it: &ForStatement<'a>) {
-        let ends = self
-            .within
-            .last()
-            .is_some_and(|facts| Judge::new(it, facts).ends());
-        if ends {
-            self.ending.insert(it.span);
-        }
-    }
-}
-
-impl<'a> VisitJs<'a> for Loops<'a> {
+impl<'a> VisitJs<'a> for Loops<'_, 'a> {
     untwist_core::hooks!(
         visit_statement,
         visit_expression,
@@ -317,7 +315,8 @@ impl<'a> VisitJs<'a> for Loops<'a> {
         visit_binding_pattern,
         visit_for_statement,
         visit_function,
-        visit_arrow_function_expression
+        visit_arrow_function_expression,
+        visit_class
     );
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
@@ -337,172 +336,49 @@ impl<'a> VisitJs<'a> for Loops<'a> {
     }
 
     fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-        self.judge(it);
+        if let Some(Some(frame)) = self.within.last() {
+            if Judge::new(it, self.texts.scope(*frame)).ends() {
+                self.ending.insert(it.span);
+            }
+        }
         walk_js::walk_for_statement(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        self.within.push(Facts::of_function(it));
+        self.within.push(self.texts.frame_at(it.span));
         walk_js::walk_function(self, it, flags);
         self.within.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.within.push(Facts::of_arrow(it));
+        self.within.push(self.texts.frame_at(it.span));
         walk_js::walk_arrow_function_expression(self, it);
+        self.within.pop();
+    }
+
+    fn visit_class(&mut self, it: &Class<'a>) {
+        self.within.push(None);
+        walk_js::walk_class(self, it);
         self.within.pop();
     }
 }
 
-pub(super) fn ending_loops(function: &Function<'_>) -> FxHashSet<Span> {
-    let mut loops = Loops::default();
+pub(super) struct Unit<'s> {
+    pub(super) decoder: &'s str,
+    pub(super) array: &'s str,
+    pub(super) is_plain: bool,
+}
+
+pub(super) fn ending_loops(function: &Function<'_>, unit: &Unit<'_>) -> FxHashSet<Span> {
+    let texts = Texts::new(frames(function, unit.decoder, unit.array), unit.is_plain);
+    let mut loops = Loops {
+        texts: &texts,
+        within: Vec::new(),
+        ending: FxHashSet::default(),
+    };
     loops.visit_function(function, ScopeFlags::Function);
     loops.ending
 }
 
 #[cfg(test)]
-mod tests {
-    use oxc_allocator::Allocator;
-    use oxc_ast::ast::{ForStatement, Statement};
-    use oxc_span::{SourceType, Span};
-    use oxc_syntax::scope::ScopeFlags;
-    use untwist_core::parse::parse_with;
-    use untwist_core::visit_js::{walk_js, VisitJs};
-
-    use super::ending_loops;
-
-    struct All(Vec<Span>);
-
-    impl<'a> VisitJs<'a> for All {
-        untwist_core::hooks!(visit_for_statement);
-
-        fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-            self.0.push(it.span);
-            walk_js::walk_for_statement(self, it);
-        }
-    }
-
-    fn all_end(body: &str) -> bool {
-        let source = format!("function f(s, k) {{ var i, j, c, n, r = '', t = []; {body} }}");
-        let allocator = Allocator::default();
-        let parsed = parse_with(&allocator, &source, SourceType::cjs());
-        assert!(parsed.diagnostics.is_empty(), "{body}");
-        let Some(Statement::FunctionDeclaration(function)) = parsed.program.body.first() else {
-            panic!("{body}");
-        };
-        let mut all = All(Vec::new());
-        all.visit_function(function, ScopeFlags::Function);
-        let ending = ending_loops(function);
-        !all.0.is_empty() && all.0.iter().all(|span| ending.contains(span))
-    }
-
-    #[test]
-    fn the_loops_of_ordinary_decoders_end() {
-        for body in [
-            "for (i = 0x0; i < 0x100; i++) { t[i] = i; }",
-            "for (i = 0; i < 0x1 * 0x200 + -0x100; ++i) { t[i] = k.charCodeAt(i % k['length']); }",
-            "for (let q = 0; q < 9; q++) { let z = () => q; }",
-            "for (var q = 0, m = 9; q < m; q++) { r += m; }",
-            "var u = 'abc'; for (i = 0; i < u.length; i++) { r += u.charCodeAt(i); }",
-            "var u = 'abc'; for (let q = 0, m = u.length; q < m; q++) { r += '%' + u.charCodeAt(q); }",
-            "var u = String(s).replace(/=+$/, ''); for (let q = 0, c; c = u.charAt(q++); ) { r += c; }",
-            "for (i = 0; i < 9; i++) { r += i; } for (i = 0; i < r.length; i++) {}",
-            "var u; for (i = 0; i < 9; i++) {} var g = function () { var w = 'ab'; for (var e = 0; e < w.length; e++) {} };",
-            "var u = r + s, v = u.slice(1); for (i = 0; i < v.length; i++) {}",
-        ] {
-            assert!(all_end(body), "{body}");
-        }
-    }
-
-    #[test]
-    fn a_text_that_is_not_proven_a_string_does_not_end_a_loop() {
-        for body in [
-            "for (i = 0; i < s.length; i++) { s.charAt(i); }",
-            "for (i = 0; c = s.charAt(i++); ) {}",
-            "var u = k; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u; u = 'a'; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; u = k; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; u++; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; u -= 1; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; [u] = k; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; var g = function () { u = k; }; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; var g = function () { var u = 'b'; }; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; u.charAt = g; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = 'a'; var g = function () { u.length = 9; }; for (i = 0; i < u.length; i++) {}",
-            "var u = ['a']; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = function () {}; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = new String('a'); for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = v, v = u; for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = k.slice(1); for (i = 0; c = u.charAt(i++); ) {}",
-            "var u = k + s; for (i = 0; c = u.charAt(i++); ) {}",
-            "for (i = 0; c = w.charAt(i++); ) {}",
-            "w = 'a'; for (i = 0; c = w.charAt(i++); ) {}",
-            "var u = 'a'; for (i = 0; i < u.length; i++) { u += 'b'; }",
-            "var u = 'a'; for (i = 0; c = u.charAt(i++); ) { u += c; }",
-        ] {
-            assert!(!all_end(body), "{body}");
-        }
-    }
-
-    #[test]
-    fn a_second_write_to_the_counter_or_the_limit_does_not_end_a_loop() {
-        for body in [
-            "for (var q = 0, w = (q = -1 / 0); q < 9; q++) {}",
-            "for (var q = 0, w = [q = -1 / 0]; q < 9; q++) {}",
-            "for (let q = 0, w = (q = -1 / 0); q < 9; q++) {}",
-            "for (i = 0, j = (i = -1 / 0); i < 9; i++) {}",
-            "for (var q = 0, m = 9, w = (m = 1 / 0); q < m; q++) {}",
-            "for (i = 0; i < 9; i++) { g(); } function g() { { let i; } i = 0; }",
-            "for (i = 0; i < 9; i++) { g(); } function g() { { const i = 5; } i = 0; }",
-            "for (i = 0; i < 9; i++) { g(); } function g() { try { g(); } catch (i) {} i = 0; }",
-            "for (i = 0; i < 9; i++) { g(); } function g() { for (let i = 0; i < 1; i++) {} i = 0; }",
-            "for (i = 0; i < 9; i++) { g(); } function g() { var i = 0; }",
-            "for (i = 0; i < 9; i++) { new K(); } class K { x = (i = 0); }",
-            "for (i = 0, n = 9; i < n; i++) { g(); } function g() { { let n; } n++; }",
-            "var g = function () { for (i = 0; i < 9; i++) { h(); } }; function h() { i = 0; }",
-            "for (s = 0; s < 9; s++) {}",
-            "for (i = 0, n = 9; i < n; i++) { n++; }",
-            "var u = 'a'; for (i = 0, n = u.length; i < n; i++) { n++; }",
-            "var u = 'a'; for (i = 0; c = u.charAt(i++); ) { i = 0; }",
-            "var u = 'a'; for (i = 0; c = u.charAt(i++); ) { g(); } function g() { i = 0; }",
-            "var u = 'a'; for (i = 0; c = u.charAt(i); ) {}",
-            "var u = 'a'; for (i = 0; c = u.indexOf(i++); ) {}",
-        ] {
-            assert!(!all_end(body), "{body}");
-        }
-    }
-
-    #[test]
-    fn a_loop_whose_end_is_not_evident_is_not_said_to_end() {
-        for body in [
-            "for (;;) {}",
-            "for (i = 0; ; i++) {}",
-            "for (i = 0; i < 1e300; i++) {}",
-            "for (i = 0; i < 4e9 * 4e9; i++) {}",
-            "for (i = 0; i < 9; ) { i++; }",
-            "for (i = 0; i < 9; i++) { i = 0; }",
-            "for (i = 0; i < 9; i++) { var i = 0; }",
-            "for (i = 0; i < 9; i--) {}",
-            "for (i = k; i < 9; i++) {}",
-            "for (i = -1 / 0; i < 9; i++) {}",
-            "for (; i < 9; i++) {}",
-            "for (i = 0; i < k; i++) {}",
-            "for (i = 0; i < 9; i++) { g(); } function g() { i = 0; }",
-            "for (i = 0; i < 9; i++) { g(); } var g = () => { i = 0; };",
-            "for (i = 0; i < s.length; i++) { s += s.charAt(i); }",
-            "for (i = 0; i < t.length; i++) { t.push(1); }",
-            "for (i = 0; i < t.length; i++) { t.charAt(0); t.push(1); }",
-            "for (i = 0; i < t.length; i++) { t.charAt(0); t[t.length] = 1; }",
-            "for (i = 0, n = s.length; i < n; i++) { s.charAt(i); n++; }",
-            "for (i = 0, n = 9; i < n; i++) { g(); } function g() { n++; }",
-            "for (i = 0; c = s.charAt(i++); ) { i = 0; }",
-            "for (i = 0; c = s.charAt(i++); ) { s += c; }",
-            "for (i = 0; c = s.charAt(i++); ) { g(); } function g() { i = 0; }",
-            "for (i = 0; c = s.charAt(i); ) {}",
-            "for (i = 0; c = s.indexOf(i++); ) {}",
-            "for (i = 0; i < 9; i++) { for (;;) {} }",
-        ] {
-            assert!(!all_end(body), "{body}");
-        }
-    }
-}
+mod tests;
