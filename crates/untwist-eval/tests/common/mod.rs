@@ -346,6 +346,7 @@ pub fn decoder_program<'a>(
             .map(first_of_sequence),
         strict: program.has_use_strict_directive(),
         is_effect_free: true,
+        loops_assumed_to_end: false,
     }
 }
 

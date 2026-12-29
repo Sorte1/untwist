@@ -486,6 +486,7 @@ fn unit_program<'p>(
             context_is_strict_in(program, statement, sorted)
         }),
         is_effect_free,
+        loops_assumed_to_end: builtins_assumed_pristine(),
     }
 }
 

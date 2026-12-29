@@ -392,6 +392,48 @@ fn quiet_skipped_sources() -> [String; 6] {
     ]
 }
 
+const ENDING_LOOPS: [(&str, &str); 4] = [
+    ("for(var i=0;i<5;i++){", ""),
+    ("for(var i=0;i<d.length;i++){", "d.charCodeAt(i);"),
+    ("for(var i=0,n=d.length;i<n;i++){", "d.charCodeAt(i);"),
+    ("for(var i=0,e;e=d.charAt(i++);){", ""),
+];
+
+fn skipped_loop_source(effect: &str) -> String {
+    format!(
+        "{ROTATOR}{}{SKIPPED_ARRAY}console.log(L(2),L(4));\n",
+        caching_decoder(effect)
+    )
+}
+
+#[test]
+fn a_caching_decoder_with_a_loop_that_ends_in_a_skipped_call_is_decoded() {
+    for (head, body) in ENDING_LOOPS {
+        let source = skipped_loop_source(&format!("{head}{body}}}"));
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert_eq!(code.trim(), "console.log(\"zz\", \"ww\");", "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_caching_decoder_with_an_endless_loop_in_a_skipped_call_is_kept_by_default() {
+    let written = ENDING_LOOPS.map(|(head, body)| format!("{head}{body}i=0;}}"));
+    let others = [
+        "for(;;){}",
+        "while(true){}",
+        "do{}while(true);",
+        "for(var i=0;i<d.length;i++){d+=d.charAt(i);}",
+        "var z=function(){i=0;};for(var i=0;i<5;i++){z();}",
+    ]
+    .map(str::to_string);
+    for effect in written.iter().chain(&others) {
+        let source = skipped_loop_source(effect);
+        assert!(keeps_the_rotator(&default_lane(&source)), "{effect}");
+        assert!(!keeps_the_rotator(&unsafe_lane(&source)), "{effect}");
+    }
+}
+
 #[test]
 fn a_decoder_whose_skipped_terms_have_no_effect_is_still_decoded() {
     for source in quiet_skipped_sources() {

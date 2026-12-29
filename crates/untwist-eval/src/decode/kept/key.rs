@@ -32,7 +32,11 @@ fn hash_machinery(hasher: &mut SipHasher13, program: &DecoderProgram<'_>) {
     Feed::write(hasher, &(program.source_text.len() as u64).to_le_bytes());
     Feed::write(
         hasher,
-        &[u8::from(program.strict), u8::from(program.is_effect_free)],
+        &[
+            u8::from(program.strict),
+            u8::from(program.is_effect_free),
+            u8::from(program.loops_assumed_to_end),
+        ],
     );
     hash_function(
         hasher,

@@ -69,6 +69,7 @@ short list of functions without effects, and (default lane) holds no loop; other
 at the first term it would skip and the unit is not decoded. For a decoder with a cache the skipped
 terms are either evaluated, or replaced by the cache keys they would add when the text of the
 decoder's miss path is proven; a call there of a value the scan cannot name is never proven.
+In the default lane a loop there is proven only when its end is evident from its form (`state/miss_path/ending.rs`).
 
 `STEP_BUDGET` is 5·10⁷, the smallest round value at or above twice the measured need
 (2 × 21.4 M = 42.8 M). The live constant is in `crates/untwist-eval/src/budget.rs`.

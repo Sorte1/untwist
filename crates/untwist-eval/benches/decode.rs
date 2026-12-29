@@ -63,6 +63,7 @@ fn bench_case(c: &mut Criterion, label: &str, file: &str, array: &str, decoder: 
                 rotator,
                 strict: false,
                 is_effect_free: true,
+                loops_assumed_to_end: false,
             };
             let mut evaluator = InterpEvaluator::new(Budget::default());
             let _ = evaluator.decode(&program, &[]);
@@ -98,6 +99,7 @@ fn bench_rotation(c: &mut Criterion, label: &str, file: &str, array: &str, decod
         rotator,
         strict: false,
         is_effect_free: true,
+        loops_assumed_to_end: false,
     };
     c.bench_function(label, |b| {
         b.iter(|| {
@@ -135,6 +137,7 @@ fn bench_session_element(c: &mut Criterion) {
         rotator: None,
         strict: false,
         is_effect_free: true,
+        loops_assumed_to_end: false,
     };
     let mut evaluator = InterpEvaluator::new(Budget::default());
     let Ok(session) = evaluator.instantiate(&program) else {

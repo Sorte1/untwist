@@ -1587,8 +1587,10 @@
   decoders or of the string-array function allows an effect there (`Object.freeze`, `Object.assign`, code text, a write to
   a property), the unit is not decoded and stays, in both lanes, with the note `DECODE_BAILED`. A loop in a decoder
   without a cache counts as one in the default lane, because it may never end; `--unsafe` assumes that the rotator ends.
-  A decoder that caches its results always has loops of its own (base64, RC4), so a loop there does not stop the
-  decoding: if a skipped call of such a decoder never ends, the input hangs and the output finishes, in both lanes.
+  A decoder that caches its results always has loops of its own (base64, RC4). In the default lane a skipped call of such
+  a decoder is left out only when every loop it can reach ends by its form: a counter that runs up to a constant or to
+  the length of a string, or one that reads `charAt(i++)` until there is nothing left, where the loop writes neither the
+  counter, the limit nor the string. With any other loop the call is evaluated, and the unit stays when it does not end.
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,

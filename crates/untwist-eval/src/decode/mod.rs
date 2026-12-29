@@ -66,6 +66,7 @@ pub struct DecoderProgram<'a> {
     pub rotator: Option<&'a Expression<'a>>,
     pub strict: bool,
     pub is_effect_free: bool,
+    pub loops_assumed_to_end: bool,
 }
 
 impl<'a> DecoderProgram<'a> {

@@ -1,3 +1,4 @@
+mod ending;
 mod helpers;
 mod names;
 mod pollution;
@@ -206,6 +207,7 @@ struct Decoder<'s, 'a> {
     memo: Memo<'a>,
     machinery: &'s FxHashSet<&'a str>,
     array: &'a str,
+    loops_assumed_to_end: bool,
 }
 
 fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
@@ -243,6 +245,7 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         return false;
     }
     let helpers = helpers::helpers(function, name);
+    let shared = (!target.loops_assumed_to_end).then(|| ending::written_from_inside(function));
     let rules = Rules {
         decoder: name,
         machinery: target.machinery,
@@ -251,6 +254,7 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         arrays: &arrays,
         helpers: &helpers,
         gates: &gates,
+        loops: shared.as_ref(),
     };
     tail_proven(function, inner, &rules, sensitive)
 }
@@ -299,6 +303,7 @@ pub(super) fn proven<'a>(program: &DecoderProgram<'a>, owned: &[(Owner, Collecte
             memo,
             machinery: &machinery,
             array: program.string_array.name,
+            loops_assumed_to_end: program.loops_assumed_to_end,
         })
     })
 }

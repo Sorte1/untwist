@@ -136,6 +136,7 @@ impl<'b> ParsedReprint<'b> {
             rotator,
             strict: original.strict,
             is_effect_free: original.is_effect_free,
+            loops_assumed_to_end: original.loops_assumed_to_end,
         })
     }
 }
