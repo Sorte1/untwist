@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use oxc_allocator::{GetAllocator, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
@@ -66,40 +68,57 @@ fn immediate_wrapper<'k, 'p>(
     wraps.then_some((&**function, &call.arguments, forwards_to.is_some()))
 }
 
+struct ArgumentFacts {
+    primitives: PrimitiveNames,
+    lexical: LexicalEnds,
+}
+
 struct ImmediateSearch<'s, 'c, 'a, 'x> {
+    program: &'s Program<'a>,
     scoping: &'s Scoping,
     cx: &'c Cx<'a, 'x>,
     checked: bool,
     sound: bool,
-    lexical: LexicalEnds,
-    primitives: PrimitiveNames,
+    facts: OnceCell<ArgumentFacts>,
     parameters: usize,
     edits: ExprEdits<'a>,
 }
 
 impl ImmediateSearch<'_, '_, '_, '_> {
+    fn facts(&self) -> &ArgumentFacts {
+        self.facts.get_or_init(|| ArgumentFacts {
+            primitives: PrimitiveNames::collect(self.program, self.scoping),
+            lexical: match self.checked {
+                true => LexicalEnds::default(),
+                false => lexical_ends(self.program),
+            },
+        })
+    }
+
     fn passes_the_call_checks(&self, (function, arguments, forwards): Immediate<'_, '_>) -> bool {
         if !self.sound {
             return true;
         }
-        let view = SiteView::new(self.scoping, &self.primitives);
+        let tests_an_object = || !self.checked && any_argument_tests_an_object(arguments);
+        if !is_plain_function(function) || tests_an_object() {
+            return false;
+        }
+        let facts = self.facts();
+        let view = SiteView::new(self.scoping, &facts.primitives);
         if !self.checked {
             let declared = Declared {
                 scoping: self.scoping,
-                lexical: &self.lexical,
+                lexical: &facts.lexical,
                 view: &view,
             };
-            return is_plain_function(function)
-                && !any_argument_tests_an_object(arguments)
-                && !declared.any_argument(arguments);
+            return !declared.any_argument(arguments);
         }
         let in_parameters = self.parameters > 0;
         let pure = || {
             view.kinds_of(arguments, in_parameters)
                 .is_some_and(|kinds| kinds.iter().all(|kind| *kind == Kind::Pure))
         };
-        is_plain_function(function)
-            && (!forwards || pure())
+        (!forwards || pure())
             && body_uses(function)
                 .is_some_and(|uses| view.arguments_fit(&uses, arguments, in_parameters))
     }
@@ -131,21 +150,13 @@ pub fn inline_immediate_wrappers<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, 
         let view: &Program<'_> = program;
         let checked = call_checks_apply(cx.opts);
         let sound = both_lane_checks_apply(cx.opts);
-        let primitives = match sound {
-            true => PrimitiveNames::collect(view, cx.scoping()),
-            false => PrimitiveNames::default(),
-        };
-        let lexical = match sound && !checked {
-            true => lexical_ends(view),
-            false => LexicalEnds::default(),
-        };
         let mut search = ImmediateSearch {
+            program: view,
             scoping: cx.scoping(),
             cx: &*cx,
             checked,
             sound,
-            lexical,
-            primitives,
+            facts: OnceCell::new(),
             parameters: 0,
             edits: ExprEdits::new(),
         };
