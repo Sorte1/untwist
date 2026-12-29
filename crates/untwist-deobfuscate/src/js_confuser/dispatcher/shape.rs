@@ -578,16 +578,18 @@ fn undefined_or_none(cx: &Ctx<'_>, init: Option<&Expression<'_>>, lifted: bool) 
     lifted && undefined && cx.symbol(init).is_none()
 }
 
-fn locals<'k, 'a>(
-    cx: &Ctx<'_>,
-    function: &'k Function<'a>,
-    lifted: bool,
-) -> Option<(
+type FoundLocals<'k, 'a> = (
     Locals,
     FxHashMap<String, f64>,
     &'k ObjectExpression<'a>,
     usize,
-)> {
+);
+
+fn locals<'k, 'a>(
+    cx: &Ctx<'_>,
+    function: &'k Function<'a>,
+    lifted: bool,
+) -> Option<FoundLocals<'k, 'a>> {
     let (params, defaults, start) = match lifted {
         true => lifted_params(cx, function)?,
         false => declared_params(function)?,
@@ -668,7 +670,16 @@ pub(super) fn dispatcher(cx: &Ctx<'_>, stmt: &Statement<'_>) -> Option<Machine> 
     if function.r#async || function.generator {
         return None;
     }
-    let (l, lengths, table, used) = locals(cx, function, lifted)?;
+    let found = locals(cx, function, lifted)?;
+    machine(cx, (symbol, anchor, function), found)
+}
+
+#[inline(never)]
+fn machine<'a>(
+    cx: &Ctx<'_>,
+    (symbol, anchor, function): (SymbolId, Anchor, &Function<'a>),
+    (l, lengths, table, used): FoundLocals<'_, 'a>,
+) -> Option<Machine> {
     let scope = function.scope_id.get()?;
     let statements = &function.body.as_ref()?.statements[used..];
     let [clear, non_call, rest @ ..] = statements else {
@@ -701,7 +712,7 @@ pub(super) fn dispatcher(cx: &Ctx<'_>, stmt: &Statement<'_>) -> Option<Machine> 
         fns: l.fns,
         anchor,
         scope,
-        lifted,
+        lifted: l.lifted,
         keys,
         lengths,
         entries,

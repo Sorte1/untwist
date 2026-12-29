@@ -138,6 +138,12 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
   (`function pick(i) { return words[i]; }`) ([deobfuscate](known-divergences/deobfuscate.md));
 - no read of a function's caller or arguments reaches a bundled module's function, so sloppy
   bundles are split; inputs given beside a bundle are the files its relative imports load;
+- apart from the check itself, no code reads, lists or sets the property a js-confuser
+  `lock.integrity` check caches its hash under on the function it guards, and that includes the code
+  the check guards in that same function (`Object.keys(arguments.callee)` beside its `return`), so the check is removed although the function is
+  used other than called: with `function greet() { var h = greet.pyRM7J || (greet.pyRM7J = hash(…)); … }`,
+  a later `console.log(Object.keys(greet).length)` prints `0` where the input prints `1`, and
+  `greet["pyR" + "M7J"] = 5` before the first call no longer sets the check off;
 - no code reads the RegExp legacy statics after a removed self-defending callback would have
   changed them;
 - a top-level `var` of a whole-program eval layer may become a script binding
@@ -342,7 +348,7 @@ here is not in a catalogue.
 - `GUARD_KEPT_ACROSS_LINES`: a surviving source check reads a function that cannot be printed on one line; the output may hang where the input runs. Keep the input for running and the output for reading.
 - `SOURCE_READER_UNGUARDED`: a source check reads a function the output would print across lines; the input was passed through unchanged.
 - `SOURCE_READER_UNGUARDED_MODULE`: the same in an unpacked module; the inputs were written without a bundle.
-- `INTEGRITY_TEXT_CHANGED`: a kept js-confuser integrity check hashes a function whose text the output changes; the input was passed through unchanged.
+- `INTEGRITY_TEXT_CHANGED`: a kept integrity check (js-confuser's `lock.integrity`, or another that compares a hash of a function's text with a stored value) hashes a function whose text the output changes; the input was passed through unchanged.
 - `NESTED_TOO_DEEP`: the input nests deeper than the parser's stack; passed through unchanged. Nothing to do.
 - `PARENTHESES_TOO_DEEP`: parenthesised heads nest so deeply that parsing would take quadratic memory; passed through unchanged.
 - `PRINT_TOO_LARGE`: the printed output would exceed the memory budget; passed through unchanged. Raise `--max-memory`.

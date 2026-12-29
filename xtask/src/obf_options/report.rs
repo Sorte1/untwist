@@ -57,6 +57,21 @@ pub fn print_verdicts(judged: &[Judged], verbose: bool) -> usize {
     failures
 }
 
+pub fn print_not_comparable(outcomes: &[Outcome]) -> usize {
+    let open: Vec<String> = outcomes
+        .iter()
+        .flat_map(|outcome| {
+            let file = &outcome.entry.file;
+            outcome.lanes.iter().filter_map(move |(lane, run)| {
+                let reason = run.not_comparable()?;
+                Some(format!("not-comparable {file} {lane} {reason}"))
+            })
+        })
+        .collect();
+    open.iter().for_each(|line| println!("{line}"));
+    open.len()
+}
+
 pub struct CellRow {
     pub cell: String,
     pub fixtures: usize,

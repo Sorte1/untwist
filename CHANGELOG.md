@@ -57,6 +57,16 @@ Output that did not run like the input, both lanes:
 - A function in strict code that is handed on as such a default value, as in `({ q = callback } = o)`, can be called
   with the global object as `this`. Untwist now takes this into account before it trusts that the program does
   not replace built-in functions.
+- A check that compares a hash of a function's text with a stored value could fail on the output, which then ran
+  forever or stopped early. js-confuser's `lock.integrity` did so with control flow flattening, string splitting or
+  concealing and the presets `low`, `medium` and `high`. When such a check stays and the output would change that
+  text, the input is now passed through unchanged, with a note. Checks of another make are found only in the forms
+  the printer's notes describe (`docs/known-divergences/codegen.md`).
+- js-confuser's `lock.integrity` check is now also removed when control flow flattening changed its spare copy of
+  `Math.imul`, where nothing else can run or see that copy, and when string splitting, encoding or concealing hid
+  its names and Untwist decodes them.
+- The default lane now keeps js-confuser's `lock.integrity` check when the function it guards is used other than
+  called, since `Object.keys(f)` or `f["ke" + "y"]` can reach the property the check stores its hash in.
 
 Output that did not run like the input, `--unsafe`:
 

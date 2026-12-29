@@ -324,8 +324,37 @@ fixture that then joins the differential.
   differently after any print. The safe lane's behaviour-equality promise holds modulo function
   source text. The exceptions are the self-reading checks obfuscator.io emits: the G1-G3 read
   targets and the cookie check are printed on one line as the obfuscator emitted them, and a G1
-  reader whose target cannot be printed that way passes the input through (item above). The
-  protections stage removes these checks where it proves the callback is obfuscator.io's own; the
+  reader whose target cannot be printed that way passes the input through (item above). A check
+  that compares a hash of a named function's text with a number or string stored in the program
+  (js-confuser's `lock.integrity` and checks that work the same way) is an exception too: where
+  the check is kept and the printed text differs from the checked one, the input is passed
+  through (`INTEGRITY_TEXT_CHANGED`). Such a check is found by its data flow: the text of a
+  function bound to a name reaches a function that reads code units (`charCodeAt`,
+  `codePointAt`), and the result reaches an equality or `switch` with a literal. js-confuser's
+  own check is also found when the text read is hidden (`stringSplitting`, `stringConcealing`, the
+  presets): its guard keeps the hash in a property of the function it guards and compares it with a
+  number, and that number is the hash of the function's text in the input. In a check of another
+  make, a hidden read (`f["toStr" + "ing"]()`, `f[name(4)]()`) is found once Untwist has decoded the
+  name, where a function that reads code units is given the function through a parameter. Checks of
+  another make are not seen, so the output may fail them, when:
+  - the read of the code units is hidden (`s["charCode" + "At"](i)`, `s.char\u0043odeAt(i)`, a name
+    in a variable), the function's text is read through a hidden name without a parameter
+    (`digest(add["toStr" + "ing"]())`), or a hidden name is not decoded;
+  - the text is read another way, for example `f?.toString()`, an alias of `String` or of a saved
+    `toString`, `globalThis.String(f)`, `(0, String)(f)`, `f.toLocaleString()`,
+    `Function.prototype.toString.bind(f)()`, `Reflect.apply(Function.prototype.toString, f, [])`,
+    `"".concat(f)`, `[f].join("")`, `t += f` or `var [t] = [f.toString()]`;
+  - the function is a class, or is reached through an alias, `this`, `arguments`, a destructured
+    parameter, a choice, a returned value, an object or an array;
+  - the hash is computed in a function without a name or in a callback (`[...text].reduce(…)`),
+    called through a member or an object, or the hash or the text is returned by another function;
+  - the hash is passed to the function that compares it, is compared with a value that is not a
+    literal chain (held in an object or array, `parseInt("…")`), or without `==`, `===` or
+    `switch` (`h - N`, `h ^ N`, `[N].includes(h)`, `Object.is`);
+  - the check (js-confuser's own too) is split over two input scripts or sits in an unpacked module,
+    or it passes its values on through more than 16 assignments written in reverse order.
+
+  The protections stage removes these checks where it proves the callback is obfuscator.io's own; the
   one-line print and the pass-through are for the lanes and programs where it does not.
 - **A file is read as a script unless only the module goal makes sense of it, as node 22 reads a `.js` file.**
   Untwist parses the input as a classic script first, so `<!--` and `-->` stay comments (Annex B.1.1). It takes the

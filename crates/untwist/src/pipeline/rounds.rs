@@ -144,6 +144,7 @@ impl Pipeline {
                 }
             }
         }
+        js_confuser::look_after_decoding(site.program, &sem.scoping);
         self.closing_stages(site, sem, reservation, shaping);
         taps.settle(site.trail);
         let at = base.min(site.notes.len());

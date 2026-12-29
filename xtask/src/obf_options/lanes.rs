@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::like_input::behaviour_with_machinery_left;
 #[cfg(test)]
 use super::machinery::measure;
 use super::machinery::{all_machinery, measure_in, Found, SIMPLIFY};
@@ -15,7 +16,9 @@ pub const WEBCRACK: &str = "webcrack";
 pub const UNTWIST_LANES: [&str; 2] = [SAFE, UNSAFE];
 pub const CHECKS: [&str; 4] = ["runs", "machinery", "simplified", "node"];
 const NOTE_CHARS: usize = 240;
-const MACHINERY_LEFT: &str = "obfuscator machinery is left in the output, so it is not run";
+pub const MACHINERY_LEFT: &str =
+    "obfuscator machinery is left in the output, which behaves like the input";
+const MACHINERY_LEFT_UNRUN: &str = "obfuscator machinery is left in the output, so it is not run";
 pub const NO_ARRAY: &str = "find-string-array: no string array found";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,6 +26,7 @@ pub enum Behaviour {
     Same,
     Differs(String),
     Skipped(String),
+    NotComparable(String),
 }
 
 #[derive(Clone, Debug)]
@@ -51,13 +55,20 @@ impl LaneRun {
         match &self.behaviour {
             Behaviour::Same => out.push(("node", None)),
             Behaviour::Differs(detail) => out.push(("node", Some(detail.clone()))),
-            Behaviour::Skipped(_) => {}
+            Behaviour::Skipped(_) | Behaviour::NotComparable(_) => {}
         }
         out
     }
 
     pub fn perfect(&self) -> bool {
         self.checks().iter().all(|(_, failure)| failure.is_none())
+    }
+
+    pub fn not_comparable(&self) -> Option<&str> {
+        match &self.behaviour {
+            Behaviour::NotComparable(reason) => Some(reason),
+            _ => None,
+        }
     }
 
     pub fn first_note(&self) -> Option<&str> {
@@ -80,6 +91,7 @@ fn describe(ran: &Option<Ran>) -> String {
 pub fn behaviour_of(
     runner: &Runner,
     entry: &Entry,
+    input: Option<&Path>,
     found: &Found,
     exit: Option<i32>,
     output: &Path,
@@ -89,7 +101,10 @@ pub fn behaviour_of(
         return Ok(Behaviour::Skipped(format!("residue-only: {reason}")));
     }
     if !found.present(&all_machinery()).is_empty() {
-        return Ok(Behaviour::Skipped(MACHINERY_LEFT.to_string()));
+        return match input {
+            Some(input) => behaviour_with_machinery_left(runner, input, output),
+            None => Ok(Behaviour::Skipped(MACHINERY_LEFT_UNRUN.to_string())),
+        };
     }
     if exit != Some(0) {
         return Ok(Behaviour::Differs(format!("deobfuscator exit {exit:?}")));
@@ -150,7 +165,15 @@ pub fn observe_untwist(
         notes.insert(0, format!("note: {NO_ARRAY}"));
     }
     let spans = super::blockers::spans_of(&stderr);
-    let behaviour = behaviour_of(runner, entry, &found, observed.exit, &output, expected)?;
+    let behaviour = behaviour_of(
+        runner,
+        entry,
+        Some(input),
+        &found,
+        observed.exit,
+        &output,
+        expected,
+    )?;
     Ok(LaneRun {
         exit: observed.exit,
         found,
@@ -180,6 +203,10 @@ mod tests {
         let skipped = run(Behaviour::Skipped("x".into()), "console.log('a');");
         assert!(skipped.perfect());
         assert_eq!(skipped.checks().len(), 3);
+        let open = run(Behaviour::NotComparable("x".into()), "console.log('a');");
+        assert_eq!(open.checks().len(), 3);
+        assert_eq!(open.not_comparable(), Some("x"));
+        assert_eq!(skipped.not_comparable(), None);
     }
 
     #[test]

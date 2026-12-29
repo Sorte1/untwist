@@ -70,6 +70,7 @@ pub struct Totals {
     pub judged: usize,
     pub skipped: BTreeMap<String, usize>,
     pub lanes: BTreeMap<(&'static str, &'static str), usize>,
+    pub not_comparable: Vec<String>,
 }
 
 fn skip_class(reason: &str) -> String {
@@ -82,6 +83,7 @@ pub fn totals(results: &[SampleResult]) -> Totals {
         judged: 0,
         skipped: BTreeMap::new(),
         lanes: BTreeMap::new(),
+        not_comparable: Vec::new(),
     };
     for result in results {
         if let Some(reason) = &result.skipped {
@@ -94,6 +96,10 @@ pub fn totals(results: &[SampleResult]) -> Totals {
                 .lanes
                 .entry((lane.lane, lane.verdict.tag()))
                 .or_default() += 1;
+            if let Some(reason) = lane.run.not_comparable() {
+                let line = format!("not-comparable\t{}\t{}\t{reason}", result.id, lane.lane);
+                totals.not_comparable.push(line);
+            }
         }
     }
     totals
@@ -125,15 +131,17 @@ pub fn render(clusters: &[Cluster], totals: &Totals) -> String {
     for (reason, n) in &totals.skipped {
         lines.push(format!("skipped\t{n}\t{reason}"));
     }
+    lines.extend(totals.not_comparable.iter().cloned());
     let lanes: Vec<String> = totals
         .lanes
         .iter()
         .map(|((lane, tag), n)| format!("{lane} {tag} {n}"))
         .collect();
     lines.push(format!(
-        "obf-fuzz: {} samples, {} judged, {}",
+        "obf-fuzz: {} samples, {} judged, {} not comparable, {}",
         totals.samples,
         totals.judged,
+        totals.not_comparable.len(),
         lanes.join(", ")
     ));
     lines.join("\n") + "\n"
