@@ -340,8 +340,10 @@ fixture that then joins the differential.
   - the read of the code units is hidden (`s["charCode" + "At"](i)`, `s.char\u0043odeAt(i)`, a name
     in a variable), the function's text is read through a hidden name without a parameter
     (`digest(add["toStr" + "ing"]())`), or a hidden name is not decoded;
-  - the text is read another way: `f?.toString()`, an alias of `String` or of a saved `toString`,
-    `globalThis.String(f)`, `"".concat(f)`, `[f].join("")`, `t += f`;
+  - the text is read another way, for example `f?.toString()`, an alias of `String` or of a saved
+    `toString`, `globalThis.String(f)`, `(0, String)(f)`, `f.toLocaleString()`,
+    `Function.prototype.toString.bind(f)()`, `Reflect.apply(Function.prototype.toString, f, [])`,
+    `"".concat(f)`, `[f].join("")`, `t += f` or `var [t] = [f.toString()]`;
   - the function is a class, or is reached through an alias, `this`, `arguments`, a destructured
     parameter, a choice, a returned value, an object or an array;
   - the hash is computed in a function without a name or in a callback (`[...text].reduce(…)`),
