@@ -7,22 +7,67 @@ use oxc_span::SPAN;
 use crate::ast_util::literal::undefined_expression;
 use crate::ast_util::shorthand::walk_object_property_keeping_key;
 
-pub fn returned_expression<'k, 'a>(function: &'k Function<'a>) -> Option<&'k Expression<'a>> {
-    let body = function.body.as_ref()?;
-    let [only] = body.statements.as_slice() else {
-        return None;
-    };
-    let mut statement = only;
-    while let Statement::BlockStatement(block) = statement {
-        let [inner] = block.body.as_slice() else {
-            return None;
+const DIRECT_EVAL: &str = "eval";
+
+#[derive(Default)]
+struct EmptyVars<'k> {
+    names: Vec<&'k str>,
+    is_used: bool,
+}
+
+impl<'k> EmptyVars<'k> {
+    fn admit(&mut self, statement: &'k Statement<'_>) -> bool {
+        let Statement::VariableDeclaration(declaration) = statement else {
+            return false;
         };
-        statement = inner;
+        declaration.kind == VariableDeclarationKind::Var
+            && declaration.declarations.iter().all(|declarator| {
+                let BindingPattern::BindingIdentifier(id) = &declarator.id else {
+                    return false;
+                };
+                self.names.push(id.name.as_str());
+                declarator.init.is_none()
+            })
     }
-    let Statement::ReturnStatement(statement) = statement else {
-        return None;
-    };
-    statement.argument.as_ref()
+
+    fn are_unused(mut self, function: &Function<'_>, returned: &Expression<'_>) -> bool {
+        if self.names.is_empty() {
+            return true;
+        }
+        self.visit_formal_parameters(&function.params);
+        self.visit_expression(returned);
+        !self.is_used
+    }
+}
+
+impl<'a> VisitJs<'a> for EmptyVars<'_> {
+    fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
+        self.is_used |= self.names.contains(&it.name.as_str());
+    }
+
+    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
+        let name = it.name.as_str();
+        self.is_used |= name == DIRECT_EVAL || self.names.contains(&name);
+    }
+}
+
+pub fn returned_expression<'k, 'a>(function: &'k Function<'a>) -> Option<&'k Expression<'a>> {
+    let mut vars = EmptyVars::default();
+    let mut statements = function.body.as_ref()?.statements.as_slice();
+    loop {
+        let (last, before) = statements.split_last()?;
+        if !before.iter().all(|statement| vars.admit(statement)) {
+            return None;
+        }
+        match last {
+            Statement::BlockStatement(block) => statements = block.body.as_slice(),
+            Statement::ReturnStatement(statement) => {
+                let returned = statement.argument.as_ref()?;
+                return vars.are_unused(function, returned).then_some(returned);
+            }
+            _ => return None,
+        }
+    }
 }
 
 pub fn is_plain_function(function: &Function<'_>) -> bool {

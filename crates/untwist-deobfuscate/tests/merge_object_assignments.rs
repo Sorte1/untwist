@@ -839,15 +839,42 @@ fn a_rebound_object_merges_when_every_write_follows_an_inert_run() {
     }
 }
 
+const REBOUND_RUNS: [&str; 4] = [
+    "let obj = {};\nobj.a = 1;\nfunction later() { obj = other; }\nlog(obj);",
+    "function f() {\n  var obj = {};\n  obj.a = function () {};\n  obj[2] = 1;\n  if (g) obj = 1;\n  return obj;\n}",
+    "for (;;) {\n  let obj = {};\n  obj.a = 1;\n  if (g) obj = 1;\n  log(obj);\n}",
+    "function f(v) {\n  switch (v) {\n    case 1:\n      let obj = {};\n      obj.a = v;\n      if (g) obj = 1;\n      return obj;\n  }\n}",
+];
+
+const REBOUND_RUNS_KEPT: [&str; 9] = [
+    "let obj = {};\nobj = other;\nobj.a = 1;\nlog(obj);",
+    "obj = other;\nvar obj = {};\nobj.a = 1;\nlog(obj);",
+    "var obj = {};\nobj.a = 1;\nfunction later() { obj = other; }\nlog(obj);",
+    "let obj = {};\nobj.a = other.b;\nobj = other;\nlog(obj);",
+    "let obj = {};\nobj.a = fn();\nobj = other;\nlog(obj);",
+    "let obj = {};\nobj[k] = 1;\nfunction later() { obj = other; }\nlog(obj);",
+    "const k = \"toString\";\nlet obj = {};\nobj[k] = 1;\nfunction later() { obj = other; }\nlog(obj);",
+    "let obj = {};\nobj.valueOf = 1;\nfunction later() { obj = other; }\nlog(obj);",
+    "let obj = {};\nobj.a = 1;\nobj.valueOf = 2;\nfunction later() { obj = other; }\nlog(obj);",
+];
+
+#[test]
+fn the_unsafe_lane_merges_a_rebound_object_when_nothing_can_run_inside_the_run() {
+    for source in REBOUND_RUNS {
+        let alloc = Allocator::default();
+        let out = run_unsafe_lane(&alloc, source);
+        assert!(!out.contains("obj.a ="), "{source} -> {out}");
+    }
+    for source in REBOUND_RUNS_KEPT {
+        let alloc = Allocator::default();
+        let out = run_unsafe_lane(&alloc, source);
+        assert_eq!(out, printed(source), "{source}");
+    }
+}
+
 #[test]
 fn a_rebound_object_is_refused_when_the_write_is_anywhere_else() {
-    for source in [
-        "let obj = {};\nobj = other;\nobj.a = 1;\nlog(obj);",
-        "obj = other;\nvar obj = {};\nobj.a = 1;\nlog(obj);",
-        "let obj = {};\nobj.a = 1;\nfunction later() { obj = other; }\nlog(obj);",
-        "let obj = {};\nobj.a = other.b;\nobj = other;\nlog(obj);",
-        "let obj = {};\nobj.a = fn();\nobj = other;\nlog(obj);",
-    ] {
+    for source in REBOUND_RUNS.into_iter().chain(REBOUND_RUNS_KEPT) {
         let alloc = Allocator::default();
         let (out, notes) = run_with_notes(&alloc, source);
         assert_eq!(out, printed(source), "conservative: {source}");

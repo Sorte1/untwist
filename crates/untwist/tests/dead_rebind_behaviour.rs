@@ -1,5 +1,5 @@
 use untwist::{Options, Pipeline};
-use untwist_testing::node_rows::{mismatches, node_or_skip};
+use untwist_testing::node_rows::{mismatches, node_or_skip, Mode};
 
 const GLOBAL_ALIAS: &str = "var sink;
 OPEN
@@ -27,6 +27,9 @@ const LOCAL: &str = "function outer() {
 }
 outer()(function (text) { console.log(text); });
 ";
+
+const PRINTED: &str = "console.log(text);";
+const PRINTED_WITHOUT_FUNCTION_NAMES: &str = "console.log(Object(text) === text ? Object.keys(text).map(function (key) { return key + \":\" + typeof text[key]; }).join() + text.add(text.s, 1) : text);";
 
 const CHANGES: [&str; 6] = [
     "globalThis.T.s = \"y\";",
@@ -96,18 +99,29 @@ fn code(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(options).run(source).code().to_string()
 }
 
-fn wrong(programs: &[(String, String)]) -> Vec<String> {
+fn wrong_in(programs: &[(String, String)], modes: &[Mode<'_>]) -> Vec<String> {
     let Some(node) = node_or_skip() else {
         return Vec::new();
     };
-    mismatches(
-        &node,
-        programs,
-        &[
-            ("default", &|source| code(source, false)),
-            ("unsafe", &|source| code(source, true)),
-        ],
-    )
+    mismatches(&node, programs, modes)
+}
+
+const DEFAULT_LANE: Mode<'static> = ("default", &|source| code(source, false));
+const UNSAFE_LANE: Mode<'static> = ("unsafe", &|source| code(source, true));
+
+fn wrong(programs: &[(String, String)]) -> Vec<String> {
+    wrong_in(programs, &[DEFAULT_LANE, UNSAFE_LANE])
+}
+
+fn without_function_names(programs: &[(String, String)]) -> Vec<(String, String)> {
+    programs
+        .iter()
+        .map(|(label, source)| {
+            let printed = source.replace(PRINTED, PRINTED_WITHOUT_FUNCTION_NAMES);
+            assert_ne!(&printed, source);
+            (label.clone(), printed)
+        })
+        .collect()
 }
 
 fn local(tested: &str, dead: &str) -> String {
@@ -139,7 +153,10 @@ fn a_dead_or_live_write_beside_a_local_alias_prints_like_its_input() {
             ["\"x\"", "\"z\""].map(|tested| (format!("{tested} {dead}"), local(tested, dead)))
         })
         .collect();
-    assert_eq!(wrong(&programs), Vec::<String>::new());
+    let default_lane = wrong_in(&programs, &[DEFAULT_LANE]);
+    assert_eq!(default_lane, Vec::<String>::new());
+    let unnamed = without_function_names(&programs);
+    assert_eq!(wrong(&unnamed), Vec::<String>::new());
 }
 
 #[test]

@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 
 const PROTO_KEY: &str = "__proto__";
 
-pub(super) const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
+pub(crate) const OBJECT_PROTOTYPE_KEYS: [&str; 12] = [
     "constructor",
     "hasOwnProperty",
     "isPrototypeOf",

@@ -41,6 +41,7 @@ mod reach;
 mod sequenced;
 
 pub use declared::DeclaredObject;
+pub(crate) use nested_proof::OBJECT_PROTOTYPE_KEYS;
 
 use aliases::{fold_object_aliases, BlockFunctions};
 use dead_rebind::remove_dead_rebinds;
