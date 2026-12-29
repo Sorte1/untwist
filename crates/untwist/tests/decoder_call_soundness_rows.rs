@@ -121,3 +121,13 @@ fn the_sabotage_rows_diverge_from_node_without_the_soundness_checks() {
         "did not diverge from node without the checks: {held:?}"
     );
 }
+
+#[test]
+fn a_function_called_in_place_takes_an_initialised_lexical_in_the_unsafe_lane() {
+    let source = r#"var a = ["hello", "world", "foo", "bar"];
+function dec(i, k) { i = i - 5; return a[i]; }
+function m(p) { let z = p; return function (n, t) { return dec(t - 0, n); }(z, 6); }
+console.log(m(1), m(2));"#;
+    let output = transformed(&options(true, false), source);
+    assert!(output.contains("return dec(6, z);"), "{output}");
+}

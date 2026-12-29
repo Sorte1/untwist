@@ -72,6 +72,31 @@ pub(crate) fn lexical_ends(program: &Program<'_>) -> LexicalEnds {
     ends
 }
 
+fn is_lexical(scoping: &Scoping, symbol: SymbolId) -> bool {
+    let flags = scoping.symbol_flags(symbol);
+    flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
+        && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable)
+}
+
+pub(crate) fn any_argument_reads_a_lexical(
+    arguments: &AVec<'_, Argument<'_>>,
+    scoping: &Scoping,
+) -> bool {
+    let reads = |expression: &Expression<'_>| {
+        let Expression::Identifier(id) = expression else {
+            return false;
+        };
+        id.reference_id
+            .get()
+            .and_then(|reference| scoping.get_reference(reference).symbol_id())
+            .is_some_and(|symbol| is_lexical(scoping, symbol))
+    };
+    arguments
+        .iter()
+        .filter_map(Argument::as_expression)
+        .any(|expression| expression_contains(expression, reads))
+}
+
 pub(crate) struct Declared<'r> {
     pub(crate) scoping: &'r Scoping,
     pub(crate) lexical: &'r LexicalEnds,
@@ -89,10 +114,7 @@ impl Declared<'_> {
         {
             return true;
         }
-        let flags = scoping.symbol_flags(symbol);
-        let lexical = flags.intersects(SymbolFlags::BlockScopedVariable | SymbolFlags::Class)
-            && !flags.intersects(SymbolFlags::Function | SymbolFlags::CatchVariable);
-        if !lexical || self.view.holds_a_primitive(id) {
+        if !is_lexical(scoping, symbol) || self.view.holds_a_primitive(id) {
             return false;
         }
         let Some(reference) = id.reference_id.get() else {
