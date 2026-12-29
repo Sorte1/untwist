@@ -17,7 +17,9 @@ use crate::branch_reach::in_branches;
 use crate::init_order::{
     reads_are_initialised, refuse_read_before_declaration, scan_init_order, InitOrder,
 };
-use crate::legacy_reach::{await_a_last_resort, defer_escapes, speculates_escapes};
+use crate::legacy_reach::{
+    await_a_last_resort, defer_escapes, note_last_guess, speculates_escapes,
+};
 use crate::notes;
 use crate::proof::refuse_annex_b_bindings;
 
@@ -379,6 +381,9 @@ fn speculated_mutations(
     }
     let mut deferred = vec![cx.scoping().symbol_span(candidate.symbol)];
     deferred.extend(mutations);
+    if located.last_resort {
+        note_last_guess();
+    }
     defer_escapes(&deferred);
     true
 }

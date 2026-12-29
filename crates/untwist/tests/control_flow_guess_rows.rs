@@ -3,6 +3,7 @@ use untwist_testing::node_rows::{mismatches, node_or_skip, Mode};
 
 const TABLE_KEY: &str = "yFvhq";
 const OTHER_KEY: &str = "pQrsT";
+const DECODES_BY_A_GUESS: &str = include_str!("data/obfuscator_sweep/alias-dead-write.js");
 
 const PROGRAM: &str = r#"function obfC(D) { var b = { bgWrN: "hAtQe", yFvhq: function (J, U) { return J + U; } }; var n = (function () { var d = true; return function (z, o) { var E = {}; E.jgHeF = b.bgWrN; E.IazZu = "siScr"; var N = E; var A = d ? function () { if (N.jgHeF === N.IazZu) { if (b) { return n; } } if (o) { var q = o.apply(z, arguments); o = null; return q; } } : function () {}; d = false; return A; }; })(); n(this, function () { console.log(b.yFvhq("hi ", D)); })(); } obfC("ada"); obfC("grace");"#;
 const DEAD_USE: &str = "if (N.jgHeF === N.IazZu) { if (b) { return n; } }";
@@ -74,6 +75,25 @@ fn beside_an_object_used_outside_a_branch() -> String {
     format!("{PROGRAM}\n{used}")
 }
 
+fn beside_a_wrong_guess(live_use: &str) -> String {
+    let decodes = DECODES_BY_A_GUESS.replace("var e = b;", "const e = b;");
+    let other = program(live_use)
+        .replace("obfC", "obfE")
+        .replace(TABLE_KEY, OTHER_KEY);
+    format!("{decodes}\n{other}")
+}
+
+const WRONG_GUESSES: [(&str, &str); 2] = [
+    (
+        "an-alias-that-runs",
+        "if (D.length > 3) { var u = b; console.log(Object.keys(u).join()); }",
+    ),
+    (
+        "a-read-under-an-unknown-key",
+        "if (D.length > 3) { console.log(typeof b[D]); }",
+    ),
+];
+
 #[test]
 fn the_unsafe_lane_resolves_an_object_whose_dead_use_hides_behind_another_object() {
     let left: Vec<_> = SOLVED
@@ -102,6 +122,16 @@ fn an_object_used_outside_a_branch_is_not_guessed_and_does_not_keep_another() {
 }
 
 #[test]
+fn a_wrong_guess_at_the_end_does_not_undo_a_right_one() {
+    let lost: Vec<_> = WRONG_GUESSES
+        .iter()
+        .map(|(label, used)| (label, code(&beside_a_wrong_guess(used), true)))
+        .filter(|(_, code)| code.contains("decodeURIComponent") || !code.contains(OTHER_KEY))
+        .collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
 fn guessing_that_a_use_is_dead_keeps_what_the_program_prints() {
     let Some(node) = node_or_skip() else {
         return;
@@ -114,6 +144,11 @@ fn guessing_that_a_use_is_dead_keeps_what_the_program_prints() {
             "beside-an-object-used-outside-a-branch".to_string(),
             beside_an_object_used_outside_a_branch(),
         )])
+        .chain(
+            WRONG_GUESSES
+                .iter()
+                .map(|(label, used)| (label.to_string(), beside_a_wrong_guess(used))),
+        )
         .collect();
     let default_lane = |source: &str| code(source, false);
     let unsafe_lane = |source: &str| code(source, true);

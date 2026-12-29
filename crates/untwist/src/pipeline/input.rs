@@ -179,6 +179,11 @@ pub(super) fn forget_earlier_inputs() {
     forget_failures();
 }
 
+fn a_last_guess_failed(result: &InputResult) -> bool {
+    use untwist_deobfuscate::legacy_reach::{guessed_last, strips_failed, unverified};
+    guessed_last() && (unverified() || strips_failed() || holds_a_use_marker(result))
+}
+
 fn holds_a_use_marker(result: &InputResult) -> bool {
     let notes = result.notes.iter().map(|note| note.message.as_str());
     let decoded = result
@@ -300,9 +305,11 @@ impl Pipeline {
             self.options.rename == RenameMode::None,
         );
         let mut first = self.run_admitted(source, reservation, (room.clone(), reserved));
-        let (mut strips, mut writes, mut marks) = (None, None, None);
+        let (mut last, mut strips, mut writes, mut marks) = (None, None, None, None);
         loop {
-            if strips.is_none() && untwist_deobfuscate::legacy_reach::strips_failed() {
+            if last.is_none() && a_last_guess_failed(&first) {
+                last = Some(untwist_deobfuscate::legacy_reach::LastGuessesForbidden::enter());
+            } else if strips.is_none() && untwist_deobfuscate::legacy_reach::strips_failed() {
                 strips = Some(untwist_deobfuscate::legacy_reach::StripsForbidden::enter());
             } else if marks.is_some() || !holds_a_use_marker(&first) {
                 break;
