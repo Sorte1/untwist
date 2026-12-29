@@ -7,9 +7,8 @@ use super::ledger::{self, Known, Refusal};
 use super::spec::Spec;
 use crate::obf_matrix::cell::{read_lossy, Cell, Ran, Runner};
 use crate::obf_matrix::notes::class_of;
-use crate::obf_options::lanes::{
-    behaviour_with_machinery_left, notes_of, Behaviour, LaneRun, UNSAFE,
-};
+use crate::obf_options::lanes::{notes_of, Behaviour, LaneRun, UNSAFE};
+use crate::obf_options::like_input::behaviour_with_machinery_left;
 use crate::obf_options::machinery::{measure, MACHINERY};
 use crate::obf_options::suggest::{cause_of, Failed, Shape};
 

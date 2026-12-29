@@ -2,9 +2,11 @@ use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use untwist_testing::node::normalise_stderr;
 
 use super::notes::{warnings_of, Warnings};
 use super::residue::{measure, Measured, Residue};
@@ -86,6 +88,13 @@ pub fn all_cells() -> Vec<Cell> {
 pub struct Ran {
     pub exit: Option<i32>,
     pub stdout: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Seen {
+    pub exit: Option<i32>,
+    pub stdout: String,
+    pub error: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -195,6 +204,14 @@ fn js_files(dir: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> Result
     Ok(())
 }
 
+fn drained(mut pipe: impl Read + Send + 'static) -> JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = pipe.read_to_end(&mut buffer);
+        buffer
+    })
+}
+
 pub fn wait_with_timeout(child: &mut std::process::Child, limit: Duration) -> Result<Option<i32>> {
     let started = Instant::now();
     loop {
@@ -274,6 +291,15 @@ fn texts_of(cell: Cell, out_file: &Path, out_dir: &Path) -> Result<Texts> {
 
 impl Runner {
     pub fn run_node(&self, file: &Path) -> Result<Option<Ran>> {
+        Ok(self.see_node(file)?.and_then(|seen| {
+            Some(Ran {
+                exit: Some(seen.exit?),
+                stdout: seen.stdout,
+            })
+        }))
+    }
+
+    pub fn see_node(&self, file: &Path) -> Result<Option<Seen>> {
         let Some(node) = &self.node else {
             return Ok(None);
         };
@@ -285,20 +311,20 @@ impl Runner {
             .current_dir(file.parent().unwrap_or(&self.root))
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .context("spawn node")?;
-        let mut pipe = child.stdout.take().context("node stdout")?;
-        let reader = std::thread::spawn(move || {
-            let mut buffer = Vec::new();
-            let _ = pipe.read_to_end(&mut buffer);
-            buffer
-        });
+        let stdout = drained(child.stdout.take().context("node stdout")?);
+        let stderr = drained(child.stderr.take().context("node stderr")?);
         let exit = wait_with_timeout(&mut child, NODE_TIMEOUT)?;
-        let out = reader.join().unwrap_or_default();
-        Ok(exit.map(|code| Ran {
-            exit: Some(code),
-            stdout: String::from_utf8_lossy(&out).into_owned(),
+        let text = |reader: JoinHandle<Vec<u8>>| {
+            String::from_utf8_lossy(&reader.join().unwrap_or_default()).into_owned()
+        };
+        let url = PathBuf::from(format!("file://{}", file.display()));
+        Ok(Some(Seen {
+            exit,
+            stdout: text(stdout),
+            error: normalise_stderr(&text(stderr), &[url.as_path(), file]),
         }))
     }
 

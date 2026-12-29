@@ -2,6 +2,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::like_input::behaviour_with_machinery_left;
 #[cfg(test)]
 use super::machinery::measure;
 use super::machinery::{all_machinery, measure_in, Found, SIMPLIFY};
@@ -25,6 +26,7 @@ pub enum Behaviour {
     Same,
     Differs(String),
     Skipped(String),
+    NotComparable(String),
 }
 
 #[derive(Clone, Debug)]
@@ -53,13 +55,20 @@ impl LaneRun {
         match &self.behaviour {
             Behaviour::Same => out.push(("node", None)),
             Behaviour::Differs(detail) => out.push(("node", Some(detail.clone()))),
-            Behaviour::Skipped(_) => {}
+            Behaviour::Skipped(_) | Behaviour::NotComparable(_) => {}
         }
         out
     }
 
     pub fn perfect(&self) -> bool {
         self.checks().iter().all(|(_, failure)| failure.is_none())
+    }
+
+    pub fn not_comparable(&self) -> Option<&str> {
+        match &self.behaviour {
+            Behaviour::NotComparable(reason) => Some(reason),
+            _ => None,
+        }
     }
 
     pub fn first_note(&self) -> Option<&str> {
@@ -77,32 +86,6 @@ fn describe(ran: &Option<Ran>) -> String {
             r.stdout.lines().next().unwrap_or("")
         ),
     }
-}
-
-pub fn changed_from_input(runner: &Runner, input: &Path, output: &Path) -> Result<Option<String>> {
-    if read_lossy(input).trim_end() == read_lossy(output).trim_end() {
-        return Ok(None);
-    }
-    let ran = runner.run_node(output)?;
-    let want = runner.run_node(input)?;
-    Ok((ran != want).then(|| {
-        format!(
-            "machinery left, node {} vs input {}",
-            describe(&ran),
-            describe(&want)
-        )
-    }))
-}
-
-pub fn behaviour_with_machinery_left(
-    runner: &Runner,
-    input: &Path,
-    output: &Path,
-) -> Result<Behaviour> {
-    Ok(match changed_from_input(runner, input, output)? {
-        Some(detail) => Behaviour::Differs(detail),
-        None => Behaviour::Skipped(MACHINERY_LEFT.to_string()),
-    })
 }
 
 pub fn behaviour_of(
@@ -220,43 +203,10 @@ mod tests {
         let skipped = run(Behaviour::Skipped("x".into()), "console.log('a');");
         assert!(skipped.perfect());
         assert_eq!(skipped.checks().len(), 3);
-    }
-
-    fn left(input: &str, output: &str) -> Behaviour {
-        let dir = tempfile::tempdir().expect("a work dir");
-        let paths = [("in.js", input), ("out.js", output)].map(|(name, text)| {
-            let path = dir.path().join(name);
-            std::fs::write(&path, text).expect("written");
-            path
-        });
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("a root")
-            .to_path_buf();
-        let runner = Runner {
-            untwist: root.clone(),
-            node: untwist_testing::node::node(),
-            root,
-            timeout: std::time::Duration::from_secs(5),
-            env: Vec::new(),
-        };
-        behaviour_with_machinery_left(&runner, &paths[0], &paths[1]).expect("node runs")
-    }
-
-    #[test]
-    fn an_output_with_machinery_left_must_print_and_exit_like_its_input() {
-        if untwist_testing::node::node().is_none() {
-            return;
-        }
-        let input = "console.log('a'); process.exitCode = 2;";
-        let same = "process.exitCode = 2; console.log('a');";
-        assert!(matches!(left(input, same), Behaviour::Skipped(_)));
-        for changed in ["console.log('a');", "process.exitCode = 2;", "for (;;) {}"] {
-            assert!(
-                matches!(left(input, changed), Behaviour::Differs(_)),
-                "{changed}"
-            );
-        }
+        let open = run(Behaviour::NotComparable("x".into()), "console.log('a');");
+        assert_eq!(open.checks().len(), 3);
+        assert_eq!(open.not_comparable(), Some("x"));
+        assert_eq!(skipped.not_comparable(), None);
     }
 
     #[test]

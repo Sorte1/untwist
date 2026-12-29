@@ -1,5 +1,6 @@
 pub mod blockers;
 pub mod lanes;
+pub mod like_input;
 pub mod machinery;
 pub mod manifest;
 pub mod oracle;
@@ -361,15 +362,17 @@ pub fn run(root: &Path, request: &Request) -> Result<()> {
         &outcomes,
         &oracle,
     )?;
+    let not_comparable = report::print_not_comparable(&outcomes);
     for problem in &problems {
         println!("harness: {problem}");
     }
     let tally = report::tally(&judged);
     println!(
-        "obf-options: {} fixtures in {} cells, {} checks ok, {} expected-fail, {} failed, {} unexpected-pass, wall {:.1} s",
+        "obf-options: {} fixtures in {} cells, {} checks ok, {} not comparable, {} expected-fail, {} failed, {} unexpected-pass, wall {:.1} s",
         entries.len(),
         cells.len(),
         tally.ok,
+        not_comparable,
         tally.expected,
         tally.failed,
         tally.unexpected_pass,
