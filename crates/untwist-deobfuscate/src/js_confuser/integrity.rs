@@ -7,6 +7,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
+use untwist_core::parse::SourceType;
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{
@@ -15,7 +16,8 @@ use untwist_core::semantic::{
 use untwist_core::visit_js::{walk_js, VisitJs};
 use untwist_eval::fold::{const_to_expression, Const};
 
-use super::integrity_guard::{guard, hashed, symbol_of, text_of, without_sensitive, Guard};
+use super::integrity_guard::{guard, hashed, symbol_of, text_of, Guard};
+use super::integrity_texts::{decoded_texts_were_there, reads_the_same_texts, Functions};
 use super::names::{names, Names};
 use super::property_reach::HarmlessUses;
 use super::refs::{
@@ -234,33 +236,12 @@ const STRIPPING_READS: [&str; 2] = [
     r#"'|\\n|;|,|\\{|\\}|\\(|\\)|\\.|\\[|\\]','g')"#,
 ];
 
-struct CheckedText {
-    test: Span,
-    text: String,
-    verbatim: bool,
-    decoded: bool,
-}
-
-struct Texts<'t> {
-    whole: &'t str,
-    stripped: String,
-}
-
-impl<'t> Texts<'t> {
-    fn of(whole: &'t str) -> Self {
-        Self {
-            whole,
-            stripped: without_sensitive(whole),
-        }
-    }
-
-    fn hold(&self, checked: &CheckedText) -> bool {
-        let text = match checked.verbatim {
-            true => self.whole,
-            false => &self.stripped,
-        };
-        text.contains(checked.text.as_str())
-    }
+pub(super) struct CheckedText {
+    pub(super) test: Span,
+    pub(super) text: String,
+    pub(super) verbatim: bool,
+    pub(super) decoded_from: Option<String>,
+    pub(super) look: usize,
 }
 
 thread_local! {
@@ -268,16 +249,12 @@ thread_local! {
     static HIDDEN_READ: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn integrity_text_changed(input: &str, output: &str) -> bool {
+pub fn integrity_text_changed(input: &str, output: &str, kind: SourceType) -> bool {
     KEPT_TEXTS.with(|kept| {
         let kept = kept.borrow();
-        if kept.is_empty() {
-            return false;
-        }
-        let output = Texts::of(output);
-        let input = Texts::of(input);
-        kept.iter()
-            .any(|checked| !output.hold(checked) || (checked.decoded && !input.hold(checked)))
+        !kept.is_empty()
+            && !(reads_the_same_texts(&kept, output, kind)
+                && decoded_texts_were_there(&kept, input, kind))
     })
 }
 
@@ -286,10 +263,19 @@ pub fn look_after_decoding(program: &Program<'_>, scoping: &Scoping) {
         return;
     }
     let locks = source_locks(program, scoping).traced;
+    if locks.is_empty() {
+        return;
+    }
+    let names = Functions::of(program);
+    let from: Vec<String> = locks
+        .iter()
+        .map(|lock| names.name_at(lock.checked).unwrap_or_default().to_string())
+        .collect();
     let checked = traced_texts(program.source_text, locks)
         .into_iter()
-        .map(|checked| CheckedText {
-            decoded: true,
+        .zip(from)
+        .map(|(checked, name)| CheckedText {
+            decoded_from: Some(name),
             ..checked
         })
         .collect();
@@ -302,7 +288,11 @@ pub fn forget_kept_integrity() {
 }
 
 fn keep_checked_texts(texts: Vec<CheckedText>) {
-    KEPT_TEXTS.with(|kept| kept.borrow_mut().extend(texts));
+    KEPT_TEXTS.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        let look = kept.last().map_or(0, |last| last.look + 1);
+        kept.extend(texts.into_iter().map(|text| CheckedText { look, ..text }));
+    });
 }
 
 fn forget_checked_texts(removed: &[Span]) {
@@ -323,7 +313,8 @@ fn unlisted_targets(program: &Program<'_>, scoping: &Scoping, found: &[Guard]) -
                 None => NEVER_PRINTED.to_string(),
             },
             verbatim: false,
-            decoded: false,
+            decoded_from: None,
+            look: 0,
         })
         .collect()
 }
@@ -347,7 +338,8 @@ fn traced_texts(source: &str, locks: Vec<SourceLock>) -> Vec<CheckedText> {
                     false => text_of(source, lock.checked).to_string(),
                 },
                 verbatim: !strips,
-                decoded: false,
+                decoded_from: None,
+                look: 0,
             }
         })
         .collect()
@@ -360,7 +352,8 @@ fn stored_texts(source: &str, stored: &[StoredHash]) -> Vec<CheckedText> {
             test: stored.test,
             text: hashed(source, stored.checked),
             verbatim: false,
-            decoded: false,
+            decoded_from: None,
+            look: 0,
         })
         .collect()
 }
@@ -370,37 +363,56 @@ struct Analysed {
     unlisted: Vec<CheckedText>,
 }
 
-fn analyse(
-    program: &Program<'_>,
-    scoping: &Scoping,
-    (nested_root, lane_trusts_the_cache): (bool, bool),
-) -> Analysed {
-    let nothing = || Analysed {
-        plan: Ok(Plan::default()),
-        unlisted: Vec::new(),
-    };
+fn found_guards(program: &Program<'_>, scoping: &Scoping) -> Option<(Region, Vec<Guard>)> {
     if has_module_syntax(program) {
-        return nothing();
+        return None;
     }
-    let names = names(program, scoping);
-    let Some(region) = find_region(program, scoping, &names) else {
-        return nothing();
-    };
+    let region = find_region(program, scoping, &names(program, scoping))?;
     let mut guards = Guards {
         scoping,
         hash: region.hash,
         found: Vec::new(),
     };
     guards.visit_program(program);
+    Some((region, guards.found))
+}
+
+fn analyse(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    (nested_root, lane_trusts_the_cache): (bool, bool),
+) -> Analysed {
+    let Some((region, found)) = found_guards(program, scoping) else {
+        return Analysed {
+            plan: Ok(Plan::default()),
+            unlisted: Vec::new(),
+        };
+    };
     Analysed {
         plan: judge(
             program,
             scoping,
             (nested_root, lane_trusts_the_cache),
-            (&region, &guards.found),
+            (&region, &found),
         ),
-        unlisted: unlisted_targets(program, scoping, &guards.found),
+        unlisted: unlisted_targets(program, scoping, &found),
     }
+}
+
+pub(super) fn checks_of(program: &Program<'_>, scoping: &Scoping) -> Vec<(Span, Option<Span>)> {
+    let SourceLocks { traced, stored, .. } = source_locks(program, scoping);
+    let traced = traced.iter().map(|lock| (lock.test, Some(lock.checked)));
+    let stored = stored.iter().map(|lock| (lock.test, Some(lock.checked)));
+    let mut checks: Vec<(Span, Option<Span>)> = traced.chain(stored).collect();
+    if let Some((_, guards)) = found_guards(program, scoping) {
+        let functions = function_spans(program, scoping);
+        checks.extend(
+            guards
+                .iter()
+                .map(|guard| (guard.test, functions.get(&guard.target).copied())),
+        );
+    }
+    checks
 }
 
 fn judge(
@@ -653,25 +665,83 @@ fn remove_checks<'a>(
 mod tests {
     use super::*;
 
-    fn keep(text: &str, decoded: bool) {
+    const LOCK: &str = "function hash(s){var h=7;for(var i=0;i<s.length;i++)h=h*31+s.charCodeAt(i)|0;return h}if(hash(f.toString())!==5)throw 1;";
+    const FIRST: &str = "function f(){return 16}";
+    const SECOND: &str = "function f(){return 0x10}";
+
+    fn changed(kept: &str, input: &str, output: &str, decoded_from: Option<&str>) -> bool {
         forget_kept_integrity();
         keep_checked_texts(vec![CheckedText {
             test: Span::new(0, 1),
-            text: text.to_string(),
+            text: kept.to_string(),
             verbatim: true,
-            decoded,
+            decoded_from: decoded_from.map(str::to_string),
+            look: 0,
         }]);
+        let changed = integrity_text_changed(input, output, SourceType::cjs());
+        forget_kept_integrity();
+        changed
     }
 
     #[test]
-    fn a_text_a_decoded_check_reads_must_be_in_the_input_and_in_the_output() {
-        let (first, second) = ("function f(){return 16}", "function f(){return 0x10}");
-        keep(first, true);
-        assert!(integrity_text_changed(second, first));
-        assert!(integrity_text_changed(first, second));
-        assert!(!integrity_text_changed(first, first));
-        keep(first, false);
-        assert!(!integrity_text_changed(second, first));
-        forget_kept_integrity();
+    fn a_kept_check_must_read_the_same_function_text_in_the_output() {
+        let locked = |function: &str| format!("{function}{LOCK}");
+        assert!(!changed(FIRST, "", &locked(FIRST), None));
+        assert!(changed(FIRST, "", &locked(SECOND), None));
+        assert!(changed(FIRST, "", FIRST, None));
+        let copies = [
+            format!("var note='{FIRST}';"),
+            format!("var note=`{FIRST}`;"),
+            format!("/*{FIRST}*/"),
+            format!("(function(){{{FIRST}return f}})();"),
+        ];
+        for copy in copies {
+            assert!(
+                changed(FIRST, "", &format!("{}{copy}", locked(SECOND)), None),
+                "{copy}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_check_of_the_output_that_reads_an_unknown_text_counts_as_changed() {
+        let other = "function g(){return 1}if(hash(g.toString())!==5)throw 1;";
+        assert!(changed(FIRST, "", &format!("{FIRST}{LOCK}{other}"), None));
+    }
+
+    #[test]
+    fn a_check_seen_in_two_looks_counts_once_and_two_checks_of_one_look_count_twice() {
+        let output = format!("{FIRST}{LOCK}");
+        let at = |start| CheckedText {
+            test: Span::new(start, start + 1),
+            text: FIRST.to_string(),
+            verbatim: true,
+            decoded_from: None,
+            look: 0,
+        };
+        let changed = |looks: Vec<Vec<CheckedText>>| {
+            forget_kept_integrity();
+            looks.into_iter().for_each(keep_checked_texts);
+            let changed = integrity_text_changed("", &output, SourceType::cjs());
+            forget_kept_integrity();
+            changed
+        };
+        assert!(!changed(vec![vec![at(0)], vec![at(5)]]));
+        assert!(changed(vec![vec![at(0), at(5)]]));
+    }
+
+    #[test]
+    fn a_function_a_decoded_check_reads_must_have_that_text_in_the_input() {
+        let output = format!("{FIRST}{LOCK}");
+        assert!(!changed(FIRST, FIRST, &output, Some("f")));
+        for input in [
+            SECOND.to_string(),
+            format!("{SECOND}var note='{FIRST}';"),
+            format!("{SECOND}(function(){{{FIRST}}})();"),
+            String::new(),
+        ] {
+            assert!(changed(FIRST, &input, &output, Some("f")), "{input}");
+        }
+        assert!(changed(FIRST, FIRST, &output, Some("")));
     }
 }

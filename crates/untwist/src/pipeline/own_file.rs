@@ -212,13 +212,16 @@ pub(crate) fn may_read_own_file(program: &Program<'_>, commonjs: bool) -> OwnRea
     judged(program, commonjs, Spelled::of(program.source_text))
 }
 
-pub(crate) fn output_may_read_own_file(code: &str, module: bool, recheck: Recheck) -> bool {
-    let alloc = oxc_allocator::Allocator::default();
-    let kind = match module {
+pub(crate) fn goal_source_type(module: bool) -> oxc_span::SourceType {
+    match module {
         true => oxc_span::SourceType::mjs(),
         false => script_source_type(),
-    };
-    let parsed = parse_with(&alloc, code, kind);
+    }
+}
+
+pub(crate) fn output_may_read_own_file(code: &str, module: bool, recheck: Recheck) -> bool {
+    let alloc = oxc_allocator::Allocator::default();
+    let parsed = parse_with(&alloc, code, goal_source_type(module));
     let spelled = recheck.spelled.or(Spelled::of(code));
     has_error(&parsed.diagnostics)
         || judged(&parsed.program, recheck.commonjs, spelled) != OwnRead::Clear

@@ -35,7 +35,7 @@ use super::notes::{
     kept_protections, reach_refusals, unsafe_lane_hint, INTEGRITY_TEXT_CHANGED,
     SOURCE_READER_UNGUARDED,
 };
-use super::own_file::{output_may_read_own_file, OwnRead, Recheck};
+use super::own_file::{goal_source_type, output_may_read_own_file, OwnRead, Recheck};
 use super::shell::{scope_shell_body, strip_shell};
 use super::snapshots::Snapshots;
 use super::stages::StageCx;
@@ -387,7 +387,11 @@ impl Pipeline {
                     return Some(Err(OWN_FILE_READ));
                 }
             }
-            if untwist_deobfuscate::js_confuser::integrity_text_changed(source, &code) {
+            if untwist_deobfuscate::js_confuser::integrity_text_changed(
+                source,
+                &code,
+                goal_source_type(result.module_goal),
+            ) {
                 return Some(Err(INTEGRITY_TEXT_CHANGED));
             }
             result.notes.extend(guard_notes(guards.tally()));

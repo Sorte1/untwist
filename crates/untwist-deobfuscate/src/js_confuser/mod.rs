@@ -8,6 +8,7 @@ mod folds;
 mod globals;
 mod integrity;
 mod integrity_guard;
+mod integrity_texts;
 mod literal_moves;
 mod literals;
 mod locks;
