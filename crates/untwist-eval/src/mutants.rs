@@ -45,6 +45,16 @@ switch!(
     nested_names_rebound
 );
 switch!(
+    SKIPPED_TERMS_TRUSTED,
+    trust_skipped_terms_for_tests,
+    skipped_terms_trusted
+);
+switch!(
+    MISS_PATH_CALLEES_TRUSTED,
+    trust_miss_path_callees_for_tests,
+    miss_path_callees_trusted
+);
+switch!(
     MEMO_KEY_READS_TRUSTED,
     trust_memo_key_reads_for_tests,
     memo_key_reads_trusted

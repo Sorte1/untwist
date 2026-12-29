@@ -360,6 +360,7 @@ fn decoded(row: &Row) -> Result<String, String> {
             name: "A",
             function: named_function(program, "A"),
             strict,
+            is_effect_free: true,
         },
         decoders: vec![FnRef {
             name: "D",

@@ -135,6 +135,7 @@ impl<'b> ParsedReprint<'b> {
             decoders,
             rotator,
             strict: original.strict,
+            is_effect_free: original.is_effect_free,
         })
     }
 }

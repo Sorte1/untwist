@@ -2,8 +2,9 @@
 mod decoder_effects;
 
 use decoder_effects::{
-    builtin_effect_rows, default_lane, effect_rows, endless_rows, keeps_the_rotator, second_unit,
-    unit, unsafe_lane, ARRAY, END, LOG, NEEDS_THE_BUILT_IN_PREMISE, ROTATOR,
+    builtin_effect_rows, caching_decoder, default_lane, effect_rows, endless_rows,
+    keeps_the_rotator, plain_decoder, second_unit, skipped_miss_rows, skipped_term_rows, unit,
+    unsafe_lane, ARRAY, END, LOG, NEEDS_THE_BUILT_IN_PREMISE, ROTATOR, SKIPPED_ARRAY,
 };
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{self, node_or_skip, Mode};
@@ -355,4 +356,54 @@ fn a_decoder_with_an_effect_the_rotator_never_calls_keeps_the_unit_in_both_lanes
     ] {
         assert!(keeps_the_rotator(&code), "{lane}: {code}");
     }
+}
+
+#[test]
+fn an_effect_in_a_checksum_term_the_search_skips_is_kept_in_both_lanes() {
+    for rows in [skipped_term_rows(), skipped_miss_rows()] {
+        assert_like_node(&rows, ("default", &default_lane));
+        assert_like_node(&rows, ("unsafe", &unsafe_lane));
+    }
+}
+
+fn skipped_endless_source() -> String {
+    format!(
+        "{ROTATOR}{}{SKIPPED_ARRAY}console.log(L(2),L(4));\n",
+        plain_decoder("for(;;){}")
+    )
+}
+
+fn quiet_skipped_sources() -> [String; 6] {
+    let calls = "console.log(L(2),L(4));\n";
+    let rotator = ROTATOR.replace("d=a()", "d=a");
+    let direct = ROTATOR
+        .replace("var c=L,d=a();", "")
+        .replace("c(", "L(")
+        .replace("d[", "a[");
+    let list = "const A=['zz','qq','ww','2x','8y'];\n";
+    let decoder = "function(c,d){c=c-0;var g=A[c];return g;}";
+    [
+        format!("{ROTATOR}{}{SKIPPED_ARRAY}{calls}", plain_decoder("")),
+        format!("{ROTATOR}{}{SKIPPED_ARRAY}{calls}", caching_decoder("")),
+        format!("{list}{rotator}function L(a,b){{return L={decoder},L(a,b);}}\n{calls}"),
+        format!("{list}const L={decoder};\n{rotator}{calls}"),
+        format!("{list}{direct}function L(a,b){{return L={decoder},L(a,b);}}\n{calls}"),
+        format!("{list}const L={decoder};\n{direct}{calls}"),
+    ]
+}
+
+#[test]
+fn a_decoder_whose_skipped_terms_have_no_effect_is_still_decoded() {
+    for source in quiet_skipped_sources() {
+        for code in [default_lane(&source), unsafe_lane(&source)] {
+            assert_eq!(code.trim(), "console.log(\"zz\", \"ww\");", "{source}");
+        }
+    }
+}
+
+#[test]
+fn a_skipped_term_that_never_ends_is_kept_by_default_and_assumed_to_end_under_unsafe() {
+    let source = skipped_endless_source();
+    assert!(keeps_the_rotator(&default_lane(&source)));
+    assert!(!keeps_the_rotator(&unsafe_lane(&source)));
 }

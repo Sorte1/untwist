@@ -345,6 +345,7 @@ pub fn decoder_program<'a>(
             .and_then(|index| nth_expression_statement(program, index))
             .map(first_of_sequence),
         strict: program.has_use_strict_directive(),
+        is_effect_free: true,
     }
 }
 

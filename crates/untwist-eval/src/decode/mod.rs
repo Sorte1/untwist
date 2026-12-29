@@ -48,6 +48,8 @@ pub(crate) use kept::{set_arguments_unkeyed, set_keep_from_steps, set_keeping};
 pub const DECODE_ERROR_MARKER: &str = "untwist:decode_error";
 pub const DEAD_TERM_THREW: &str =
     "a skipped checksum term threw while untwist probed its memo keys";
+pub const SKIPPED_TERM_EFFECT: &str =
+    "a checksum term the rotation search skips may have an effect of its own";
 pub const ROTATOR_THREW: &str =
     "the string array's rotator throws, so the program stops there and no later call site is proven";
 
@@ -63,6 +65,7 @@ pub struct DecoderProgram<'a> {
     pub decoders: Vec<FnRef<'a>>,
     pub rotator: Option<&'a Expression<'a>>,
     pub strict: bool,
+    pub is_effect_free: bool,
 }
 
 impl<'a> DecoderProgram<'a> {
@@ -166,6 +169,7 @@ pub struct Session<'a> {
     pub(crate) interp: Interp<'a>,
     pub(crate) dead_terms: DeadTerms,
     pub(crate) dead_tail_proven: bool,
+    pub(crate) is_effect_free: bool,
     pub(crate) repeats_calls: bool,
     pub(crate) env: FrameRef<'a>,
     pub(crate) array: Value<'a>,
@@ -294,6 +298,7 @@ impl InterpEvaluator {
             interp,
             dead_terms: DeadTerms::Skip,
             dead_tail_proven: false,
+            is_effect_free: program.is_effect_free || crate::mutants::skipped_terms_trusted(),
             repeats_calls: false,
             env,
             array,
@@ -466,8 +471,8 @@ impl<'a> Session<'a> {
         memo: &mut RotationMemo,
     ) -> EvalResult<Option<usize>> {
         let key = match self.dead_terms {
-            DeadTerms::Skip => self.rotation_key(program),
-            DeadTerms::Probe { .. } => None,
+            DeadTerms::Skip if self.is_effect_free => self.rotation_key(program),
+            _ => None,
         };
         let from = self.interp.budget;
         if let Some(searched) = key.as_ref().and_then(|key| memo.cached(key)) {

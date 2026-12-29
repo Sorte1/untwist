@@ -62,8 +62,13 @@ obfuscator.io checksum calls the decoder, so on a failed attempt the later calls
 decoder that fills a memo as a side effect of being called has fewer entries after a failed
 attempt. The search outcome is unchanged (the attempt could not match), and `find_rotation`
 re-evaluates from the first term on every attempt, so nothing depends on the skipped calls. A
-decoder shape that needs the whole sum evaluated for its side effects would have to opt out of the
-early exit.
+skipped call must not have an effect that the program can see, because the rotator is removed after
+decoding. A decoder without a cache is searched this way only when the text of the string-array
+function and the decoders writes nothing but their own variables, calls nothing but themselves and a
+short list of functions without effects, and (default lane) holds no loop; otherwise the search stops
+at the first term it would skip and the unit is not decoded. For a decoder with a cache the skipped
+terms are either evaluated, or replaced by the cache keys they would add when the text of the
+decoder's miss path is proven; a call there of a value the scan cannot name is never proven.
 
 `STEP_BUDGET` is 5·10⁷, the smallest round value at or above twice the measured need
 (2 × 21.4 M = 42.8 M). The live constant is in `crates/untwist-eval/src/budget.rs`.

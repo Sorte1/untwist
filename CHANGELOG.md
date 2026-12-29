@@ -75,6 +75,9 @@ Output that did not run like the input, both lanes:
   its names and Untwist decodes them.
 - The default lane now keeps js-confuser's `lock.integrity` check when the function it guards is used other than
   called, since `Object.keys(f)` or `f["ke" + "y"]` can reach the property the check stores its hash in.
+- A string decoder that does something else besides decoding, only when it is called for one certain string (it freezes
+  or changes a built-in, or runs code from text), is now kept with its calls. Before, that effect could be lost when
+  only the rotator makes this call. Ordinary obfuscator.io decoders are decoded as before.
 
 Output that did not run like the input, `--unsafe`:
 

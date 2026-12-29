@@ -146,6 +146,90 @@ pub fn builtin_effect_rows() -> Vec<(String, String)> {
         .collect()
 }
 
+pub const SKIPPED_ARRAY: &str =
+    "function A(){var u=['zz','qq','ww','2x','8y'];A=function(){return u;};return A();}\n";
+const SKIPPED_EFFECTS: [(&str, &str, &str); 12] = [
+    ("freeze", "Object.freeze(Math);", "Object.isFrozen(Math)"),
+    (
+        "define",
+        "Object.defineProperty(Math,'zed',{value:1});",
+        "Math.zed",
+    ),
+    ("assign", "Object.assign(Math,{zed:1});", "Math.zed"),
+    (
+        "code text that logs",
+        "Function('console.log(5)')();",
+        "globalThis.zed",
+    ),
+    ("code text", "Function('zed=1')();", "globalThis.zed"),
+    (
+        "new code text",
+        "new Function('zed=1')();",
+        "globalThis.zed",
+    ),
+    (
+        "code text that writes a built-in",
+        "Function('Math.zed=1')();",
+        "Math.zed",
+    ),
+    (
+        "code text by a function's constructor",
+        "(function(){}).constructor('zed=1')();",
+        "globalThis.zed",
+    ),
+    (
+        "code text by a joined key",
+        "(function(){})['constr'+'uctor']('zed=1')();",
+        "globalThis.zed",
+    ),
+    (
+        "code text by a joined key in a local",
+        "var q=(function(){})['constr'+'uctor'];q('zed=1')();",
+        "globalThis.zed",
+    ),
+    (
+        "new code text by a joined key",
+        "var q=(function(){})['constr'+'uctor'];var r=new q('zed=1');r();",
+        "globalThis.zed",
+    ),
+    (
+        "code text by a joined key through call",
+        "var q=(function(){})['constr'+'uctor'];q['call'](0,'zed=1')['call'](0);",
+        "globalThis.zed",
+    ),
+];
+
+pub fn plain_decoder(effect: &str) -> String {
+    format!(
+        "function L(a,b){{a=a-0;var c=A();var d=c[a];if(d=='qq'&&a==1){{{effect}}}return d;}}\n"
+    )
+}
+
+pub fn caching_decoder(effect: &str) -> String {
+    format!("function L(a,b){{var c=A();L=function(a,b){{a=a-0;var d=c[a];if(L.init===undefined){{var f=function(s){{return s+'';}};L.dec=f;L.memo={{}};L.init=!![];}}var k=c[0];var h=a+k;var g=L.memo[h];if(!g){{if(d=='qq'&&a==1){{{effect}}}d=L.dec(d);L.memo[h]=d;}}else{{d=g;}}return d;}};return L(a,b);}}\n")
+}
+
+fn skipped_rows(decoder: fn(&str) -> String) -> Vec<(String, String)> {
+    SKIPPED_EFFECTS
+        .into_iter()
+        .map(|(label, effect, seen)| {
+            let source = format!(
+                "{ROTATOR}{}{SKIPPED_ARRAY}console.log(L(2),L(4));\nconsole.log('end',{seen});\n",
+                decoder(effect)
+            );
+            (label.to_string(), source)
+        })
+        .collect()
+}
+
+pub fn skipped_term_rows() -> Vec<(String, String)> {
+    skipped_rows(plain_decoder)
+}
+
+pub fn skipped_miss_rows() -> Vec<(String, String)> {
+    skipped_rows(caching_decoder)
+}
+
 fn lane(unsafe_transforms: bool, source: &str) -> String {
     let options = Options {
         unsafe_transforms,
