@@ -58,6 +58,18 @@ impl Spelled {
 }
 
 impl<'a> VisitJs<'a> for Spelled {
+    fn visit_statement(&mut self, it: &Statement<'a>) {
+        if !self.found {
+            walk_js::walk_statement(self, it);
+        }
+    }
+
+    fn visit_expression(&mut self, it: &Expression<'a>) {
+        if !self.found {
+            walk_js::walk_expression(self, it);
+        }
+    }
+
     fn visit_identifier_name(&mut self, it: &IdentifierName<'a>) {
         self.spelled(it.name.as_str());
     }

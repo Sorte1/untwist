@@ -47,7 +47,7 @@ fn is_plain_head(object: &ObjectExpression<'_>) -> bool {
     })
 }
 
-pub(super) fn headed_object_binding(
+fn headed_object_binding(
     stmt: &Statement<'_>,
     scoping: &Scoping,
     literal_heads: bool,
@@ -321,6 +321,23 @@ fn creates_its_own_property(stmt: &Statement<'_>) -> bool {
         Some((_, MergedKey::Numeric)) => true,
         _ => false,
     }
+}
+
+pub(super) fn starts_a_rebound_run(
+    head: &Statement<'_>,
+    next: &Statement<'_>,
+    scoping: &Scoping,
+) -> bool {
+    let object = plain_assignment(next).and_then(|assignment| property_target(&assignment.left));
+    let Some((object, _)) = object else {
+        return false;
+    };
+    headed_object_binding(head, scoping, true).is_some_and(|(symbol, constant)| {
+        !constant
+            && reference_symbol(object, scoping) == Some(symbol)
+            && !is_a_script_variable(symbol, scoping)
+            && creates_its_own_property(next)
+    })
 }
 
 fn nothing_runs_inside_the_run(stmts: &[Statement<'_>], fold: &Fold, scoping: &Scoping) -> bool {

@@ -37,8 +37,8 @@ mod inert;
 mod local;
 
 use fold::{
-    dynamic_key_symbol, empty_object_binding, fold_assignments, headed_object_binding,
-    plain_assignment, property_target, KeyRule, MergedKey, PROTO_KEY,
+    dynamic_key_symbol, empty_object_binding, fold_assignments, plain_assignment, property_target,
+    starts_a_rebound_run, KeyRule, MergedKey, PROTO_KEY,
 };
 
 pub const PASS: &str = "merge-object-assignments";
@@ -343,12 +343,9 @@ impl<'a> Member<'a> for ReboundRuns<'_> {
     #[inline(always)]
     fn enter_statements(&mut self, it: &AVec<'a, Statement<'a>>) {
         self.found = self.found
-            || it.windows(2).any(|pair| {
-                plain_assignment(&pair[1])
-                    .is_some_and(|assignment| property_target(&assignment.left).is_some())
-                    && headed_object_binding(&pair[0], self.scoping, true)
-                        .is_some_and(|(_, constant)| !constant)
-            });
+            || it
+                .windows(2)
+                .any(|pair| starts_a_rebound_run(&pair[0], &pair[1], self.scoping));
     }
 }
 
