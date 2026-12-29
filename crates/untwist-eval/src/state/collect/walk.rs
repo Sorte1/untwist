@@ -276,7 +276,7 @@ impl<'a> Walker<'a, '_> {
 
     fn recognize_gate(&mut self, test: &Expression<'a>, region: Span) -> bool {
         let conditional = !self.gate_tests.contains(&test.span());
-        let Some(peel) = gate_guard(test) else {
+        let Some(peel) = gate_guard(test, self.undefined_is_global()) else {
             return false;
         };
         let FinalKey::Static(flag_key) = peel.final_key else {
@@ -367,7 +367,8 @@ impl<'a> VisitJs<'a> for Walker<'a, '_> {
         self.push_frame(kind, false, declared, body.span.start);
         self.enter_arguments_scope(it, first);
         if kind == FrameKind::Call {
-            prefix_gate_tests(&body.statements, &mut self.gate_tests);
+            let undefined_is_global = self.undefined_is_global();
+            prefix_gate_tests(&body.statements, undefined_is_global, &mut self.gate_tests);
             self.note_inner_parameters(it, first);
         }
         self.strict = strict;

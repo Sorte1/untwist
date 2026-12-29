@@ -32,6 +32,7 @@ pub fn pass_options() -> PassOptions {
         extended: false,
         max_iterations: Some(10),
         fuel: None,
+        disabled_rules: vec![untwist_deobfuscate::call_checks::RESERVED_NAME_CHECK],
         ..PassOptions::default()
     }
 }
@@ -129,6 +130,7 @@ pub fn run_ctors_default_lane<'a>(
     let opts = PassOptions {
         extended: true,
         unsafe_transforms: false,
+        disabled_rules: Vec::new(),
         ..pass_options()
     };
     run_ctors_with(alloc, source, ctors, opts).0
@@ -243,6 +245,7 @@ pub fn run_all_stages_safe_lane(source: &str) -> (String, Vec<String>) {
         PassOptions {
             unsafe_transforms: false,
             extended: true,
+            disabled_rules: Vec::new(),
             ..pass_options()
         },
     ))
@@ -274,6 +277,7 @@ pub fn run_all_stage_notes_default_lane(source: &str) -> (String, Vec<Note>) {
         source,
         PassOptions {
             unsafe_transforms: false,
+            disabled_rules: Vec::new(),
             ..pass_options()
         },
     )

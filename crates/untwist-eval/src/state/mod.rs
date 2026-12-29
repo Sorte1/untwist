@@ -2,6 +2,7 @@ mod collect;
 mod containers;
 mod gates;
 mod miss_path;
+mod mixed;
 mod monitor;
 mod params;
 mod probe;
@@ -9,6 +10,7 @@ pub(crate) mod recipe;
 mod registry;
 mod reset;
 
+pub use mixed::MixedShape;
 pub use monitor::{
     address_of, class_of, enter_gate, enter_invocation, leave_gate, leave_invocation, note_capture,
     note_delete, note_inherited_link, note_key_observation, note_miss, note_object_drop,
@@ -24,6 +26,7 @@ pub use probe::{probe_dead_terms, probe_miss, ProbeGuard};
 
 use oxc_ast::ast::Function;
 use oxc_span::Span;
+use rustc_hash::FxHashSet;
 
 use crate::decode::DecoderProgram;
 use crate::value::{JsString, PropKey};
@@ -74,12 +77,13 @@ pub struct Shape {
     pub captured_memo: bool,
     pub miss_paths_proven: bool,
     pub gate_owners: Vec<(Span, usize)>,
+    pub mixed: Vec<MixedShape>,
 }
 
 pub enum MachineryState {
     Stateless,
     Refused(&'static &'static str),
-    Candidate(Shape),
+    Candidate(Box<Shape>),
 }
 
 pub fn keeps_state(function: &Function<'_>) -> bool {
@@ -96,7 +100,11 @@ fn machinery_names<'a>(program: &DecoderProgram<'a>) -> Vec<&'a str> {
         .collect()
 }
 
-pub fn shape(program: &DecoderProgram<'_>) -> MachineryState {
+pub fn is_unproven_state(reason: &str) -> bool {
+    reason == UNPROVEN_GENERIC || reason == UNPROVEN_DUPLICATE_GATE
+}
+
+fn collect_owned<'a>(program: &DecoderProgram<'a>) -> Vec<(Owner, Collected<'a>)> {
     let machinery = machinery_names(program);
     let mut owned: Vec<(Owner, Collected<'_>)> = Vec::new();
     owned.push((
@@ -127,7 +135,59 @@ pub fn shape(program: &DecoderProgram<'_>) -> MachineryState {
             ));
         }
     }
+    owned
+}
 
+pub fn shape_with_mixed_names(
+    program: &DecoderProgram<'_>,
+    allowed: &FxHashSet<usize>,
+) -> MachineryState {
+    let owned = collect_owned(program);
+    let mixed = mixed::find(program, &owned, allowed);
+    if mixed.is_empty() {
+        return MachineryState::Refused(&UNPROVEN_GENERIC);
+    }
+    let is_mixed = |owner: &Owner| {
+        mixed
+            .iter()
+            .any(|found| *owner == Owner::Decoder(found.shape.owner))
+    };
+    let others: Vec<_> = owned
+        .into_iter()
+        .filter(|(owner, _)| !is_mixed(owner))
+        .collect();
+    let resets = reset_gates(program, &others);
+    match classify(program, others, &resets) {
+        MachineryState::Candidate(shape) => {
+            MachineryState::Candidate(Box::new(joined(program, *shape, mixed)))
+        }
+        other => other,
+    }
+}
+
+fn joined(program: &DecoderProgram<'_>, shape: Shape, mixed: Vec<mixed::Mixed>) -> Shape {
+    let shape = Shape {
+        miss_paths_proven: false,
+        ..shape
+    };
+    mixed.into_iter().fold(shape, |mut shape, found| {
+        let owner = found.shape.owner;
+        if !found.memos.is_empty() {
+            let function = program.decoders[owner].function;
+            shape.used_params[owner] = params::used_params(function);
+            shape.numeric_params[owner] = params::numeric_params(function);
+        }
+        shape.gates.extend(found.gates);
+        shape.resets.extend(found.resets);
+        shape.memos.extend(found.memos);
+        shape.conditional.extend(found.conditional);
+        shape.mixed.push(found.shape);
+        shape
+    })
+}
+
+pub fn shape(program: &DecoderProgram<'_>) -> MachineryState {
+    let owned = collect_owned(program);
     let any_triggers = owned.iter().any(|(_, c)| !c.triggers.is_empty());
     if !any_triggers {
         return MachineryState::Stateless;
@@ -232,7 +292,9 @@ fn classify<'a>(
         return MachineryState::Refused(&UNPROVEN_GENERIC);
     }
     match classify_member_triggers(program, &owned, resets) {
-        Ok(shape) if containers::uses_are_recognized(&owned) => MachineryState::Candidate(shape),
+        Ok(shape) if containers::uses_are_recognized(&owned) => {
+            MachineryState::Candidate(Box::new(shape))
+        }
         Ok(_) => MachineryState::Refused(&UNPROVEN_GENERIC),
         Err(reason) => MachineryState::Refused(reason),
     }
@@ -366,6 +428,7 @@ fn classify_member_triggers<'a>(
         captured_memo,
         miss_paths_proven: memoised && miss_path::proven(program, owned),
         gate_owners: gate_owners(owned),
+        mixed: Vec::new(),
     })
 }
 

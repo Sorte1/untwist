@@ -256,6 +256,15 @@ impl<'a> VisitJs<'a> for VariableScan<'_> {
         self.conditional = outer;
     }
 
+    fn visit_assignment_target_property_identifier(
+        &mut self,
+        it: &AssignmentTargetPropertyIdentifier<'a>,
+    ) {
+        let outer = std::mem::replace(&mut self.conditional, true);
+        walk_js::walk_assignment_target_property_identifier(self, it);
+        self.conditional = outer;
+    }
+
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         let slot = binding_symbol(&it.id).and_then(|symbol| self.targets.get(&symbol).copied());
         let statement = self.statement;

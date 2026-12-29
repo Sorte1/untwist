@@ -19,6 +19,9 @@ obfuscator.io output that did not decode fully:
 
 - `--unsafe`: more files with two or more layers decode fully. Of the 63 files that still held obfuscator
   code in the test for 0.11.0, 32 now decode.
+- `--unsafe`: a string decoder that keeps its cache and its flags under names that do not match (one name
+  when it writes, another when it reads) now decodes. A second layer with `renameProperties` makes such
+  decoders. Of the 63 files, 11 more decode.
 
 Output that did not run like the input, both lanes:
 
@@ -26,6 +29,9 @@ Output that did not run like the input, both lanes:
   print the later value there, where the input throws an error or reads `undefined`. This happened when
   the function and the variable are in different cases of a `switch`, when the function has a label
   (`x: function f() {}`), and when it is exported.
+- A string decoder that declares its own `undefined`, as a variable or a parameter, and compares its state
+  with it is no longer decoded. Its result can depend on which call runs first, and the output printed a
+  string where the input throws a `TypeError`.
 - A write to a `const` that holds the string decoder (`const v = decoder; try { v = 1 } catch (e) {}`)
   now throws its `TypeError` again. Before, the output wrote to the decoder itself, so the error was lost
   and later calls of the decoder could fail.
@@ -45,6 +51,12 @@ Output that did not run like the input, both lanes:
   any call in its value, and `--unsafe` could remove the string table while an edited helper still read it,
   so the output threw a `ReferenceError`. The flattening is also kept when code in that same `var` can run
   it before the tables have their values.
+- An assignment in a default value of a destructuring assignment, as in `({ q = (x = 6) } = o)`, only runs when
+  `o.q` is `undefined`. A variable passed to the string decoder is no longer replaced by the value of such an
+  assignment.
+- A function in strict code that is handed on as such a default value, as in `({ q = callback } = o)`, can be called
+  with the global object as `this`. Untwist now takes this into account before it trusts that the program does
+  not replace built-in functions.
 
 Output that did not run like the input, `--unsafe`:
 
@@ -57,6 +69,18 @@ Output that did not run like the input, `--unsafe`:
   function reads is no longer replaced by its values, and a variable passed to the string decoder stays.
   With a circular import the other file can call that function before the variable has its value, and the
   output returned a result where the input throws an error. Strings are still decoded.
+- The start code of a base64 or RC4 string decoder that sets up `atob` is no longer removed when the
+  program has its own variable or parameter `Function` there. The output lost the call of that function.
+- A variable passed to the string decoder is no longer replaced by a value from an assignment that may not
+  run, as in `x = 5; c && (x = 6); decode(x)`. Before, the output printed the string for 6 also when `c`
+  is false.
+- A call to a wrapper around the string decoder now stays when removing it could change the result: when the
+  wrapper has two parameters with the same name, or a default or rest parameter, when an argument assigns to
+  a name that does not take the value (`w(1, NaN = 6)`), and when an argument uses `in` or `instanceof`. A function
+  that is called where it is written is also kept when an argument reads a name that may not exist.
+- A variable passed to the string decoder is no longer replaced by its first value when code text can write to
+  it, as in `var k = 1; (0, eval)('k = 2'); decode(k)`.
+- A file that itself declares `__STRING_ARRAY__` or `__DECODE_0__`, names that Untwist uses, is no longer decoded.
 
 Output that did not run like the input, default lane:
 

@@ -7,7 +7,7 @@ use super::prefix::prefix_gate_tests;
 use super::scope::{declared_in_body, Binding, Declared, Frame, FrameKind, Freshness};
 use super::template_arguments::ArgumentScope;
 use super::uses::PendingUse;
-use super::{unwrap_parens, Collected, FinalKey, MemberPeel, Trigger, TriggerKind};
+use super::{unwrap_parens, Collected, FinalKey, MemberPeel, Trigger, TriggerKind, UNDEFINED};
 use crate::mutants::{gate_state_trusted, template_parameters_trusted};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,7 +159,8 @@ impl<'a, 'm> Walker<'a, 'm> {
         );
         self.enter_arguments_scope(function, first);
         if kind == FrameKind::Call {
-            prefix_gate_tests(&body.statements, &mut self.gate_tests);
+            let undefined_is_global = self.undefined_is_global();
+            prefix_gate_tests(&body.statements, undefined_is_global, &mut self.gate_tests);
         } else {
             self.note_outer_params(function);
         }
@@ -269,6 +270,10 @@ impl<'a, 'm> Walker<'a, 'm> {
             .iter()
             .rev()
             .find_map(|frame| frame.names.get(name).copied())
+    }
+
+    pub(super) fn undefined_is_global(&self) -> bool {
+        self.resolve(UNDEFINED).is_none()
     }
 
     pub(super) fn innermost_kind(&self) -> Option<FrameKind> {

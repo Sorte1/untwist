@@ -1,3 +1,5 @@
+use std::cell::OnceCell;
+
 use oxc_allocator::{GetAllocator, Vec as AVec};
 use oxc_ast::ast::*;
 use oxc_ast_visit::{walk_js, VisitJs};
@@ -10,12 +12,15 @@ use untwist_core::ast_util::matcher::call_parts;
 use untwist_core::ast_util::prop::identifier_name;
 use untwist_core::pass::Cx;
 
-use crate::call_checks::{call_checks_apply, is_plain_function};
+use crate::call_checks::{both_lane_checks_apply, call_checks_apply, is_plain_function};
 use crate::primitive_names::PrimitiveNames;
 use crate::stamp::decoder_index;
 use crate::wrapper_args::{body_uses, Kind, SiteView};
 use crate::wrapper_calls::{
     arguments_are_substitutable, arguments_hold_a_scope, body_is_self_contained, uses_any_param,
+};
+use crate::wrapper_declared::{
+    any_argument_reads_a_lexical, any_argument_tests_an_object, lexical_ends, Declared, LexicalEnds,
 };
 use crate::wrapper_sites::called_expression;
 
@@ -65,28 +70,69 @@ fn immediate_wrapper<'k, 'p>(
     wraps.then_some((&**function, &call.arguments, forwards_to.is_some()))
 }
 
+#[derive(Default)]
+struct ArgumentFacts {
+    primitives: PrimitiveNames,
+    lexical: LexicalEnds,
+}
+
 struct ImmediateSearch<'s, 'c, 'a, 'x> {
+    program: &'s Program<'a>,
     scoping: &'s Scoping,
     cx: &'c Cx<'a, 'x>,
     checked: bool,
-    primitives: PrimitiveNames,
+    sound: bool,
+    facts: OnceCell<ArgumentFacts>,
+    no_facts: ArgumentFacts,
     parameters: usize,
     edits: ExprEdits<'a>,
 }
 
 impl ImmediateSearch<'_, '_, '_, '_> {
+    fn facts_for(&self, arguments: &AVec<'_, Argument<'_>>) -> &ArgumentFacts {
+        let are_needed = self.checked
+            || self.parameters > 0
+            || any_argument_reads_a_lexical(arguments, self.scoping);
+        match are_needed {
+            true => self.collected_facts(),
+            false => &self.no_facts,
+        }
+    }
+
+    fn collected_facts(&self) -> &ArgumentFacts {
+        self.facts.get_or_init(|| ArgumentFacts {
+            primitives: PrimitiveNames::collect(self.program, self.scoping),
+            lexical: match self.checked {
+                true => LexicalEnds::default(),
+                false => lexical_ends(self.program),
+            },
+        })
+    }
+
     fn passes_the_call_checks(&self, (function, arguments, forwards): Immediate<'_, '_>) -> bool {
-        if !self.checked {
+        if !self.sound {
             return true;
         }
-        let view = SiteView::new(self.scoping, &self.primitives);
+        let tests_an_object = || !self.checked && any_argument_tests_an_object(arguments);
+        if !is_plain_function(function) || tests_an_object() {
+            return false;
+        }
+        let facts = self.facts_for(arguments);
+        let view = SiteView::new(self.scoping, &facts.primitives);
+        if !self.checked {
+            let declared = Declared {
+                scoping: self.scoping,
+                lexical: &facts.lexical,
+                view: &view,
+            };
+            return !declared.any_argument(arguments);
+        }
         let in_parameters = self.parameters > 0;
         let pure = || {
             view.kinds_of(arguments, in_parameters)
                 .is_some_and(|kinds| kinds.iter().all(|kind| *kind == Kind::Pure))
         };
-        is_plain_function(function)
-            && (!forwards || pure())
+        (!forwards || pure())
             && body_uses(function)
                 .is_some_and(|uses| view.arguments_fit(&uses, arguments, in_parameters))
     }
@@ -117,16 +163,15 @@ pub fn inline_immediate_wrappers<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, 
     let edits = {
         let view: &Program<'_> = program;
         let checked = call_checks_apply(cx.opts);
-        let primitives = if checked {
-            PrimitiveNames::collect(view, cx.scoping())
-        } else {
-            PrimitiveNames::default()
-        };
+        let sound = both_lane_checks_apply(cx.opts);
         let mut search = ImmediateSearch {
+            program: view,
             scoping: cx.scoping(),
             cx: &*cx,
             checked,
-            primitives,
+            sound,
+            facts: OnceCell::new(),
+            no_facts: ArgumentFacts::default(),
             parameters: 0,
             edits: ExprEdits::new(),
         };

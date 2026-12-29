@@ -156,6 +156,14 @@ fn composed_wrappers() -> Vec<(&'static str, String)> {
             notes::wrapper_site_undeclared_argument(),
         ),
         (
+            "WRAPPER_SITE_OBJECT_TEST",
+            notes::wrapper_site_object_test(),
+        ),
+        (
+            "WRAPPER_SITE_IGNORED_WRITE",
+            notes::wrapper_site_ignored_write(),
+        ),
+        (
             "WRAPPER_SITE_IMPURE_ARGUMENT",
             notes::wrapper_site_impure_argument(),
         ),

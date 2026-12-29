@@ -42,6 +42,7 @@ pub struct DecodeRequest<'p> {
     pub reliance: Option<Reliance>,
     pub escape_guards: EscapeGuards,
     pub uncalled: Option<Result<QuietRotation<'p>, Refusal>>,
+    pub only_called: FxHashSet<usize>,
 }
 
 #[derive(Default)]
@@ -120,6 +121,23 @@ fn escaped_decoders_by_unit(
         }
     }
     by_unit
+}
+
+fn used_as_values(collected: &Collected<'_>, sites: &Sites) -> FxHashSet<(usize, usize)> {
+    collected
+        .decoder_values
+        .iter()
+        .filter_map(|(index, _)| sites.get(index).copied())
+        .collect()
+}
+
+fn only_called_decoders(
+    used: &FxHashSet<(usize, usize)>,
+    (unit, decoders): (usize, usize),
+) -> FxHashSet<usize> {
+    (0..decoders)
+        .filter(|decoder| !used.contains(&(unit, *decoder)))
+        .collect()
 }
 
 fn speculated_array_escapes(
@@ -721,6 +739,7 @@ fn plan_unit<'p>(
             reliance: None,
             escape_guards: EscapeGuards::default(),
             uncalled: uncalled_rotation(&inputs, unit, evidence, patches),
+            only_called: FxHashSet::default(),
         });
     }
     if let Some(refusal) = unit_refusal(unit, evidence) {
@@ -738,6 +757,7 @@ fn plan_unit<'p>(
         reliance: evidence.foreign.reliance(unit),
         escape_guards: EscapeGuards::default(),
         uncalled: None,
+        only_called: FxHashSet::default(),
     })
 }
 
@@ -831,6 +851,7 @@ pub fn build_requests_in_lane<'p>(
     }
     let sites = local_indices(&stamped, &members);
     let mut collected = collect_base(program, decoder_units_of(&sites), unsafe_lane);
+    let used = used_as_values(&collected, &sites);
     let planned: Vec<(usize, &StampedFn<'p>, &Vec<usize>)> = stamped
         .units()
         .into_iter()
@@ -906,6 +927,7 @@ pub fn build_requests_in_lane<'p>(
         )
         .map(|request| DecodeRequest {
             escape_guards: guarded.remove(&unit).unwrap_or_default(),
+            only_called: only_called_decoders(&used, (unit, positions.len())),
             ..request
         });
         push_outcome(&mut plan, outcome);

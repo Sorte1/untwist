@@ -1,3 +1,5 @@
+mod mixed_calls;
+
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
@@ -114,6 +116,7 @@ impl Drop for StateTracingGuard<'_> {
 
 fn release_state() {
     ACTIVE_SHAPE.with(|active| drop(std::mem::take(&mut *active.borrow_mut())));
+    mixed_calls::watch(false);
     super::registry::release();
     TABLE.with(|table| drop(std::mem::take(&mut *table.borrow_mut())));
     FRAME_STACK.with(|stack| drop(std::mem::take(&mut *stack.borrow_mut())));
@@ -127,6 +130,7 @@ pub fn set_state_tracing(shape: Option<&Shape>) -> StateTracingGuard<'_> {
         Some(shape) => {
             GATE_LEN_MASK.with(|mask| mask.set(gate_len_mask(shape)));
             ACTIVE_SHAPE.with(|active| *active.borrow_mut() = shape.clone());
+            mixed_calls::watch(!shape.mixed.is_empty());
             super::registry::release();
             TABLE.with(|table| table.borrow_mut().clear());
             FRAME_STACK.with(|stack| stack.borrow_mut().clear());
@@ -310,6 +314,9 @@ fn pop_frame(result: Option<&Value<'_>>) {
     let Some(frame) = popped else {
         return;
     };
+    if mixed_calls::is_breached_by(&frame) {
+        breach();
+    }
     let Some(result) = result else {
         if frame.last_read.is_some() {
             breach();
@@ -561,6 +568,10 @@ fn finish_self_write(container: &ObjRef<'_>, owner: usize, key: &PropKey, value:
     }
     if gate_depth() == 0 || !is_a_gate_key(key) {
         breach();
+        return;
+    }
+    mixed_calls::note_state(owner, key, value);
+    if mixed_calls::is_unwatched(owner, key) {
         return;
     }
     if overwrites_sub(container, key) && !resets_memo(key, value) {
