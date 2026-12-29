@@ -17,7 +17,8 @@ pub(super) struct Helpers {
     pub(super) sequence: Vec<f64>,
     pub(super) strings: Vec<u16>,
     pub(super) symbols: Vec<SymbolId>,
-    pub(super) statements: Vec<Span>,
+    pub(super) functions: Vec<Span>,
+    pub(super) data: Vec<Span>,
     pub(super) noops: FxHashSet<SymbolId>,
 }
 
@@ -29,7 +30,7 @@ fn called_only(refs: &Refs<'_>, symbol: SymbolId) -> bool {
 struct Declared<'k, 'a> {
     symbol: SymbolId,
     init: &'k Expression<'a>,
-    statement: Span,
+    declarator: Span,
 }
 
 fn top_vars<'k, 'a>(body: &'k [Statement<'a>]) -> Vec<Declared<'k, 'a>> {
@@ -46,7 +47,7 @@ fn top_vars<'k, 'a>(body: &'k [Statement<'a>]) -> Vec<Declared<'k, 'a>> {
                     found.push(Declared {
                         symbol,
                         init,
-                        statement: statement.span(),
+                        declarator: declarator.span(),
                     });
                 }
             }
@@ -91,22 +92,25 @@ fn outside_symbol(
     outside.all(|other| other == first).then_some(first)
 }
 
-fn declares_only(statement: &Statement<'_>) -> bool {
-    matches!(statement, Statement::VariableDeclaration(d)
-    if d.kind == VariableDeclarationKind::Var
-        && d.declarations.iter().all(|declarator| {
-            declarator.init.is_none()
-                && matches!(declarator.id, BindingPattern::BindingIdentifier(_))
-        }))
+fn declares_only(kind: VariableDeclarationKind, declarator: &VariableDeclarator<'_>) -> bool {
+    kind == VariableDeclarationKind::Var
+        && declarator.init.is_none()
+        && matches!(declarator.id, BindingPattern::BindingIdentifier(_))
 }
 
-fn runs_first(body: &[Statement<'_>], helpers: &[Span], declared: Span) -> bool {
+fn runs_first(body: &[Statement<'_>], data: &[Span], declared: Span) -> bool {
     body.iter()
-        .take_while(|statement| statement.span().end <= declared.start)
-        .all(|statement| {
-            matches!(statement, Statement::FunctionDeclaration(_))
-                || declares_only(statement)
-                || helpers.contains(&statement.span())
+        .take_while(|statement| statement.span().start < declared.start)
+        .all(|statement| match statement {
+            Statement::FunctionDeclaration(_) => true,
+            Statement::VariableDeclaration(declaration) => declaration
+                .declarations
+                .iter()
+                .take_while(|declarator| declarator.span().end <= declared.start)
+                .all(|declarator| {
+                    declares_only(declaration.kind, declarator) || data.contains(&declarator.span())
+                }),
+            _ => false,
         })
 }
 
@@ -155,7 +159,7 @@ pub(super) fn helpers(
     let mut slice = None;
     let mut xor = None;
     let mut symbols = Vec::new();
-    let mut statements = Vec::new();
+    let mut functions = Vec::new();
     for statement in body {
         let Statement::FunctionDeclaration(function) = statement else {
             continue;
@@ -177,7 +181,7 @@ pub(super) fn helpers(
             CffHelper::Hash => {}
         }
         symbols.push(symbol);
-        statements.push(statement.span());
+        functions.push(statement.span());
     }
     let vars = top_vars(body);
     let mut data = Vec::new();
@@ -192,8 +196,7 @@ pub(super) fn helpers(
         Some((_, array, helper)) => {
             let declared = var_of(array, helper)?;
             symbols.push(array);
-            statements.push(declared.statement);
-            data.push(declared.statement);
+            data.push(declared.declarator);
             numbers(declared.init)?
         }
         None => Vec::new(),
@@ -202,8 +205,7 @@ pub(super) fn helpers(
         Some((_, text, helper)) => {
             let declared = var_of(text, helper)?;
             symbols.push(text);
-            statements.push(declared.statement);
-            data.push(declared.statement);
+            data.push(declared.declarator);
             match declared.init {
                 Expression::StringLiteral(literal) => literal.value.encode_utf16().collect(),
                 _ => return None,
@@ -211,11 +213,9 @@ pub(super) fn helpers(
         }
         None => Vec::new(),
     };
-    statements.sort_by_key(|s| s.start);
-    statements.dedup();
     if !data
         .iter()
-        .all(|declared| runs_first(body, &statements, *declared))
+        .all(|declared| runs_first(body, &data, *declared))
     {
         return None;
     }
@@ -226,7 +226,8 @@ pub(super) fn helpers(
         sequence,
         strings,
         symbols,
-        statements,
+        functions,
+        data,
         noops: no_op_helpers(body, refs, scoping)
             .into_iter()
             .filter(|symbol| called_only(refs, *symbol))

@@ -2,14 +2,11 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
-use untwist_core::host_globals::NODE_BUILTIN_MODULES;
+use untwist_core::semantic::importers::{declared_function, hoisted_functions, HoistedFunctions};
 
 use super::early::{Seen, Unit};
-use super::for_of::unlabelled;
 use super::identify::{self, Definition};
 use super::shapes::Kind;
-
-const NODE_SCHEME: &str = "node:";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Root {
@@ -32,8 +29,6 @@ struct Candidate<'k> {
     shared: Option<&'k str>,
     is_alias: bool,
 }
-
-type Hoisted<'k, 'a> = FxHashMap<SymbolId, Vec<&'k Function<'a>>>;
 
 pub fn settled(
     statements: &[Statement<'_>],
@@ -62,18 +57,6 @@ pub fn settled(
         })
         .map(|candidate| candidate.symbol)
         .collect()
-}
-
-pub fn called_by_importers(
-    statements: &[Statement<'_>],
-    scoping: &Scoping,
-) -> Option<FxHashSet<SymbolId>> {
-    if !asks_other_files(statements) {
-        return Some(FxHashSet::default());
-    }
-    let mut front = Front::new(statements, Root::Module, scoping, false);
-    front.reach_exports(statements);
-    (!front.seen.unresolved).then_some(front.reached)
 }
 
 fn candidates<'k>(
@@ -113,37 +96,8 @@ fn candidates<'k>(
     found
 }
 
-fn declared_function<'k, 'a>(statement: &'k Statement<'a>) -> Option<&'k Function<'a>> {
-    match unlabelled(statement) {
-        Statement::FunctionDeclaration(function) => Some(function),
-        Statement::ExportDeclaration(export) => match &export.declaration {
-            Declaration::FunctionDeclaration(function) => Some(function),
-            _ => None,
-        },
-        Statement::ExportDefaultDeclaration(export) => match &export.declaration {
-            ExportDefaultDeclarationKind::FunctionDeclaration(function) => Some(function),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-fn symbol_of(function: &Function<'_>) -> Option<SymbolId> {
-    function.id.as_ref()?.symbol_id.get()
-}
-
-fn hoisted<'k, 'a>(statements: &'k [Statement<'a>]) -> Hoisted<'k, 'a> {
-    let mut hoisted = Hoisted::default();
-    for function in statements.iter().filter_map(declared_function) {
-        if let Some(symbol) = symbol_of(function) {
-            hoisted.entry(symbol).or_default().push(function);
-        }
-    }
-    hoisted
-}
-
 fn callers(
-    hoisted: &Hoisted<'_, '_>,
+    hoisted: &HoistedFunctions<'_, '_>,
     root: Root,
     scoping: &Scoping,
 ) -> FxHashMap<SymbolId, Vec<SymbolId>> {
@@ -163,27 +117,11 @@ fn callers(
     callers
 }
 
-fn is_builtin(request: &str) -> bool {
-    request.starts_with(NODE_SCHEME) || NODE_BUILTIN_MODULES.contains(&request)
-}
-
-fn asks_other_files(statements: &[Statement<'_>]) -> bool {
-    statements.iter().any(|statement| {
-        let source = match statement {
-            Statement::ImportDeclaration(import) => Some(&import.source),
-            Statement::ExportAllDeclaration(export) => Some(&export.source),
-            Statement::ExportFromDeclaration(export) => Some(&export.source),
-            _ => None,
-        };
-        source.is_some_and(|source| !source.value.as_str().is_some_and(is_builtin))
-    })
-}
-
 struct Front<'k, 'a, 's> {
     scoping: &'s Scoping,
     root: Root,
     callers: FxHashMap<SymbolId, Vec<SymbolId>>,
-    hoisted: Hoisted<'k, 'a>,
+    hoisted: HoistedFunctions<'k, 'a>,
     seen: Seen<'a>,
     reached: FxHashSet<SymbolId>,
     waiting: Vec<SymbolId>,
@@ -197,7 +135,7 @@ impl<'k, 'a, 's> Front<'k, 'a, 's> {
         scoping: &'s Scoping,
         keeps_words: bool,
     ) -> Self {
-        let hoisted = hoisted(statements);
+        let hoisted = hoisted_functions(statements);
         Self {
             scoping,
             root,
@@ -208,27 +146,6 @@ impl<'k, 'a, 's> Front<'k, 'a, 's> {
             waiting: Vec::new(),
             at: (0, 0),
         }
-    }
-
-    fn reach_exports(&mut self, statements: &'k [Statement<'a>]) {
-        for statement in statements {
-            match statement {
-                Statement::ExportNamedDeclaration(export) => {
-                    for specifier in &export.specifiers {
-                        if let ModuleExportName::IdentifierReference(local) = &specifier.local {
-                            self.seen.name(local, self.scoping);
-                        }
-                    }
-                }
-                Statement::ExportDeclaration(_) | Statement::ExportDefaultDeclaration(_) => {
-                    if let Some(function) = declared_function(statement) {
-                        self.walk(Unit::Function(function));
-                    }
-                }
-                _ => {}
-            }
-        }
-        self.follow();
     }
 
     fn walk(&mut self, unit: Unit<'k, 'a>) {

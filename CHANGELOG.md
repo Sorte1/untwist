@@ -36,6 +36,15 @@ Output that did not run like the input, both lanes:
 - In an ES module that imports another file, a helper `var` such as `__spreadArray` stays when an exported
   function uses it. With a circular import the other file can call that function before the helper has its
   value, and the output returned a result where the input throws a `TypeError`.
+- In an ES module, a plain string array (`var words = [...]`) that a function reads for an exported function
+  stays in the default lane when an `import` or `export ... from` stands below it. Imported files run first
+  wherever the `import` stands, so with a circular import the function can be called before the array has its
+  value; the output returned a string where the input throws a `TypeError`.
+- js-confuser: when control-flow flattening is undone, only the obfuscator's own tables leave the `var`
+  that declares them. Before, the whole `var` was removed: another variable declared in it was lost, with
+  any call in its value, and `--unsafe` could remove the string table while an edited helper still read it,
+  so the output threw a `ReferenceError`. The flattening is also kept when code in that same `var` can run
+  it before the tables have their values.
 
 Output that did not run like the input, `--unsafe`:
 
@@ -44,6 +53,10 @@ Output that did not run like the input, `--unsafe`:
 - An assignment inside a branch to a wrapper function or to an object of obfuscator code is kept
   when a variable outside has the same name. Before, the declaration was removed, the assignment then went to
   the outer variable, and both could disappear although the assignment runs.
+- In an ES module that imports another file, an object, an array or a control-flow object that an exported
+  function reads is no longer replaced by its values, and a variable passed to the string decoder stays.
+  With a circular import the other file can call that function before the variable has its value, and the
+  output returned a result where the input throws an error. Strings are still decoded.
 
 Output that did not run like the input, default lane:
 
@@ -53,6 +66,13 @@ Output that did not run like the input, default lane:
   in the output in these cases, and `--report` says why. Ordinary obfuscator.io decoders are removed as before.
   `--unsafe` now keeps them too when a decoder has such an effect. It still assumes that a rotator ends.
   A file with many such rotators that never end keeps the ones left when a shared step budget is spent.
+
+Documentation:
+
+- The docs now state an `--unsafe` premise that decoding already relied on: no other module calls an
+  exported function of an obfuscated module before that module's own top-level code has finished, which a
+  circular import can do. It covers only the string decoder with its wrappers and aliases, the string array
+  and its rotator, and ordinary code of the same shape.
 
 ## [0.11.0] - 2026-12-27
 

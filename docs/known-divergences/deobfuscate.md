@@ -1484,6 +1484,44 @@
   and by the patched rows of `fail_closed_rows.rs`, `key_judged_rows.rs` and `realm_shapes.rs`,
   which print node's output by default and the pristine decode under `--unsafe`.
 
+- **Under `--unsafe` no other module calls an exported function before the obfuscated module's own
+  top-level code has finished.** The files a module imports run before it, and one that imports it
+  back can already call its exported function declarations:
+
+  ```js
+  // main.mjs
+  function decoder(index) { const words = table(); return words[index]; }
+  function table() { const words = ["hello", "world"]; table = function () { return words; }; return table(); }
+  const alias = decoder;
+  import { partner } from "./partner.mjs";
+  export function show() { return alias(1); }
+  console.log(show(), partner);
+
+  // partner.mjs
+  import { show } from "./main.mjs";
+  try { console.log("early", show()); } catch (e) { console.log("early", e.name); }
+  export const partner = "partner";
+  ```
+
+  The input prints `early ReferenceError`, because `alias` has no value yet; the `--unsafe` output
+  prints `early world`. In the same way an early call that runs before the rotator gets a string
+  from the unrotated array in the input and the decoded string in the output. One file does not
+  show whether such a cycle exists, and ordinary obfuscator.io modules have this shape, so refusing
+  it would leave most of them encoded. The premise covers only string-decoder machinery:
+
+  - the decoder, a wrapper around it (`const w = function (a) { return decoder(a - 1); }`), and an
+    alias of either;
+  - an object that holds the decoder (`const o = { d: decoder }`);
+  - the string array and its rotator;
+  - ordinary code of the same shape, because it cannot be told apart: in
+    `var words = ["red", "green"]; function pick(i) { return words[i]; }` an early `pick(1)` throws in
+    the input and returns `"green"` in the output.
+
+  It does not cover transpiler helpers, other variables or anything else. The default lane keeps the
+  machinery when an importing file may call it early, wherever the `import` stands in the file, and
+  behaves like the input. Pinned by `early_module_call_rows.rs`, `early_object_read_rows.rs` and
+  `early_array_read_rows.rs` in `crates/untwist/tests/`.
+
 - **Under `--unsafe` a top-level machinery name is judged by how the program can reach it, not
   by every string that spells it.** That lane drops the global reach check, so it used to refuse
   any top-level string array or decoder whose name a string or property name spelled anywhere.

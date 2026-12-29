@@ -40,7 +40,8 @@ pub(super) struct Installer<'b, 'a> {
     pub(super) spans: &'b Spans,
     pub(super) plans: &'b [Plan],
     pub(super) strings: &'b [u16],
-    pub(super) helper_statements: &'b [Span],
+    pub(super) helper_functions: &'b [Span],
+    pub(super) helper_data: &'b [Span],
     pub(super) root: Span,
     pub(super) remove_helpers: bool,
     pub(super) lifted: Lifted,
@@ -152,10 +153,24 @@ impl<'a> Installer<'_, 'a> {
         if !self.remove_helpers || self.helper_read {
             return;
         }
-        let before = body.len();
-        let helpers = self.helper_statements;
-        body.retain(|s| !helpers.contains(&s.span()));
-        self.failed |= before - body.len() != helpers.len();
+        let (functions, data) = (self.helper_functions, self.helper_data);
+        let mut removed = 0;
+        body.retain_mut(|statement| {
+            if functions.contains(&statement.span()) {
+                removed += 1;
+                return false;
+            }
+            let Statement::VariableDeclaration(declaration) = statement else {
+                return true;
+            };
+            let before = declaration.declarations.len();
+            declaration
+                .declarations
+                .retain(|declarator| !data.contains(&declarator.span()));
+            removed += before - declaration.declarations.len();
+            !declaration.declarations.is_empty()
+        });
+        self.failed |= removed != functions.len() + data.len();
     }
 
     fn plain_params(&mut self, function: &mut Function<'a>) {

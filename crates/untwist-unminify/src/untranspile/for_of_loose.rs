@@ -4,10 +4,11 @@ use oxc_semantic::Scoping;
 use oxc_span::SPAN;
 use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator, UpdateOperator};
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::ast_util::statements::unlabelled;
 use untwist_core::pass::Cx;
 
 use super::array_source::{proven_array, returnless, Context};
-use super::for_of::{mentions, resolved_id, unlabelled, unlabelled_mut};
+use super::for_of::{mentions, resolved_id, unlabelled_mut};
 use super::identify::{resolved, Table};
 use super::shapes::Kind;
 

@@ -1,3 +1,4 @@
+mod importers;
 mod kept;
 mod local;
 mod scan;
@@ -18,6 +19,7 @@ use crate::fused::Member;
 
 use crate::mutants::early_read_guards_dropped;
 use crate::notes;
+use importers::early_reads;
 use tables::{at, id, some, Site, Sites, SpanSlots};
 
 pub use kept::{audit_orders_for_tests, clear_kept_order, pass_done};
@@ -75,6 +77,7 @@ pub struct InitOrder {
     values: Vec<FunctionValue>,
     hazard: bool,
     reentrant: bool,
+    early_reads: FxHashSet<u32>,
     exhausted: Cell<usize>,
     requested: ScanLengths,
 }
@@ -133,7 +136,7 @@ impl DeclarationSlot {
 }
 
 impl InitOrder {
-    fn with_reentry(mut self, program: &Program<'_>) -> Self {
+    fn with_reentry(mut self, program: &Program<'_>, scoping: &Scoping) -> Option<Self> {
         let declarations = || {
             program
                 .body
@@ -157,7 +160,10 @@ impl InitOrder {
                         | ModuleDeclaration::ExportNamedDeclaration(_)
                 )
             });
-        self
+        if self.reentrant && !with_observes() {
+            self.early_reads = early_reads(program, scoping, &self.sites)?;
+        }
+        Some(self)
     }
 
     pub fn budget_exhausted(&self) -> usize {
@@ -195,6 +201,7 @@ impl InitOrder {
             && self.values == other.values
             && self.hazard == other.hazard
             && self.reentrant == other.reentrant
+            && self.early_reads == other.early_reads
     }
 
     fn lengths(&self) -> ScanLengths {
@@ -230,7 +237,8 @@ impl InitOrder {
         let Some(site) = self.sites.at_span(reference) else {
             return false;
         };
-        self.site_is_initialised_before_use(declaration, site)
+        !self.importers_may_read(declaration, site)
+            && self.site_is_initialised_before_use(declaration, site)
     }
 
     pub fn symbol_is_initialised_before_use(

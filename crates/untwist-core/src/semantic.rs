@@ -17,6 +17,7 @@ pub mod builtins;
 mod commonjs;
 #[cfg(any(feature = "test-hooks", feature = "check-refresh"))]
 pub mod compare;
+pub mod importers;
 pub(crate) mod loop_heads;
 mod observers;
 pub mod pins;

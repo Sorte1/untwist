@@ -15,6 +15,13 @@ impl<'a> VisitJs<'a> for Spans {
     }
 }
 
+pub fn unlabelled<'k, 'a>(statement: &'k Statement<'a>) -> &'k Statement<'a> {
+    match statement {
+        Statement::LabeledStatement(labelled) => unlabelled(&labelled.body),
+        other => other,
+    }
+}
+
 pub fn statement_spans(program: &Program<'_>) -> Vec<(u32, u32)> {
     let mut spans = Spans::default();
     spans.visit_program(program);
