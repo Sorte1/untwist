@@ -199,7 +199,6 @@ pub(crate) struct KeyRule<'k> {
     pub(crate) conservative: bool,
     pub(crate) pristine: bool,
     pub(crate) literal_heads: bool,
-    pub(crate) keeps_rebound: bool,
     pub(crate) resolved: &'k FxHashSet<SymbolId>,
 }
 
@@ -323,23 +322,6 @@ fn creates_its_own_property(stmt: &Statement<'_>) -> bool {
     }
 }
 
-pub(super) fn starts_a_rebound_run(
-    head: &Statement<'_>,
-    next: &Statement<'_>,
-    scoping: &Scoping,
-) -> bool {
-    let object = plain_assignment(next).and_then(|assignment| property_target(&assignment.left));
-    let Some((object, _)) = object else {
-        return false;
-    };
-    headed_object_binding(head, scoping, true).is_some_and(|(symbol, constant)| {
-        !constant
-            && reference_symbol(object, scoping) == Some(symbol)
-            && !is_a_script_variable(symbol, scoping)
-            && creates_its_own_property(next)
-    })
-}
-
 fn nothing_runs_inside_the_run(stmts: &[Statement<'_>], fold: &Fold, scoping: &Scoping) -> bool {
     let run = fold.index + 1..fold.index + 1 + fold.count;
     !is_a_script_variable(fold.symbol, scoping) && stmts[run].iter().all(creates_its_own_property)
@@ -399,7 +381,9 @@ fn plan_at(
     };
     let merges = constant
         || every_write_follows_an_inert_run(stmts, &fold, scoping)
-        || (!rule.keeps_rebound && nothing_runs_inside_the_run(stmts, &fold, scoping));
+        || (rule.pristine
+            && !rule.conservative
+            && nothing_runs_inside_the_run(stmts, &fold, scoping));
     merges.then_some(fold)
 }
 
@@ -544,9 +528,15 @@ fn commit_fold<'a>(stmts: &mut AVec<'a, Statement<'a>>, plan: &Fold, cx: &Cx<'a,
 pub(super) fn fold_assignments<'a>(
     stmts: &mut AVec<'a, Statement<'a>>,
     folded: &mut FxHashSet<Span>,
-    rule: &KeyRule<'_>,
+    (resolved, literal_heads): (&FxHashSet<SymbolId>, bool),
     cx: &mut Cx<'a, '_>,
 ) -> usize {
+    let rule = KeyRule {
+        conservative: !cx.opts.extended,
+        pristine: cx.opts.unsafe_transforms,
+        literal_heads,
+        resolved,
+    };
     let mut from = 0usize;
     let mut total = 0usize;
     let mut memo = Memo {
@@ -554,7 +544,7 @@ pub(super) fn fold_assignments<'a>(
         site: function_local_site(cx),
         captured: None,
     };
-    while let Some(plan) = plan_fold(stmts, from, cx.scoping(), rule, &mut memo) {
+    while let Some(plan) = plan_fold(stmts, from, cx.scoping(), &rule, &mut memo) {
         let Some(count) = fold_one(stmts, &plan, folded, cx) else {
             break;
         };
