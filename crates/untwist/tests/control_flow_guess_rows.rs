@@ -6,6 +6,7 @@ const OTHER_KEY: &str = "pQrsT";
 const DECODES_BY_A_GUESS: &str = include_str!("data/obfuscator_sweep/alias-dead-write.js");
 
 const PROGRAM: &str = r#"function obfC(D) { var b = { bgWrN: "hAtQe", yFvhq: function (J, U) { return J + U; } }; var n = (function () { var d = true; return function (z, o) { var E = {}; E.jgHeF = b.bgWrN; E.IazZu = "siScr"; var N = E; var A = d ? function () { if (N.jgHeF === N.IazZu) { if (b) { return n; } } if (o) { var q = o.apply(z, arguments); o = null; return q; } } : function () {}; d = false; return A; }; })(); n(this, function () { console.log(b.yFvhq("hi ", D)); })(); } obfC("ada"); obfC("grace");"#;
+const LIVE_WRITE_BESIDE_A_DECODER: &str = r#"function run(D) { var bb = { bgWrN: "hAtQe", yFvhq: function (J, U) { return J + U; } }; if (D.length > 3) { bb.yFvhq = function (J, U) { return U + J; }; } console.log(bb.yFvhq("hi ", D), bb.bgWrN, [0xc3].map(b).length); } run("ada"); run("grace");"#;
 const DEAD_USE: &str = "if (N.jgHeF === N.IazZu) { if (b) { return n; } }";
 
 const SOLVED: [(&str, &str); 5] = [
@@ -83,6 +84,10 @@ fn beside_a_wrong_guess(live_use: &str) -> String {
     format!("{decodes}\n{other}")
 }
 
+fn a_live_write_beside_a_decoder() -> String {
+    format!("{DECODES_BY_A_GUESS}\n{LIVE_WRITE_BESIDE_A_DECODER}")
+}
+
 const WRONG_GUESSES: [(&str, &str); 2] = [
     (
         "an-alias-that-runs",
@@ -122,13 +127,19 @@ fn an_object_used_outside_a_branch_is_not_guessed_and_does_not_keep_another() {
 }
 
 #[test]
-fn a_wrong_guess_at_the_end_does_not_undo_a_right_one() {
+fn a_wrong_guess_at_the_end_does_not_undo_a_right_older_guess() {
     let lost: Vec<_> = WRONG_GUESSES
         .iter()
         .map(|(label, used)| (label, code(&beside_a_wrong_guess(used), true)))
         .filter(|(_, code)| code.contains("decodeURIComponent") || !code.contains(OTHER_KEY))
         .collect();
     assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn an_object_changed_by_a_live_write_stays_beside_a_decoder() {
+    let code = code(&a_live_write_beside_a_decoder(), true);
+    assert!(code.contains(TABLE_KEY), "{code}");
 }
 
 #[test]
@@ -143,6 +154,10 @@ fn guessing_that_a_use_is_dead_keeps_what_the_program_prints() {
         .chain([(
             "beside-an-object-used-outside-a-branch".to_string(),
             beside_an_object_used_outside_a_branch(),
+        )])
+        .chain([(
+            "live-write-beside-a-decoder".to_string(),
+            a_live_write_beside_a_decoder(),
         )])
         .chain(
             WRONG_GUESSES
