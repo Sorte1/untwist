@@ -704,6 +704,13 @@ mod tests {
     }
 
     #[test]
+    fn an_output_that_does_not_parse_counts_as_changed() {
+        let output = format!("{FIRST}{LOCK}");
+        assert!(!changed(FIRST, "", &output, None));
+        assert!(changed(FIRST, "", &format!("{output}}}"), None));
+    }
+
+    #[test]
     fn a_check_of_the_output_that_reads_an_unknown_text_counts_as_changed() {
         let other = "function g(){return 1}if(hash(g.toString())!==5)throw 1;";
         assert!(changed(FIRST, "", &format!("{FIRST}{LOCK}{other}"), None));
