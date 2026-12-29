@@ -11,7 +11,6 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
-use super::ending::ends;
 use super::helpers::Helpers;
 use super::names::{skipped, FORBIDDEN_KEYS, FORBIDDEN_NAMES, INTRINSICS};
 use crate::stack;
@@ -32,7 +31,7 @@ pub(super) struct Rules<'s, 'a> {
     pub(super) arrays: &'s FxHashSet<&'a str>,
     pub(super) helpers: &'s Helpers<'a>,
     pub(super) gates: &'s [Span],
-    pub(super) loops: Option<&'s FxHashSet<&'a str>>,
+    pub(super) ending_loops: Option<&'s FxHashSet<Span>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -349,29 +348,32 @@ impl<'a> VisitJs<'a> for Scanner<'_, 'a> {
     }
 
     fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-        self.failed |= self.rules.loops.is_some_and(|shared| !ends(it, shared));
+        self.failed |= self
+            .rules
+            .ending_loops
+            .is_some_and(|ending| !ending.contains(&it.span));
         self.nested(true, |scanner| walk_js::walk_for_statement(scanner, it));
     }
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
-        self.failed |= self.rules.loops.is_some();
+        self.failed |= self.rules.ending_loops.is_some();
         self.head(&it.left);
         self.nested(true, |scanner| walk_js::walk_for_in_statement(scanner, it));
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
-        self.failed |= self.rules.loops.is_some();
+        self.failed |= self.rules.ending_loops.is_some();
         self.head(&it.left);
         self.nested(true, |scanner| walk_js::walk_for_of_statement(scanner, it));
     }
 
     fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
-        self.failed |= self.rules.loops.is_some();
+        self.failed |= self.rules.ending_loops.is_some();
         self.nested(true, |scanner| walk_js::walk_while_statement(scanner, it));
     }
 
     fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
-        self.failed |= self.rules.loops.is_some();
+        self.failed |= self.rules.ending_loops.is_some();
         self.nested(true, |scanner| {
             walk_js::walk_do_while_statement(scanner, it)
         });

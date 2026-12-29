@@ -421,6 +421,23 @@ fn a_caching_decoder_with_a_loop_that_ends_in_a_skipped_call_is_decoded() {
     }
 }
 
+const LOOPS_WITH_A_HIDDEN_WRITE: [&str; 14] = [
+    "for(var i=0,j=(i=-1/0);i<9;i++){}",
+    "for(var i=0,n=9,k=(n=1/0);i<n;i++){}",
+    "for(var i=0,j=[i=-1/0];i<9;i++){}",
+    "for(var i=0,j=[i=-1/0][0];i<9;i++){}",
+    "var i;var z=function(){{let i;}i=0;};for(i=0;i<9;i++){z();}",
+    "var i;var z=function(){try{throw 1}catch(i){}i=0;};for(i=0;i<9;i++){z();}",
+    "var i;var z=function(){for(let i=0;i<1;i++){}i=0;};for(i=0;i<9;i++){z();}",
+    "var i;var z=function(){{const i=5;}i=0;};for(i=0;i<9;i++){z();}",
+    "var i;function z(){{let i;}i=0;}for(i=0;i<9;i++){z();}",
+    "var i,n;var z=function(){{let n;}n++;};for(i=0,n=9;i<n;i++){z();}",
+    "var t=['a'];t.charAt=function(){return 'a';};for(var i=0,x;x=t.charAt(i++);){}",
+    "var t=function(){};t.charAt=function(){return 'a';};for(var i=0,x;x=t.charAt(i++);){}",
+    "var t=['a'];var z=function(){t.charAt=function(){return 'a';};};z();for(var i=0,x;x=t.charAt(i++);){}",
+    "var t=['a'];t.charAt=function(){return 'a';};var z=function(){t.length=t.length+1;};for(var i=0;i<t.length;i++){t.charAt(i);z();}",
+];
+
 #[test]
 fn a_caching_decoder_with_an_endless_loop_in_a_skipped_call_is_kept_by_default() {
     let written = ENDING_LOOPS.map(|(head, body)| format!("{head}{body}i=0;}}"));
@@ -432,7 +449,8 @@ fn a_caching_decoder_with_an_endless_loop_in_a_skipped_call_is_kept_by_default()
         "var z=function(){i=0;};for(var i=0;i<5;i++){z();}",
     ]
     .map(str::to_string);
-    for effect in written.iter().chain(&others) {
+    let hidden = LOOPS_WITH_A_HIDDEN_WRITE.map(str::to_string);
+    for effect in written.iter().chain(&others).chain(&hidden) {
         let source = skipped_loop_source(effect);
         assert!(keeps_the_rotator(&default_lane(&source)), "{effect}");
         assert!(!keeps_the_rotator(&unsafe_lane(&source)), "{effect}");

@@ -1589,8 +1589,12 @@
   without a cache counts as one in the default lane, because it may never end; `--unsafe` assumes that the rotator ends.
   A decoder that caches its results always has loops of its own (base64, RC4). In the default lane a skipped call of such
   a decoder is left out only when every loop it can reach ends by its form: a counter that runs up to a constant or to
-  the length of a string, or one that reads `charAt(i++)` until there is nothing left, where the loop writes neither the
-  counter, the limit nor the string. With any other loop the call is evaluated, and the unit stays when it does not end.
+  the length of a string, or one that reads `charAt(i++)` until there is nothing left. The counter and the limit belong
+  to the function that holds the loop, get their start value once and are not written again but for the counter's own
+  `i++`; a function inside that function that writes a variable of the same name counts as a write, even when the
+  variable is its own. A name counts as a string only when every value written to it is proven to be one (a literal, a
+  `+` with a string, `String(…)`) and no property of it is written, so a parameter does not. With any other loop the call is evaluated, and the unit
+  stays when it does not end.
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,

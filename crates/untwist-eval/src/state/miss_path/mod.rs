@@ -245,7 +245,7 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         return false;
     }
     let helpers = helpers::helpers(function, name);
-    let shared = (!target.loops_assumed_to_end).then(|| ending::written_from_inside(function));
+    let ending_loops = (!target.loops_assumed_to_end).then(|| ending::ending_loops(function));
     let rules = Rules {
         decoder: name,
         machinery: target.machinery,
@@ -254,7 +254,7 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         arrays: &arrays,
         helpers: &helpers,
         gates: &gates,
-        loops: shared.as_ref(),
+        ending_loops: ending_loops.as_ref(),
     };
     tail_proven(function, inner, &rules, sensitive)
 }

@@ -1,3 +1,5 @@
+mod facts;
+
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentOperator, AssignmentTarget, BinaryExpression,
     BindingIdentifier, BindingPattern, CallExpression, Expression, ForStatement, ForStatementInit,
@@ -9,21 +11,12 @@ use oxc_syntax::scope::ScopeFlags;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::visit_js::{walk_js, VisitJs};
 
-use super::own_names;
 use crate::stack;
+use facts::Facts;
 
 const LARGEST_CONSTANT: f64 = 4_294_967_296.0;
 const LENGTH: &str = "length";
 const CHAR_AT: &str = "charAt";
-const TEXT_READS: [&str; 2] = [CHAR_AT, "charCodeAt"];
-
-#[derive(Default)]
-struct LoopUses<'a> {
-    writes: FxHashMap<&'a str, usize>,
-    uses: Vec<(&'a str, Span)>,
-    quiet: FxHashSet<Span>,
-    texts: FxHashSet<&'a str>,
-}
 
 fn named<'e, 'a>(expr: &'e Expression<'a>) -> Option<&'e IdentifierReference<'a>> {
     match expr.without_parentheses() {
@@ -45,48 +38,43 @@ fn method_read<'e, 'a>(
     key_read(call.callee.without_parentheses().as_member_expression()?)
 }
 
-impl<'a> LoopUses<'a> {
-    fn of(it: &ForStatement<'a>) -> Self {
-        let mut uses = Self::default();
-        if let Some(test) = &it.test {
-            uses.visit_expression(test);
+fn written_name<'a>(target: &SimpleAssignmentTarget<'a>) -> Option<&'a str> {
+    match target {
+        SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => Some(id.name.as_str()),
+        other => {
+            let member = other.as_member_expression()?;
+            Some(named(member.object())?.name.as_str())
         }
-        if let Some(update) = &it.update {
-            uses.visit_expression(update);
-        }
-        uses.visit_statement(&it.body);
-        uses
-    }
-
-    fn write(&mut self, name: &'a str) {
-        *self.writes.entry(name).or_default() += 1;
-    }
-
-    fn times_written(&self, name: &str) -> usize {
-        self.writes.get(name).copied().unwrap_or(0)
-    }
-
-    fn is_steady_text(&self, name: &str) -> bool {
-        self.times_written(name) == 0
-            && self.texts.contains(name)
-            && self
-                .uses
-                .iter()
-                .all(|(used, span)| *used != name || self.quiet.contains(span))
     }
 }
 
-impl<'a> VisitJs<'a> for LoopUses<'a> {
+#[derive(Default)]
+struct Writes<'a>(FxHashMap<&'a str, usize>);
+
+impl<'a> Writes<'a> {
+    fn of(visit: impl FnOnce(&mut Self)) -> Self {
+        let mut writes = Self::default();
+        visit(&mut writes);
+        writes
+    }
+
+    fn add(&mut self, name: &'a str) {
+        *self.0.entry(name).or_default() += 1;
+    }
+
+    fn times(&self, name: &str) -> usize {
+        self.0.get(name).copied().unwrap_or(0)
+    }
+}
+
+impl<'a> VisitJs<'a> for Writes<'a> {
     untwist_core::hooks!(
         visit_statement,
         visit_expression,
         visit_assignment_target,
         visit_binding_pattern,
         visit_binding_identifier,
-        visit_simple_assignment_target,
-        visit_identifier_reference,
-        visit_member_expression,
-        visit_call_expression
+        visit_simple_assignment_target
     );
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
@@ -106,42 +94,14 @@ impl<'a> VisitJs<'a> for LoopUses<'a> {
     }
 
     fn visit_binding_identifier(&mut self, it: &BindingIdentifier<'a>) {
-        self.write(it.name.as_str());
+        self.add(it.name.as_str());
     }
 
     fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-        match it {
-            SimpleAssignmentTarget::AssignmentTargetIdentifier(id) => self.write(id.name.as_str()),
-            other => {
-                if let Some(id) = other
-                    .as_member_expression()
-                    .and_then(|member| named(member.object()))
-                {
-                    self.write(id.name.as_str());
-                }
-            }
+        if let Some(name) = written_name(it) {
+            self.add(name);
         }
         walk_js::walk_simple_assignment_target(self, it);
-    }
-
-    fn visit_identifier_reference(&mut self, it: &IdentifierReference<'a>) {
-        self.uses.push((it.name.as_str(), it.span));
-    }
-
-    fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
-        if let Some((id, _)) = key_read(it).filter(|(_, key)| key == LENGTH) {
-            self.quiet.insert(id.span);
-        }
-        walk_js::walk_member_expression(self, it);
-    }
-
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if let Some((id, _)) = method_read(it).filter(|(_, key)| TEXT_READS.contains(&key.as_str()))
-        {
-            self.quiet.insert(id.span);
-            self.texts.insert(id.name.as_str());
-        }
-        walk_js::walk_call_expression(self, it);
     }
 }
 
@@ -222,36 +182,69 @@ fn counted_up<'a>(expr: &Expression<'a>) -> Option<&'a str> {
     }
 }
 
-struct Judge<'l, 'a> {
-    it: &'l ForStatement<'a>,
-    uses: LoopUses<'a>,
-    shared: &'l FxHashSet<&'a str>,
+fn declares(it: &ForStatement<'_>, name: &str) -> bool {
+    match &it.init {
+        Some(ForStatementInit::VariableDeclaration(declaration)) => declaration
+            .declarations
+            .iter()
+            .any(|one| matches!(&one.id, BindingPattern::BindingIdentifier(id) if id.name == name)),
+        _ => false,
+    }
 }
 
-impl<'a> Judge<'_, 'a> {
+struct Judge<'l, 'a> {
+    it: &'l ForStatement<'a>,
+    begun: Writes<'a>,
+    turned: Writes<'a>,
+    facts: &'l Facts<'a>,
+}
+
+impl<'l, 'a> Judge<'l, 'a> {
+    fn new(it: &'l ForStatement<'a>, facts: &'l Facts<'a>) -> Self {
+        Self {
+            it,
+            begun: Writes::of(|writes| {
+                if let Some(init) = &it.init {
+                    writes.visit_for_statement_init(init);
+                }
+            }),
+            turned: Writes::of(|writes| {
+                if let Some(test) = &it.test {
+                    writes.visit_expression(test);
+                }
+                if let Some(update) = &it.update {
+                    writes.visit_expression(update);
+                }
+                writes.visit_statement(&it.body);
+            }),
+            facts,
+        }
+    }
+
+    fn starts_once(&self, name: &str, fits: impl FnOnce(&Expression<'a>) -> bool) -> bool {
+        self.begun.times(name) == 1
+            && (declares(self.it, name) || self.facts.owns(name))
+            && !self.facts.is_written_inside(name)
+            && start(self.it, name).is_some_and(fits)
+    }
+
     fn is_counter(&self, name: &str) -> bool {
-        self.uses.times_written(name) == 1
-            && !self.shared.contains(name)
-            && start(self.it, name).is_some_and(is_constant)
+        self.turned.times(name) == 1 && self.starts_once(name, is_constant)
     }
 
     fn is_text(&self, name: &str) -> bool {
-        !self.shared.contains(name) && self.uses.is_steady_text(name)
+        self.turned.times(name) == 0 && self.facts.is_text(name)
     }
 
     fn is_limit(&self, limit: &Expression<'a>) -> bool {
         let fixed = |expr: &Expression<'a>| {
             is_constant(expr) || length_owner(expr).is_some_and(|text| self.is_text(text))
         };
-        let kept = || {
-            named(limit).is_some_and(|id| {
+        fixed(limit)
+            || named(limit).is_some_and(|id| {
                 let name = id.name.as_str();
-                self.uses.times_written(name) == 0
-                    && !self.shared.contains(name)
-                    && start(self.it, name).is_some_and(fixed)
+                self.turned.times(name) == 0 && self.starts_once(name, fixed)
             })
-        };
-        fixed(limit) || kept()
     }
 
     fn counts_to_a_limit(&self, test: &BinaryExpression<'a>) -> bool {
@@ -284,46 +277,45 @@ impl<'a> Judge<'_, 'a> {
                 .and_then(counted_up)
                 .is_some_and(|name| self.is_counter(name))
     }
-}
 
-pub(super) fn ends<'a>(it: &ForStatement<'a>, shared: &FxHashSet<&'a str>) -> bool {
-    let judge = Judge {
-        it,
-        uses: LoopUses::of(it),
-        shared,
-    };
-    match it.test.as_ref().map(Expression::without_parentheses) {
-        Some(Expression::BinaryExpression(test)) => judge.counts_to_a_limit(test),
-        Some(Expression::AssignmentExpression(test)) => {
-            test.operator == AssignmentOperator::Assign
-                && matches!(test.left, AssignmentTarget::AssignmentTargetIdentifier(_))
-                && judge.reads_a_text_to_its_end(&test.right)
+    fn ends(&self) -> bool {
+        match self.it.test.as_ref().map(Expression::without_parentheses) {
+            Some(Expression::BinaryExpression(test)) => self.counts_to_a_limit(test),
+            Some(Expression::AssignmentExpression(test)) => {
+                test.operator == AssignmentOperator::Assign
+                    && matches!(test.left, AssignmentTarget::AssignmentTargetIdentifier(_))
+                    && self.reads_a_text_to_its_end(&test.right)
+            }
+            _ => false,
         }
-        _ => false,
     }
 }
 
 #[derive(Default)]
-struct Shared<'a> {
-    own: Vec<FxHashSet<&'a str>>,
-    names: FxHashSet<&'a str>,
+struct Loops<'a> {
+    within: Vec<Facts<'a>>,
+    ending: FxHashSet<Span>,
 }
 
-impl<'a> Shared<'a> {
-    fn write(&mut self, name: &'a str) {
-        if !self.own.last().is_some_and(|own| own.contains(name)) {
-            self.names.insert(name);
+impl<'a> Loops<'a> {
+    fn judge(&mut self, it: &ForStatement<'a>) {
+        let ends = self
+            .within
+            .last()
+            .is_some_and(|facts| Judge::new(it, facts).ends());
+        if ends {
+            self.ending.insert(it.span);
         }
     }
 }
 
-impl<'a> VisitJs<'a> for Shared<'a> {
+impl<'a> VisitJs<'a> for Loops<'a> {
     untwist_core::hooks!(
         visit_statement,
         visit_expression,
         visit_assignment_target,
         visit_binding_pattern,
-        visit_simple_assignment_target,
+        visit_for_statement,
         visit_function,
         visit_arrow_function_expression
     );
@@ -344,53 +336,48 @@ impl<'a> VisitJs<'a> for Shared<'a> {
         stack::maybe_grow_dyn(&mut || walk_js::walk_binding_pattern(self, it));
     }
 
-    fn visit_simple_assignment_target(&mut self, it: &SimpleAssignmentTarget<'a>) {
-        if let SimpleAssignmentTarget::AssignmentTargetIdentifier(id) = it {
-            self.write(id.name.as_str());
-        }
-        walk_js::walk_simple_assignment_target(self, it);
+    fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+        self.judge(it);
+        walk_js::walk_for_statement(self, it);
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        self.own.push(own_names(it));
+        self.within.push(Facts::of_function(it));
         walk_js::walk_function(self, it, flags);
-        self.own.pop();
+        self.within.pop();
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.own.push(FxHashSet::default());
+        self.within.push(Facts::of_arrow(it));
         walk_js::walk_arrow_function_expression(self, it);
-        self.own.pop();
+        self.within.pop();
     }
 }
 
-pub(super) fn written_from_inside<'a>(function: &Function<'a>) -> FxHashSet<&'a str> {
-    let mut shared = Shared::default();
-    shared.visit_function(function, ScopeFlags::Function);
-    shared.names
+pub(super) fn ending_loops(function: &Function<'_>) -> FxHashSet<Span> {
+    let mut loops = Loops::default();
+    loops.visit_function(function, ScopeFlags::Function);
+    loops.ending
 }
 
 #[cfg(test)]
 mod tests {
     use oxc_allocator::Allocator;
-    use oxc_ast::ast::{ForStatement, Function, Statement};
-    use oxc_span::SourceType;
+    use oxc_ast::ast::{ForStatement, Statement};
+    use oxc_span::{SourceType, Span};
     use oxc_syntax::scope::ScopeFlags;
     use untwist_core::parse::parse_with;
     use untwist_core::visit_js::{walk_js, VisitJs};
 
-    use super::{ends, written_from_inside};
+    use super::ending_loops;
 
-    struct All<'s, 'a> {
-        shared: &'s rustc_hash::FxHashSet<&'a str>,
-        judged: Vec<bool>,
-    }
+    struct All(Vec<Span>);
 
-    impl<'a> VisitJs<'a> for All<'_, 'a> {
+    impl<'a> VisitJs<'a> for All {
         untwist_core::hooks!(visit_for_statement);
 
         fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
-            self.judged.push(ends(it, self.shared));
+            self.0.push(it.span);
             walk_js::walk_for_statement(self, it);
         }
     }
@@ -403,14 +390,10 @@ mod tests {
         let Some(Statement::FunctionDeclaration(function)) = parsed.program.body.first() else {
             panic!("{body}");
         };
-        let function: &Function<'_> = function;
-        let shared = written_from_inside(function);
-        let mut all = All {
-            shared: &shared,
-            judged: Vec::new(),
-        };
+        let mut all = All(Vec::new());
         all.visit_function(function, ScopeFlags::Function);
-        !all.judged.is_empty() && all.judged.iter().all(|ended| *ended)
+        let ending = ending_loops(function);
+        !all.0.is_empty() && all.0.iter().all(|span| ending.contains(span))
     }
 
     #[test]
@@ -418,11 +401,74 @@ mod tests {
         for body in [
             "for (i = 0x0; i < 0x100; i++) { t[i] = i; }",
             "for (i = 0; i < 0x1 * 0x200 + -0x100; ++i) { t[i] = k.charCodeAt(i % k['length']); }",
-            "for (let q = 0; q < s['length']; q++) { i = (i + 1) % 256; r += s['charCodeAt'](q); }",
-            "for (let q = 0, m = s.length; q < m; q++) { r += '%' + s.charCodeAt(q); }",
-            "for (let q = 0, c, b, m = 0; b = s['charAt'](m++); ~b && (c = q % 4 ? c * 64 + b : b, q++ % 4) ? r += c : 0) { b = k.indexOf(b); }",
+            "for (let q = 0; q < 9; q++) { let z = () => q; }",
+            "for (var q = 0, m = 9; q < m; q++) { r += m; }",
+            "var u = 'abc'; for (i = 0; i < u.length; i++) { r += u.charCodeAt(i); }",
+            "var u = 'abc'; for (let q = 0, m = u.length; q < m; q++) { r += '%' + u.charCodeAt(q); }",
+            "var u = String(s).replace(/=+$/, ''); for (let q = 0, c; c = u.charAt(q++); ) { r += c; }",
+            "for (i = 0; i < 9; i++) { r += i; } for (i = 0; i < r.length; i++) {}",
+            "var u; for (i = 0; i < 9; i++) {} var g = function () { var w = 'ab'; for (var e = 0; e < w.length; e++) {} };",
+            "var u = r + s, v = u.slice(1); for (i = 0; i < v.length; i++) {}",
         ] {
             assert!(all_end(body), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_text_that_is_not_proven_a_string_does_not_end_a_loop() {
+        for body in [
+            "for (i = 0; i < s.length; i++) { s.charAt(i); }",
+            "for (i = 0; c = s.charAt(i++); ) {}",
+            "var u = k; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u; u = 'a'; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; u = k; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; u++; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; u -= 1; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; [u] = k; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; var g = function () { u = k; }; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; var g = function () { var u = 'b'; }; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; u.charAt = g; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = 'a'; var g = function () { u.length = 9; }; for (i = 0; i < u.length; i++) {}",
+            "var u = ['a']; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = function () {}; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = new String('a'); for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = v, v = u; for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = k.slice(1); for (i = 0; c = u.charAt(i++); ) {}",
+            "var u = k + s; for (i = 0; c = u.charAt(i++); ) {}",
+            "for (i = 0; c = w.charAt(i++); ) {}",
+            "w = 'a'; for (i = 0; c = w.charAt(i++); ) {}",
+            "var u = 'a'; for (i = 0; i < u.length; i++) { u += 'b'; }",
+            "var u = 'a'; for (i = 0; c = u.charAt(i++); ) { u += c; }",
+        ] {
+            assert!(!all_end(body), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_second_write_to_the_counter_or_the_limit_does_not_end_a_loop() {
+        for body in [
+            "for (var q = 0, w = (q = -1 / 0); q < 9; q++) {}",
+            "for (var q = 0, w = [q = -1 / 0]; q < 9; q++) {}",
+            "for (let q = 0, w = (q = -1 / 0); q < 9; q++) {}",
+            "for (i = 0, j = (i = -1 / 0); i < 9; i++) {}",
+            "for (var q = 0, m = 9, w = (m = 1 / 0); q < m; q++) {}",
+            "for (i = 0; i < 9; i++) { g(); } function g() { { let i; } i = 0; }",
+            "for (i = 0; i < 9; i++) { g(); } function g() { { const i = 5; } i = 0; }",
+            "for (i = 0; i < 9; i++) { g(); } function g() { try { g(); } catch (i) {} i = 0; }",
+            "for (i = 0; i < 9; i++) { g(); } function g() { for (let i = 0; i < 1; i++) {} i = 0; }",
+            "for (i = 0; i < 9; i++) { g(); } function g() { var i = 0; }",
+            "for (i = 0; i < 9; i++) { new K(); } class K { x = (i = 0); }",
+            "for (i = 0, n = 9; i < n; i++) { g(); } function g() { { let n; } n++; }",
+            "var g = function () { for (i = 0; i < 9; i++) { h(); } }; function h() { i = 0; }",
+            "for (s = 0; s < 9; s++) {}",
+            "for (i = 0, n = 9; i < n; i++) { n++; }",
+            "var u = 'a'; for (i = 0, n = u.length; i < n; i++) { n++; }",
+            "var u = 'a'; for (i = 0; c = u.charAt(i++); ) { i = 0; }",
+            "var u = 'a'; for (i = 0; c = u.charAt(i++); ) { g(); } function g() { i = 0; }",
+            "var u = 'a'; for (i = 0; c = u.charAt(i); ) {}",
+            "var u = 'a'; for (i = 0; c = u.indexOf(i++); ) {}",
+        ] {
+            assert!(!all_end(body), "{body}");
         }
     }
 
