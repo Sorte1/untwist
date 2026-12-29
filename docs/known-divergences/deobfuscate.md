@@ -731,10 +731,12 @@
   class expression, and any call, `new`, tagged template, dynamic `import`, `await` or `yield`
   anywhere inside the value. The reference deobfuscator refuses nothing on this path, so
   `try { var o = {}; o.a = 1; o.b = missing; } catch (e) { use(o.a); }` loses `o.a` there.
-  A binding that is written anywhere else is folded only when the run cannot be interrupted: its
-  values are the ones above, every key is a name or a number written out, none is `__proto__` or a
-  name `Object.prototype` has, the binding is no top-level `var`, and the program never spells
-  `defineProperty`, `defineProperties`, `__defineGetter__` or `__defineSetter__`.
+  A binding that is also written somewhere other than behind such a run keeps its assignments in
+  the default lane: a setter or a read-only key on `Object.prototype` would make an assignment do
+  something else than the literal, and no check of the program rules that out. `--unsafe` folds
+  it on its premise that built-in prototypes are not patched, when the values are the ones above,
+  every key is a name or a number written out, none is `__proto__` or a name a fresh
+  `Object.prototype` has, and the binding is no top-level `var`.
   One proof lets member reads and arithmetic in: when nothing but the run itself can name the
   object, a throw leaves the function with the object dead and code a getter or `valueOf` runs
   has no way to reach it. The object must be a `let` or `const` of a function body or of a block

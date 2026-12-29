@@ -61,7 +61,9 @@ function a pass moves keeps the name it had.
 [`docs/known-divergences/rename.md`](known-divergences/rename.md) has the details.
 
 The **unsafe lane** (`--unsafe`) makes the assumptions webcrack makes: built-in objects are not
-patched, even when the program visibly patches one, a direct `eval` declares, reads and writes no
+patched, even when the program visibly patches one (so `let o = {}; o.a = 1;` becomes `let o = { a: 1 };`
+also when `o` is written again elsewhere: no setter or read-only key on `Object.prototype` can be in
+the way), a direct `eval` declares, reads and writes no
 local variable (the lexical passes still refuse a program whose `eval` may), a built-in prototype that
 the program reaches through a value it reads (`[].__proto__`, `o[key]`, `Reflect.getPrototypeOf(x)`)
 is not patched through that value, no code observes a classic script's top-level `var` or
