@@ -535,6 +535,7 @@ impl Pipeline {
             let sem = self.stage("prepare", &prepare_ctors(), site, sem);
             return (sem, PreparedSlot::default());
         }
+        let _memos = untwist_core::pass::memo::open(site.program);
         let started = self.begin("prepare");
         let mut ctors: Vec<PassCtor<'a>> = untwist_deobfuscate::prepare_ctors();
         ctors.extend(prepare_ctors());

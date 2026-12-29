@@ -1,12 +1,15 @@
+use std::ops::Range;
+
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs};
+use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::{GetSpan, Span};
-use oxc_syntax::scope::ScopeFlags;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 
+use super::dispatcher::{self, Lists};
 use super::integrity_guard::{guard, Guard};
+use super::scan::Scan;
 use super::source_index::{Chains, Starts};
 use super::source_locks::{
     symbol_of, text_key, text_read_by_call, text_read_by_hidden_key, text_read_by_new,
@@ -23,7 +26,7 @@ struct FunctionFact {
 struct CallFact {
     span: Span,
     callee: SymbolId,
-    arguments: Vec<(usize, SymbolId)>,
+    arguments: Range<usize>,
 }
 
 struct CallSite {
@@ -62,6 +65,7 @@ pub(super) struct Facts<'s, 'a> {
     texts_read: Vec<SymbolId>,
     hidden_reads: Vec<SymbolId>,
     calls: Vec<CallFact>,
+    arguments: Vec<(usize, SymbolId)>,
     sites: Vec<CallSite>,
     code_unit_reads: Vec<u32>,
     guards: Vec<Guard>,
@@ -77,13 +81,15 @@ fn function_span(expr: &Expression<'_>) -> Option<Span> {
     }
 }
 
-fn argument_symbols(arguments: &[Argument<'_>], scoping: &Scoping) -> Vec<(usize, SymbolId)> {
+fn argument_symbols<'c>(
+    arguments: &'c [Argument<'_>],
+    scoping: &'c Scoping,
+) -> impl Iterator<Item = (usize, SymbolId)> + 'c {
     arguments
         .iter()
         .take_while(|argument| !matches!(argument, Argument::SpreadElement(_)))
         .enumerate()
         .filter_map(|(at, argument)| Some((at, symbol_of(argument.as_expression()?, scoping)?)))
-        .collect()
 }
 
 pub(super) fn holder_of<'a>(
@@ -106,8 +112,9 @@ pub(super) fn holder_of<'a>(
 }
 
 impl<'s, 'a> Facts<'s, 'a> {
-    pub(super) fn of(program: &Program<'a>, scoping: &'s Scoping) -> Self {
-        let mut facts = Self {
+    #[inline(never)]
+    pub(super) fn of(program: &Program<'a>, scoping: &'s Scoping) -> Option<Self> {
+        let facts = Self {
             scoping,
             functions: Vec::new(),
             open: Vec::new(),
@@ -119,16 +126,26 @@ impl<'s, 'a> Facts<'s, 'a> {
             texts_read: Vec::new(),
             hidden_reads: Vec::new(),
             calls: Vec::new(),
+            arguments: Vec::new(),
             sites: Vec::new(),
             code_unit_reads: Vec::new(),
             guards: Vec::new(),
             values: Vec::new(),
             hash_calls: Vec::new(),
         };
-        FactScan { facts: &mut facts }.visit_program(program);
-        facts
+        let lists = dispatcher::is_hinted(program).then(|| Lists::new(scoping));
+        let mut scan = Scan {
+            facts: Some(facts),
+            lists,
+        };
+        scan.visit_program(program);
+        if scan.lists.is_some_and(|lists| lists.is_empty()) {
+            dispatcher::remember_none(program);
+        }
+        scan.facts
     }
 
+    #[inline(never)]
     pub(super) fn stored_hashes(&self, source: &str) -> Vec<StoredHash> {
         self.guards
             .iter()
@@ -144,11 +161,13 @@ impl<'s, 'a> Facts<'s, 'a> {
             .collect()
     }
 
-    pub(super) fn may_hide_a_read(&self) -> bool {
-        self.hidden_reads
-            .iter()
-            .any(|symbol| self.is_bound[symbol.index()])
-            || !self.reading_calls(&self.hidden_reads).is_empty()
+    pub(super) fn may_hide_a_read(&mut self) -> bool {
+        let calls = self.reading_calls(&self.hidden_reads);
+        if calls.is_empty() {
+            return false;
+        }
+        self.spread_hashing();
+        calls.iter().any(|(callee, _)| self.hashing(*callee))
     }
 
     pub(super) fn with_hash_calls(mut self) -> Option<Self> {
@@ -174,7 +193,73 @@ impl<'s, 'a> Facts<'s, 'a> {
         self.functions[index].span
     }
 
-    fn enter(&mut self, span: Span, params: &FormalParameters<'_>) {
+    pub(super) fn enter_function(&mut self, it: &Function<'_>) {
+        self.enter(it.span, &it.params);
+        if let Some(symbol) = it.id.as_ref().and_then(|id| id.symbol_id.get()) {
+            self.bind(symbol, self.functions.len() - 1);
+        }
+        self.guards.extend(guard(it, self.scoping));
+    }
+
+    pub(super) fn leave(&mut self) {
+        self.open.pop();
+    }
+
+    pub(super) fn declared(&mut self, it: &VariableDeclarator<'a>) {
+        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
+            self.name(id.symbol_id.get().map(Holder::Symbol), init);
+        }
+    }
+
+    pub(super) fn assigned(&mut self, it: &AssignmentExpression<'a>) {
+        self.name(holder_of(&it.left, self.scoping), &it.right);
+    }
+
+    pub(super) fn member(&mut self, it: &MemberExpression<'_>) {
+        if reads_code_units(it) {
+            self.code_unit_reads.push(it.span().start);
+            if let Some(owner) = self.open.last().copied() {
+                self.mark_hashing(owner);
+            }
+        }
+    }
+
+    pub(super) fn called(&mut self, it: &CallExpression<'_>) {
+        let scoping = self.scoping;
+        match symbol_of(&it.callee, scoping) {
+            Some(callee) => self.call(it, callee),
+            None => {
+                self.texts_read.extend(text_read_by_call(it, scoping));
+                self.hidden_reads
+                    .extend(text_read_by_hidden_key(it, scoping));
+            }
+        }
+    }
+
+    pub(super) fn constructed(&mut self, it: &NewExpression<'_>) {
+        self.texts_read.extend(text_read_by_new(it, self.scoping));
+    }
+
+    pub(super) fn combined(&mut self, it: &BinaryExpression<'_>) {
+        self.texts_read.extend(text_read_by_sum(it, self.scoping));
+        if it.operator.is_equality() {
+            self.compared(it.span);
+        }
+    }
+
+    pub(super) fn templated(&mut self, it: &TemplateLiteral<'_>) {
+        self.texts_read
+            .extend(texts_read_by_template(it, self.scoping));
+    }
+
+    pub(super) fn switched(&mut self, it: &SwitchStatement<'_>) {
+        self.compared(it.discriminant.span());
+        for test in it.cases.iter().filter_map(|case| case.test.as_ref()) {
+            self.compared(test.span());
+        }
+    }
+
+    pub(super) fn enter(&mut self, span: Span, params: &FormalParameters<'_>) {
         let index = self.functions.len();
         let named = self.naming.take_if(|(_, named)| *named == span);
         for (position, param) in params.items.iter().enumerate() {
@@ -220,7 +305,10 @@ impl<'s, 'a> Facts<'s, 'a> {
             owner: self.open.last().copied(),
             start: it.span.start,
         });
-        let arguments = argument_symbols(&it.arguments, self.scoping);
+        let from = self.arguments.len();
+        self.arguments
+            .extend(argument_symbols(&it.arguments, self.scoping));
+        let arguments = from..self.arguments.len();
         if !arguments.is_empty() {
             self.calls.push(CallFact {
                 span: it.span,
@@ -251,6 +339,7 @@ impl<'s, 'a> Facts<'s, 'a> {
             .is_some_and(|bound| bound.iter().any(|index| self.functions[*index].hashes))
     }
 
+    #[inline(never)]
     fn spread_hashing(&mut self) {
         let callers = Chains::of(
             self.scoping.symbols_len(),
@@ -277,6 +366,11 @@ impl<'s, 'a> Facts<'s, 'a> {
         bound.find(|function| read.contains(&(*function, at)))
     }
 
+    fn arguments_of(&self, call: &CallFact) -> &[(usize, SymbolId)] {
+        &self.arguments[call.arguments.clone()]
+    }
+
+    #[inline(never)]
     fn params_read(&self, texts_read: &[SymbolId]) -> FxHashSet<(usize, usize)> {
         let mut read: FxHashSet<(usize, usize)> = texts_read
             .iter()
@@ -290,7 +384,7 @@ impl<'s, 'a> Facts<'s, 'a> {
             .iter()
             .filter(|call| self.is_bound[call.callee.index()])
             .flat_map(|call| {
-                call.arguments.iter().filter_map(|(at, symbol)| {
+                self.arguments_of(call).iter().filter_map(|(at, symbol)| {
                     Some((self.params[symbol.index()]?, call.callee, *at))
                 })
             })
@@ -308,6 +402,7 @@ impl<'s, 'a> Facts<'s, 'a> {
         read
     }
 
+    #[inline(never)]
     fn reading_calls(&self, texts_read: &[SymbolId]) -> Vec<(SymbolId, HashCall)> {
         let read = self.params_read(texts_read);
         if read.is_empty() {
@@ -316,7 +411,7 @@ impl<'s, 'a> Facts<'s, 'a> {
         self.calls
             .iter()
             .flat_map(|call| {
-                call.arguments
+                self.arguments_of(call)
                     .iter()
                     .filter(|(_, target)| self.is_bound[target.index()])
                     .filter_map(|(at, target)| {
@@ -332,6 +427,7 @@ impl<'s, 'a> Facts<'s, 'a> {
             .collect()
     }
 
+    #[inline(never)]
     pub(super) fn hash_starts(&self) -> Starts {
         let hashing: FxHashSet<SymbolId> = self
             .bound
@@ -350,10 +446,6 @@ impl<'s, 'a> Facts<'s, 'a> {
     }
 }
 
-struct FactScan<'f, 's, 'a> {
-    facts: &'f mut Facts<'s, 'a>,
-}
-
 fn reads_code_units(it: &MemberExpression<'_>) -> bool {
     match it {
         MemberExpression::StaticMemberExpression(m) => {
@@ -363,92 +455,5 @@ fn reads_code_units(it: &MemberExpression<'_>) -> bool {
             !m.optional && text_key(&m.expression).is_some_and(|key| CODE_UNIT_READS.contains(&key))
         }
         MemberExpression::PrivateFieldExpression(_) => false,
-    }
-}
-
-impl<'a> VisitJs<'a> for FactScan<'_, '_, 'a> {
-    fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
-        self.facts.enter(it.span, &it.params);
-        if let Some(symbol) = it.id.as_ref().and_then(|id| id.symbol_id.get()) {
-            self.facts.bind(symbol, self.facts.functions.len() - 1);
-        }
-        let guard = guard(it, self.facts.scoping);
-        self.facts.guards.extend(guard);
-        walk_js::walk_function(self, it, flags);
-        self.facts.open.pop();
-    }
-
-    fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
-        self.facts.enter(it.span, &it.params);
-        walk_js::walk_arrow_function_expression(self, it);
-        self.facts.open.pop();
-    }
-
-    fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            self.facts
-                .name(id.symbol_id.get().map(Holder::Symbol), init);
-        }
-        walk_js::walk_variable_declarator(self, it);
-    }
-
-    fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
-        let holder = holder_of(&it.left, self.facts.scoping);
-        walk_js::walk_assignment_target(self, &it.left);
-        self.facts.name(holder, &it.right);
-        self.visit_expression(&it.right);
-    }
-
-    fn visit_member_expression(&mut self, it: &MemberExpression<'a>) {
-        if reads_code_units(it) {
-            self.facts.code_unit_reads.push(it.span().start);
-            if let Some(owner) = self.facts.open.last().copied() {
-                self.facts.mark_hashing(owner);
-            }
-        }
-        walk_js::walk_member_expression(self, it);
-    }
-
-    fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        let scoping = self.facts.scoping;
-        match symbol_of(&it.callee, scoping) {
-            Some(callee) => self.facts.call(it, callee),
-            None => {
-                self.facts.texts_read.extend(text_read_by_call(it, scoping));
-                self.facts
-                    .hidden_reads
-                    .extend(text_read_by_hidden_key(it, scoping));
-            }
-        }
-        walk_js::walk_call_expression(self, it);
-    }
-
-    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
-        let read = text_read_by_new(it, self.facts.scoping);
-        self.facts.texts_read.extend(read);
-        walk_js::walk_new_expression(self, it);
-    }
-
-    fn visit_binary_expression(&mut self, it: &BinaryExpression<'a>) {
-        let read = text_read_by_sum(it, self.facts.scoping);
-        self.facts.texts_read.extend(read);
-        if it.operator.is_equality() {
-            self.facts.compared(it.span);
-        }
-        walk_js::walk_binary_expression(self, it);
-    }
-
-    fn visit_template_literal(&mut self, it: &TemplateLiteral<'a>) {
-        let read = texts_read_by_template(it, self.facts.scoping);
-        self.facts.texts_read.extend(read);
-        walk_js::walk_template_literal(self, it);
-    }
-
-    fn visit_switch_statement(&mut self, it: &SwitchStatement<'a>) {
-        self.facts.compared(it.discriminant.span());
-        for test in it.cases.iter().filter_map(|case| case.test.as_ref()) {
-            self.facts.compared(test.span());
-        }
-        walk_js::walk_switch_statement(self, it);
     }
 }

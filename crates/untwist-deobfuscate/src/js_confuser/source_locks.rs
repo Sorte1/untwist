@@ -1,9 +1,9 @@
 use oxc_ast::ast::*;
-use oxc_ast_visit::VisitJs;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::BinaryOperator;
 use oxc_syntax::symbol::SymbolId;
+use untwist_core::visit_js::VisitJs;
 
 use super::source_facts::Facts;
 use super::source_flow::{a_hash_reaches_a_text, Flow};
@@ -155,7 +155,9 @@ pub(super) fn source_locks(program: &Program<'_>, scoping: &Scoping) -> SourceLo
     if !mentions_hashing(program.source_text) {
         return SourceLocks::default();
     }
-    let facts = Facts::of(program, scoping);
+    let Some(mut facts) = Facts::of(program, scoping) else {
+        return SourceLocks::default();
+    };
     SourceLocks {
         stored: facts.stored_hashes(program.source_text),
         may_hide_a_read: facts.may_hide_a_read(),
@@ -166,6 +168,7 @@ pub(super) fn source_locks(program: &Program<'_>, scoping: &Scoping) -> SourceLo
     }
 }
 
+#[inline(never)]
 fn traced_locks(program: &Program<'_>, facts: &Facts<'_, '_>) -> Vec<SourceLock> {
     if facts.hash_calls.is_empty() && !a_hash_reaches_a_text(program, facts) {
         return Vec::new();

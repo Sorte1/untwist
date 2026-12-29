@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use oxc_allocator::GetAllocator;
 use oxc_ast::ast::*;
@@ -238,56 +238,66 @@ struct CheckedText {
     test: Span,
     text: String,
     verbatim: bool,
+    decoded: bool,
 }
 
-impl CheckedText {
-    fn judged_against(self, input: &str) -> Self {
-        let stripped = without_sensitive(input);
-        let read = if self.verbatim { input } else { &stripped };
-        match read.contains(self.text.as_str()) {
-            true => self,
-            false => Self {
-                text: NEVER_PRINTED.to_string(),
-                verbatim: false,
-                ..self
-            },
+struct Texts<'t> {
+    whole: &'t str,
+    stripped: String,
+}
+
+impl<'t> Texts<'t> {
+    fn of(whole: &'t str) -> Self {
+        Self {
+            whole,
+            stripped: without_sensitive(whole),
         }
+    }
+
+    fn hold(&self, checked: &CheckedText) -> bool {
+        let text = match checked.verbatim {
+            true => self.whole,
+            false => &self.stripped,
+        };
+        text.contains(checked.text.as_str())
     }
 }
 
 thread_local! {
     static KEPT_TEXTS: RefCell<Vec<CheckedText>> = const { RefCell::new(Vec::new()) };
-    static HIDDEN_READ: RefCell<Option<String>> = const { RefCell::new(None) };
+    static HIDDEN_READ: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn integrity_text_changed(output: &str) -> bool {
+pub fn integrity_text_changed(input: &str, output: &str) -> bool {
     KEPT_TEXTS.with(|kept| {
         let kept = kept.borrow();
         if kept.is_empty() {
             return false;
         }
-        let stripped = without_sensitive(output);
-        kept.iter().any(|checked| {
-            let printed = if checked.verbatim { output } else { &stripped };
-            !printed.contains(checked.text.as_str())
-        })
+        let output = Texts::of(output);
+        let input = Texts::of(input);
+        kept.iter()
+            .any(|checked| !output.hold(checked) || (checked.decoded && !input.hold(checked)))
     })
 }
 
 pub fn look_after_decoding(program: &Program<'_>, scoping: &Scoping) {
-    let Some(input) = HIDDEN_READ.with(|hidden| hidden.borrow_mut().take()) else {
+    if !HIDDEN_READ.with(Cell::take) {
         return;
-    };
+    }
     let locks = source_locks(program, scoping).traced;
     let checked = traced_texts(program.source_text, locks)
         .into_iter()
-        .map(|checked| checked.judged_against(&input))
+        .map(|checked| CheckedText {
+            decoded: true,
+            ..checked
+        })
         .collect();
     keep_checked_texts(checked);
 }
 
 pub fn forget_kept_integrity() {
-    HIDDEN_READ.with(|hidden| drop(hidden.borrow_mut().take()));
+    HIDDEN_READ.with(|hidden| hidden.set(false));
     KEPT_TEXTS.with(|kept| drop(std::mem::take(&mut *kept.borrow_mut())));
 }
 
@@ -313,6 +323,7 @@ fn unlisted_targets(program: &Program<'_>, scoping: &Scoping, found: &[Guard]) -
                 None => NEVER_PRINTED.to_string(),
             },
             verbatim: false,
+            decoded: false,
         })
         .collect()
 }
@@ -336,6 +347,7 @@ fn traced_texts(source: &str, locks: Vec<SourceLock>) -> Vec<CheckedText> {
                     false => text_of(source, lock.checked).to_string(),
                 },
                 verbatim: !strips,
+                decoded: false,
             }
         })
         .collect()
@@ -348,6 +360,7 @@ fn stored_texts(source: &str, stored: &[StoredHash]) -> Vec<CheckedText> {
             test: stored.test,
             text: hashed(source, stored.checked),
             verbatim: false,
+            decoded: false,
         })
         .collect()
 }
@@ -516,11 +529,7 @@ impl RemoveIntegrity {
             may_hide_a_read,
         } = source_locks(program, cx.scoping());
         if may_hide_a_read {
-            HIDDEN_READ.with(|hidden| {
-                hidden
-                    .borrow_mut()
-                    .get_or_insert_with(|| source.to_string());
-            });
+            HIDDEN_READ.with(|hidden| hidden.set(true));
         }
         let mut checked = traced_texts(source, traced);
         checked.extend(stored_texts(source, &stored));

@@ -6,12 +6,13 @@ mod sites;
 
 use oxc_allocator::{CloneIn, GetAllocator};
 use oxc_ast::ast::*;
-use oxc_ast_visit::{walk_js, VisitJs, VisitMut};
+use oxc_ast_visit::{VisitJs, VisitMut};
 use oxc_semantic::Scoping;
 use oxc_syntax::reference::ReferenceId;
 use oxc_syntax::scope::ScopeId;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
+use untwist_core::pass::memo::{self, Recall};
 use untwist_core::pass::{Cx, Interest, Pass};
 use untwist_core::semantic::builtins::Reliance;
 use untwist_core::semantic::{
@@ -22,11 +23,13 @@ use self::rewrite::{Restore, Rewrite, StmtKey};
 use self::shape::{member, Anchor, Ctx, Key, Machine};
 use self::sites::{Kind, Sites};
 use super::refs::{names_observed, scan, shared_elsewhere, unpatched_outside, Refs, FUNCTION_KEYS};
+use super::scan::Scan;
 use crate::calls::agnostic::{global_reach, ReachWatch};
 
 pub const PASS: &str = "inline-js-confuser-dispatcher";
 
 const HINT: &str = "apply";
+const NONE_MEMO: &str = "js-confuser-no-dispatcher";
 
 static RELIED_ON: Reliance = Reliance {
     roots: &["Object", "Array", "Function", "Symbol"],
@@ -56,7 +59,7 @@ pub(super) struct Extra {
     pub(super) payload: Vec<ReferenceId>,
 }
 
-struct Lists<'s> {
+pub(super) struct Lists<'s> {
     cx: Ctx<'s>,
     found: Vec<Candidate>,
     stubs: FxHashSet<SymbolId>,
@@ -138,8 +141,20 @@ fn runs_no_code(statement: &Statement<'_>) -> bool {
     }
 }
 
-impl Lists<'_> {
-    fn list(&mut self, statements: &[Statement<'_>], top: bool) {
+impl<'s> Lists<'s> {
+    pub(super) fn new(scoping: &'s Scoping) -> Self {
+        Self {
+            cx: Ctx { scoping },
+            found: Vec::new(),
+            stubs: FxHashSet::default(),
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    pub(super) fn list(&mut self, statements: &[Statement<'_>], top: bool) {
         self.stubs.extend(statements.iter().filter_map(stub_symbol));
         for statement in statements {
             let Some(machine) = shape::dispatcher(&self.cx, statement) else {
@@ -154,18 +169,6 @@ impl Lists<'_> {
                 });
             }
         }
-    }
-}
-
-impl<'a> VisitJs<'a> for Lists<'_> {
-    fn visit_program(&mut self, it: &Program<'a>) {
-        self.list(&it.body, true);
-        walk_js::walk_program(self, it);
-    }
-
-    fn visit_function_body(&mut self, it: &FunctionBody<'a>) {
-        self.list(&it.statements, false);
-        walk_js::walk_function_body(self, it);
     }
 }
 
@@ -316,20 +319,36 @@ struct Analysis {
     notes: Vec<String>,
 }
 
+pub(super) fn is_hinted(program: &Program<'_>) -> bool {
+    !has_module_syntax(program) && untwist_core::text::contains(program.source_text, HINT)
+}
+
+pub(super) fn remember_none(program: &Program<'_>) {
+    if let Some(key) = memo::current(program) {
+        memo::keep(NONE_MEMO, key, program, ());
+    }
+}
+
+fn is_known_to_have_none(program: &Program<'_>) -> bool {
+    matches!(memo::recall::<()>(NONE_MEMO, program), Recall::Hit(()))
+}
+
 fn analyse(program: &Program<'_>, scoping: &Scoping) -> Analysis {
     let mut analysis = Analysis {
         planned: Vec::new(),
         notes: Vec::new(),
     };
-    if has_module_syntax(program) || !untwist_core::text::contains(program.source_text, HINT) {
+    if !is_hinted(program) || is_known_to_have_none(program) {
         return analysis;
     }
-    let mut lists = Lists {
-        cx: Ctx { scoping },
-        found: Vec::new(),
-        stubs: FxHashSet::default(),
+    let mut listing = Scan {
+        facts: None,
+        lists: Some(Lists::new(scoping)),
     };
-    lists.visit_program(program);
+    listing.visit_program(program);
+    let Some(lists) = listing.lists else {
+        return analysis;
+    };
     if lists.found.is_empty() {
         return analysis;
     }

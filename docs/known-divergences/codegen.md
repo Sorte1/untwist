@@ -333,12 +333,15 @@ fixture that then joins the differential.
   `codePointAt`), and the result reaches an equality or `switch` with a literal. js-confuser's
   own check is also found when the text read is hidden (`stringSplitting`, `stringConcealing`, the
   presets): its guard keeps the hash in a property of the function it guards and compares it with a
-  number, and that number is the hash of the function's text in the input. Checks of another make
-  are not seen, so the output may fail them, when:
-  - the read is hidden or spelled another way: a method name that is split, in a variable or
-    escaped (`f["toStr" + "ing"]()`, `s["charCode" + "At"](i)`, `s.char\u0043odeAt(i)`), `f?.toString()`,
-    an alias of `String` or of a saved `toString`, `globalThis.String(f)`, `"".concat(f)`,
-    `[f].join("")`, `t += f`;
+  number, and that number is the hash of the function's text in the input. In a check of another
+  make, a hidden read (`f["toStr" + "ing"]()`, `f[name(4)]()`) is found once Untwist has decoded the
+  name, where a function that reads code units is given the function through a parameter. Checks of
+  another make are not seen, so the output may fail them, when:
+  - the read of the code units is hidden (`s["charCode" + "At"](i)`, `s.char\u0043odeAt(i)`, a name
+    in a variable), the function's text is read through a hidden name without a parameter
+    (`digest(add["toStr" + "ing"]())`), or a hidden name is not decoded;
+  - the text is read another way: `f?.toString()`, an alias of `String` or of a saved `toString`,
+    `globalThis.String(f)`, `"".concat(f)`, `[f].join("")`, `t += f`;
   - the function is a class, or is reached through an alias, `this`, `arguments`, a destructured
     parameter, a choice, a returned value, an object or an array;
   - the hash is computed in a function without a name or in a callback (`[...text].reduce(…)`),
@@ -347,11 +350,9 @@ fixture that then joins the differential.
     literal chain (held in an object or array, `parseInt("…")`), or without `==`, `===` or
     `switch` (`h - N`, `h ^ N`, `[N].includes(h)`, `Object.is`);
   - the check (js-confuser's own too) is split over two input scripts or sits in an unpacked module,
-    or it passes its values on
-    through more than 16 assignments written in reverse order.
+    or it passes its values on through more than 16 assignments written in reverse order.
 
-  The
-  protections stage removes these checks where it proves the callback is obfuscator.io's own; the
+  The protections stage removes these checks where it proves the callback is obfuscator.io's own; the
   one-line print and the pass-through are for the lanes and programs where it does not.
 - **A file is read as a script unless only the module goal makes sense of it, as node 22 reads a `.js` file.**
   Untwist parses the input as a classic script first, so `<!--` and `-->` stay comments (Annex B.1.1). It takes the

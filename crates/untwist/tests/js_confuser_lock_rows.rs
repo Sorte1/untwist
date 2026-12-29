@@ -193,6 +193,21 @@ fn a_cache_property_that_code_can_reach_keeps_the_lock_in_the_default_lane() {
 }
 
 #[test]
+fn a_guard_that_hands_out_its_own_function_keeps_the_lock_in_the_default_lane() {
+    let rows: Vec<(String, String)> = locks()
+        .into_iter()
+        .map(|lock| {
+            let open = lock.source.find("...arguments").expect("a call");
+            let at = lock.source[..open].rfind("return ").expect("a return");
+            let listed = "console.log(Object.keys(arguments.callee).length);";
+            let source = format!("{}{listed}{}", &lock.source[..at], &lock.source[at..]);
+            (lock.owner, source)
+        })
+        .collect();
+    assert_like_node(&rows, &LANES[..1]);
+}
+
+#[test]
 fn a_locked_function_that_is_only_called_loses_its_lock_in_both_lanes() {
     for lock in locks() {
         let Lock { source, owner, .. } = &lock;

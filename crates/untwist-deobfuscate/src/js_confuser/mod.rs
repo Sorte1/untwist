@@ -18,6 +18,7 @@ mod property_reach;
 mod refs;
 mod resolution;
 mod root;
+mod scan;
 mod scrambler;
 mod slots;
 mod source_facts;

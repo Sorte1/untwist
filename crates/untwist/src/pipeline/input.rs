@@ -387,7 +387,7 @@ impl Pipeline {
                     return Some(Err(OWN_FILE_READ));
                 }
             }
-            if untwist_deobfuscate::js_confuser::integrity_text_changed(&code) {
+            if untwist_deobfuscate::js_confuser::integrity_text_changed(source, &code) {
                 return Some(Err(INTEGRITY_TEXT_CHANGED));
             }
             result.notes.extend(guard_notes(guards.tally()));
