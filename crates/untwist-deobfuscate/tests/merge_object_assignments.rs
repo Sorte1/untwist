@@ -867,6 +867,8 @@ fn a_rebound_object_is_refused_when_the_write_is_anywhere_else() {
         "let obj = {};\nobj.a = 1;\nfunction later() { obj = other; }\nObject.defineProperty(owner, key, {});",
         "let obj = {};\nobj.a = other.b;\nobj = other;\nlog(obj);",
         "let obj = {};\nobj.a = fn();\nobj = other;\nlog(obj);",
+        "let obj = {};\nobj[k] = 1;\nfunction later() { obj = other; }\nlog(obj);",
+        "const k = \"toString\";\nlet obj = {};\nobj[k] = 1;\nfunction later() { obj = other; }\nlog(obj);",
     ] {
         let alloc = Allocator::default();
         let (out, notes) = run_with_notes(&alloc, source);
