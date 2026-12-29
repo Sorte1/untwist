@@ -80,6 +80,7 @@ pub(super) fn creates_null_object(cx: &Ctx<'_>, init: Option<&Expression<'_>>) -
         && matches!(call.arguments.as_slice(), [Argument::NullLiteral(_)])
 }
 
+#[inline(never)]
 fn declarations(
     cx: &Ctx<'_>,
     statements: &[Statement<'_>],
