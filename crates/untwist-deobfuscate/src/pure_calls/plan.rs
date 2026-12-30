@@ -9,13 +9,15 @@ use oxc_span::SPAN;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::PassOptions;
-use untwist_core::semantic::builtins::{unpatched_in_every_input, Reliance};
+use untwist_core::semantic::builtins::{
+    patched_by_another_input, scan, unpatched_in_every_input, Builtins, Reliance,
+};
 use untwist_core::semantic::pins::keeps_script_top_level;
 use untwist_core::semantic::{has_module_syntax, is_constant_binding};
 use untwist_eval::fold::{const_to_expression, Const};
 use untwist_eval::value::JsString;
 
-use super::eval::{holds_every_key, literal_argument};
+use super::eval::{lacks_a_key, literal_argument};
 use super::eval::{Machine, Shape};
 use super::scan::{declared, Declared, Func};
 use super::uses::{uses, Arg, Role, Site, Uses};
@@ -51,12 +53,8 @@ pub(super) fn plan<'p>(
     }
     let found = uses(program, scoping, &tracked(&candidates, &declared));
     let candidates = contained(candidates, &found, opts);
-    let candidates = unreached_by_getters(
-        candidates,
-        &read_past_the_literal(&declared, &found),
-        program,
-        scoping,
-    );
+    let handed_out = may_be_handed_out(&declared, &found, program, scoping);
+    let candidates = reads_only(candidates, &handed_out);
     let (folds, parents) = folds(&candidates, &declared, &found, scoping);
     if folds.is_empty() {
         return None;
@@ -193,35 +191,45 @@ const ALL_DATA: Reliance = Reliance {
     members: &[],
 };
 
-fn read_past_the_literal(declared: &Declared<'_>, found: &Uses) -> FxHashSet<SymbolId> {
+fn may_be_handed_out(
+    declared: &Declared<'_>,
+    found: &Uses,
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> FxHashSet<SymbolId> {
+    let is_unpatched = LazyCell::new(|| unpatched_in_every_input(program, scoping, &ALL_DATA));
+    let is_seen_patched = LazyCell::new(|| {
+        let module = has_module_syntax(program);
+        patched_by_another_input(&ALL_DATA)
+            || scan(program, scoping, module, true, &ALL_DATA).verdict != Builtins::Intact
+    });
+    let lacks = |symbol: &SymbolId, keys: &FxHashSet<Option<String>>| {
+        declared
+            .constants
+            .get(symbol)
+            .is_none_or(|constant| lacks_a_key(constant.init, keys))
+    };
     found
         .keys_read
         .iter()
         .filter(|(symbol, keys)| {
-            !declared
-                .constants
-                .get(symbol)
-                .is_some_and(|constant| holds_every_key(constant.init, keys))
+            (keys.contains(&None) && *is_seen_patched) || (lacks(symbol, keys) && !*is_unpatched)
         })
         .map(|(symbol, _)| *symbol)
         .collect()
 }
 
-fn unreached_by_getters<'d, 'p>(
+fn reads_only<'d, 'p>(
     candidates: Vec<Candidate<'d, 'p>>,
-    past_the_literal: &FxHashSet<SymbolId>,
-    program: &Program<'_>,
-    scoping: &Scoping,
+    handed_out: &FxHashSet<SymbolId>,
 ) -> Vec<Candidate<'d, 'p>> {
-    let is_unpatched = LazyCell::new(|| unpatched_in_every_input(program, scoping, &ALL_DATA));
     candidates
         .into_iter()
         .filter(|candidate| {
             !candidate
                 .consulted
                 .iter()
-                .any(|symbol| past_the_literal.contains(symbol))
-                || *is_unpatched
+                .any(|symbol| handed_out.contains(symbol))
         })
         .collect()
 }

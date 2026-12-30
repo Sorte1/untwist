@@ -97,15 +97,12 @@ fn array_index(key: &str) -> Option<usize> {
     usize::try_from(index).ok()
 }
 
-pub(super) fn holds_every_key(data: &Expression<'_>, keys: &FxHashSet<Option<String>>) -> bool {
+pub(super) fn lacks_a_key(data: &Expression<'_>, keys: &FxHashSet<Option<String>>) -> bool {
+    let mut named = keys.iter().flatten();
     match data {
         Expression::ArrayExpression(array) => {
             let length = array.elements.len();
-            keys.iter().all(|key| {
-                key.as_deref().is_some_and(|key| {
-                    key == "length" || array_index(key).is_some_and(|index| index < length)
-                })
-            })
+            named.any(|key| key != "length" && array_index(key).is_none_or(|index| index >= length))
         }
         Expression::ObjectExpression(object) => {
             let own: FxHashSet<Cow<'_, str>> = object
@@ -116,10 +113,9 @@ pub(super) fn holds_every_key(data: &Expression<'_>, keys: &FxHashSet<Option<Str
                     ObjectPropertyKind::SpreadProperty(_) => None,
                 })
                 .collect();
-            keys.iter()
-                .all(|key| key.as_deref().is_some_and(|key| own.contains(key)))
+            named.any(|key| !own.contains(key.as_str()))
         }
-        _ => false,
+        _ => true,
     }
 }
 

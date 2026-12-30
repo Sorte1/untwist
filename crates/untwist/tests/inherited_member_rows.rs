@@ -141,6 +141,14 @@ fn harmless() -> Vec<(String, String)> {
         row("missing-value", "", "if (f.QwErT) { throw 1; }"),
         row("method-not-called", "", "if (!f.valueOf) { throw 1; }"),
         (
+            "number-key".to_string(),
+            table_with(
+                "",
+                &TABLE.replace("osGin:", "7: function (g, h) { return g - h; }, osGin:"),
+                "c = f[7](c, 0);",
+            ),
+        ),
+        (
             "own-to-string".to_string(),
             table_with("", own_text, "f.toLocaleString();"),
         ),
@@ -154,6 +162,7 @@ fn write_in_a_dead_branch() -> (String, String) {
     )
 }
 
+const ARRAY_GETTER: &str = "Object.defineProperty(Array.prototype, 'own', { configurable: true, get() { return this; } });";
 const OWN_GETTER: &str = "Object.defineProperty(Object.prototype, 'own', { configurable: true, get() { return this; } });";
 
 fn helper_with(before: &str, used: &str) -> String {
@@ -180,17 +189,25 @@ fn helper_tables_handed_out() -> Vec<(String, String)> {
     ]
     .into_iter()
     .map(|(label, used)| (label.to_string(), helper_with(OWN_GETTER, used)))
+    .chain([(
+        "array-getter".to_string(),
+        helper_with(ARRAY_GETTER, "l.own[0] = 'new'; t.a;").replace("w(), v()", "v()"),
+    )])
     .collect()
 }
 
 fn helper_tables_read() -> Vec<(String, String)> {
     [
-        ("own-keys", OWN_GETTER, "console.log(t.a, l[1], l.length);"),
+        (
+            "own-keys",
+            OWN_GETTER,
+            "console.log(t.a, l[1], l.length, t['b']);",
+        ),
         ("missing-key", "", "console.log(t.none, l.none, l[7]);"),
         (
             "unknown-key",
             "",
-            "for (let i = 0; i < 3; i++) { console.log(l[i]); }",
+            "for (let i = 0; i < 3; i++) { console.log(l[i], t[i]); }",
         ),
     ]
     .into_iter()
@@ -222,11 +239,9 @@ fn folded(rows: &[(String, String)]) -> Vec<String> {
     [false, true]
         .into_iter()
         .flat_map(|unsafe_transforms| {
-            rows.iter().filter_map(move |(label, source)| {
-                code(source, unsafe_transforms)
-                    .contains(FOLDED_CALL)
-                    .then(|| format!("{unsafe_transforms}: {label}"))
-            })
+            rows.iter()
+                .filter(move |(_, source)| code(source, unsafe_transforms).contains(FOLDED_CALL))
+                .map(move |(label, _)| format!("{unsafe_transforms}: {label}"))
         })
         .collect()
 }
