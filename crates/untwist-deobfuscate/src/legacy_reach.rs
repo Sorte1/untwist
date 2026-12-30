@@ -63,7 +63,6 @@ struct Deferral {
     last_guesses_forbidden: bool,
     keyed_guesses: Vec<Span>,
     refuted_keyed: bool,
-    machinery_left: bool,
     keyed_guesses_forbidden: bool,
 }
 
@@ -126,7 +125,6 @@ pub(crate) fn open_escape_stage(on: bool) -> EscapeStage {
         let mut deferral = edit(deferral);
         let open = on && deferral.rerunnable && !deferral.forbidden;
         LAST_RESORT.set(false);
-        deferral.machinery_left &= !on;
         EscapeStage {
             open: std::mem::replace(&mut deferral.escapes_open, open),
             escapes: std::mem::take(&mut deferral.escapes),
@@ -219,14 +217,6 @@ pub fn refuted_keyed() -> bool {
 
 pub(crate) fn allows_keyed_guesses() -> bool {
     !DEFERRAL.with(|deferral| deferral.borrow().keyed_guesses_forbidden)
-}
-
-pub(crate) fn note_machinery_left() {
-    DEFERRAL.with(|deferral| edit(deferral).machinery_left = true);
-}
-
-pub fn machinery_left() -> bool {
-    DEFERRAL.with(|deferral| deferral.borrow().machinery_left)
 }
 
 pub struct KeyedGuessesForbidden(bool);
@@ -871,7 +861,6 @@ pub(crate) fn forget() {
         deferral.guessed_last = false;
         deferral.keyed_guesses.clear();
         deferral.refuted_keyed = false;
-        deferral.machinery_left = false;
     });
 }
 

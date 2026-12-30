@@ -376,9 +376,7 @@ impl Pipeline {
             let _last = untwist_deobfuscate::legacy_reach::LastGuessesForbidden::enter();
             result = self.rerun(source, reservation, (room, reserved));
         }
-        let is_solved =
-            !a_guess_failed(&result) && !untwist_deobfuscate::legacy_reach::machinery_left();
-        is_solved.then_some(result)
+        (!a_guess_failed(&result)).then_some(result)
     }
 
     fn rerun(

@@ -7,6 +7,7 @@ const CONTROLLER: &str = r#"function obfO(d) { const e = { MtpzX: "wjTEc", oYuzp
 const PRINT: &str = "console[obfN(2)](obfN(3), obfL(5), obfL(3), obfU[obfN(1)]());";
 const LIVE_READ: &str = "return f[obfN(0)](c, obfL(c - 1));";
 const TABLE_KEY: &str = "TXMeq:";
+const OTHER_KEY: &str = "pQrsT";
 const ENCODED: &str = "obfK";
 
 const SOLVED: [(&str, &str); 5] = [
@@ -68,6 +69,34 @@ const KEPT: [(&str, &str); 9] = [
     ),
 ];
 
+const REFUTED_BY_ANOTHER_OBJECT: [(&str, &str); 2] = [
+    (
+        "another-object-written-in-a-branch-that-runs",
+        r#"function obfE(D) { const q = { pQrsT: function (J, U) { return J + U; }, bgWrN: "hAtQe" }; if (D.length > 3) { q.pQrsT = function (J, U) { return U + J; }; } console.log(q.pQrsT("hi ", D), q.bgWrN); } obfE("ada"); obfE("grace");"#,
+    ),
+    (
+        "another-object-listed-in-a-branch-that-runs",
+        r#"function obfE(D) { const q = { pQrsT: function (J, U) { return J + U; }, bgWrN: "hAtQe" }; if (D.length > 3) { console.log(Object.keys(q).join()); } console.log(q.pQrsT("hi ", D), q.bgWrN); } obfE("ada"); obfE("grace");"#,
+    ),
+];
+
+const OTHER_ARRAY_NAME: &str = "obfX";
+const OTHER_ARRAY: &str = r#"function obfX() { const b = ["left", "right", "up", "down"]; obfX = function () { return b; }; return obfX(); }"#;
+const BESIDE_ANOTHER_DECODER: [(&str, &str); 3] = [
+    (
+        "the-other-array-is-reversed",
+        "function obfY(e, f) { const h = obfX(); let i = h[e]; return i; } obfX().reverse(); console.log(obfY(0), obfY(1));",
+    ),
+    (
+        "the-other-decoder-counts-its-calls",
+        "let n = 0; function obfY(e, f) { n++; const h = obfX(); let i = h[(e + n) % 4]; return i; } console.log(obfY(0), obfY(1));",
+    ),
+    (
+        "the-other-decoder-reads-its-host",
+        "function obfY(e, f) { const h = obfX(); let i = h[(e + process.argv.length) % 4]; return i; } console.log(obfY(0), obfY(1));",
+    ),
+];
+
 fn code(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(Options {
         unsafe_transforms,
@@ -104,6 +133,34 @@ fn the_unsafe_lane_keeps_an_object_that_is_used_whole_beside_an_encoded_key() {
     assert!(lost.is_empty(), "{lost:?}");
 }
 
+fn beside(used: &str) -> String {
+    format!("{}\n{used}", program(LIVE_READ))
+}
+
+fn beside_another_decoder(used: &str) -> String {
+    beside(&format!("{OTHER_ARRAY} {used}"))
+}
+
+#[test]
+fn a_retry_that_decodes_everything_is_refused_while_another_guess_is_wrong() {
+    let lost: Vec<_> = REFUTED_BY_ANOTHER_OBJECT
+        .iter()
+        .map(|(label, used)| (label, code(&beside(used), true)))
+        .filter(|(_, code)| !code.contains(OTHER_KEY) || !code.contains(ENCODED))
+        .collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
+#[test]
+fn a_decoder_that_cannot_be_decoded_does_not_keep_the_other_one() {
+    let wrong: Vec<_> = BESIDE_ANOTHER_DECODER
+        .iter()
+        .map(|(label, used)| (label, code(&beside_another_decoder(used), true)))
+        .filter(|(_, code)| code.contains(ENCODED) || !code.contains(OTHER_ARRAY_NAME))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
 #[test]
 fn waiting_for_an_encoded_key_keeps_what_the_program_prints() {
     let Some(node) = node_or_skip() else {
@@ -113,6 +170,16 @@ fn waiting_for_an_encoded_key_keeps_what_the_program_prints() {
         .iter()
         .chain(&KEPT)
         .map(|(label, used)| (label.to_string(), program(used)))
+        .chain(
+            REFUTED_BY_ANOTHER_OBJECT
+                .iter()
+                .map(|(label, used)| (label.to_string(), beside(used))),
+        )
+        .chain(
+            BESIDE_ANOTHER_DECODER
+                .iter()
+                .map(|(label, used)| (label.to_string(), beside_another_decoder(used))),
+        )
         .collect();
     let default_lane = |source: &str| code(source, false);
     let unsafe_lane = |source: &str| code(source, true);

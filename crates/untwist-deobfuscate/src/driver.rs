@@ -760,9 +760,6 @@ fn finalize_unresolved_machinery<'a>(
     if !aggregate.stamped || !unstamp::has_survivor(program.source_text, &sem.scoping) {
         return sem;
     }
-    if !opts.nested_root {
-        crate::legacy_reach::note_machinery_left();
-    }
     shared.observed.at(aggregate.total_changes);
     if shared
         .observed
