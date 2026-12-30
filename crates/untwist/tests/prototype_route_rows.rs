@@ -228,6 +228,15 @@ fn a_helper_something_else_can_call_by_name_keeps_its_table() {
 }
 
 #[test]
+fn a_table_read_through_the_key_of_a_changed_table_stays() {
+    let before = installed(ROUTES[0].1, DIRECT);
+    let source = format!(
+        "(function () {{ {before}\nconst s = {{ x: 'a' }}; const t = {{ a: 'old', b: 'x' }};\nfunction dec(k) {{ return t[s[k]]; }}\nfunction get(k) {{ return t[k]; }}\ns.own.x = 'own';\ndec('x').a = 'new';\nconsole.log(get('a'), get('b')); }})();"
+    );
+    assert_prints_the_same(&[("chained".to_string(), source)]);
+}
+
+#[test]
 fn an_exported_helper_keeps_its_table() {
     let exports = [
         "export function dec(k) { return t[k]; }",
