@@ -97,13 +97,12 @@ fn read_of<'k, 'a>(expr: &'k Expression<'a>) -> Option<(&'k Expression<'a>, Stri
         Expression::StaticMemberExpression(member) => {
             Some((&member.object, member.property.name.to_string()))
         }
-        Expression::ComputedMemberExpression(member) => match &member.expression {
-            Expression::StringLiteral(key) => {
-                Some((&member.object, key.value.as_str()?.to_string()))
-            }
-            Expression::NumericLiteral(key) => Some((&member.object, number_key(key.value))),
-            _ => None,
-        },
+        Expression::ComputedMemberExpression(member) => {
+            let Expression::StringLiteral(key) = &member.expression else {
+                return None;
+            };
+            Some((&member.object, key.value.as_str()?.to_string()))
+        }
         _ => None,
     }
 }
