@@ -196,10 +196,19 @@ fn helper_tables_handed_out() -> Vec<(String, String)> {
     ]
     .into_iter()
     .map(|(label, used)| (label.to_string(), helper_with(OWN_GETTER, used)))
-    .chain([(
-        "array-getter".to_string(),
-        helper_with(ARRAY_GETTER, "l.own[0] = 'new'; t.a;").replace("w(), v()", "v()"),
-    )])
+    .chain(
+        [
+            ("array-getter", ARRAY_GETTER),
+            (
+                "array-getter-by-the-old-name",
+                "Array.prototype.__defineGetter__('own', function () { return this; });",
+            ),
+        ]
+        .map(|(label, before)| {
+            let source = helper_with(before, "l.own[0] = 'new'; t.a;");
+            (label.to_string(), source.replace("w(), v()", "v()"))
+        }),
+    )
     .collect()
 }
 
