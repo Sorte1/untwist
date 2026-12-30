@@ -1598,7 +1598,8 @@
   literal, an entry of a string array that holds nothing else, or the result of a function that always returns one.
   With any other loop the call is evaluated, and the unit stays when it does not end. The same holds for a helper that
   passes its own parameter on to itself, and when the proof needs more steps or goes deeper than a fixed limit.
-  A skipped call that holds an `async` function or a generator is not left out in either lane.
+  A skipped call that holds an `async` function or a generator is evaluated in both lanes, and the unit stays when the
+  evaluator cannot finish it; an `async` function there that is never called does not keep the unit.
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,
