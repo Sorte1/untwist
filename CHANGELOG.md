@@ -30,6 +30,9 @@ obfuscator.io output that did not decode fully:
 - `--unsafe`: an obfuscator object that injected dead code still uses as a whole (`if (b) { … }`, `return b`)
   is now resolved also when the check that proves the code dead is hidden behind another such object. This
   is a guess that the finished output has to confirm. Of the 63 files, 1 more decodes.
+- `--unsafe`: a read of an obfuscator object under a key that is not decoded yet (`f[decode(0)]`) no longer
+  keeps the rest of the file encoded. When a guess about such an object turns out wrong, the file is run
+  again without it. Of the 63 files, 3 more decode.
 
 Output that did not run like the input, both lanes:
 

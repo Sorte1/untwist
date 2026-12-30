@@ -20,7 +20,8 @@ use crate::init_order::{
     reads_are_initialised, refuse_read_before_declaration, scan_init_order, InitOrder,
 };
 use crate::legacy_reach::{
-    await_a_last_resort, defer_escapes, note_last_guess, speculates_escapes,
+    allows_keyed_guesses, await_a_last_resort, defer_escapes, note_keyed_guess, note_last_guess,
+    speculates_escapes,
 };
 use crate::notes;
 use crate::proof::refuse_annex_b_bindings;
@@ -388,10 +389,11 @@ fn speculated_mutations(
         return false;
     }
     let program = located.program;
+    let must_wait = !located.last_resort && uses.keyed > 0 && !allows_keyed_guesses();
     let is_open = located.last_resort
         || passes_decoders_to_members(program)
         || controller_outlives_decoding(program, cx.scoping());
-    if !is_open {
+    if must_wait || !is_open {
         await_a_last_resort(true);
         return false;
     }
@@ -406,6 +408,9 @@ fn speculated_mutations(
     deferred.extend(mutations);
     if located.last_resort {
         note_last_guess();
+    }
+    if uses.keyed > 0 {
+        note_keyed_guess(&deferred);
     }
     defer_escapes(&deferred);
     true
