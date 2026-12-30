@@ -891,7 +891,7 @@ pub(crate) fn rotators_touching_only_their_unit<'p>(
     unedited: bool,
 ) -> FxHashSet<Span> {
     let stamped = find_stamped_named_remembered(program, scoping, unedited);
-    if stamped.incomplete || with_statement(program, scoping).is_some() {
+    if stamped.incomplete {
         return FxHashSet::default();
     }
     let (members, _) = unit_members(&stamped);
