@@ -12,8 +12,8 @@ use untwist_core::semantic::{has_module_syntax, is_constant_binding};
 use untwist_eval::fold::{const_to_expression, Const};
 use untwist_eval::value::JsString;
 
-use super::eval::literal_argument;
-use super::eval::{Machine, Shape};
+use super::eval::{literal_argument, Machine, Shape};
+use super::handed_out::kept_past_hand_outs;
 use super::scan::{declared, Declared, Func};
 use super::uses::{uses, Arg, Role, Site, Uses};
 use crate::bindings::block_function_names;
@@ -24,9 +24,9 @@ pub(super) struct Plan {
     pub(super) removals: Vec<Span>,
 }
 
-struct Candidate<'d, 'p> {
-    func: &'d Func<'p>,
-    consulted: Vec<SymbolId>,
+pub(super) struct Candidate<'d, 'p> {
+    pub(super) func: &'d Func<'p>,
+    pub(super) consulted: Vec<SymbolId>,
 }
 
 pub(super) fn plan<'p>(
@@ -54,11 +54,17 @@ pub(super) fn plan<'p>(
     }
     let all: Vec<Span> = folds.iter().map(|(span, _, _)| *span).collect();
     let mut screened = unreached(candidates, folds, (program, scoping), opts);
+    let observed = screened.declared_kept.clone();
     if keeps_script_top_level(program, opts) {
         let root = scoping.get_bindings(scoping.root_scope_id()).values();
         screened.declared_kept.extend(root.copied());
     }
-    let kept = kept_nests(&all, &mut screened, &parents);
+    let kept = kept_past_hand_outs(
+        (&all, &parents),
+        (&mut screened, &observed),
+        (&declared, &found),
+        (program, scoping),
+    );
     if screened.folds.is_empty() {
         return None;
     }
@@ -78,7 +84,7 @@ pub(super) fn plan<'p>(
     })
 }
 
-fn kept_nests(
+pub(super) fn kept_nests(
     all: &[Span],
     screened: &mut Screened<'_, '_>,
     parents: &FxHashMap<Span, Span>,
@@ -159,7 +165,7 @@ fn tracked(candidates: &[Candidate<'_, '_>], declared: &Declared<'_>) -> FxHashM
     tracked
 }
 
-type Fold = (Span, Const, SymbolId);
+pub(super) type Fold = (Span, Const, SymbolId);
 
 fn contained<'d, 'p>(
     candidates: Vec<Candidate<'d, 'p>>,
@@ -179,9 +185,9 @@ fn contained<'d, 'p>(
         .collect()
 }
 
-struct Screened<'d, 'p> {
-    candidates: Vec<Candidate<'d, 'p>>,
-    folds: Vec<Fold>,
+pub(super) struct Screened<'d, 'p> {
+    pub(super) candidates: Vec<Candidate<'d, 'p>>,
+    pub(super) folds: Vec<Fold>,
     declared_kept: FxHashSet<SymbolId>,
 }
 
@@ -431,18 +437,17 @@ fn record_parents(site: &Site, parents: &mut FxHashMap<Span, Span>) {
     }
 }
 
-fn inside(spans: &[Span], span: Span) -> bool {
+pub(super) fn inside(spans: &[Span], span: Span) -> bool {
     spans
         .iter()
         .any(|outer| outer.start <= span.start && span.end <= outer.end)
 }
 
-fn removals(
-    screened: &Screened<'_, '_>,
-    (declared, found): (&Declared<'_>, &Uses),
+pub(super) fn only_called_and_folded<'s, 'd, 'p>(
+    screened: &'s Screened<'d, 'p>,
+    found: &Uses,
     scoping: &Scoping,
-) -> Vec<Span> {
-    let kept = &screened.declared_kept;
+) -> Vec<&'s Candidate<'d, 'p>> {
     let mut folded: FxHashMap<SymbolId, usize> = FxHashMap::default();
     for (_, _, symbol) in &screened.folds {
         *folded.entry(*symbol).or_default() += 1;
@@ -454,12 +459,21 @@ fn removals(
             .get(&symbol)
             .is_some_and(|count| *count == seen && *count == resolved)
     };
-    let gone: Vec<&Candidate<'_, '_>> = screened
+    screened
         .candidates
         .iter()
-        .filter(|candidate| !kept.contains(&candidate.func.symbol))
         .filter(|candidate| only_folded(candidate.func.symbol))
-        .collect();
+        .collect()
+}
+
+fn removals(
+    screened: &Screened<'_, '_>,
+    (declared, found): (&Declared<'_>, &Uses),
+    scoping: &Scoping,
+) -> Vec<Span> {
+    let kept = &screened.declared_kept;
+    let mut gone = only_called_and_folded(screened, found, scoping);
+    gone.retain(|candidate| !kept.contains(&candidate.func.symbol));
     let mut removed: Vec<Span> = gone
         .iter()
         .map(|candidate| candidate.func.statement)

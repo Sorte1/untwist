@@ -1065,7 +1065,11 @@
   would return `undefined` is skipped rather than folded, as are `NaN`, `Infinity` and strings
   over 64 KiB. Both lanes require the helper binding and every binding it reads to be written
   nowhere and declared once, an array or object it reads to be used only through member reads
-  that are not a call, a tag or a `delete` target, the call to be a plain call with literal
+  that are not a call, a tag or a `delete` target, a read of a key the literal does not
+  hold to come with a built-in scan that proves `Object` and `Array` unpatched (a getter on their
+  prototypes could hand the table out) and no other input reaching a built-in, a read of a key that
+  cannot be resolved to come with the same proof or to stand in a helper of which every use is a call
+  that was evaluated and that nothing else can name, the call to be a plain call with literal
   arguments, and the call to come after the `let`/`const`/`var` declarations it depends on in
   their own statement list, outside any function declaration nested in that scope (which may be
   hoisted and run earlier). A declaration in a `switch` case, a `var` in a nested block and a

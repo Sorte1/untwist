@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::OnceCell;
 
 use oxc_allocator::{CloneIn, GetAllocator, Vec as AVec};
@@ -8,6 +9,7 @@ use oxc_span::{GetSpan, Span};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::edit::{ExprEdits, StmtEdits};
+use untwist_core::ast_util::prop::prop_name;
 use untwist_core::ast_util::readonly::{scan_symbol_uses, ObjectUses, PropRead};
 use untwist_core::ast_util::search::expressions_at;
 use untwist_core::pass::{Cx, NoteKind, RepeatedSites};
@@ -28,6 +30,7 @@ use super::dead::{
     Branches,
 };
 use super::guarded::controller_outlives_decoding;
+use super::inherited::{count_handed_out_objects, OwnKeys};
 use super::nested::{insert_nested, PlannedEdit, Recipe};
 use super::reach::refuse_dynamic_reach;
 use super::{
@@ -113,6 +116,26 @@ fn objects_at<'p>(program: &'p Program<'p>, candidates: &[DeclaredObject]) -> Ob
         .zip(expressions_at(program, &spans))
         .filter_map(|(span, found)| Some((span, found?)))
         .collect()
+}
+
+fn own_keys<'p>(candidates: &[DeclaredObject], objects: &ObjectsAt<'p>) -> OwnKeys<'p> {
+    candidates
+        .iter()
+        .filter_map(|candidate| {
+            let Expression::ObjectExpression(object) = objects.get(&candidate.object)? else {
+                return None;
+            };
+            let keys = object.properties.iter().filter_map(literal_key).collect();
+            Some((candidate.symbol, keys))
+        })
+        .collect()
+}
+
+fn literal_key<'p>(property: &'p ObjectPropertyKind<'p>) -> Option<Cow<'p, str>> {
+    match property {
+        ObjectPropertyKind::ObjectProperty(property) => prop_name(&property.key),
+        ObjectPropertyKind::SpreadProperty(_) => None,
+    }
 }
 
 struct Located<'p, 'l> {
@@ -620,8 +643,10 @@ pub(super) fn inline_declared_objects<'a>(
         cx,
     );
     refuse_dynamic_reach(&mut candidates, program, cx);
-    let calls = calls_at(program, &candidates, &scanned);
     let objects = objects_at(program, &candidates);
+    let own_keys = own_keys(&candidates, &objects);
+    count_handed_out_objects(program, cx.scoping(), &own_keys, &mut scanned);
+    let calls = calls_at(program, &candidates, &scanned);
     let located = Located {
         program,
         calls: &calls,

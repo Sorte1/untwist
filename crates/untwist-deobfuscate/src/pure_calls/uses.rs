@@ -8,7 +8,7 @@ use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::fold::Const;
 
-use super::eval::literal_argument;
+use super::eval::{literal_argument, property_key};
 use crate::bindings::resolved_symbol;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -32,10 +32,16 @@ pub(super) struct Site {
     pub(super) hoisted: Vec<ScopeId>,
 }
 
+pub(super) struct KeyRead {
+    pub(super) key: Option<String>,
+    pub(super) object: Span,
+}
+
 #[derive(Default)]
 pub(super) struct Uses {
     pub(super) sites: Vec<Site>,
     pub(super) escaped: FxHashSet<SymbolId>,
+    pub(super) keys_read: FxHashMap<SymbolId, Vec<KeyRead>>,
     pub(super) references: FxHashMap<SymbolId, Vec<Span>>,
     pub(super) declared_at: FxHashMap<SymbolId, u32>,
 }
@@ -92,6 +98,16 @@ fn member_object<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k IdentifierRefer
     };
     match object.without_parentheses() {
         Expression::Identifier(id) => Some(id),
+        _ => None,
+    }
+}
+
+fn literal_key(member: &Expression<'_>) -> Option<String> {
+    match member {
+        Expression::StaticMemberExpression(member) => Some(member.property.name.to_string()),
+        Expression::ComputedMemberExpression(member) => {
+            property_key(&literal_argument(&member.expression)?)
+        }
         _ => None,
     }
 }
@@ -228,6 +244,14 @@ impl<'a> VisitJs<'a> for Walk<'_> {
         );
         if let Some((symbol, role, span)) = member.then(|| self.tracked_member(it)).flatten() {
             self.record(symbol, span, role == Role::Func);
+            if role == Role::Data {
+                let key = literal_key(it);
+                self.found
+                    .keys_read
+                    .entry(symbol)
+                    .or_default()
+                    .push(KeyRead { key, object: span });
+            }
             if let Some(key) = member_key(it) {
                 self.visit_expression(key);
             }

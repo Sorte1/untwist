@@ -28,6 +28,7 @@ struct Seen {
     names_read: bool,
     reads_unknown_globals: bool,
     builtins: Builtins,
+    reaches_builtins: bool,
     window: WindowFlow,
     joined: Halves,
 }
@@ -76,6 +77,7 @@ fn unreadable() -> Seen {
         names_read: true,
         reads_unknown_globals: true,
         builtins: Builtins::Unknown,
+        reaches_builtins: true,
         window: WindowFlow {
             escapes: true,
             written: true,
@@ -102,6 +104,7 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
         builtins::scan_beside_scripts(&parsed.program, &scoping, module, &EVERY_ROOT)
     };
     let written = global_writes(&parsed.program);
+    let opens_chains = opens_builtin_chains(&parsed.program, &scoping);
     Seen {
         script: !commonjs && !parsed.program.source_type.is_module(),
         bound: scoping
@@ -134,7 +137,7 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
         global_written: {
             let mut written = written;
             written.every |= !builtins.allows_safe(unsafe_transforms);
-            written.every |= !unsafe_transforms && opens_builtin_chains(&parsed.program, &scoping);
+            written.every |= !unsafe_transforms && opens_chains;
             written
         },
         keys: key_names(&parsed.program, &scoping)
@@ -145,6 +148,7 @@ fn seen(source: &str, commonjs: bool, unsafe_transforms: bool) -> Seen {
         names_read: reads_names(&parsed.program, &scoping),
         reads_unknown_globals: reads_unknown_globals(&parsed.program, &scoping),
         builtins,
+        reaches_builtins: opens_chains || builtins != Builtins::Intact,
         window,
         joined: Halves::default(),
     }
@@ -422,6 +426,7 @@ fn shared_for(
         lexical_elsewhere,
         window_escapes_elsewhere: unseen.escapes,
         window_written_elsewhere: unseen.written,
+        builtins_reached_elsewhere: others().any(|(_, other)| other.reaches_builtins),
         names_read_elsewhere,
         every_name,
         names,

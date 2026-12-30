@@ -82,6 +82,15 @@ pub fn unpatched_in_every_input(
             == Builtins::Intact
 }
 
+pub fn proven_unpatched_in_every_input(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    reliance: &Reliance,
+) -> bool {
+    !crate::semantic::builtins_reached_elsewhere()
+        && unpatched_in_every_input(program, scoping, reliance)
+}
+
 pub struct Scanned {
     pub verdict: Builtins,
     pub promise_written: bool,
