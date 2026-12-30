@@ -139,6 +139,11 @@ fn harmless() -> Vec<(String, String)> {
             "if (f.toLocaleString() !== '[object Object]') { throw 1; }",
         ),
         row("missing-value", "", "if (f.QwErT) { throw 1; }"),
+        row(
+            "missing-value-beside-an-unknown-key",
+            "const q = [1, 2]; for (let i = 0; i < 2; i++) { console.log(q[i]); }",
+            "if (f.QwErT) { throw 1; }",
+        ),
         row("method-not-called", "", "if (!f.valueOf) { throw 1; }"),
         (
             "number-key".to_string(),

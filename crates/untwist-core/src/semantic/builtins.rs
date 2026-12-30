@@ -82,6 +82,12 @@ pub fn unpatched_in_every_input(
             == Builtins::Intact
 }
 
+pub fn patch_is_seen(program: &Program<'_>, scoping: &Scoping, reliance: &Reliance) -> bool {
+    let module = has_module_syntax(program);
+    patched_by_another_input(reliance)
+        || scan_with_unknown_keys_plain(program, scoping, module, reliance) == Builtins::Written
+}
+
 pub struct Scanned {
     pub verdict: Builtins,
     pub promise_written: bool,
