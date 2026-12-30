@@ -1,7 +1,7 @@
 use untwist::{Options, Pipeline};
 use untwist_testing::node_rows::{mismatches, node_or_skip, Mode};
 
-const DECODER: &str = r#"function obfK() { const b = ["TXMeq", "next", "log", "sum", "osGin"]; obfK = function () { return b; }; return obfK(); } function obfN(e, f) { const h = obfK(); let i = h[e]; return i; }"#;
+const DECODER: &str = r#"function obfK() { const b = ["TXMeq", "next", "log", "sum", "osGin", "valueOf", "__defineGetter__", "me"]; obfK = function () { return b; }; return obfK(); } function obfN(e, f) { const h = obfK(); let i = h[e]; return i; }"#;
 const TABLE: &str = r#"function obfL(c) { const d = { IeVHU: function (g, h) { return g(h); } }, e = obfN, f = { TXMeq: function (g, h) { return g * h; }, osGin: function (g, h) { return g <= h; } }; if (f.osGin(c, 1)) { return 1; } else { return f[obfN(0)](c, obfL(c - 1)); } }"#;
 const CONTROLLER: &str = r#"function obfO(d) { const e = { MtpzX: "wjTEc", oYuzp: "xTzDN", yrOYs: function (j, k) { return j(k); } }, f = obfN, g = obfN, h = { wjTEc: e.yrOYs(g, 1) }; var i = d; return { next: function () { return h[e.MtpzX] === h.wjTEc ? (i += 1, i) : LwOqhq[e.MtpzX](d, LwOqhq[e.oYuzp](e, f)); } }; } const obfU = obfO(4);"#;
 const PRINT: &str = "console[obfN(2)](obfN(3), obfL(5), obfL(3), obfU[obfN(1)]());";
@@ -30,7 +30,7 @@ const SOLVED: [(&str, &str); 5] = [
     ),
 ];
 
-const KEPT: [(&str, &str); 9] = [
+const KEPT: [(&str, &str); 13] = [
     (
         "handed-out-whole-in-a-branch-that-runs",
         "console.log(Object.keys(f).length); return f[obfN(0)](c, obfL(c - 1));",
@@ -66,6 +66,22 @@ const KEPT: [(&str, &str); 9] = [
     (
         "listed-by-a-loop",
         "let u = 0; for (const k in f) { u += f[k](2, 3); } return u + f[obfN(0)](c, obfL(c - 1));",
+    ),
+    (
+        "handed-out-by-value-of-under-an-encoded-key",
+        "f[obfN(5)]().TXMeq = function (g, h) { return g + h; }; return f[obfN(0)](c, obfL(c - 1));",
+    ),
+    (
+        "given-a-getter-under-an-encoded-key",
+        "f[obfN(6)](\"TXMeq\", function () { return function (g, h) { return g + h; }; }); return f[obfN(0)](c, obfL(c - 1));",
+    ),
+    (
+        "handed-out-by-a-method-the-program-adds",
+        "Object.prototype.me = function () { return this; }; f[obfN(7)]().TXMeq = function (g, h) { return g + h; }; return f[obfN(0)](c, obfL(c - 1));",
+    ),
+    (
+        "handed-out-by-a-method-added-under-an-encoded-key",
+        "Object.prototype[obfN(7)] = function () { return this; }; f[obfN(7)]().TXMeq = function (g, h) { return g + h; }; return f[obfN(0)](c, obfL(c - 1));",
     ),
 ];
 
