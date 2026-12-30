@@ -682,7 +682,8 @@ unminify pass, on the program as the deobfuscate stage left it.
   resolve, read in a value position, keeps the map's declaration; under `--unsafe` the map's
   static and resolved reads are still inlined, under the assumption that **no accessor the
   program installs on `Object.prototype` runs when the map is read with a key it does not own**
-  (such a getter receives the map as `this` and could write it).
+  (such a getter receives the map as `this` and could write it, or return it to code that then
+  writes it, as in `O[k].a = 1`).
   `fixtures/behaviour/object-inherited-getter.js` is the witness. A key that is a constant local
   binding initialised to a string or numeric literal before the read resolves exactly and is
   inlined in the default mode.
