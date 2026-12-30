@@ -35,9 +35,10 @@ Output that did not run like the input, both lanes:
 
 - An obfuscator object that is changed through a method every object has now stays. `f.valueOf().add = …`,
   `f.__defineGetter__('add', …)` and a method the program itself puts on `Object.prototype` can all change
-  `f`, but the output still used the first value of `f.add`. This fault is also in 0.11.0.
+  `f`, but the output still used the first value of `f.add`. 0.11.0 gives this wrong output.
 - A call of a small helper that reads a table is no longer replaced by its result when the program puts a
-  getter on `Object.prototype` or `Array.prototype` that can hand out the table.
+  getter on `Object.prototype` or `Array.prototype` that can hand out the table. 0.11.0 replaces the call
+  with the old result also when the table was changed that way.
 - A function can be called before a `const`, `let` or `var` that it reads has its value. The output could
   print the later value there, where the input throws an error or reads `undefined`. This happened when
   the function and the variable are in different cases of a `switch`, when the function has a label
