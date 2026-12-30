@@ -46,9 +46,6 @@ fn bulk_entries<'k, 'a>(
             PropertyKey::StringLiteral(key) => key.value.as_str()?.to_string(),
             _ => return None,
         };
-        if key == PROTOTYPE_KEY {
-            return None;
-        }
         entries.push((key, zero_param_arrow_body(&property.value)?));
     }
     Some(entries)
@@ -76,7 +73,9 @@ fn is_export_name(name: &str) -> bool {
     let first = chars
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$');
-    first && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    first
+        && name != PROTOTYPE_KEY
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
 pub(crate) fn marks_exports(statement: &Statement<'_>) -> bool {
