@@ -16,12 +16,12 @@ pub(super) struct Texts<'a> {
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Scope<'s, 'a> {
+pub(super) struct Names<'s, 'a> {
     texts: &'s Texts<'a>,
     frame: usize,
 }
 
-impl Scope<'_, '_> {
+impl Names<'_, '_> {
     pub(super) fn owns(&self, name: &str) -> bool {
         self.texts.frames.all[self.frame].owned.contains(name)
     }
@@ -81,8 +81,8 @@ impl<'a> Texts<'a> {
         self.frames.at.get(&function).copied()
     }
 
-    pub(super) fn scope(&self, frame: usize) -> Scope<'_, 'a> {
-        Scope { texts: self, frame }
+    pub(super) fn scope(&self, frame: usize) -> Names<'_, 'a> {
+        Names { texts: self, frame }
     }
 
     fn always_text(&self, name: &'_ str, frame: usize, asked: &mut Asked<'a>) -> bool {

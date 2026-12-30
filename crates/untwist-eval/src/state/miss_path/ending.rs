@@ -18,7 +18,7 @@ use untwist_core::visit_js::{walk_js, VisitJs};
 use crate::stack;
 pub(super) use entries::is_plain;
 use frames::frames;
-use texts::{Scope, Texts};
+use texts::{Names, Texts};
 
 const LARGEST_CONSTANT: f64 = 4_294_967_296.0;
 const LENGTH: &str = "length";
@@ -206,11 +206,11 @@ struct Judge<'l, 'a> {
     it: &'l ForStatement<'a>,
     begun: Writes<'a>,
     turned: Writes<'a>,
-    facts: Scope<'l, 'a>,
+    facts: Names<'l, 'a>,
 }
 
 impl<'l, 'a> Judge<'l, 'a> {
-    fn new(it: &'l ForStatement<'a>, facts: Scope<'l, 'a>) -> Self {
+    fn new(it: &'l ForStatement<'a>, facts: Names<'l, 'a>) -> Self {
         Self {
             it,
             begun: Writes::of(|writes| {
