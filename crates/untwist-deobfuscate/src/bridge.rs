@@ -12,6 +12,7 @@ use crate::branch_reach::in_branches;
 use crate::calls::{collect_base, Collected};
 use crate::dead_guards::{enclosing_guards, BranchGuard, EscapeGuards};
 use crate::decoded::has_no_effect;
+use crate::decoder_regexp::{may_run_a_regexp, note_regexp_unit, regexp_units_forbidden};
 use crate::notes;
 use crate::proof::{
     builtins_assumed_pristine, decoder_refusal, object_operand_is_intrinsic, patch_refusal,
@@ -43,6 +44,7 @@ pub struct DecodeRequest<'p> {
     pub reliance: Option<Reliance>,
     pub escape_guards: EscapeGuards,
     pub uncalled: Option<Result<QuietRotation<'p>, Refusal>>,
+    pub may_run_a_regexp: bool,
     pub only_called: FxHashSet<usize>,
 }
 
@@ -688,6 +690,33 @@ fn left_to_the_removal(judged: &Result<QuietRotation<'_>, Refusal>) -> bool {
     matches!(judged, Err(refusal) if refusal.note == notes::ROTATOR_NOT_SEALED)
 }
 
+fn runs_a_regexp(inputs: &UnitInputs<'_, '_>) -> bool {
+    let functions: Vec<&Function<'_>> = std::iter::once(inputs.array)
+        .chain(inputs.decoders.iter().copied())
+        .map(|entry| entry.function)
+        .collect();
+    may_run_a_regexp(&functions, inputs.rotator)
+}
+
+fn regexp_statics_refusal(inputs: &UnitInputs<'_, '_>) -> Refusal {
+    Refusal::at(notes::DECODER_REGEXP_STATICS, inputs.array.statement)
+}
+
+fn uncalled_with_a_regexp<'p>(
+    inputs: &UnitInputs<'_, 'p>,
+    judged: Option<Result<QuietRotation<'p>, Refusal>>,
+) -> Option<Result<QuietRotation<'p>, Refusal>> {
+    let stays = inputs.rotator.is_none() || matches!(judged, Some(Err(_)));
+    if stays || !runs_a_regexp(inputs) {
+        return judged;
+    }
+    if regexp_units_forbidden() {
+        return Some(Err(regexp_statics_refusal(inputs)));
+    }
+    note_regexp_unit();
+    judged
+}
+
 fn decodes_without_effect(inputs: &UnitInputs<'_, '_>) -> bool {
     let functions: Vec<&Function<'_>> = std::iter::once(inputs.array)
         .chain(inputs.decoders.iter().copied())
@@ -757,7 +786,11 @@ fn plan_unit<'p>(
             unit,
             reliance: None,
             escape_guards: EscapeGuards::default(),
-            uncalled: uncalled_rotation(&inputs, unit, evidence, patches),
+            uncalled: uncalled_with_a_regexp(
+                &inputs,
+                uncalled_rotation(&inputs, unit, evidence, patches),
+            ),
+            may_run_a_regexp: false,
             only_called: FxHashSet::default(),
         });
     }
@@ -768,6 +801,10 @@ fn plan_unit<'p>(
         return Err(refusal);
     }
     let guard = guard_unit(&inputs, patches, &unit_calls, escaped_decoders)?;
+    let may_run_a_regexp = runs_a_regexp(&inputs);
+    if may_run_a_regexp && regexp_units_forbidden() {
+        return Err(regexp_statics_refusal(&inputs));
+    }
     Ok(DecodeRequest {
         program: program_data,
         calls: unit_calls,
@@ -776,6 +813,7 @@ fn plan_unit<'p>(
         reliance: evidence.foreign.reliance(unit),
         escape_guards: EscapeGuards::default(),
         uncalled: None,
+        may_run_a_regexp,
         only_called: FxHashSet::default(),
     })
 }

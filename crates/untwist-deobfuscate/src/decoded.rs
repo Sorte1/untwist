@@ -1070,6 +1070,9 @@ fn judge_runs<'p>(
             &mut waiver,
         );
         let untouched = decoded.substitutions.len() == substituted;
+        if request.may_run_a_regexp && (decoded_unit || !untouched) {
+            crate::decoder_regexp::note_regexp_unit();
+        }
         if decoded_unit {
             uncalled::record_decoded(request);
             decoding.push(unit);

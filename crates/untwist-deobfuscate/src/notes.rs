@@ -259,6 +259,10 @@ pub const BUILTIN_PATCHED: &str =
     "the program replaces a standard built-in that the unit's decoders or rotator use, so \
      decoding with the standard one is not proven, and the unit's call sites were left alone";
 
+pub const DECODER_REGEXP_STATICS: &str =
+    "the unit's decoders or rotator may run a regular expression, and code may read the RegExp \
+     statics (`RegExp.$1`, `RegExp.lastMatch`) that it sets, so the unit's call sites and its \
+     machinery were left alone";
 pub const BUILTIN_ALIAS_PATCHED: &str =
     "the program may replace a standard built-in that the unit's decoders or rotator use through \
      a variable, parameter, `this` or computed object that can hold it, so decoding with the \
@@ -770,6 +774,7 @@ catalogue!(
     DECODER_NOT_READ_ONLY,
     DECODER_READS_OUTER_BINDING,
     BUILTIN_PATCHED,
+    DECODER_REGEXP_STATICS,
     BUILTIN_ALIAS_PATCHED,
     UNSTAMP_BLOCKED,
     MACHINERY_REFERENCES_KEPT,

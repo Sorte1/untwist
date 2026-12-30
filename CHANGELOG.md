@@ -90,6 +90,8 @@ Output that did not run like the input, both lanes:
 - A string decoder that does something else besides decoding, only when it is called for one certain string (it freezes
   or changes a built-in, or runs code from text), is now kept with its calls. Before, that effect could be lost when
   only the rotator makes this call. Ordinary obfuscator.io decoders are decoded as before.
+- Default lane: a string decoder that runs a regular expression is now kept when the program may read `RegExp.$1`, `RegExp.lastMatch`
+  or another of these statics later. Before, that read gave another value than in the input.
 
 Output that did not run like the input, `--unsafe`:
 

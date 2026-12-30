@@ -22,7 +22,11 @@ use untwist_core::semantic::{
 use untwist_core::source_map::{self, Mapped, OwnedSourceMap, Recording};
 use untwist_core::type_space::{declares_an_interface, holds_type_space};
 use untwist_core::visible::{respelled_as, respelling, respelling_with_raws, Respelling};
+use untwist_deobfuscate::decoder_regexp::{
+    regexp_unit_decoded, regexp_units_forbidden, RegexpUnitsForbidden,
+};
 use untwist_deobfuscate::layers::{verdict, LayerForm, Refusal};
+use untwist_deobfuscate::regexp_reads::StaticsReads;
 use untwist_eval::stack::room;
 use untwist_rename::unique::TurnGuard;
 use untwist_rename::RenameMode;
@@ -78,6 +82,7 @@ pub(super) struct InputResult {
     pub(super) untidied: Option<(Printed, Respelling, LineTests)>,
     pub(super) restore_code: Option<String>,
     pub(super) library_keys: Option<PrintedKeys>,
+    pub(super) decoded_a_regexp_unit: bool,
 }
 
 impl InputResult {
@@ -188,6 +193,14 @@ fn a_last_guess_failed(result: &InputResult) -> bool {
     untwist_deobfuscate::legacy_reach::guessed_last() && a_guess_failed(result)
 }
 
+fn forget_this_run() {
+    reset_synthetic_spans();
+    untwist_deobfuscate::reset_run_state();
+    let _ = crate::stats::RunStats::taken();
+    untwist_deobfuscate::init_order::reset_capacity_hint();
+    forget_failures();
+}
+
 fn holds_a_use_marker(result: &InputResult) -> bool {
     let notes = result.notes.iter().map(|note| note.message.as_str());
     let decoded = result
@@ -248,7 +261,8 @@ impl Pipeline {
             commonjs_named: self.commonjs_named(index),
             ..reservation
         };
-        let announced = !self.options.isolation.refused.contains(&index);
+        let announced =
+            !self.options.isolation.refused.contains(&index) && !regexp_units_forbidden();
         if announced {
             self.options.progress(Progress::InputBegins(index));
         }
@@ -272,6 +286,7 @@ impl Pipeline {
         let (peak, hit) = (budget.peak(), untwist_core::budget::hit());
         drop(budget);
         let mut result = processed.unwrap_or_else(|note| InputResult::refused(&source, note));
+        result.decoded_a_regexp_unit = !result.refused && self.answers_for_regexp_units();
         result.module_goal |= reservation.module_named;
         if !result.refused {
             result.code = kept_module_goal(std::mem::take(&mut result.code), result.module_goal);
@@ -294,6 +309,26 @@ impl Pipeline {
     }
 
     fn run_verified(
+        &self,
+        source: &str,
+        reservation: Reservation<'_>,
+        (room, reserved): (Option<InputRoom>, u64),
+    ) -> InputResult {
+        let first = self.run_reached(source, reservation, (room.clone(), reserved));
+        if !self.answers_for_regexp_units() || !StaticsReads::of(&first.code).possible() {
+            return first;
+        }
+        drop(first);
+        let _kept = RegexpUnitsForbidden::enter();
+        forget_this_run();
+        self.run_reached(source, reservation, (room, reserved))
+    }
+
+    fn answers_for_regexp_units(&self) -> bool {
+        !self.options.unsafe_transforms && regexp_unit_decoded()
+    }
+
+    fn run_reached(
         &self,
         source: &str,
         reservation: Reservation<'_>,
@@ -381,11 +416,7 @@ impl Pipeline {
         reservation: Reservation<'_>,
         (room, reserved): (Option<InputRoom>, u64),
     ) -> InputResult {
-        reset_synthetic_spans();
-        untwist_deobfuscate::reset_run_state();
-        let _ = crate::stats::RunStats::taken();
-        untwist_deobfuscate::init_order::reset_capacity_hint();
-        forget_failures();
+        forget_this_run();
         self.run_admitted(source, reservation, (room, reserved))
     }
 

@@ -144,8 +144,8 @@ own file (`OWN_FILE_READ`), it is too deep or too large for the budgets (`NESTED
   used other than called: with `function greet() { var h = greet.pyRM7J || (greet.pyRM7J = hash(…)); … }`,
   a later `console.log(Object.keys(greet).length)` prints `0` where the input prints `1`, and
   `greet["pyR" + "M7J"] = 5` before the first call no longer sets the check off;
-- no code reads the RegExp legacy statics after a removed self-defending callback would have
-  changed them;
+- no code reads the RegExp legacy statics after a removed self-defending callback, or a decoded
+  string decoder or its rotator, would have changed them;
 - a top-level `var` of a whole-program eval layer may become a script binding
   (`LAYER_NEEDS_UNSAFE`);
 - `--types` takes the first and the frame premises too: built-in results are typed and sloppy
@@ -410,6 +410,7 @@ here is not in a catalogue.
 - `ROTATOR_NOT_TOP_LEVEL`: the rotator is not a top-level statement, so when it runs is not proven.
 - `CODE_BEFORE_ROTATOR`: code that may run precedes the rotator, so a call may see the array unrotated.
 - `ROTATOR_NOT_SEALED`: the rotator touches bindings other than its own, the array and the decoders.
+- `DECODER_REGEXP_STATICS`: the decoders or the rotator may run a regular expression and code may read `RegExp.$1` or another static it sets, so the unit was kept. `--unsafe` assumes no code reads them.
 - `ROTATOR_HOLDS_PROTECTION`: the rotator holds a protection block that may still run, so the default lane keeps it and its array. `--unsafe` removes protections.
 - `MACHINERY_INCOMPLETE`: the stamped machinery is incomplete, so nothing was decoded.
 - `MACHINERY_NOT_INITIALISED`: the array or a decoder may be unset when the rotator runs.

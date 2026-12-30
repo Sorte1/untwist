@@ -1606,6 +1606,17 @@
   evaluator cannot finish it; an `async` function there that is never called does not keep the unit.
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
 
+- **In the default lane, a decoder that runs a regular expression is kept when code may read the RegExp statics.** `RegExp.$1`, `lastMatch`,
+  `input` and the other statics hold the last match of the whole program, so a decoder or rotator that runs a regular
+  expression changes them, and decoding removes that. When the text of the string-array function, the decoders or the
+  rotator may run one, the finished output is searched for a possible read: one of the 21 names, or a key that cannot be
+  resolved, on a value that may be `RegExp`; `RegExp` handed on to other code while such a key is read somewhere; or code
+  text that cannot be read or holds such a read. An unknown key on another object does not count. If a read is possible,
+  the input is processed again with these units left wholly undecoded, with the note `DECODER_REGEXP_STATICS`. A read in
+  another input of the same run counts as well. `--unsafe` decodes such units and assumes that no code reads the statics
+  afterwards ([lanes](../lanes.md)), as the reference deobfuscator does.
+  Pinned by `crates/untwist/tests/decoder_regexp_static_rows.rs`.
+
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,
   decoder or rotator is a property of the global object, so removing it changes what
   `Object.keys(this).length`, `Object.getOwnPropertyNames(globalThis)`, `'a' in this` or a
