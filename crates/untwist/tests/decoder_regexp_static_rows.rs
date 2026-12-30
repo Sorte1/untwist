@@ -10,13 +10,7 @@ const READ: &str = "console.log('end',RegExp.$1);\n";
 const HIDDEN_READS: [&str; 26] = [
     "console.log('end',RegExp.valueOf().$1);\n",
     "console.log('end',RegExp.valueOf().lastMatch);\n",
-    "var k=['constructor'][0    "console.log('end',RegExp.valueOf()[(function $1(){}).name]);\n",
-    "console.log('end',RegExp.valueOf()[(class lastMatch{}).name]);\n",
-    "console.log('end',RegExp.valueOf()[/lastMatch/.source]);\n",
-    "class C{static #lastMatch=1;static g(o){try{return o.#lastMatch;}catch(e){return e.message.split('#')[1].split(' ')[0];}}}console.log('end',RegExp.valueOf()[C.g({})]);\n",
-    "console.log('end',RegExp.valueOf()[(class $1{static n(){return this.name;}}).n()]);\n",
-    "console.log('end',RegExp.valueOf()[(''+/$1/).slice(1,-1)]);\n",
-];console.log('end',/x/[k].$1);\n",
+    "var k=['constructor'][0];console.log('end',/x/[k].$1);\n",
     "console.log('end',RegExp['valueOf']()['$1']);\n",
     "console.log('end',/x/.constructor.valueOf().$1);\n",
     "RegExp.g=function(){return this.$1;};console.log('end',RegExp.g());\n",
@@ -34,6 +28,12 @@ const HIDDEN_READS: [&str; 26] = [
     "var R;RegExp.valueOf();R=RegExp.valueOf();console.log('end',R['$1']);\n",
     "var R=(RegExp.valueOf(),RegExp.valueOf());console.log('end',R.lastMatch);\n",
     "var R=[!RegExp,RegExp.valueOf()][1];console.log('end',R.lastMatch);\n",
+    "console.log('end',RegExp.valueOf()[(function $1(){}).name]);\n",
+    "console.log('end',RegExp.valueOf()[(class lastMatch{}).name]);\n",
+    "console.log('end',RegExp.valueOf()[/lastMatch/.source]);\n",
+    "class C{static #lastMatch=1;static g(o){try{return o.#lastMatch;}catch(e){return e.message.split('#')[1].split(' ')[0];}}}console.log('end',RegExp.valueOf()[C.g({})]);\n",
+    "console.log('end',RegExp.valueOf()[(class $1{static n(){return this.name;}}).n()]);\n",
+    "console.log('end',RegExp.valueOf()[(''+/$1/).slice(1,-1)]);\n",
 ];
 
 fn decoder(work: &str) -> String {
