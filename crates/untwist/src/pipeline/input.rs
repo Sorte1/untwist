@@ -365,17 +365,13 @@ impl Pipeline {
         &self,
         source: &str,
         reservation: Reservation<'_>,
-        (room, reserved): (Option<InputRoom>, u64),
+        room: (Option<InputRoom>, u64),
     ) -> Option<InputResult> {
         if !untwist_deobfuscate::legacy_reach::refuted_keyed() {
             return None;
         }
         let _keyed = untwist_deobfuscate::legacy_reach::KeyedGuessesForbidden::enter();
-        let mut result = self.rerun(source, reservation, (room.clone(), reserved));
-        if a_last_guess_failed(&result) {
-            let _last = untwist_deobfuscate::legacy_reach::LastGuessesForbidden::enter();
-            result = self.rerun(source, reservation, (room, reserved));
-        }
+        let result = self.rerun(source, reservation, room);
         (!a_guess_failed(&result)).then_some(result)
     }
 
