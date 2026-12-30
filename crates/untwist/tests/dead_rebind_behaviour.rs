@@ -29,7 +29,7 @@ outer()(function (text) { console.log(text); });
 ";
 
 const PRINTED: &str = "console.log(text);";
-const PRINTED_WITHOUT_FUNCTION_NAMES: &str = "console.log(Object(text) === text ? Object.keys(text).map(function (key) { return key + \":\" + typeof text[key]; }).join() + text.add(text.s, 1) : text);";
+const PRINTED_WITHOUT_INFERRED_NAMES: &str = r#"console.log(Object(text) === text ? Object.keys(text).map(function (key) { var v = text[key]; return key + ":" + (typeof v === "function" ? "function/" + v.length + "/" + (v.name === "" || v.name === key ? "name-ok" : v.name) + "/" + Object.keys(v).join("+") : JSON.stringify(v)); }).join() + "|" + Object.getOwnPropertyNames(text).join() + "|" + (Object.getPrototypeOf(text) === Object.prototype) + "|" + text.add(text.s, 1) + text.eq(1, 1) + text.eq(1, 2) : text);"#;
 
 const CHANGES: [&str; 6] = [
     "globalThis.T.s = \"y\";",
@@ -117,7 +117,7 @@ fn without_function_names(programs: &[(String, String)]) -> Vec<(String, String)
     programs
         .iter()
         .map(|(label, source)| {
-            let printed = source.replace(PRINTED, PRINTED_WITHOUT_FUNCTION_NAMES);
+            let printed = source.replace(PRINTED, PRINTED_WITHOUT_INFERRED_NAMES);
             assert_ne!(&printed, source);
             (label.clone(), printed)
         })

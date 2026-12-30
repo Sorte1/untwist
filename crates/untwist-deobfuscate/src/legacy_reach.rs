@@ -59,11 +59,14 @@ struct Deferral {
     containers_reprinted_opened: bool,
     reached: bool,
     lazy_aliases: Vec<String>,
+    guessed_last: bool,
+    last_guesses_forbidden: bool,
 }
 
 thread_local! {
     static DEFERRAL: RefCell<Deferral> = RefCell::new(Deferral::default());
     static EDITS: Cell<u64> = const { Cell::new(0) };
+    static LAST_RESORT: Cell<bool> = const { Cell::new(false) };
 }
 
 pub(crate) fn deferral_digest() -> u64 {
@@ -118,6 +121,7 @@ pub(crate) fn open_escape_stage(on: bool) -> EscapeStage {
     DEFERRAL.with(|deferral| {
         let mut deferral = edit(deferral);
         let open = on && deferral.rerunnable && !deferral.forbidden;
+        LAST_RESORT.set(false);
         EscapeStage {
             open: std::mem::replace(&mut deferral.escapes_open, open),
             escapes: std::mem::take(&mut deferral.escapes),
@@ -164,6 +168,40 @@ pub(crate) fn settle_lazy_aliases(program: &Program<'_>) {
 
 pub(crate) fn speculates_escapes() -> bool {
     DEFERRAL.with(|deferral| deferral.borrow().escapes_open)
+}
+
+pub(crate) fn awaits_a_last_resort() -> bool {
+    LAST_RESORT.get() && !DEFERRAL.with(|deferral| deferral.borrow().last_guesses_forbidden)
+}
+
+pub(crate) fn await_a_last_resort(awaited: bool) {
+    LAST_RESORT.set(awaited);
+}
+
+pub(crate) fn note_last_guess() {
+    DEFERRAL.with(|deferral| edit(deferral).guessed_last = true);
+}
+
+pub fn guessed_last() -> bool {
+    DEFERRAL.with(|deferral| deferral.borrow().guessed_last)
+}
+
+pub struct LastGuessesForbidden(bool);
+
+impl LastGuessesForbidden {
+    pub fn enter() -> Self {
+        Self(
+            DEFERRAL.with(|deferral| {
+                std::mem::replace(&mut edit(deferral).last_guesses_forbidden, true)
+            }),
+        )
+    }
+}
+
+impl Drop for LastGuessesForbidden {
+    fn drop(&mut self) {
+        DEFERRAL.with(|deferral| edit(deferral).last_guesses_forbidden = self.0);
+    }
 }
 
 pub(crate) fn defer_escapes(decoders: &[Span]) {
@@ -781,6 +819,7 @@ pub(crate) fn forget() {
         deferral.containers_reprinted = false;
         deferral.containers_reprinted_opened = false;
         deferral.lazy_aliases.clear();
+        deferral.guessed_last = false;
     });
 }
 

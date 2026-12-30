@@ -27,6 +27,9 @@ obfuscator.io output that did not decode fully:
   later overwritten in dead code decode this way. This relies on `Object.prototype` not being patched, so
   the default lane still keeps such assignments.
 - Both lanes: a decoder wrapper with an unused empty `var x;` in its body is now inlined.
+- `--unsafe`: an obfuscator object that injected dead code still uses as a whole (`if (b) { … }`, `return b`)
+  is now resolved also when the check that proves the code dead is hidden behind another such object. This
+  is a guess that the finished output has to confirm. Of the 63 files, 1 more decodes.
 
 Output that did not run like the input, both lanes:
 

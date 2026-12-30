@@ -954,6 +954,22 @@ fn guess_dead_uses<'a>(
     (rebuild_scoping(program, sem.stats), true)
 }
 
+fn guess_control_flow_objects<'a>(
+    alloc: &'a Allocator,
+    program: &mut Program<'a>,
+    sem: Semantics,
+    opts: &PassOptions,
+) -> (Semantics, bool) {
+    if !crate::legacy_reach::awaits_a_last_resort() {
+        return (sem, false);
+    }
+    crate::legacy_reach::await_a_last_resort(false);
+    let ctors: [PassCtor<'a>; 1] = [control_flow_object::boxed_last_resort];
+    let mut group = group_of(&ctors, opts.clone());
+    let (sem, report) = run_to_fixpoint(alloc, program, sem, &mut group);
+    (sem, report.total_changes > 0)
+}
+
 fn run_rounds<'a>(
     alloc: &'a Allocator,
     program: &mut Program<'a>,
@@ -992,6 +1008,12 @@ fn run_rounds<'a>(
         };
         sem = next;
         let unguarded = unguarded || folded || guessed;
+        let (next, objects) = match changes == 0 && !retry && !unguarded {
+            true => guess_control_flow_objects(alloc, program, sem, opts),
+            false => (sem, false),
+        };
+        sem = next;
+        let unguarded = unguarded || objects;
         if changes == 0 && !retry && !unguarded {
             opts.defer_disabled.set(disabled);
             return sem;

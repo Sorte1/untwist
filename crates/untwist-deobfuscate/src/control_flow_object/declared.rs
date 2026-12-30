@@ -17,6 +17,9 @@ use crate::branch_reach::in_branches;
 use crate::init_order::{
     reads_are_initialised, refuse_read_before_declaration, scan_init_order, InitOrder,
 };
+use crate::legacy_reach::{
+    await_a_last_resort, defer_escapes, note_last_guess, speculates_escapes,
+};
 use crate::notes;
 use crate::proof::refuse_annex_b_bindings;
 
@@ -117,6 +120,7 @@ struct Located<'p, 'l> {
     calls: &'l FxHashMap<Span, CallArgs<'p>>,
     objects: &'l ObjectsAt<'p>,
     branches: OnceCell<Branches<'p>>,
+    last_resort: bool,
 }
 
 impl<'p> Located<'p, '_> {
@@ -322,12 +326,10 @@ fn substitutable_uses<'u>(
     let branches = located.branches(cx.scoping());
     let dead = dead_branch_parts(branches, candidate.symbol, &props, &*cx);
     if dead.is_empty() {
-        return speculated_mutations(located.program, candidate, uses, cx).then_some(
-            Substitutable {
-                uses,
-                dead: Vec::new(),
-            },
-        );
+        return speculated_mutations(located, candidate, uses, cx).then_some(Substitutable {
+            uses,
+            dead: Vec::new(),
+        });
     }
     let only_dead = !uses.reads.is_empty()
         && mutations_only_in_dead_parts(
@@ -337,7 +339,7 @@ fn substitutable_uses<'u>(
             &mutation_spans(uses),
             cx.scoping(),
         );
-    if !only_dead && !speculated_mutations(located.program, candidate, uses, cx) {
+    if !only_dead && !speculated_mutations(located, candidate, uses, cx) {
         cx.note(notes::CONTROL_FLOW_LIVE_MUTATION, Some(candidate.statement));
         return None;
     }
@@ -350,20 +352,24 @@ fn substitutable_uses<'u>(
 }
 
 fn speculated_mutations(
-    program: &Program<'_>,
+    located: &Located<'_, '_>,
     candidate: &DeclaredObject,
     uses: &ObjectUses,
     cx: &Cx<'_, '_>,
 ) -> bool {
     if !cx.opts.unsafe_transforms
-        || !crate::legacy_reach::speculates_escapes()
+        || !speculates_escapes()
         || uses.reads.is_empty()
         || is_bound_outside(cx.scoping(), candidate.symbol)
     {
         return false;
     }
-    if !passes_decoders_to_members(program) && !controller_outlives_decoding(program, cx.scoping())
-    {
+    let program = located.program;
+    let is_open = located.last_resort
+        || passes_decoders_to_members(program)
+        || controller_outlives_decoding(program, cx.scoping());
+    if !is_open {
+        await_a_last_resort(true);
         return false;
     }
     let Some(mutations) = mutated_identifiers(program, uses) else {
@@ -375,7 +381,10 @@ fn speculated_mutations(
     }
     let mut deferred = vec![cx.scoping().symbol_span(candidate.symbol)];
     deferred.extend(mutations);
-    crate::legacy_reach::defer_escapes(&deferred);
+    if located.last_resort {
+        note_last_guess();
+    }
+    defer_escapes(&deferred);
     true
 }
 
@@ -579,7 +588,12 @@ fn scanned_candidates(
     scan_symbol_uses(program, cx.scoping(), &wanted).uses
 }
 
-pub(super) fn inline_declared_objects<'a>(program: &mut Program<'a>, cx: &mut Cx<'a, '_>) -> usize {
+pub(super) fn inline_declared_objects<'a>(
+    program: &mut Program<'a>,
+    last_resort: bool,
+    cx: &mut Cx<'a, '_>,
+) -> usize {
+    await_a_last_resort(false);
     let mut candidates = collect_candidates(program, cx.opts.extended);
     if candidates.is_empty() {
         return 0;
@@ -613,6 +627,7 @@ pub(super) fn inline_declared_objects<'a>(program: &mut Program<'a>, cx: &mut Cx
         calls: &calls,
         objects: &objects,
         branches: OnceCell::new(),
+        last_resort,
     };
     let plans: Vec<CandidatePlan<'a, '_>> = candidates
         .iter()
