@@ -73,6 +73,8 @@ const DEFINERS: [(&str, &str); 9] = [
     ),
 ];
 
+const UNNAMED: &str = "var P = ({})[Date.now() > 0 ? '__proto__' : 'z']; P.__defineGetter__('own', function () { return this; });";
+
 const USES: [(&str, &str); 3] = [
     ("table", "function w(c) { const f = { TXMeq: function (g, h) { return g * h; }, osGin: function (g, h) { return g <= h; } }; if (f.osGin(c, 1)) { return 1; } else { f.own.TXMeq = function (g, h) { return g + h; }; return f.TXMeq(c, w(c - 1)); } }\nconsole.log(w(5), w(3));"),
     ("array-unknown-key", "const t = ['old', 'x']; const k = process.argv.length > 99 ? 'zz' : 'own';\nfunction w() { return t[0] + t[1]; }\nt[k][0] = 'new';\nconsole.log(w());"),
@@ -176,6 +178,7 @@ fn a_table_a_getter_from_another_script_can_hand_out_stays() {
         .flat_map(|(_, route)| {
             USES.map(|(_, source)| vec![installed(route, DIRECT), source.to_string()])
         })
+        .chain(USES.map(|(_, source)| vec![UNNAMED.to_string(), source.to_string()]))
         .collect();
     for unsafe_transforms in [false, true] {
         let wrong = script_mismatches(&node, &runs, &|scripts| codes(scripts, unsafe_transforms));
