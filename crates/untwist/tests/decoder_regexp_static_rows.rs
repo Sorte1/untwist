@@ -7,6 +7,29 @@ const CALL: &str = "console.log(L(2));\n";
 const REPLACES: &str = "d=d.replace(/([a-z])$/,'$1');";
 const READ: &str = "console.log('end',RegExp.$1);\n";
 
+const HIDDEN_READS: [&str; 20] = [
+    "console.log('end',RegExp.valueOf().$1);\n",
+    "console.log('end',RegExp.valueOf().lastMatch);\n",
+    "var k=['constructor'][0];console.log('end',/x/[k].$1);\n",
+    "console.log('end',RegExp['valueOf']()['$1']);\n",
+    "console.log('end',/x/.constructor.valueOf().$1);\n",
+    "RegExp.g=function(){return this.$1;};console.log('end',RegExp.g());\n",
+    "console.log('end',RegExp.__lookupGetter__('$1')());\n",
+    "function g(R){return R.lastMatch;}console.log('end',g(RegExp.valueOf()));\n",
+    "console.log('end',RegExp.valueOf().valueOf().$1);\n",
+    "var k=[11].map(function(){return 'constructor';})[0];console.log('end',/x/[k].lastMatch);\n",
+    "var k=['constructor'][0];console.log('end',new RegExp('q')[k].$1);\n",
+    "var k=['constructor'][0];var o={c:/x/};console.log('end',o.c[k].$1);\n",
+    "var x=/x/;var k=['constructor'][0];console.log('end',x[k].$1);\n",
+    "var k=['__proto__'][0],c=['constructor'][0];console.log('end',/x/[k][c].$1);\n",
+    "var c='constr';c+='uctor';console.log('end',/x/[c].$1);\n",
+    "var c=process.argv.length>99?1:2;var m={1:'x',2:'constructor'};console.log('end',/x/[m[c]].$1);\n",
+    "var R=(RegExp&&0)||RegExp.valueOf();console.log('end',R.$1);\n",
+    "var R;RegExp.valueOf();R=RegExp.valueOf();console.log('end',R['$1']);\n",
+    "var R=(RegExp.valueOf(),RegExp.valueOf());console.log('end',R.lastMatch);\n",
+    "var R=[!RegExp,RegExp.valueOf()][1];console.log('end',R.lastMatch);\n",
+];
+
 fn decoder(work: &str) -> String {
     format!("{ROTATOR}function L(a,b){{a=a-0;var c=A();var d=c[a];{work}return d;}}\n{ARRAY}")
 }
@@ -47,6 +70,21 @@ fn reads() -> Vec<(&'static str, String)> {
     ]
     .map(|(label, read)| (label, called(REPLACES, read)))
     .into()
+}
+
+fn hidden_reads() -> Vec<(&'static str, String)> {
+    let named_by_the_array = decoder(REPLACES).replace("'zz'", "'zz','$1','valueOf'")
+        + CALL
+        + "console.log('end',RegExp[L(4)]()[L(3)]);\n";
+    HIDDEN_READS
+        .iter()
+        .map(|read| (*read, called(REPLACES, read)))
+        .chain([("names from the string array", named_by_the_array)])
+        .flat_map(|(label, source)| {
+            let enclosed = format!("(function(){{\n{source}}})();\n");
+            [(label, source), (label, enclosed)]
+        })
+        .collect()
 }
 
 fn runs() -> Vec<(&'static str, String)> {
@@ -116,6 +154,11 @@ fn assert_like_node(rows: Vec<(&'static str, String)>) {
 #[test]
 fn a_read_of_the_regexp_statics_sees_the_regex_of_the_decoder() {
     assert_like_node(reads());
+}
+
+#[test]
+fn a_read_on_a_hidden_regexp_is_seen_when_the_name_is_written_out() {
+    assert_like_node(hidden_reads());
 }
 
 #[test]

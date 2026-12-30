@@ -1609,12 +1609,19 @@
 - **In the default lane, a decoder that runs a regular expression is kept when code may read the RegExp statics.** `RegExp.$1`, `lastMatch`,
   `input` and the other statics hold the last match of the whole program, so a decoder or rotator that runs a regular
   expression changes them, and decoding removes that. When the text of the string-array function, the decoders or the
-  rotator may run one, the finished output is searched for a possible read: one of the 21 names, or a key that cannot be
-  resolved, on a value that may be `RegExp`; `RegExp` handed on to other code while such a key is read somewhere; or code
-  text that cannot be read or holds such a read. An unknown key on another object does not count. If a read is possible,
+  rotator may run one, the finished output is searched for a possible read. A read counts when the name of a static
+  (`$1` to `$9`, `$_`, `$&`, `` $` ``, `$'`, `$+`, `input`, `lastMatch`, `lastParen`, `leftContext`, `rightContext`) is
+  written in the output, as a name or inside a text, and the built-ins check cannot rule out a read of the statics; a
+  text that mentions `RegExp` counts as such a name. A read also counts when `RegExp`, a variable that holds it or an
+  `x.constructor` is read under a key that is not written out, or is listed or taken apart (`Object.keys`, `for`-`in`,
+  spread, destructuring). Ordinary code that uses the word `input` can therefore keep a unit. If a read is possible,
   the input is processed again with these units left wholly undecoded, with the note `DECODER_REGEXP_STATICS`. A read in
   another input of the same run counts as well. `--unsafe` decodes such units and assumes that no code reads the statics
   afterwards ([lanes](../lanes.md)), as the reference deobfuscator does.
+  Known gap in the default lane: the read is missed when the name is built while the program runs and `RegExp` is
+  reached in an indirect way, for example `RegExp.valueOf()[k]`, `[RegExp][0][k]`, `/x/[c][k]`, or `g(RegExp, k)` with
+  `function g(o, k) { return o[k]; }`, where `k` is `String.fromCharCode(36) + n`. The unit is then decoded and the read
+  gives another value than in the input.
   Pinned by `crates/untwist/tests/decoder_regexp_static_rows.rs`.
 
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,

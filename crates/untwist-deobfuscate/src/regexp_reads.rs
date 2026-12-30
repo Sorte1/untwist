@@ -2,23 +2,20 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::*;
 use oxc_ast::AstKind;
 use oxc_semantic::Scoping;
-use oxc_span::{GetSpan, Span};
-use oxc_syntax::operator::{BinaryOperator, LogicalOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::parse::{has_error, parse_program};
 use untwist_core::semantic::build_scoping;
-use untwist_core::visit_js::VisitJs;
+use untwist_core::semantic::builtins::{scan_outside_with_regexp_statics, Builtins, Reliance};
+use untwist_core::semantic::has_module_syntax;
+use untwist_core::visit_js::{walk_js, VisitJs};
 
-mod code_text;
-mod facts;
-
-use facts::{Facts, Key};
+mod holders;
 
 const REGEXP: &str = "RegExp";
 const CONSTRUCTOR: &str = "constructor";
 const REFLECTORS: [&str; 2] = ["Object", "Reflect"];
-const STATICS: [&str; 21] = [
+const STATICS: [&str; 19] = [
     "$1",
     "$2",
     "$3",
@@ -33,216 +30,175 @@ const STATICS: [&str; 21] = [
     "$+",
     "$`",
     "$'",
-    "$*",
     "input",
     "lastMatch",
     "lastParen",
     "leftContext",
     "rightContext",
-    "multiline",
 ];
-
-fn names_a_static(name: &str) -> bool {
-    STATICS.contains(&name)
-}
+static RELIANCE: Reliance = Reliance {
+    roots: &[REGEXP],
+    members: &[],
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct StaticsReads {
-    reads: bool,
-    hands_on: bool,
-    reads_a_key: bool,
+    is_reachable: bool,
+    is_named: bool,
+    is_direct: bool,
 }
 
 impl StaticsReads {
     const EVERY: Self = Self {
-        reads: true,
-        hands_on: true,
-        reads_a_key: true,
+        is_reachable: true,
+        is_named: true,
+        is_direct: true,
     };
 
     pub fn of(code: &str) -> Self {
-        reads_within(code, 0)
+        let alloc = Allocator::default();
+        let parsed = parse_program(&alloc, code);
+        if has_error(&parsed.diagnostics) {
+            return Self::EVERY;
+        }
+        let program = &parsed.program;
+        let scoping = build_scoping(program).scoping;
+        let mut reads = Reads {
+            scoping: &scoping,
+            holders: holders::of(program, &scoping),
+            is_named: false,
+            is_direct: false,
+        };
+        reads.visit_program(program);
+        Self {
+            is_reachable: is_reachable(program, &scoping),
+            is_named: reads.is_named,
+            is_direct: reads.is_direct,
+        }
     }
 
     pub fn joined(self, other: Self) -> Self {
         Self {
-            reads: self.reads || other.reads,
-            hands_on: self.hands_on || other.hands_on,
-            reads_a_key: self.reads_a_key || other.reads_a_key,
+            is_reachable: self.is_reachable || other.is_reachable,
+            is_named: self.is_named || other.is_named,
+            is_direct: self.is_direct || other.is_direct,
         }
     }
 
     pub fn possible(self) -> bool {
-        self.reads || (self.hands_on && self.reads_a_key)
+        self.is_direct || (self.is_reachable && self.is_named)
     }
 }
 
-fn reads_within(code: &str, depth: usize) -> StaticsReads {
-    let alloc = Allocator::default();
-    let parsed = parse_program(&alloc, code);
-    if has_error(&parsed.diagnostics) {
-        return StaticsReads::EVERY;
-    }
-    reads_of(&parsed.program, depth)
-}
-
-fn reads_of(program: &Program<'_>, depth: usize) -> StaticsReads {
-    let scoping = build_scoping(program).scoping;
-    let mut reads = Reads {
-        facts: Facts::of(program, &scoping),
-        settled: FxHashSet::default(),
-        found: StaticsReads::default(),
-        depth,
-    };
-    reads.visit_program(program);
-    reads.found
+fn is_reachable(program: &Program<'_>, scoping: &Scoping) -> bool {
+    let is_module = has_module_syntax(program) || program.source_type.is_module();
+    let skipped = FxHashSet::default();
+    scan_outside_with_regexp_statics(program, scoping, is_module, &RELIANCE, (&skipped, None))
+        != Builtins::Intact
 }
 
 struct Reads<'s> {
-    facts: Facts<'s>,
-    settled: FxHashSet<Span>,
-    found: StaticsReads,
-    depth: usize,
+    scoping: &'s Scoping,
+    holders: FxHashSet<SymbolId>,
+    is_named: bool,
+    is_direct: bool,
 }
 
-fn compares(operator: BinaryOperator) -> bool {
-    operator.is_equality() || operator == BinaryOperator::Instanceof
+fn symbol_of(scoping: &Scoping, id: &IdentifierReference<'_>) -> Option<SymbolId> {
+    scoping.get_reference(id.reference_id.get()?).symbol_id()
+}
+
+fn member_name<'e>(member: &'e MemberExpression<'_>) -> Option<&'e str> {
+    match member {
+        MemberExpression::StaticMemberExpression(named) => Some(named.property.name.as_str()),
+        MemberExpression::ComputedMemberExpression(computed) => match &computed.expression {
+            Expression::StringLiteral(key) => key.value.as_str(),
+            _ => None,
+        },
+        MemberExpression::PrivateFieldExpression(_) => None,
+    }
+}
+
+fn is_unknown_key(key: &Expression<'_>) -> bool {
+    !matches!(
+        key.without_parentheses(),
+        Expression::StringLiteral(_) | Expression::NumericLiteral(_)
+    )
+}
+
+fn is_named_in(text: &str) -> bool {
+    text.contains(REGEXP)
+        || (text.contains('\\') && text.contains(CONSTRUCTOR))
+        || STATICS.iter().any(|name| text.contains(name))
 }
 
 impl Reads<'_> {
-    fn settle(&mut self, expression: &Expression<'_>) {
-        self.settled.insert(expression.without_parentheses().span());
-    }
-
-    fn read_key(&mut self, on_regexp: bool, key: Key) {
-        if matches!(key, Key::Other) {
-            return;
+    fn is_regexp(&self, expression: &Expression<'_>) -> bool {
+        match expression.without_parentheses() {
+            Expression::Identifier(id) => match symbol_of(self.scoping, id) {
+                Some(symbol) => self.holders.contains(&symbol),
+                None => id.name == REGEXP,
+            },
+            other => holders::is_member(other),
         }
-        self.found.reads |= on_regexp;
-        self.found.reads_a_key = true;
     }
 
-    fn member(&mut self, object: &Expression<'_>, key: Key) {
-        let on_regexp = self.facts.may_be_regexp(object);
-        if on_regexp {
-            self.settle(object);
-        }
-        self.read_key(on_regexp, key);
-    }
-
-    fn handed_on(&mut self, expression: &Expression<'_>) {
-        let settled = self.settled.contains(&expression.span());
-        self.found.hands_on |= !settled && self.facts.may_be_regexp(expression);
-        self.found.reads |= !settled && self.facts.runs_code(expression);
-    }
-
-    fn call(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) {
-        self.settle(callee);
-        self.reflected(callee, arguments);
-        self.run_as_code(callee, arguments);
-    }
-
-    fn reflected(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) {
-        let reflects = callee
+    fn call(&mut self, call: &CallExpression<'_>) {
+        let reflects = call
+            .callee
             .without_parentheses()
             .as_member_expression()
-            .is_some_and(|member| self.facts.is_unbound(member.object(), &REFLECTORS));
-        self.found.reads |= reflects
-            && arguments
+            .is_some_and(|member| {
+                matches!(
+                    member.object().without_parentheses(),
+                    Expression::Identifier(id) if REFLECTORS.contains(&id.name.as_str())
+                )
+            });
+        self.is_direct |= reflects
+            && call
+                .arguments
                 .iter()
                 .filter_map(Argument::as_expression)
-                .any(|argument| self.facts.may_be_regexp(argument));
-    }
-
-    fn pattern(&mut self, pattern: &BindingPattern<'_>, init: &Expression<'_>) {
-        if !self.facts.may_be_regexp(init) {
-            return;
-        }
-        match pattern {
-            BindingPattern::BindingIdentifier(_) => self.settle(init),
-            _ => self.found.reads = true,
-        }
-    }
-
-    fn assignment(&mut self, assign: &AssignmentExpression<'_>) {
-        if let Some(target) = assign.left.as_simple_assignment_target() {
-            self.settled.insert(target.span());
-        }
-        if !self.facts.may_be_regexp(&assign.right) {
-            return;
-        }
-        match &assign.left {
-            AssignmentTarget::AssignmentTargetIdentifier(id) if self.facts.symbol(id).is_some() => {
-                self.settle(&assign.right);
-            }
-            AssignmentTarget::ObjectAssignmentTarget(_) => self.found.reads = true,
-            _ => {}
-        }
-    }
-
-    fn property(&mut self, name: Option<&str>) {
-        match name {
-            Some(REGEXP | CONSTRUCTOR) => self.found.hands_on = true,
-            Some(name) => self.found.reads_a_key |= names_a_static(name),
-            None => self.found.reads_a_key = true,
-        }
-    }
-
-    fn settle_tested(&mut self, kind: AstKind<'_>) {
-        match kind {
-            AstKind::BinaryExpression(binary) if compares(binary.operator) => {
-                self.settle(&binary.left);
-                self.settle(&binary.right);
-            }
-            AstKind::LogicalExpression(logical) if logical.operator == LogicalOperator::And => {
-                self.settle(&logical.left);
-            }
-            AstKind::UnaryExpression(unary) => self.settle(&unary.argument),
-            AstKind::ConditionalExpression(choice) => self.settle(&choice.test),
-            AstKind::IfStatement(choice) => self.settle(&choice.test),
-            AstKind::ExpressionStatement(statement) => self.settle(&statement.expression),
-            _ => {}
-        }
+                .any(|argument| self.is_regexp(argument));
     }
 
     fn judge(&mut self, kind: AstKind<'_>) {
-        self.settle_tested(kind);
         match kind {
-            AstKind::StaticMemberExpression(member) => {
-                self.member(&member.object, Key::named(member.property.name.as_str()));
+            AstKind::IdentifierName(name) => self.name(name.name.as_str()),
+            AstKind::IdentifierReference(id) => self.name(id.name.as_str()),
+            AstKind::StringLiteral(text) => self.text(text.value.as_str()),
+            AstKind::TemplateElement(text) => {
+                self.text(text.value.cooked.as_ref().and_then(|text| text.as_str()));
             }
             AstKind::ComputedMemberExpression(member) => {
-                self.member(&member.object, self.facts.key(&member.expression));
+                self.is_direct |=
+                    is_unknown_key(&member.expression) && self.is_regexp(&member.object);
             }
-            AstKind::CallExpression(call) => self.call(&call.callee, &call.arguments),
-            AstKind::NewExpression(made) => self.call(&made.callee, &made.arguments),
             AstKind::VariableDeclarator(declarator) => {
-                if let Some(init) = &declarator.init {
-                    self.pattern(&declarator.id, init);
-                }
+                self.is_direct |= !matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+                    && declarator
+                        .init
+                        .as_ref()
+                        .is_some_and(|init| self.is_regexp(init));
             }
-            AstKind::AssignmentExpression(assign) => self.assignment(assign),
-            AstKind::SpreadElement(spread) => {
-                self.found.reads |= self.facts.may_be_regexp(&spread.argument);
+            AstKind::AssignmentExpression(assign) => {
+                self.is_direct |=
+                    matches!(assign.left, AssignmentTarget::ObjectAssignmentTarget(_))
+                        && self.is_regexp(&assign.right);
             }
-            AstKind::BindingProperty(property) => {
-                self.property(self.facts.property_name(&property.key).as_deref());
-            }
-            AstKind::AssignmentTargetPropertyIdentifier(property) => {
-                self.property(Some(property.binding.name.as_str()));
-            }
-            AstKind::AssignmentTargetPropertyProperty(property) => {
-                self.property(self.facts.property_name(&property.name).as_deref());
-            }
-            AstKind::StringLiteral(text) => {
-                self.found.reads_a_key |= text.value.as_str().is_some_and(names_a_static);
-            }
-            AstKind::IdentifierReference(id) => {
-                self.found.reads_a_key |=
-                    self.facts.symbol(id).is_none() && names_a_static(id.name.as_str());
-            }
+            AstKind::SpreadElement(spread) => self.is_direct |= self.is_regexp(&spread.argument),
+            AstKind::ForInStatement(each) => self.is_direct |= self.is_regexp(&each.right),
+            AstKind::CallExpression(call) => self.call(call),
             _ => {}
         }
+    }
+
+    fn name(&mut self, name: &str) {
+        self.is_named |= STATICS.contains(&name);
+    }
+
+    fn text(&mut self, text: Option<&str>) {
+        self.is_named |= text.is_none_or(is_named_in);
     }
 }
 
@@ -254,8 +210,7 @@ impl<'a> VisitJs<'a> for Reads<'_> {
     }
 
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        self.handed_on(it);
-        untwist_core::visit_js::walk_js::walk_expression(self, it);
+        untwist_eval::stack::maybe_grow(|| walk_js::walk_expression(self, it));
     }
 }
 
