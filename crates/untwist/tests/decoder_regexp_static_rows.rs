@@ -7,10 +7,16 @@ const CALL: &str = "console.log(L(2));\n";
 const REPLACES: &str = "d=d.replace(/([a-z])$/,'$1');";
 const READ: &str = "console.log('end',RegExp.$1);\n";
 
-const HIDDEN_READS: [&str; 20] = [
+const HIDDEN_READS: [&str; 26] = [
     "console.log('end',RegExp.valueOf().$1);\n",
     "console.log('end',RegExp.valueOf().lastMatch);\n",
-    "var k=['constructor'][0];console.log('end',/x/[k].$1);\n",
+    "var k=['constructor'][0    "console.log('end',RegExp.valueOf()[(function $1(){}).name]);\n",
+    "console.log('end',RegExp.valueOf()[(class lastMatch{}).name]);\n",
+    "console.log('end',RegExp.valueOf()[/lastMatch/.source]);\n",
+    "class C{static #lastMatch=1;static g(o){try{return o.#lastMatch;}catch(e){return e.message.split('#')[1].split(' ')[0];}}}console.log('end',RegExp.valueOf()[C.g({})]);\n",
+    "console.log('end',RegExp.valueOf()[(class $1{static n(){return this.name;}}).n()]);\n",
+    "console.log('end',RegExp.valueOf()[(''+/$1/).slice(1,-1)]);\n",
+];console.log('end',/x/[k].$1);\n",
     "console.log('end',RegExp['valueOf']()['$1']);\n",
     "console.log('end',/x/.constructor.valueOf().$1);\n",
     "RegExp.g=function(){return this.$1;};console.log('end',RegExp.g());\n",
@@ -87,6 +93,11 @@ fn hidden_reads() -> Vec<(&'static str, String)> {
         .collect()
 }
 
+fn some_throw() -> String {
+    let decoder = decoder(&format!("if(a>5)throw 1;{REPLACES}"));
+    format!("(function(){{\n{decoder}var s=[];try{{s.push(L(1));s.push(L(8));}}catch(e){{s.push('c');}}s.push(L(2));console.log(s.join());\nconsole.log('end',RegExp.$1,RegExp.lastMatch);\n}})();\n")
+}
+
 fn runs() -> Vec<(&'static str, String)> {
     let last = "console.log('end',RegExp.lastMatch);\n";
     let mut rows = [
@@ -100,6 +111,7 @@ fn runs() -> Vec<(&'static str, String)> {
     .map(|(label, work)| (label, called(work, last)))
     .to_vec();
     rows.extend([
+        ("a call that throws beside decoded ones", some_throw()),
         (
             "only the rotator calls it",
             format!("{}{READ}", decoder(REPLACES)),

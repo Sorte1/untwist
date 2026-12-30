@@ -166,6 +166,11 @@ impl Reads<'_> {
         match kind {
             AstKind::IdentifierName(name) => self.name(name.name.as_str()),
             AstKind::IdentifierReference(id) => self.name(id.name.as_str()),
+            AstKind::BindingIdentifier(id) => self.name(id.name.as_str()),
+            AstKind::PrivateIdentifier(id) => self.name(id.name.as_str()),
+            AstKind::RegExpLiteral(regexp) => {
+                self.text(Some(regexp.regex.pattern.text.as_str()));
+            }
             AstKind::StringLiteral(text) => self.text(text.value.as_str()),
             AstKind::TemplateElement(text) => {
                 self.text(text.value.cooked.as_ref().and_then(|text| text.as_str()));
