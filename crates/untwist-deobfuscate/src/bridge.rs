@@ -12,7 +12,7 @@ use crate::branch_reach::in_branches;
 use crate::calls::{collect_base, Collected};
 use crate::dead_guards::{enclosing_guards, BranchGuard, EscapeGuards};
 use crate::decoded::has_no_effect;
-use crate::decoder_regexp::{may_run_a_regexp, note_regexp_unit, regexp_units_forbidden};
+use crate::decoder_regexp::{may_run_a_regexp, regexp_units_forbidden};
 use crate::notes;
 use crate::proof::{
     builtins_assumed_pristine, decoder_refusal, object_operand_is_intrinsic, patch_refusal,
@@ -707,14 +707,10 @@ fn uncalled_with_a_regexp<'p>(
     judged: Option<Result<QuietRotation<'p>, Refusal>>,
 ) -> Option<Result<QuietRotation<'p>, Refusal>> {
     let stays = inputs.rotator.is_none() || matches!(judged, Some(Err(_)));
-    if stays || !runs_a_regexp(inputs) {
+    if stays || !regexp_units_forbidden() || !runs_a_regexp(inputs) {
         return judged;
     }
-    if regexp_units_forbidden() {
-        return Some(Err(regexp_statics_refusal(inputs)));
-    }
-    note_regexp_unit();
-    judged
+    Some(Err(regexp_statics_refusal(inputs)))
 }
 
 fn decodes_without_effect(inputs: &UnitInputs<'_, '_>) -> bool {

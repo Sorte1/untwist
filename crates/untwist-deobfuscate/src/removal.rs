@@ -21,6 +21,7 @@ use oxc_syntax::symbol::SymbolId;
 use crate::array_rotator::{find_rotators, rotator_unit};
 use crate::calls::agnostic::{global_reach, ReachWatch};
 use crate::decoded::{quiet_rotations_digest, rotates_quietly};
+use crate::decoder_regexp::{note_regexp_unit, statement_may_run_a_regexp};
 use crate::mutants::{decoder_name_watch_dropped, unsealed_rotators_removed};
 use crate::notes;
 use crate::proof::{decoder_refusal, rotator_sealed};
@@ -671,6 +672,18 @@ fn seal_rotators(
     }
 }
 
+fn note_removed_regexps(program: &Program<'_>, units: &[Machinery], removed: &[Span]) {
+    let runs_a_regexp = units
+        .iter()
+        .filter(|unit| unit.rotator.is_some_and(|span| removed.contains(&span)))
+        .flat_map(Machinery::statements)
+        .filter_map(|span| statement_at(program, span))
+        .any(statement_may_run_a_regexp);
+    if runs_a_regexp {
+        note_regexp_unit();
+    }
+}
+
 fn plan(program: &Program<'_>, (owned, units): (&Owned<'_, '_>, &[Machinery])) -> Plan {
     let mut plan = Plan::default();
     let decoding: Vec<&Machinery> = units
@@ -795,6 +808,7 @@ impl RemoveDecoderMachinery {
         if let Some(span) = found.outside_premise {
             cx.progress(notes::MACHINERY_REMOVED_UNDER_OUTSIDE_PREMISE, Some(span));
         }
+        note_removed_regexps(program, &units, &spans);
         spans
     }
 }

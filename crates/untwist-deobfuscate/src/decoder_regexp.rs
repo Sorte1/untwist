@@ -149,6 +149,12 @@ pub(crate) fn may_run_a_regexp(
     runs.found
 }
 
+pub(crate) fn statement_may_run_a_regexp(statement: &Statement<'_>) -> bool {
+    let mut runs = RegexpRuns::default();
+    runs.visit_statement(statement);
+    runs.found
+}
+
 #[derive(Clone, Copy, Default)]
 struct RegexpUnits {
     forbidden: bool,
