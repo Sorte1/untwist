@@ -136,6 +136,17 @@ fn reached_through_a_built_in() -> Vec<(String, String)> {
     ]
 }
 
+fn through_the_global_object() -> Vec<(String, String)> {
+    read_too_early()
+        .into_iter()
+        .chain(reached_through_a_built_in())
+        .map(|(label, source)| {
+            let unnamed = source.replace(r#"g("early")"#, r#"globalThis[["g"][0]]("early")"#);
+            (label, unnamed)
+        })
+        .collect()
+}
+
 fn from_another_input() -> Vec<Vec<String>> {
     [
         "Array.prototype.push = function (w) { EARLY this[this.length] = w; return this.length; };",
@@ -200,6 +211,7 @@ fn an_alias_that_may_be_read_before_its_declaration_stays() {
     for (label, source) in read_too_early()
         .into_iter()
         .chain(reached_through_a_built_in())
+        .chain(through_the_global_object())
     {
         for unsafe_transforms in [false, true] {
             let out = code(&source, unsafe_transforms);
@@ -246,13 +258,19 @@ fn an_alias_after_a_rotator_keeps_what_the_program_prints() {
         ("default", &|source| code(source, false)),
         ("unsafe", &|source| code(source, true)),
     ];
+    let scripts: Vec<Vec<String>> = from_another_input()
+        .into_iter()
+        .chain(
+            through_the_global_object()
+                .into_iter()
+                .map(|(_, source)| vec![source]),
+        )
+        .collect();
     let mut wrong = mismatches(&node, &rows, &modes);
     for unsafe_transforms in [false, true] {
-        wrong.extend(script_mismatches(
-            &node,
-            &from_another_input(),
-            &|scripts| codes(scripts, unsafe_transforms),
-        ));
+        wrong.extend(script_mismatches(&node, &scripts, &|scripts| {
+            codes(scripts, unsafe_transforms)
+        }));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
