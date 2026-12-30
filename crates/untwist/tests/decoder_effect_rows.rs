@@ -1,6 +1,10 @@
 #[path = "common/decoder_effects.rs"]
 mod decoder_effects;
 
+use std::sync::mpsc::channel;
+use std::thread;
+use std::time::Duration;
+
 use decoder_effects::{
     builtin_effect_rows, caching_decoder, default_lane, effect_rows, endless_rows,
     keeps_the_rotator, plain_decoder, second_unit, skipped_miss_rows, skipped_term_rows,
@@ -581,4 +585,75 @@ fn a_skipped_term_that_never_ends_is_kept_by_default_and_assumed_to_end_under_un
     let source = skipped_endless_source();
     assert!(keeps_the_rotator(&default_lane(&source)));
     assert!(!keeps_the_rotator(&unsafe_lane(&source)));
+}
+
+const LONGEST: Duration = Duration::from_secs(60);
+const READS_S: &str = "for(var i=0,x;x=s.charAt(i++);){}";
+
+fn in_time(effect: String) -> [String; 2] {
+    let (sender, receiver) = channel();
+    let shown = effect.chars().take(200).collect::<String>();
+    thread::spawn(move || {
+        let source = skipped_loop_source(&effect);
+        sender.send([default_lane(&source), unsafe_lane(&source)])
+    });
+    match receiver.recv_timeout(LONGEST) {
+        Ok(codes) => codes,
+        Err(error) => panic!("{error}: {shown}"),
+    }
+}
+
+fn helpers_that_double(length: usize) -> String {
+    let links = (1..=length)
+        .map(|at| {
+            let before = at - 1;
+            format!("var z{at}=function(s){{z{before}(s);z{before}(s);}};")
+        })
+        .collect::<String>();
+    format!("var z0=function(s){{{READS_S}}};{links}z{length}('abc');")
+}
+
+#[test]
+fn a_skipped_call_of_a_helper_that_calls_itself_is_decoded_in_time() {
+    for effect in [
+        "var z=function(s,n){if(n>0){z(s,n-1);}#};z('abc',2);",
+        "var z=function(s){if(a==7){z(s);}#};z('abc');",
+        "var y=function(s){if(a==7){z(s);}};var z=function(s){y(s);#};z('abc');",
+        "var y=function(n){if(n>0){return y(n-1);}return 'abc';};var z=function(s){#};z(y(2));",
+    ] {
+        for code in in_time(effect.replace('#', READS_S)) {
+            assert!(!keeps_the_rotator(&code), "{effect}\n{code}");
+        }
+    }
+}
+
+#[test]
+fn a_skipped_call_of_a_declared_helper_that_calls_itself_is_answered_in_time() {
+    let effect = "function z(s){if(a==7){z(s);}#}z('abc');";
+    let [by_default, under_unsafe] = in_time(effect.replace('#', READS_S));
+    assert!(keeps_the_rotator(&by_default), "{by_default}");
+    assert!(!keeps_the_rotator(&under_unsafe), "{under_unsafe}");
+}
+
+#[test]
+fn a_chain_of_helpers_that_doubles_at_each_step_is_answered_in_time() {
+    for code in in_time(helpers_that_double(30)) {
+        assert!(!keeps_the_rotator(&code), "{code}");
+    }
+    in_time(helpers_that_double(2_000));
+}
+
+#[test]
+fn a_skipped_call_that_goes_on_after_a_pause_is_kept_in_both_lanes() {
+    for effect in [
+        "var z=async function(){await 0;z();};z();",
+        "var q=(async function(){})();var z=function(){q.then(z);};z();",
+        "var o={async m(){await 0;o.m();}};o.m();",
+        "var z=async()=>{await 0;z();};z();",
+        "var z=function*(){yield 0;};z().next();",
+    ] {
+        for code in in_time(effect.to_string()) {
+            assert!(keeps_the_rotator(&code), "{effect}\n{code}");
+        }
+    }
 }

@@ -2,7 +2,8 @@ use oxc_ast::ast::{BinaryExpression, CallExpression, Expression, MemberExpressio
 use oxc_span::Span;
 use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
-use super::{constant, named};
+use super::answers::DEEPEST;
+use super::named;
 use crate::stack;
 
 const TEXT_FUNCTIONS: [&str; 6] = [
@@ -57,6 +58,8 @@ pub(super) enum Value<'a> {
 pub(super) struct Reader<'s> {
     pub(super) decoder: &'s str,
     pub(super) looped: bool,
+    is_key: bool,
+    depth: usize,
 }
 
 fn is_arithmetic(operator: BinaryOperator) -> bool {
@@ -89,7 +92,24 @@ pub(super) fn static_key<'a>(member: &MemberExpression<'a>) -> Option<&'a str> {
     }
 }
 
-impl Reader<'_> {
+impl<'s> Reader<'s> {
+    pub(super) fn new(decoder: &'s str, looped: bool) -> Self {
+        Self {
+            decoder,
+            looped,
+            is_key: false,
+            depth: 0,
+        }
+    }
+
+    pub(super) fn key<'a>(self, expr: &Expression<'a>) -> Value<'a> {
+        let reader = Self {
+            is_key: true,
+            ..self
+        };
+        reader.value(expr)
+    }
+
     pub(super) fn callee<'a>(self, callee: &Expression<'a>) -> Option<Callee<'a>> {
         if let Some(id) = named(callee) {
             return Some(Callee::Name(id.name.as_str()));
@@ -100,14 +120,19 @@ impl Reader<'_> {
     }
 
     pub(super) fn value<'a>(self, expr: &Expression<'a>) -> Value<'a> {
-        stack::maybe_grow(|| self.value_here(expr))
+        if self.depth >= DEEPEST {
+            return Value::Other;
+        }
+        let deeper = Self {
+            depth: self.depth + 1,
+            ..self
+        };
+        stack::maybe_grow(|| deeper.value_here(expr))
     }
 
     fn value_here<'a>(self, expr: &Expression<'a>) -> Value<'a> {
-        if constant(expr).is_some() {
-            return Value::Number;
-        }
         match expr.without_parentheses() {
+            Expression::NumericLiteral(_) => Value::Number,
             Expression::StringLiteral(_) | Expression::TemplateLiteral(_) => Value::Text,
             Expression::UpdateExpression(_) => Value::Number,
             Expression::UnaryExpression(unary) => match unary.operator {
@@ -123,11 +148,14 @@ impl Reader<'_> {
                 looped: self.looped,
             }),
             Expression::BinaryExpression(both) => self.combined(both),
+            Expression::CallExpression(_) | Expression::ComputedMemberExpression(_)
+                if self.is_key =>
+            {
+                Value::Other
+            }
             Expression::CallExpression(call) => self.returned(call),
             Expression::ComputedMemberExpression(member) => match named(&member.object) {
-                Some(id) => {
-                    Value::Entry(id.name.as_str(), Box::new(self.value(&member.expression)))
-                }
+                Some(id) => Value::Entry(id.name.as_str(), Box::new(self.key(&member.expression))),
                 None => Value::Other,
             },
             _ => Value::Other,

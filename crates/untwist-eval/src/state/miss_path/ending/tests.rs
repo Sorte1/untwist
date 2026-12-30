@@ -8,6 +8,8 @@ use untwist_core::visit_js::{walk_js, VisitJs};
 use super::{ending_loops, is_plain, Unit};
 use crate::decode::{DecoderProgram, FnRef};
 
+mod limits;
+
 struct All(Vec<Span>);
 
 impl<'a> VisitJs<'a> for All {

@@ -55,6 +55,10 @@ pub(super) struct Scanner<'s, 'a> {
     writing: bool,
 }
 
+fn pauses(function: &Function<'_>) -> bool {
+    function.r#async || function.generator
+}
+
 impl<'s, 'a> Scanner<'s, 'a> {
     pub(super) fn new(rules: &'s Rules<'s, 'a>, mode: Mode, declared: FxHashSet<&'a str>) -> Self {
         Self {
@@ -203,6 +207,11 @@ impl<'s, 'a> Scanner<'s, 'a> {
         }
     }
 
+    pub(super) fn scan(&mut self, function: &Function<'a>) {
+        self.failed |= pauses(function);
+        walk_js::walk_function(self, function, ScopeFlags::Function);
+    }
+
     fn with_writing(&mut self, writing: bool, body: impl FnOnce(&mut Self)) {
         let previous = self.writing;
         self.writing = writing;
@@ -338,10 +347,12 @@ impl<'a> VisitJs<'a> for Scanner<'_, 'a> {
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.failed |= pauses(it);
         self.nested(false, |scanner| walk_js::walk_function(scanner, it, flags));
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.failed |= it.r#async;
         self.nested(false, |scanner| {
             walk_js::walk_arrow_function_expression(scanner, it)
         });

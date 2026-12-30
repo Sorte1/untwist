@@ -19,6 +19,7 @@ use crate::stack;
 
 const ARGUMENTS: &str = "arguments";
 const EVAL: &str = "eval";
+pub(super) const DEEPEST_NEST: usize = 64;
 
 #[derive(Debug)]
 pub(super) struct Write<'a> {
@@ -59,6 +60,7 @@ pub(super) struct Frames<'a> {
     pub(super) loose: FxHashSet<&'a str>,
     pub(super) loose_keys: FxHashSet<&'a str>,
     pub(super) is_open: bool,
+    pub(super) is_too_deep: bool,
     written: FxHashMap<&'a str, usize>,
     bound: FxHashSet<&'a str>,
     read: FxHashSet<&'a str>,
@@ -111,10 +113,7 @@ impl<'a> Collector<'_, 'a> {
 
     fn reader(&mut self) -> Reader<'_> {
         let looped = self.frame().loops > 0;
-        Reader {
-            decoder: self.decoder,
-            looped,
-        }
+        Reader::new(self.decoder, looped)
     }
 
     fn value(&mut self, expr: &Expression<'a>) -> Value<'a> {
@@ -126,6 +125,7 @@ impl<'a> Collector<'_, 'a> {
         self.found.at.insert(span, index);
         self.found.all.push(frame);
         self.within.push(index);
+        self.found.is_too_deep |= self.within.len() > DEEPEST_NEST;
     }
 
     fn written(&mut self, name: &'a str, value: Value<'a>, span: Span) {
@@ -134,8 +134,10 @@ impl<'a> Collector<'_, 'a> {
             Some((index, outer)) => (*index, outer),
             None => return,
         };
-        for frame in outer {
-            self.found.all[*frame].inside.insert(name);
+        if !self.found.is_too_deep {
+            for frame in outer {
+                self.found.all[*frame].inside.insert(name);
+            }
         }
         let frame = &mut self.found.all[index];
         let settled = frame.settled.contains(&span) && !matches!(value, Value::Appended(_));
@@ -416,7 +418,7 @@ impl<'a> VisitJs<'a> for Collector<'_, 'a> {
                 }
             }
             (None, MemberExpression::ComputedMemberExpression(member)) => {
-                let key = self.value(&member.expression);
+                let key = self.reader().key(&member.expression);
                 let frame = self.within.last().copied().unwrap_or(0);
                 self.found.keyed.push((key, frame));
             }
@@ -431,7 +433,7 @@ impl<'a> VisitJs<'a> for Collector<'_, 'a> {
         if !self.expected.contains(&it.span) {
             self.found.loose.insert(name);
         }
-        if name == ARGUMENTS || name == EVAL {
+        if (name == ARGUMENTS || name == EVAL) && !self.found.is_too_deep {
             for index in &self.within {
                 self.found.all[*index].unusual = true;
             }
@@ -502,8 +504,10 @@ impl<'a> VisitJs<'a> for Collector<'_, 'a> {
 
     fn visit_with_statement(&mut self, it: &WithStatement<'a>) {
         self.found.is_open = true;
-        for index in &self.within {
-            self.found.all[*index].unusual = true;
+        if !self.found.is_too_deep {
+            for index in &self.within {
+                self.found.all[*index].unusual = true;
+            }
         }
         walk_js::walk_with_statement(self, it);
     }

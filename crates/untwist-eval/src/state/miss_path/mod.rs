@@ -111,7 +111,7 @@ impl<'a> Finder<'_, 'a> {
             return;
         }
         let mut scanner = Scanner::new(self.rules, Mode::Helper, declared);
-        walk_js::walk_function(&mut scanner, function, ScopeFlags::Function);
+        scanner.scan(function);
         self.failed |= scanner.failed;
         self.reached.extend(scanner.reached);
     }
@@ -275,7 +275,7 @@ fn tail_proven<'a>(
     mut sensitive: FxHashSet<&'a str>,
 ) -> bool {
     let mut scanner = Scanner::new(rules, Mode::Tail, names::declared_in(inner, rules.gates));
-    walk_js::walk_function(&mut scanner, inner, ScopeFlags::Function);
+    scanner.scan(inner);
     if scanner.failed || !memo_consistent(&scanner) {
         return false;
     }

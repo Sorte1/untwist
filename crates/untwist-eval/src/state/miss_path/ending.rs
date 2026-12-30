@@ -1,3 +1,4 @@
+mod answers;
 mod entries;
 mod frames;
 mod texts;
@@ -17,7 +18,7 @@ use untwist_core::visit_js::{walk_js, VisitJs};
 
 use crate::stack;
 pub(super) use entries::is_plain;
-use frames::frames;
+use frames::{frames, DEEPEST_NEST};
 use texts::{Names, Texts};
 
 const LARGEST_CONSTANT: f64 = 4_294_967_296.0;
@@ -304,6 +305,7 @@ impl<'l, 'a> Judge<'l, 'a> {
 struct Loops<'s, 'a> {
     texts: &'s Texts<'a>,
     within: Vec<Option<usize>>,
+    around: usize,
     ending: FxHashSet<Span>,
 }
 
@@ -336,12 +338,17 @@ impl<'a> VisitJs<'a> for Loops<'_, 'a> {
     }
 
     fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+        if self.around >= DEEPEST_NEST {
+            return;
+        }
         if let Some(Some(frame)) = self.within.last() {
             if Judge::new(it, self.texts.scope(*frame)).ends() {
                 self.ending.insert(it.span);
             }
         }
+        self.around += 1;
         walk_js::walk_for_statement(self, it);
+        self.around -= 1;
     }
 
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
@@ -370,10 +377,15 @@ pub(super) struct Unit<'s> {
 }
 
 pub(super) fn ending_loops(function: &Function<'_>, unit: &Unit<'_>) -> FxHashSet<Span> {
-    let texts = Texts::new(frames(function, unit.decoder, unit.array), unit.is_plain);
+    let frames = frames(function, unit.decoder, unit.array);
+    if frames.is_too_deep {
+        return FxHashSet::default();
+    }
+    let texts = Texts::new(frames, unit.is_plain);
     let mut loops = Loops {
         texts: &texts,
         within: Vec::new(),
+        around: 0,
         ending: FxHashSet::default(),
     };
     loops.visit_function(function, ScopeFlags::Function);

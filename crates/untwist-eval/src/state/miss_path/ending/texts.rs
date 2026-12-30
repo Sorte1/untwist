@@ -1,18 +1,17 @@
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
+use super::answers::{Answers, Question};
 use super::frames::{Call, Frames, Installed, Locals, Write};
 use super::values::{Callee, Read, Value};
-use crate::stack;
 
 const NUMBER_STARTS: [&str; 3] = ["NaN", "Infinity", "undefined"];
-
-type Asked<'a> = FxHashSet<(usize, &'a str)>;
 
 pub(super) struct Texts<'a> {
     frames: Frames<'a>,
     unit_is_plain: bool,
     keys_are_numbers: bool,
+    answers: Answers<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -31,8 +30,7 @@ impl Names<'_, '_> {
     }
 
     pub(super) fn is_text(&self, name: &str) -> bool {
-        let mut asked = FxHashSet::default();
-        self.texts.always_text(name, self.frame, &mut asked)
+        self.texts.always_text(name, self.frame)
     }
 }
 
@@ -69,6 +67,7 @@ impl<'a> Texts<'a> {
             frames,
             unit_is_plain,
             keys_are_numbers: false,
+            answers: Answers::default(),
         };
         texts.keys_are_numbers =
             texts.frames.keyed.iter().all(|(key, frame)| {
@@ -85,7 +84,7 @@ impl<'a> Texts<'a> {
         Names { texts: self, frame }
     }
 
-    fn always_text(&self, name: &'_ str, frame: usize, asked: &mut Asked<'a>) -> bool {
+    fn always_text(&self, name: &str, frame: usize) -> bool {
         let here = &self.frames.all[frame];
         let is_local = here.owned.contains(name) || here.params.contains(name);
         let Some((name, writes)) = here.writes.get_key_value(name) else {
@@ -93,34 +92,39 @@ impl<'a> Texts<'a> {
         };
         is_local
             && !here.inside.contains(name)
-            && asked.insert((frame, name))
-            && writes
-                .iter()
-                .all(|write| self.is_text(&write.value, frame, asked))
+            && self.answers.once(Question::Name(frame, name), || {
+                writes.iter().all(|write| self.is_text(&write.value, frame))
+            })
     }
 
-    fn is_text(&self, value: &Value<'a>, frame: usize, asked: &mut Asked<'a>) -> bool {
-        stack::maybe_grow(|| self.is_text_here(value, frame, asked))
+    fn is_text(&self, value: &Value<'a>, frame: usize) -> bool {
+        self.answers.deeper(|| self.is_text_here(value, frame))
     }
 
-    fn is_text_here(&self, value: &Value<'a>, frame: usize, asked: &mut Asked<'a>) -> bool {
+    fn is_text_here(&self, value: &Value<'a>, frame: usize) -> bool {
         match value {
             Value::Text | Value::Appended(_) => true,
-            Value::Name(read) => self.always_text(read.name, frame, asked),
-            Value::MadeFrom(value) => self.is_text(value, frame, asked),
-            Value::Sum(left, right) => {
-                self.is_text(left, frame, &mut asked.clone()) || self.is_text(right, frame, asked)
-            }
+            Value::Name(read) => self.always_text(read.name, frame),
+            Value::MadeFrom(value) => self.is_text(value, frame),
+            Value::Sum(left, right) => self.is_text(right, frame) || self.is_text(left, frame),
             Value::Entry(array, index) => {
                 self.is_array(array) && self.is_number(index, frame, &mut FxHashSet::default())
             }
-            Value::Returned(callee) => self.returns_a_text(*callee, asked),
-            Value::Param(index) => self.is_given_texts(frame, *index, asked),
+            Value::Returned(callee) => self.returns_a_text(*callee),
+            Value::Param(index) => self.answers.once(Question::Param(frame, *index), || {
+                self.is_given_texts(frame, *index)
+            }),
             Value::Number | Value::Undefined | Value::Other => false,
         }
     }
 
-    fn is_given_texts(&self, frame: usize, index: usize, asked: &mut Asked<'a>) -> bool {
+    fn reaching(&self, frame: usize, read: &Read<'a>) -> Option<Vec<&Write<'a>>> {
+        let here = &self.frames.all[frame];
+        let writes = here.writes.get(read.name).map_or(0, Vec::len);
+        self.answers.spend(writes).then(|| reaching(here, read))?
+    }
+
+    fn is_given_texts(&self, frame: usize, index: usize) -> bool {
         let Some(calls) = self.calls_of(frame) else {
             return false;
         };
@@ -129,26 +133,25 @@ impl<'a> Texts<'a> {
                 return false;
             };
             let Value::Name(read) = value else {
-                return self.is_text(value, call.frame, &mut asked.clone());
+                return self.is_text(value, call.frame);
             };
-            reaching(&self.frames.all[call.frame], read).is_some_and(|writes| {
+            self.reaching(call.frame, read).is_some_and(|writes| {
                 writes
                     .iter()
-                    .all(|write| self.is_text(&write.value, call.frame, &mut asked.clone()))
+                    .all(|write| self.is_text(&write.value, call.frame))
             })
         })
     }
 
-    fn returns_a_text(&self, callee: Callee<'a>, asked: &mut Asked<'a>) -> bool {
+    fn returns_a_text(&self, callee: Callee<'a>) -> bool {
         let Some(frame) = self.helper(callee) else {
             return false;
         };
         let here = &self.frames.all[frame];
         here.ends_in_a_return
-            && here
-                .returns
-                .iter()
-                .all(|value| self.is_text(value, frame, &mut asked.clone()))
+            && self.answers.once(Question::Returned(frame), || {
+                here.returns.iter().all(|value| self.is_text(value, frame))
+            })
     }
 
     fn is_array(&self, name: &str) -> bool {
@@ -159,22 +162,22 @@ impl<'a> Texts<'a> {
     }
 
     fn is_number(&self, value: &Value<'a>, frame: usize, asked: &mut FxHashSet<Span>) -> bool {
-        match value {
+        self.answers.deeper(|| match value {
             Value::Number => true,
-            Value::Sum(left, right) => stack::maybe_grow(|| {
+            Value::Sum(left, right) => {
                 self.is_number(left, frame, asked) && self.is_number(right, frame, asked)
-            }),
+            }
             Value::Appended(value) => self.is_number(value, frame, asked),
             Value::Name(read) => {
                 !asked.insert(read.at)
-                    || reaching(&self.frames.all[frame], read).is_some_and(|writes| {
+                    || self.reaching(frame, read).is_some_and(|writes| {
                         writes
                             .iter()
                             .all(|write| self.is_number(&write.value, frame, asked))
                     })
             }
             _ => false,
-        }
+        })
     }
 
     fn starts_with_a_number(
@@ -183,24 +186,25 @@ impl<'a> Texts<'a> {
         frame: usize,
         asked: &mut FxHashSet<Span>,
     ) -> bool {
-        match value {
+        self.answers.deeper(|| match value {
             Value::Number | Value::Undefined | Value::Appended(_) => true,
-            Value::Sum(left, _) => {
-                stack::maybe_grow(|| self.starts_with_a_number(left, frame, asked))
-            }
+            Value::Sum(left, _) => self.starts_with_a_number(left, frame, asked),
             Value::Name(read) => {
                 !asked.insert(read.at)
-                    || reaching(&self.frames.all[frame], read).is_some_and(|writes| {
+                    || self.reaching(frame, read).is_some_and(|writes| {
                         writes
                             .iter()
                             .all(|write| self.starts_with_a_number(&write.value, frame, asked))
                     })
             }
             _ => false,
-        }
+        })
     }
 
     fn function_named(&self, name: &str) -> Option<Span> {
+        if !self.answers.spend(self.frames.functions.len()) {
+            return None;
+        }
         let mut spans = self
             .frames
             .functions
@@ -215,6 +219,9 @@ impl<'a> Texts<'a> {
     }
 
     fn function_installed(&self, key: &str) -> Option<Span> {
+        if !self.answers.spend(self.frames.installed.len()) {
+            return None;
+        }
         let mut installs = self
             .frames
             .installed
@@ -245,7 +252,7 @@ impl<'a> Texts<'a> {
     }
 
     fn calls_of(&self, frame: usize) -> Option<Vec<&Call<'a>>> {
-        if self.frames.all[frame].unusual {
+        if self.frames.all[frame].unusual || !self.answers.spend(self.frames.calls.len()) {
             return None;
         }
         let is_it = |span: Span| self.frame_at(span) == Some(frame);
