@@ -42,6 +42,9 @@ Output that did not run like the input, both lanes:
 - A call of a small helper that reads a table is no longer replaced by its result when the program puts a
   getter on `Object.prototype` or `Array.prototype` that can hand out the table. 0.11.0 replaces the call
   with the old result also when the table was changed that way.
+- Unpacking a webpack bundle could turn a module into an ES module although another module reads a key it
+  does not export. The namespace of an ES module inherits nothing, so a value the program had put on
+  `Object.prototype` under that key was lost. Such a module now stays CommonJS.
 - A function can be called before a `const`, `let` or `var` that it reads has its value. The output could
   print the later value there, where the input throws an error or reads `undefined`. This happened when
   the function and the variable are in different cases of a `switch`, when the function has a label

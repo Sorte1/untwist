@@ -157,6 +157,12 @@ fn scan(program: &Program<'_>, local: Option<&Local>, known: Known<'_>) -> Facts
     Scan::new(Some(&scoping), known, &none).run(program)
 }
 
+fn exports(local: &Option<Local>, key: &str) -> bool {
+    local
+        .as_ref()
+        .is_some_and(|local| local.specifiers.iter().any(|(_, name)| name == key))
+}
+
 struct Tarjan<'g> {
     edges: &'g [Vec<usize>],
     index: Vec<Option<usize>>,
@@ -308,6 +314,12 @@ pub fn convert_proven<'a>(alloc: &'a Allocator, bundle: &mut Bundle<'a>) -> usiz
         refused[index] |= facts.leftover;
         for id in &facts.refused {
             if let Some(&target) = position.get(id.as_str()) {
+                refused[target] = true;
+            }
+        }
+        for (id, key) in &facts.reads {
+            let target = position.get(id.as_str()).copied();
+            if let Some(target) = target.filter(|target| !exports(&locals[*target], key)) {
                 refused[target] = true;
             }
         }

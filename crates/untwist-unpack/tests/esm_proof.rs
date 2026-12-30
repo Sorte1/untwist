@@ -337,6 +337,59 @@ fn refuses_an_inherited_property_read() {
 }
 
 #[test]
+fn refuses_a_read_of_a_key_that_is_not_exported() {
+    for consumer in [
+        "var m = n(1); console.log(m.nope);",
+        "var m = n(1); console.log(m.a, m.nope);",
+        "var m = n(1); console.log(m[\"nope\"]);",
+        "var m = n(1); console.log(m[7]);",
+        "var m = n(1); console.log(m.default);",
+        "var m = n(1); console.log((0, m.nope)());",
+        "console.log(n(1).nope);",
+        "console.log(n(1)[7]);",
+        "var m = n.t(1, 9); console.log(m.nope);",
+        "console.log(n.t(1, 9).nope);",
+        "function f() { var m = n(1); return m.nope; } console.log(f());",
+        "n.e(0).then(n.bind(null, 1)).then((m) => console.log(m.nope));",
+    ] {
+        stays_commonjs(&consumed(consumer));
+    }
+}
+
+#[test]
+fn one_importer_that_reads_a_missing_key_refuses_the_target_for_all() {
+    let out = unpacked(&[
+        "var m = n(1); console.log(m.a); n(2);",
+        TARGET,
+        "var m = n(1); console.log(m.nope);",
+    ]);
+    stays_commonjs(&out[1]);
+}
+
+#[test]
+fn reads_of_exported_keys_convert_in_every_form() {
+    for consumer in [
+        "var m = n(1); console.log(m[\"a\"]);",
+        "console.log(n(1).a);",
+        "console.log(n.t(1, 9).a);",
+        "var m = n(1); console.log((0, m.a)());",
+        "n.e(0).then(n.bind(null, 1)).then((m) => console.log(m.a));",
+    ] {
+        let out = consumed(consumer);
+        assert!(converted(&out), "{consumer}\n{out}");
+    }
+}
+
+#[test]
+fn an_export_named_like_an_inherited_member_converts() {
+    let out = unpacked(&[
+        "var m = n(1); console.log(m.toString);",
+        "\"use strict\"; n.r(t); n.d(t, \"toString\", function () { return a; }); function a() { return 1; }",
+    ]);
+    assert!(converted(&out[1]), "{}", out[1]);
+}
+
+#[test]
 fn refuses_the_bundle_on_an_unattributable_interop() {
     stays_commonjs(&consumed(
         "var b = n(1); function f(b) { return String(n.n(b)); } console.log(f(2), b.a);",
