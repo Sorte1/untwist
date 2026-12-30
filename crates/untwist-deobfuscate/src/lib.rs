@@ -4,6 +4,7 @@ pub mod afterpack_module;
 pub mod afterpack_opaque;
 pub mod afterpack_states;
 pub mod afterpack_steps;
+mod alias_after_rotator;
 mod alias_forms;
 pub mod array_rotator;
 pub mod bindings;

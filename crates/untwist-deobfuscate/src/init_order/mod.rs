@@ -398,6 +398,18 @@ impl InitOrder {
         true
     }
 
+    pub(crate) fn is_read_only_past(&self, declaration: DeclarationSlot, symbol: SymbolId) -> bool {
+        !self.hazard
+            && !self.reentrant
+            && self.sites.of_symbol(symbol).all(|site| {
+                self.site_frame(site, declaration.list)
+                    .is_some_and(|entry| match entry.hoisted {
+                        Some(reader) => self.is_unreachable_before(declaration, reader),
+                        None => entry.index >= declaration.index,
+                    })
+            })
+    }
+
     fn value_cannot_run_before(&self, declaration: DeclarationSlot, site: Site) -> bool {
         if self.hazard {
             return false;
