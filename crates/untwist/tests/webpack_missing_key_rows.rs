@@ -40,24 +40,55 @@ fn module_text(dir: &Path, name: &str) -> String {
     std::fs::read_to_string(dir.join(name)).expect("module")
 }
 
+fn assert_unpacked_prints_the_same(node: &Path, label: &str, source: &str) -> String {
+    let before = tempfile::tempdir().expect("temp dir");
+    let input = before.path().join("input.js");
+    std::fs::write(&input, source).expect("write");
+    let expected = printed(node, &input);
+    for unsafe_transforms in [false, true] {
+        let after = tempfile::tempdir().expect("temp dir");
+        unpacked_into(after.path(), source, unsafe_transforms);
+        let actual = printed(node, &after.path().join("index.js"));
+        assert_eq!(actual, expected, "{label} unsafe={unsafe_transforms}");
+    }
+    expected
+}
+
 #[test]
 fn a_key_the_program_puts_on_every_object_is_still_read_from_a_module() {
     let Some(node) = node_or_skip() else {
         return;
     };
     for (label, entry) in ENTRIES {
-        let source = bundle(entry);
-        let before = tempfile::tempdir().expect("temp dir");
-        let input = before.path().join("input.js");
-        std::fs::write(&input, &source).expect("write");
-        let expected = printed(&node, &input);
+        let expected = assert_unpacked_prints_the_same(&node, label, &bundle(entry));
         assert!(expected.ends_with(" 12\n"), "{label}: {expected}");
-        for unsafe_transforms in [false, true] {
-            let after = tempfile::tempdir().expect("temp dir");
-            unpacked_into(after.path(), &source, unsafe_transforms);
-            let actual = printed(&node, &after.path().join("index.js"));
-            assert_eq!(actual, expected, "{label} unsafe={unsafe_transforms}");
-        }
+    }
+}
+
+const PROTOTYPE_DEFINES: [(&str, &str); 6] = [
+    ("identifier", "{__proto__:()=>px,mul:()=>mul}"),
+    ("string", "{\"__proto__\":()=>px,mul:()=>mul}"),
+    ("computed", "{[\"__proto__\"]:()=>px,mul:()=>mul}"),
+    ("shorthand", "{__proto__,mul:()=>mul}"),
+    ("method", "{__proto__(){return px},mul:()=>mul}"),
+    ("getter", "{get __proto__(){return ()=>px},mul:()=>mul}"),
+];
+
+fn defining(define: &str) -> String {
+    bundle("console.log(a.__proto__===Object.prototype,typeof a.__proto__,(0,a.mul)(3,4));")
+        .replace(
+            "r.d(t,{le:()=>le,mul:()=>mul});",
+            &format!("r.d(t,{define});var px='PX';function __proto__(){{return px}}"),
+        )
+}
+
+#[test]
+fn a_prototype_key_in_the_definitions_is_no_export() {
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    for (label, define) in PROTOTYPE_DEFINES {
+        assert_unpacked_prints_the_same(&node, label, &defining(define));
     }
 }
 

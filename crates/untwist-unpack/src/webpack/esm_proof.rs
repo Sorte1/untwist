@@ -15,6 +15,7 @@ use crate::webpack::esm_scan::{Facts, Scan};
 use crate::webpack::helpers::inert_helpers;
 
 const EXPORTS: &str = "exports";
+const PROTOTYPE_KEY: &str = "__proto__";
 
 type Known<'s> = (&'s FxHashSet<String>, &'s FxHashSet<String>);
 
@@ -45,6 +46,9 @@ fn bulk_entries<'k, 'a>(
             PropertyKey::StringLiteral(key) => key.value.as_str()?.to_string(),
             _ => return None,
         };
+        if key == PROTOTYPE_KEY {
+            return None;
+        }
         entries.push((key, zero_param_arrow_body(&property.value)?));
     }
     Some(entries)
