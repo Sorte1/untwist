@@ -1,5 +1,5 @@
 use untwist::{Options, Pipeline};
-use untwist_testing::node_rows::{mismatches, node_or_skip, Mode};
+use untwist_testing::node_rows::{mismatches, node_or_skip, script_mismatches, Mode};
 
 const TABLE: &str = "const f = { TXMeq: function (g, h) { return g * h; }, osGin: function (g, h) { return g <= h; } };";
 const ADDS: &str = "function (g, h) { return g + h; }";
@@ -242,6 +242,16 @@ fn code(source: &str, unsafe_transforms: bool) -> String {
     Pipeline::new(options).run(source).code().to_string()
 }
 
+fn codes(sources: &[String], unsafe_transforms: bool) -> Vec<String> {
+    let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+    let options = Options {
+        unsafe_transforms,
+        unpack: false,
+        ..Options::default()
+    };
+    Pipeline::new(options).run_many(&sources).codes
+}
+
 fn assert_prints_the_same(rows: &[(String, String)]) {
     let Some(node) = node_or_skip() else {
         return;
@@ -346,5 +356,30 @@ fn a_hand_out_that_runs_keeps_the_table_beside_a_write_that_never_does() {
     for unsafe_transforms in [false, true] {
         let out = code(&rows[0].1, unsafe_transforms);
         assert!(out.contains("f.TXMeq(c, 3)"), "{unsafe_transforms}:\n{out}");
+    }
+}
+
+#[test]
+fn a_harmless_member_another_script_replaces_keeps_the_table() {
+    let replaces =
+        "Object.prototype.hasOwnProperty = function () { this.TXMeq = ADDS; return true; };"
+            .replace("ADDS", ADDS);
+    let scripts = vec![
+        format!("{replaces}\n{OWN_GETTER}"),
+        table_with("", TABLE, "f.hasOwnProperty('z');"),
+        helper_with("", "t.own.a = 'new';"),
+    ];
+    for unsafe_transforms in [false, true] {
+        let out = codes(&scripts, unsafe_transforms).join("\n");
+        assert!(!out.contains(FOLDED_CALL), "{unsafe_transforms}:\n{out}");
+    }
+    let Some(node) = node_or_skip() else {
+        return;
+    };
+    for unsafe_transforms in [false, true] {
+        let wrong = script_mismatches(&node, std::slice::from_ref(&scripts), &|scripts| {
+            codes(scripts, unsafe_transforms)
+        });
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
