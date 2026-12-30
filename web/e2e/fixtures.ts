@@ -116,7 +116,7 @@ export const STUB_STARS = 321;
 const STARS_KEY = 'untwist.githubStars';
 
 export const test = base.extend<Fixtures & Options>({
-  routeGithub: [true, { option: true }],
+  routeGithub: [false, { option: true }],
   githubApi: [
     async ({ context, routeGithub }, use) => {
       if (routeGithub) {
