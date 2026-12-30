@@ -10,7 +10,8 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::PassOptions;
 use untwist_core::semantic::builtins::{
-    patched_by_another_input, scan, unpatched_in_every_input, Builtins, Reliance,
+    patched_by_another_input, scan_with_unknown_keys_plain, unpatched_in_every_input, Builtins,
+    Reliance,
 };
 use untwist_core::semantic::pins::keeps_script_top_level;
 use untwist_core::semantic::{has_module_syntax, is_constant_binding};
@@ -201,7 +202,8 @@ fn may_be_handed_out(
     let is_seen_patched = LazyCell::new(|| {
         let module = has_module_syntax(program);
         patched_by_another_input(&ALL_DATA)
-            || scan(program, scoping, module, true, &ALL_DATA).verdict != Builtins::Intact
+            || scan_with_unknown_keys_plain(program, scoping, module, &ALL_DATA)
+                == Builtins::Written
     });
     let lacks = |symbol: &SymbolId, keys: &FxHashSet<Option<String>>| {
         declared

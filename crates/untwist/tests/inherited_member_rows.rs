@@ -215,6 +215,9 @@ fn helper_tables_read() -> Vec<(String, String)> {
     .collect()
 }
 
+const HOST_CALL_BY_KEY: &str =
+    "const t = ['hello', 'log'];\nconst dec = (a) => t[a - 5];\nconsole[dec(6)](dec(5));";
+
 fn code(source: &str, unsafe_transforms: bool) -> String {
     let options = Options {
         unsafe_transforms,
@@ -305,5 +308,17 @@ fn a_helper_that_reads_a_table_no_getter_can_reach_still_folds() {
             let out = code(source, unsafe_transforms);
             assert!(out.contains("oldx"), "{label} {unsafe_transforms}:\n{out}");
         }
+    }
+}
+
+#[test]
+fn a_helper_that_names_a_host_method_still_folds() {
+    assert_prints_the_same(&[("host-call-by-key".to_string(), HOST_CALL_BY_KEY.to_string())]);
+    for unsafe_transforms in [false, true] {
+        let out = code(HOST_CALL_BY_KEY, unsafe_transforms);
+        assert!(
+            out.contains("console.log(\"hello\");"),
+            "{unsafe_transforms}:\n{out}"
+        );
     }
 }
