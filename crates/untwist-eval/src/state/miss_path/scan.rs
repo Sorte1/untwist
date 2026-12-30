@@ -1,9 +1,9 @@
 use oxc_ast::ast::{
     ArrowFunctionExpression, AssignmentTarget, AssignmentTargetPattern, BindingPattern,
     CallExpression, DoWhileStatement, Expression, ForInStatement, ForOfStatement, ForStatement,
-    ForStatementLeft, Function, IdentifierReference, ImportExpression, MemberExpression, NewTarget,
-    SimpleAssignmentTarget, Statement, Super, ThisExpression, UnaryExpression, VariableDeclarator,
-    WhileStatement, WithStatement,
+    ForStatementLeft, Function, IdentifierReference, ImportExpression, MemberExpression,
+    NewExpression, NewTarget, SimpleAssignmentTarget, Statement, Super, TaggedTemplateExpression,
+    ThisExpression, UnaryExpression, VariableDeclarator, WhileStatement, WithStatement,
 };
 use oxc_span::{GetSpan, Span};
 use oxc_syntax::operator::UnaryOperator;
@@ -14,6 +14,8 @@ use untwist_core::visit_js::{walk_js, VisitJs};
 use super::helpers::Helpers;
 use super::names::{skipped, FORBIDDEN_KEYS, FORBIDDEN_NAMES, INTRINSICS};
 use crate::stack;
+
+const INDIRECT_CALLS: [&str; 3] = ["call", "apply", "bind"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Memo<'a> {
@@ -29,6 +31,7 @@ pub(super) struct Rules<'s, 'a> {
     pub(super) arrays: &'s FxHashSet<&'a str>,
     pub(super) helpers: &'s Helpers<'a>,
     pub(super) gates: &'s [Span],
+    pub(super) ending_loops: Option<&'s FxHashSet<Span>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +53,10 @@ pub(super) struct Scanner<'s, 'a> {
     depth: usize,
     loops: usize,
     writing: bool,
+}
+
+fn pauses(function: &Function<'_>) -> bool {
+    function.r#async || function.generator
 }
 
 impl<'s, 'a> Scanner<'s, 'a> {
@@ -182,6 +189,29 @@ impl<'s, 'a> Scanner<'s, 'a> {
         true
     }
 
+    fn calls_known_code(&self, callee: &Expression<'a>) -> bool {
+        if crate::mutants::miss_path_callees_trusted() {
+            return true;
+        }
+        match callee.without_parentheses() {
+            Expression::Identifier(id) => {
+                let name = id.name.as_str();
+                self.rules.helpers.bindings.contains_key(name) || !self.declared.contains(name)
+            }
+            Expression::FunctionExpression(_) | Expression::ArrowFunctionExpression(_) => true,
+            other => other
+                .as_member_expression()
+                .and_then(MemberExpression::static_property_name)
+                .and_then(|name| name.as_str())
+                .is_some_and(|key| !INDIRECT_CALLS.contains(&key)),
+        }
+    }
+
+    pub(super) fn scan(&mut self, function: &Function<'a>) {
+        self.failed |= pauses(function);
+        walk_js::walk_function(self, function, ScopeFlags::Function);
+    }
+
     fn with_writing(&mut self, writing: bool, body: impl FnOnce(&mut Self)) {
         let previous = self.writing;
         self.writing = writing;
@@ -211,6 +241,8 @@ impl<'a> VisitJs<'a> for Scanner<'_, 'a> {
         visit_unary_expression,
         visit_variable_declarator,
         visit_call_expression,
+        visit_new_expression,
+        visit_tagged_template_expression,
         visit_function,
         visit_arrow_function_expression,
         visit_for_statement,
@@ -301,38 +333,58 @@ impl<'a> VisitJs<'a> for Scanner<'_, 'a> {
             }
             return;
         }
+        self.failed |= !self.calls_known_code(&it.callee);
         walk_js::walk_call_expression(self, it);
     }
 
+    fn visit_new_expression(&mut self, it: &NewExpression<'a>) {
+        self.failed |= !self.calls_known_code(&it.callee);
+        walk_js::walk_new_expression(self, it);
+    }
+
+    fn visit_tagged_template_expression(&mut self, _it: &TaggedTemplateExpression<'a>) {
+        self.failed = true;
+    }
+
     fn visit_function(&mut self, it: &Function<'a>, flags: ScopeFlags) {
+        self.failed |= pauses(it);
         self.nested(false, |scanner| walk_js::walk_function(scanner, it, flags));
     }
 
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
+        self.failed |= it.r#async;
         self.nested(false, |scanner| {
             walk_js::walk_arrow_function_expression(scanner, it)
         });
     }
 
     fn visit_for_statement(&mut self, it: &ForStatement<'a>) {
+        self.failed |= self
+            .rules
+            .ending_loops
+            .is_some_and(|ending| !ending.contains(&it.span));
         self.nested(true, |scanner| walk_js::walk_for_statement(scanner, it));
     }
 
     fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
+        self.failed |= self.rules.ending_loops.is_some();
         self.head(&it.left);
         self.nested(true, |scanner| walk_js::walk_for_in_statement(scanner, it));
     }
 
     fn visit_for_of_statement(&mut self, it: &ForOfStatement<'a>) {
+        self.failed |= self.rules.ending_loops.is_some();
         self.head(&it.left);
         self.nested(true, |scanner| walk_js::walk_for_of_statement(scanner, it));
     }
 
     fn visit_while_statement(&mut self, it: &WhileStatement<'a>) {
+        self.failed |= self.rules.ending_loops.is_some();
         self.nested(true, |scanner| walk_js::walk_while_statement(scanner, it));
     }
 
     fn visit_do_while_statement(&mut self, it: &DoWhileStatement<'a>) {
+        self.failed |= self.rules.ending_loops.is_some();
         self.nested(true, |scanner| {
             walk_js::walk_do_while_statement(scanner, it)
         });

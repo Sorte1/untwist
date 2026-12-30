@@ -41,6 +41,7 @@ mod latent_keys;
 mod layered;
 mod mixed_names;
 mod plain_text;
+pub(crate) use plain_text::has_no_effect;
 mod reach;
 mod root_keys;
 mod skip;

@@ -11,6 +11,7 @@ use crate::array_rotator::find_rotators;
 use crate::branch_reach::in_branches;
 use crate::calls::{collect_base, Collected};
 use crate::dead_guards::{enclosing_guards, BranchGuard, EscapeGuards};
+use crate::decoded::has_no_effect;
 use crate::notes;
 use crate::proof::{
     builtins_assumed_pristine, decoder_refusal, object_operand_is_intrinsic, patch_refusal,
@@ -460,6 +461,7 @@ fn unit_program<'p>(
     array: &StampedFn<'p>,
     positions: &[usize],
     rotator: Option<(Span, &'p Expression<'p>)>,
+    is_effect_free: bool,
 ) -> DecoderProgram<'p> {
     let sorted = stamped.top_level;
     let array_strict = context_is_strict_in(program, array.statement, sorted);
@@ -483,6 +485,8 @@ fn unit_program<'p>(
         strict: rotator.map_or(array_strict, |(statement, _)| {
             context_is_strict_in(program, statement, sorted)
         }),
+        is_effect_free,
+        loops_assumed_to_end: builtins_assumed_pristine(),
     }
 }
 
@@ -684,6 +688,20 @@ fn left_to_the_removal(judged: &Result<QuietRotation<'_>, Refusal>) -> bool {
     matches!(judged, Err(refusal) if refusal.note == notes::ROTATOR_NOT_SEALED)
 }
 
+fn decodes_without_effect(inputs: &UnitInputs<'_, '_>) -> bool {
+    let functions: Vec<&Function<'_>> = std::iter::once(inputs.array)
+        .chain(inputs.decoders.iter().copied())
+        .map(|entry| entry.function)
+        .collect();
+    inputs.rotator.is_none()
+        || has_no_effect(
+            &functions,
+            machinery_symbols(inputs),
+            inputs.scoping,
+            builtins_assumed_pristine(),
+        )
+}
+
 fn machinery_symbols(inputs: &UnitInputs<'_, '_>) -> FxHashSet<SymbolId> {
     inputs
         .decoders
@@ -728,8 +746,9 @@ fn plan_unit<'p>(
     escaped_decoders: FxHashSet<usize>,
 ) -> PlanOutcome<'p> {
     let rotator = located.map(|(_, expr)| expr);
-    let program_data = unit_program(program, stamped, array, positions, located);
     let inputs = unit_inputs(program, scoping, stamped, array, positions, rotator);
+    let is_effect_free = unit_calls.is_empty() || decodes_without_effect(&inputs);
+    let program_data = unit_program(program, stamped, array, positions, located, is_effect_free);
     if unit_calls.is_empty() {
         return Ok(DecodeRequest {
             program: program_data,

@@ -3,7 +3,7 @@ use oxc_ast::AstKind;
 use oxc_semantic::Scoping;
 use oxc_span::Span;
 use oxc_syntax::operator::UnaryOperator;
-use oxc_syntax::scope::ScopeFlags;
+use oxc_syntax::scope::{ScopeFlags, ScopeId};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
 use untwist_core::visit_js::VisitJs;
@@ -33,10 +33,11 @@ const QUIET_VALUES: [&str; 4] = ["undefined", "NaN", "Infinity", "arguments"];
 
 struct PlainText<'s> {
     scoping: &'s Scoping,
-    spans: &'s [Span],
+    scopes: &'s [ScopeId],
     functions: FxHashSet<SymbolId>,
     called: FxHashSet<Span>,
     plain: bool,
+    loops: bool,
 }
 
 fn is_function(expr: &Expression<'_>) -> bool {
@@ -54,12 +55,11 @@ impl PlainText<'_> {
     }
 
     fn is_own(&self, symbol: SymbolId) -> bool {
-        let declared = self.scoping.symbol_span(symbol);
         self.functions.contains(&symbol)
             || self
-                .spans
-                .iter()
-                .any(|span| span.start <= declared.start && declared.end <= span.end)
+                .scoping
+                .scope_ancestors(self.scoping.symbol_scope_id(symbol))
+                .any(|scope| self.scopes.contains(&scope))
     }
 
     fn reads(&self, id: &IdentifierReference<'_>) -> bool {
@@ -170,38 +170,73 @@ impl<'a> VisitJs<'a> for PlainText<'_> {
 
     fn enter_node(&mut self, kind: AstKind<'a>) {
         self.plain = self.plain && self.allows(kind);
+        self.loops |= matches!(
+            kind,
+            AstKind::ForStatement(_) | AstKind::WhileStatement(_) | AstKind::DoWhileStatement(_)
+        );
     }
 }
 
-pub(super) fn is_plain(functions: &[&Function<'_>], scoping: &Scoping) -> bool {
-    let spans: Vec<Span> = functions.iter().map(|function| function.span).collect();
-    let named = functions
+fn read(
+    functions: &[&Function<'_>],
+    names: FxHashSet<SymbolId>,
+    scoping: &Scoping,
+) -> (bool, bool) {
+    let scopes: Vec<ScopeId> = functions
         .iter()
-        .filter_map(|function| function.id.as_ref()?.symbol_id.get())
+        .filter_map(|function| function.scope_id.get())
         .collect();
     let mut text = PlainText {
         scoping,
-        spans: &spans,
-        functions: named,
+        scopes: &scopes,
+        functions: names,
         called: FxHashSet::default(),
         plain: true,
+        loops: false,
     };
     for function in functions {
         text.visit_function(function, ScopeFlags::Function);
     }
-    text.plain
+    (text.plain, text.loops)
+}
+
+fn declared_names(functions: &[&Function<'_>]) -> FxHashSet<SymbolId> {
+    functions
+        .iter()
+        .filter_map(|function| function.id.as_ref()?.symbol_id.get())
+        .collect()
+}
+
+pub(super) fn is_plain(functions: &[&Function<'_>], scoping: &Scoping) -> bool {
+    read(functions, declared_names(functions), scoping).0
+}
+
+pub(crate) fn has_no_effect(
+    functions: &[&Function<'_>],
+    bound_names: FxHashSet<SymbolId>,
+    scoping: &Scoping,
+    assumed_to_end: bool,
+) -> bool {
+    let names = declared_names(functions)
+        .union(&bound_names)
+        .copied()
+        .collect();
+    let (is_plain, loops) = read(functions, names, scoping);
+    is_plain && (assumed_to_end || !loops)
 }
 
 #[cfg(test)]
 mod tests {
     use oxc_allocator::Allocator;
     use oxc_ast::ast::{Function, Statement};
+    use oxc_semantic::Scoping;
+    use rustc_hash::FxHashSet;
     use untwist_core::parse::parse_program;
     use untwist_core::semantic::build_scoping;
 
-    use super::is_plain;
+    use super::{has_no_effect, is_plain};
 
-    fn is_plain_decoder(body: &str) -> bool {
+    fn judged(body: &str, judge: fn(&[&Function<'_>], &Scoping) -> bool) -> bool {
         let source = format!("var outer; function decoder(a, b) {{ {body} }}");
         let allocator = Allocator::default();
         let program = parse_program(&allocator, &source).program;
@@ -214,7 +249,53 @@ mod tests {
                 _ => None,
             })
             .collect();
-        is_plain(&functions, &scoping)
+        judge(&functions, &scoping)
+    }
+
+    fn is_plain_decoder(body: &str) -> bool {
+        judged(body, is_plain)
+    }
+
+    #[test]
+    fn a_loop_has_no_effect_only_where_it_is_assumed_to_end() {
+        let loops = [
+            "for (;;) {}",
+            "while (a) { a = b; }",
+            "do { a = b; } while (a);",
+        ];
+        for body in loops {
+            assert!(is_plain_decoder(body), "{body}");
+            assert!(
+                judged(body, |all, scoping| has_no_effect(
+                    all,
+                    FxHashSet::default(),
+                    scoping,
+                    true
+                )),
+                "{body}"
+            );
+            assert!(
+                !judged(body, |all, scoping| has_no_effect(
+                    all,
+                    FxHashSet::default(),
+                    scoping,
+                    false
+                )),
+                "{body}"
+            );
+        }
+        assert!(judged("return a;", |all, scoping| has_no_effect(
+            all,
+            FxHashSet::default(),
+            scoping,
+            false
+        )));
+        assert!(!judged("a.b = 1;", |all, scoping| has_no_effect(
+            all,
+            FxHashSet::default(),
+            scoping,
+            true
+        )));
     }
 
     #[test]

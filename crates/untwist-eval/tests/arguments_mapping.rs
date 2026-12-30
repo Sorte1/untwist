@@ -368,6 +368,8 @@ fn decoded(row: &Row) -> Result<String, String> {
         }],
         rotator: None,
         strict,
+        is_effect_free: true,
+        loops_assumed_to_end: false,
     };
     let mut evaluator = InterpEvaluator::new(Budget::default());
     let rendered = evaluator

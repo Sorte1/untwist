@@ -7,7 +7,7 @@ use oxc_syntax::operator::{BinaryOperator, UnaryOperator};
 
 use super::checksum::checksum_step;
 use super::entries::Prepared;
-use super::{DeadTerms, Session, DEAD_TERM_THREW};
+use super::{DeadTerms, Session, DEAD_TERM_THREW, SKIPPED_TERM_EFFECT};
 use crate::bail::{Bail, EvalResult};
 use crate::frame::{Frame, FrameRef};
 use crate::names::Name;
@@ -127,8 +127,14 @@ impl<'a> Session<'a> {
         from: usize,
         scope: &FrameRef<'a>,
     ) -> EvalResult<()> {
-        if self.dead_terms == DeadTerms::Skip || from >= prepared.terms.len() {
+        if from >= prepared.terms.len() {
             return Ok(());
+        }
+        if self.dead_terms == DeadTerms::Skip {
+            return match self.is_effect_free {
+                true => Ok(()),
+                false => Err(Bail::Unsupported(&SKIPPED_TERM_EFFECT)),
+            };
         }
         let _probe = crate::state::probe_dead_terms();
         for index in from..prepared.terms.len() {

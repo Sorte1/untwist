@@ -1,3 +1,4 @@
+mod ending;
 mod helpers;
 mod names;
 mod pollution;
@@ -110,7 +111,7 @@ impl<'a> Finder<'_, 'a> {
             return;
         }
         let mut scanner = Scanner::new(self.rules, Mode::Helper, declared);
-        walk_js::walk_function(&mut scanner, function, ScopeFlags::Function);
+        scanner.scan(function);
         self.failed |= scanner.failed;
         self.reached.extend(scanner.reached);
     }
@@ -206,6 +207,7 @@ struct Decoder<'s, 'a> {
     memo: Memo<'a>,
     machinery: &'s FxHashSet<&'a str>,
     array: &'a str,
+    is_plain: Option<bool>,
 }
 
 fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
@@ -243,6 +245,16 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         return false;
     }
     let helpers = helpers::helpers(function, name);
+    let ending_loops = target.is_plain.map(|is_plain| {
+        ending::ending_loops(
+            function,
+            &ending::Unit {
+                decoder: name,
+                array: target.array,
+                is_plain,
+            },
+        )
+    });
     let rules = Rules {
         decoder: name,
         machinery: target.machinery,
@@ -251,6 +263,7 @@ fn decoder_proven(target: &Decoder<'_, '_>) -> bool {
         arrays: &arrays,
         helpers: &helpers,
         gates: &gates,
+        ending_loops: ending_loops.as_ref(),
     };
     tail_proven(function, inner, &rules, sensitive)
 }
@@ -262,7 +275,7 @@ fn tail_proven<'a>(
     mut sensitive: FxHashSet<&'a str>,
 ) -> bool {
     let mut scanner = Scanner::new(rules, Mode::Tail, names::declared_in(inner, rules.gates));
-    walk_js::walk_function(&mut scanner, inner, ScopeFlags::Function);
+    scanner.scan(inner);
     if scanner.failed || !memo_consistent(&scanner) {
         return false;
     }
@@ -284,6 +297,7 @@ pub(super) fn proven<'a>(program: &DecoderProgram<'a>, owned: &[(Owner, Collecte
     if !pollution::clean(&session_functions(program), &machinery) {
         return false;
     }
+    let is_plain = (!program.loops_assumed_to_end).then(|| ending::is_plain(program));
     owned.iter().all(|(owner, collected)| {
         let memo = match (memo_of(collected), owner) {
             (Ok(None), _) => return true,
@@ -299,6 +313,7 @@ pub(super) fn proven<'a>(program: &DecoderProgram<'a>, owned: &[(Owner, Collecte
             memo,
             machinery: &machinery,
             array: program.string_array.name,
+            is_plain,
         })
     })
 }

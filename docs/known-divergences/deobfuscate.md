@@ -1582,6 +1582,26 @@
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the
   check switched off, `decoder_effect_sabotage.rs`.
 
+- **A checksum term that the rotation search skips must have no effect.** The search stops adding up a checksum at the
+  first term that is `NaN`, so the decoder calls behind it are not evaluated, while node runs them. When the text of the
+  decoders or of the string-array function allows an effect there (`Object.freeze`, `Object.assign`, code text, a write to
+  a property), the unit is not decoded and stays, in both lanes, with the note `DECODE_BAILED`. A loop in a decoder
+  without a cache counts as one in the default lane, because it may never end; `--unsafe` assumes that the rotator ends.
+  A decoder that caches its results always has loops of its own (base64, RC4). In the default lane a skipped call of such
+  a decoder is left out only when every loop it can reach ends by its form: a counter that runs up to a constant or to
+  the length of a string, or one that reads `charAt(i++)` until there is nothing left. The counter and the limit belong
+  to the function that holds the loop, get their start value once and are not written again but for the counter's own
+  `i++`; a function inside that function that writes a variable of the same name counts as a write, even when the
+  variable is its own. A name counts as a string only when every value written to it is proven to be one (a literal, a
+  `+` with a string, `String(…)`) and no property of it is written. A parameter counts when the function is only ever
+  called, by its name or as the property the decoder keeps it on (`L.dec(…)`), and every call passes a string: a
+  literal, an entry of a string array that holds nothing else, or the result of a function that always returns one.
+  With any other loop the call is evaluated, and the unit stays when it does not end. The same holds for a helper that
+  passes its own parameter on to itself, and when the proof needs more steps or goes deeper than a fixed limit.
+  A skipped call that holds an `async` function or a generator is evaluated in both lanes, and the unit stays when the
+  evaluator cannot finish it; an `async` function there that is never called does not keep the unit.
+  Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
+
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,
   decoder or rotator is a property of the global object, so removing it changes what
   `Object.keys(this).length`, `Object.getOwnPropertyNames(globalThis)`, `'a' in this` or a
