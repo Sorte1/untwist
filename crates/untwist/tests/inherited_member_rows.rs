@@ -155,6 +155,13 @@ fn harmless() -> Vec<(String, String)> {
     ]
 }
 
+fn write_beside_a_dead_branch() -> (String, String) {
+    (
+        "value-of-beside-a-dead-branch".to_string(),
+        format!("function w(c) {{ const f = {{ aBcDe: 'no', fGhIj: 'yes', kLmNo: function (a, b) {{ return a === b; }}, TXMeq: function (g, h) {{ return g * h; }} }}; if (f.kLmNo(f.aBcDe, f.fGhIj)) {{ f.TXMeq = null; }} f.valueOf().TXMeq = {ADDS}; return f.TXMeq(c, 3); }}\nconsole.log(w(5));"),
+    )
+}
+
 fn write_in_a_dead_branch() -> (String, String) {
     (
         "dead-value-of".to_string(),
@@ -320,5 +327,15 @@ fn a_helper_that_names_a_host_method_still_folds() {
             out.contains("console.log(\"hello\");"),
             "{unsafe_transforms}:\n{out}"
         );
+    }
+}
+
+#[test]
+fn a_hand_out_that_runs_keeps_the_table_beside_a_write_that_never_does() {
+    let rows = [write_beside_a_dead_branch()];
+    assert_prints_the_same(&rows);
+    for unsafe_transforms in [false, true] {
+        let out = code(&rows[0].1, unsafe_transforms);
+        assert!(out.contains("f.TXMeq(c, 3)"), "{unsafe_transforms}:\n{out}");
     }
 }
