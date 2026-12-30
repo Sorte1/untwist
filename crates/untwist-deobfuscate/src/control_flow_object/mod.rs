@@ -716,6 +716,8 @@ const ACTED_ON_EXPRESSIONS: ExpressionVariants = ExpressionVariants::of(&[
     ExpressionKind::ComputedMemberExpression,
 ]);
 
+const LAST_RESORT_HOOKS: Interest = Interest::ENTER_PROGRAM;
+
 impl<'a> Pass<'a> for ControlFlowObject<'a> {
     fn name(&self) -> &'static str {
         PASS
@@ -723,7 +725,7 @@ impl<'a> Pass<'a> for ControlFlowObject<'a> {
 
     fn interest(&self) -> Interest {
         if self.last_resort {
-            return Interest::ENTER_PROGRAM;
+            return LAST_RESORT_HOOKS;
         }
         (Interest::ENTER_PROGRAM
             | Interest::EXIT_STATEMENTS
