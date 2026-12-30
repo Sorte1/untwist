@@ -28,7 +28,7 @@ pub(super) struct Write<'a> {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Frame<'a> {
+pub(super) struct Locals<'a> {
     pub(super) params: FxHashSet<&'a str>,
     pub(super) owned: FxHashSet<&'a str>,
     pub(super) inside: FxHashSet<&'a str>,
@@ -49,7 +49,7 @@ pub(super) struct Call<'a> {
 
 #[derive(Debug, Default)]
 pub(super) struct Frames<'a> {
-    pub(super) all: Vec<Frame<'a>>,
+    pub(super) all: Vec<Locals<'a>>,
     pub(super) at: FxHashMap<Span, usize>,
     pub(super) calls: Vec<Call<'a>>,
     pub(super) functions: Vec<(&'a str, Span)>,
@@ -104,7 +104,7 @@ fn settled_in(statements: &[Statement<'_>]) -> FxHashSet<Span> {
 }
 
 impl<'a> Collector<'_, 'a> {
-    fn frame(&mut self) -> &mut Frame<'a> {
+    fn frame(&mut self) -> &mut Locals<'a> {
         let index = self.within.last().copied().unwrap_or(0);
         &mut self.found.all[index]
     }
@@ -121,7 +121,7 @@ impl<'a> Collector<'_, 'a> {
         self.reader().value(expr)
     }
 
-    fn enter(&mut self, span: Span, frame: Frame<'a>) {
+    fn enter(&mut self, span: Span, frame: Locals<'a>) {
         let index = self.found.all.len();
         self.found.at.insert(span, index);
         self.found.all.push(frame);
@@ -193,9 +193,9 @@ impl<'a> Collector<'_, 'a> {
         let unusual = it.generator || it.r#async || (it.id.is_some() && !it.is_declaration());
         self.enter(
             it.span,
-            Frame {
+            Locals {
                 unusual,
-                ..Frame::default()
+                ..Locals::default()
             },
         );
         self.params(&it.params);
@@ -467,9 +467,9 @@ impl<'a> VisitJs<'a> for Collector<'_, 'a> {
     fn visit_arrow_function_expression(&mut self, it: &ArrowFunctionExpression<'a>) {
         self.enter(
             it.span,
-            Frame {
+            Locals {
                 unusual: true,
-                ..Frame::default()
+                ..Locals::default()
             },
         );
         self.params(&it.params);
@@ -491,9 +491,9 @@ impl<'a> VisitJs<'a> for Collector<'_, 'a> {
         }
         self.enter(
             it.span,
-            Frame {
+            Locals {
                 unusual: true,
-                ..Frame::default()
+                ..Locals::default()
             },
         );
         walk_js::walk_class(self, it);

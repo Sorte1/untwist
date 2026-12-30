@@ -1,7 +1,7 @@
 use oxc_span::Span;
 use rustc_hash::FxHashSet;
 
-use super::frames::{Call, Frame, Frames, Installed, Write};
+use super::frames::{Call, Frames, Installed, Locals, Write};
 use super::values::{Callee, Read, Value};
 use crate::stack;
 
@@ -41,7 +41,7 @@ fn starts_like_a_number(key: &str) -> bool {
         || NUMBER_STARTS.iter().any(|start| key.starts_with(start))
 }
 
-fn reaching<'f, 'a>(frame: &'f Frame<'a>, read: &Read<'a>) -> Option<Vec<&'f Write<'a>>> {
+fn reaching<'f, 'a>(frame: &'f Locals<'a>, read: &Read<'a>) -> Option<Vec<&'f Write<'a>>> {
     let is_local = frame.owned.contains(read.name) || frame.params.contains(read.name);
     if !is_local || frame.inside.contains(read.name) {
         return None;
