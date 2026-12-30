@@ -4,7 +4,7 @@ use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_syntax::operator::{BinaryOperator, LogicalOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_eval::fold::{const_from_literal, fold_binary, fold_unary, Const};
 
 use crate::bindings::resolved_symbol;
@@ -78,7 +78,7 @@ fn literal_data_at(expr: &Expression<'_>, nested: bool, depth: u32) -> bool {
     }
 }
 
-fn property_key(value: &Const) -> Option<String> {
+pub(super) fn property_key(value: &Const) -> Option<String> {
     match fold_binary(BinaryOperator::Addition, &Const::Str(String::new()), value)? {
         Const::Str(key) => Some(key),
         _ => None,
@@ -95,6 +95,32 @@ fn array_index(key: &str) -> Option<usize> {
         return None;
     }
     usize::try_from(index).ok()
+}
+
+pub(super) fn holds_every_key(data: &Expression<'_>, keys: &FxHashSet<Option<String>>) -> bool {
+    match data {
+        Expression::ArrayExpression(array) => {
+            let length = array.elements.len();
+            keys.iter().all(|key| {
+                key.as_deref().is_some_and(|key| {
+                    key == "length" || array_index(key).is_some_and(|index| index < length)
+                })
+            })
+        }
+        Expression::ObjectExpression(object) => {
+            let own: FxHashSet<Cow<'_, str>> = object
+                .properties
+                .iter()
+                .filter_map(|property| match property {
+                    ObjectPropertyKind::ObjectProperty(entry) => static_key(entry),
+                    ObjectPropertyKind::SpreadProperty(_) => None,
+                })
+                .collect();
+            keys.iter()
+                .all(|key| key.as_deref().is_some_and(|key| own.contains(key)))
+        }
+        _ => false,
+    }
 }
 
 pub(super) struct Shape<'s> {

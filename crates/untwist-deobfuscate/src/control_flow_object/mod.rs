@@ -33,6 +33,7 @@ mod dead_rebind;
 mod declared;
 mod guarded;
 mod hoisted;
+mod inherited;
 mod inner_first;
 mod keys;
 mod nested;

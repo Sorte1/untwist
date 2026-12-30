@@ -113,7 +113,7 @@ fn is_written_function(value: &Expression<'_>) -> bool {
 
 struct Callees<'s> {
     scoping: &'s Scoping,
-    receiver: SymbolId,
+    receivers: &'s FxHashSet<SymbolId>,
     spans: FxHashSet<Span>,
 }
 
@@ -130,7 +130,7 @@ impl Callees<'_> {
             .reference_id
             .get()
             .and_then(|reference| self.scoping.get_reference(reference).symbol_id());
-        if symbol == Some(self.receiver) {
+        if symbol.is_some_and(|symbol| self.receivers.contains(&symbol)) {
             self.spans.insert(callee.span());
         }
     }
@@ -159,10 +159,14 @@ impl<'a> VisitJs<'a> for Callees<'_> {
     }
 }
 
-fn callee_spans(program: &Program<'_>, scoping: &Scoping, receiver: SymbolId) -> FxHashSet<Span> {
+pub(super) fn callee_spans(
+    program: &Program<'_>,
+    scoping: &Scoping,
+    receivers: &FxHashSet<SymbolId>,
+) -> FxHashSet<Span> {
     let mut scan = Callees {
         scoping,
-        receiver,
+        receivers,
         spans: FxHashSet::default(),
     };
     scan.visit_program(program);
@@ -207,7 +211,7 @@ pub(super) fn proven_readonly_uses(
     if uses.reads.is_empty() {
         return None;
     }
-    let callees = callee_spans(program, scoping, receiver);
+    let callees = callee_spans(program, scoping, &FxHashSet::from_iter([receiver]));
     reads_are_proven(object, &uses, &callees, builtins_unpatched).then_some(uses)
 }
 

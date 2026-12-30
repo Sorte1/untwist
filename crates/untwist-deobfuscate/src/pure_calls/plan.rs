@@ -1,3 +1,5 @@
+use std::cell::LazyCell;
+
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Expression, Program};
 use oxc_ast::builder::AstBuilder;
@@ -7,12 +9,13 @@ use oxc_span::SPAN;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::PassOptions;
+use untwist_core::semantic::builtins::{unpatched_in_every_input, Reliance};
 use untwist_core::semantic::pins::keeps_script_top_level;
 use untwist_core::semantic::{has_module_syntax, is_constant_binding};
 use untwist_eval::fold::{const_to_expression, Const};
 use untwist_eval::value::JsString;
 
-use super::eval::literal_argument;
+use super::eval::{holds_every_key, literal_argument};
 use super::eval::{Machine, Shape};
 use super::scan::{declared, Declared, Func};
 use super::uses::{uses, Arg, Role, Site, Uses};
@@ -48,6 +51,12 @@ pub(super) fn plan<'p>(
     }
     let found = uses(program, scoping, &tracked(&candidates, &declared));
     let candidates = contained(candidates, &found, opts);
+    let candidates = unreached_by_getters(
+        candidates,
+        &read_past_the_literal(&declared, &found),
+        program,
+        scoping,
+    );
     let (folds, parents) = folds(&candidates, &declared, &found, scoping);
     if folds.is_empty() {
         return None;
@@ -176,6 +185,44 @@ fn contained<'d, 'p>(
                 .any(|symbol| found.escaped.contains(symbol))
         })
         .filter(|candidate| !strict || !found.escaped.contains(&candidate.func.symbol))
+        .collect()
+}
+
+const ALL_DATA: Reliance = Reliance {
+    roots: &["Object", "Array"],
+    members: &[],
+};
+
+fn read_past_the_literal(declared: &Declared<'_>, found: &Uses) -> FxHashSet<SymbolId> {
+    found
+        .keys_read
+        .iter()
+        .filter(|(symbol, keys)| {
+            !declared
+                .constants
+                .get(symbol)
+                .is_some_and(|constant| holds_every_key(constant.init, keys))
+        })
+        .map(|(symbol, _)| *symbol)
+        .collect()
+}
+
+fn unreached_by_getters<'d, 'p>(
+    candidates: Vec<Candidate<'d, 'p>>,
+    past_the_literal: &FxHashSet<SymbolId>,
+    program: &Program<'_>,
+    scoping: &Scoping,
+) -> Vec<Candidate<'d, 'p>> {
+    let is_unpatched = LazyCell::new(|| unpatched_in_every_input(program, scoping, &ALL_DATA));
+    candidates
+        .into_iter()
+        .filter(|candidate| {
+            !candidate
+                .consulted
+                .iter()
+                .any(|symbol| past_the_literal.contains(symbol))
+                || *is_unpatched
+        })
         .collect()
 }
 
