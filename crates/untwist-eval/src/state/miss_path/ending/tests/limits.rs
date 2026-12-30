@@ -155,3 +155,13 @@ fn a_long_sum_of_texts_is_answered() {
         "var u = {sum}'a'; for (i = 0; i < u.length; i++) {{}}"
     )));
 }
+
+#[test]
+fn many_short_proofs_are_not_one_deep_proof() {
+    let loops = (0..400)
+        .map(|at| {
+            format!("var w{at} = 'a'; for (var o{at} = 0; o{at} < w{at}.length; o{at}++) {{}} ")
+        })
+        .collect::<String>();
+    assert!(answered(loops));
+}

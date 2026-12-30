@@ -648,6 +648,7 @@ fn a_skipped_call_that_goes_on_after_a_pause_is_kept_in_both_lanes() {
     for effect in [
         "var z=async function(){await 0;z();};z();",
         "var q=(async function(){})();var z=function(){q.then(z);};z();",
+        "var q=(async()=>{})();var z=function(){q.then(z);};z();",
         "var o={async m(){await 0;o.m();}};o.m();",
         "var z=async()=>{await 0;z();};z();",
         "var z=function*(){yield 0;};z().next();",
