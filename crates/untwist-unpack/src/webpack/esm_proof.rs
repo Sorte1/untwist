@@ -15,6 +15,7 @@ use crate::webpack::esm_scan::{Facts, Scan};
 use crate::webpack::helpers::inert_helpers;
 
 const EXPORTS: &str = "exports";
+const PROTOTYPE_KEY: &str = "__proto__";
 
 type Known<'s> = (&'s FxHashSet<String>, &'s FxHashSet<String>);
 
@@ -72,7 +73,9 @@ fn is_export_name(name: &str) -> bool {
     let first = chars
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_' || c == '$');
-    first && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
+    first
+        && name != PROTOTYPE_KEY
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '$')
 }
 
 pub(crate) fn marks_exports(statement: &Statement<'_>) -> bool {
@@ -155,6 +158,12 @@ fn scan(program: &Program<'_>, local: Option<&Local>, known: Known<'_>) -> Facts
     }
     let scoping = build_scoping(program).scoping;
     Scan::new(Some(&scoping), known, &none).run(program)
+}
+
+fn exports(local: &Option<Local>, key: &str) -> bool {
+    local
+        .as_ref()
+        .is_some_and(|local| local.specifiers.iter().any(|(_, name)| name == key))
 }
 
 struct Tarjan<'g> {
@@ -308,6 +317,12 @@ pub fn convert_proven<'a>(alloc: &'a Allocator, bundle: &mut Bundle<'a>) -> usiz
         refused[index] |= facts.leftover;
         for id in &facts.refused {
             if let Some(&target) = position.get(id.as_str()) {
+                refused[target] = true;
+            }
+        }
+        for (id, key) in &facts.reads {
+            let target = position.get(id.as_str()).copied();
+            if let Some(target) = target.filter(|target| !exports(&locals[*target], key)) {
                 refused[target] = true;
             }
         }

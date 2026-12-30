@@ -179,9 +179,13 @@ pub(super) fn forget_earlier_inputs() {
     forget_failures();
 }
 
+fn a_guess_failed(result: &InputResult) -> bool {
+    use untwist_deobfuscate::legacy_reach::{strips_failed, unverified};
+    unverified() || strips_failed() || holds_a_use_marker(result)
+}
+
 fn a_last_guess_failed(result: &InputResult) -> bool {
-    use untwist_deobfuscate::legacy_reach::{guessed_last, strips_failed, unverified};
-    guessed_last() && (unverified() || strips_failed() || holds_a_use_marker(result))
+    untwist_deobfuscate::legacy_reach::guessed_last() && a_guess_failed(result)
 }
 
 fn holds_a_use_marker(result: &InputResult) -> bool {
@@ -320,17 +324,25 @@ impl Pipeline {
             }
             first = self.rerun(source, reservation, (room.clone(), reserved));
         }
+        let is_refuted = untwist_deobfuscate::legacy_reach::unverified();
+        let mut first = Some(first);
+        let mut carried = None;
+        let mut retried = None;
+        if is_refuted {
+            carried = first
+                .take()
+                .map(|first| (reach_refusals(&first.notes), kept_protections(&first.notes)));
+            retried = self.without_keyed_guesses(source, reservation, (room.clone(), reserved));
+        }
         drop(carry);
         drop(rerunnable);
-        let forbidden = untwist_deobfuscate::legacy_reach::unverified()
+        let _forbidden = (is_refuted && retried.is_none())
             .then(untwist_deobfuscate::legacy_reach::Forbidden::enter);
-        let verified = match &forbidden {
-            None => first,
-            Some(_) => {
-                let reached = reach_refusals(&first.notes);
-                let kept = kept_protections(&first.notes);
-                drop(first);
+        let verified = match first.or(retried) {
+            Some(result) => result,
+            None => {
                 let mut second = self.rerun(source, reservation, (room.clone(), reserved));
+                let (reached, kept) = carried.unwrap_or_default();
                 second.notes = carry_reach(std::mem::take(&mut second.notes), reached);
                 second.notes = carry_kept_protections(std::mem::take(&mut second.notes), kept);
                 second
@@ -347,6 +359,20 @@ impl Pipeline {
         whole.notes = carry_reach(std::mem::take(&mut whole.notes), reached);
         whole.notes = carry_kept_protections(std::mem::take(&mut whole.notes), kept);
         whole
+    }
+
+    fn without_keyed_guesses(
+        &self,
+        source: &str,
+        reservation: Reservation<'_>,
+        room: (Option<InputRoom>, u64),
+    ) -> Option<InputResult> {
+        if !untwist_deobfuscate::legacy_reach::refuted_keyed() {
+            return None;
+        }
+        let _keyed = untwist_deobfuscate::legacy_reach::KeyedGuessesForbidden::enter();
+        let result = self.rerun(source, reservation, room);
+        (!a_guess_failed(&result)).then_some(result)
     }
 
     fn rerun(

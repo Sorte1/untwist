@@ -61,6 +61,9 @@ struct Deferral {
     lazy_aliases: Vec<String>,
     guessed_last: bool,
     last_guesses_forbidden: bool,
+    keyed_guesses: Vec<Span>,
+    refuted_keyed: bool,
+    keyed_guesses_forbidden: bool,
 }
 
 thread_local! {
@@ -201,6 +204,36 @@ impl LastGuessesForbidden {
 impl Drop for LastGuessesForbidden {
     fn drop(&mut self) {
         DEFERRAL.with(|deferral| edit(deferral).last_guesses_forbidden = self.0);
+    }
+}
+
+pub(crate) fn note_keyed_guess(uses: &[Span]) {
+    DEFERRAL.with(|deferral| edit(deferral).keyed_guesses.extend_from_slice(uses));
+}
+
+pub fn refuted_keyed() -> bool {
+    DEFERRAL.with(|deferral| deferral.borrow().refuted_keyed)
+}
+
+pub(crate) fn allows_keyed_guesses() -> bool {
+    !DEFERRAL.with(|deferral| deferral.borrow().keyed_guesses_forbidden)
+}
+
+pub struct KeyedGuessesForbidden(bool);
+
+impl KeyedGuessesForbidden {
+    pub fn enter() -> Self {
+        Self(
+            DEFERRAL.with(|deferral| {
+                std::mem::replace(&mut edit(deferral).keyed_guesses_forbidden, true)
+            }),
+        )
+    }
+}
+
+impl Drop for KeyedGuessesForbidden {
+    fn drop(&mut self) {
+        DEFERRAL.with(|deferral| edit(deferral).keyed_guesses_forbidden = self.0);
     }
 }
 
@@ -446,6 +479,12 @@ pub(crate) fn settle_escapes<'a>(
     names.visit_program(program);
     let present = |group: &Vec<String>| group.iter().any(|name| names.present.contains(name));
     survivors.retain(|(group, _)| present(group));
+    let keyed = DEFERRAL.with(|deferral| std::mem::take(&mut edit(deferral).keyed_guesses));
+    if !keyed.is_empty() {
+        let kept = surviving_names((program, scoping), &keyed)
+            .is_none_or(|kept| kept.iter().any(|(group, _)| present(group)));
+        DEFERRAL.with(|deferral| edit(deferral).refuted_keyed |= kept);
+    }
     let carried: Vec<Vec<String>> = carried.into_iter().filter(present).collect();
     if survivors.is_empty() && carried.is_empty() {
         return;
@@ -820,6 +859,8 @@ pub(crate) fn forget() {
         deferral.containers_reprinted_opened = false;
         deferral.lazy_aliases.clear();
         deferral.guessed_last = false;
+        deferral.keyed_guesses.clear();
+        deferral.refuted_keyed = false;
     });
 }
 

@@ -83,9 +83,14 @@ Untwist's unpack stage is verified against the reference deobfuscator by `cargo 
   imports hoist above earlier effects. By default Untwist writes `export`s only for a module whose
   conversion is proven (strict, harmony, `.d` only on `exports` with getters reading distinct
   top-level bindings, no leftover `exports`/`module`/`this`/`arguments`, no require cycle, no
-  `__esModule` observation, no interop target, every consumer a plain member read) and keeps its
+  `__esModule` observation, no interop target, every consumer a plain member read of a key the module exports: a
+  namespace inherits nothing from `Object.prototype`, the bundle's exports object does) and keeps its
   `require`s, so evaluation order is unchanged; every other module stays CommonJS with its helpers
-  in `_runtime/webpack.js`. The webpack 5 inline entry is written as `index.js` under the same
+  in `_runtime/webpack.js`. Only the modules of the inputs are scanned for such
+  reads. Code that is not among the inputs (a chunk that was not given, the user of a library build)
+  may read a key a converted module does not export, or an inherited member such as `hasOwnProperty`,
+  and gets the namespace's answer, not the exports object's. A chunk that was not given cannot reach
+  the written modules in any case: the chunk-loading global is not created. The webpack 5 inline entry is written as `index.js` under the same
   rules. In a bootstrap that is strict code, an inline entry IIFE without its own `"use strict"`
   counts as the entry only right after the entry's exports object (`let __webpack_exports__ = {};`),
   as webpack writes it when every module is strict; it is written with `"use strict"`. The conservative comparison mode keeps the reference deobfuscator's conversion, so `diff-unpack` is unchanged; several default

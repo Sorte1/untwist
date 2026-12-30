@@ -13,25 +13,12 @@ const PLAIN_HELPERS: [&str; 5] = ["d", "e", "o", "p", "r"];
 const LOADS: u32 = 1;
 const AS_IS: u32 = 8;
 const MAX_MODE: f64 = 255.0;
-const PROTOTYPE_NAMES: [&str; 12] = [
-    "constructor",
-    "toString",
-    "toLocaleString",
-    "valueOf",
-    "hasOwnProperty",
-    "isPrototypeOf",
-    "propertyIsEnumerable",
-    "__proto__",
-    "__defineGetter__",
-    "__defineSetter__",
-    "__lookupGetter__",
-    "__lookupSetter__",
-];
 
 #[derive(Default)]
 pub struct Facts {
     pub targets: Vec<String>,
     pub refused: Vec<String>,
+    pub reads: Vec<(String, String)>,
     pub global: bool,
     pub leftover: bool,
     pub wants_scoping: bool,
@@ -50,6 +37,8 @@ pub struct Scan<'s> {
     require_callee: usize,
     tracked: FxHashMap<SymbolId, String>,
     safe_reads: Vec<u32>,
+    safe_key: String,
+    keys_read: Vec<(SymbolId, String)>,
     interop_args: Vec<SymbolId>,
     import_at: usize,
     import_param: Option<SymbolId>,
@@ -103,20 +92,23 @@ fn runtime_callee<'k>(callee: &'k Expression<'_>) -> Option<(&'k str, usize)> {
     (member.property.name == "bind").then_some((helper, 1))
 }
 
-fn read_object<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
-    let (object, name) = match expr {
+fn read_of<'k, 'a>(expr: &'k Expression<'a>) -> Option<(&'k Expression<'a>, String)> {
+    match expr {
         Expression::StaticMemberExpression(member) => {
-            (&member.object, Some(member.property.name.as_str()))
+            Some((&member.object, member.property.name.to_string()))
         }
-        Expression::ComputedMemberExpression(member) => match &member.expression {
-            Expression::StringLiteral(key) => (&member.object, key.value.as_str()),
-            Expression::NumericLiteral(_) => (&member.object, None),
-            _ => return None,
-        },
-        _ => return None,
-    };
-    let inherited = name.is_some_and(|name| PROTOTYPE_NAMES.contains(&name));
-    (!inherited).then_some(object)
+        Expression::ComputedMemberExpression(member) => {
+            let Expression::StringLiteral(key) = &member.expression else {
+                return None;
+            };
+            Some((&member.object, key.value.as_str()?.to_string()))
+        }
+        _ => None,
+    }
+}
+
+fn read_object<'k, 'a>(expr: &'k Expression<'a>) -> Option<&'k Expression<'a>> {
+    read_of(expr).map(|(object, _)| object)
 }
 
 fn object_address(object: &Expression<'_>) -> usize {
@@ -260,6 +252,8 @@ impl<'s> Scan<'s> {
             require_callee: 0,
             tracked: FxHashMap::default(),
             safe_reads: vec![0; scoping.map_or(0, Scoping::symbols_len)],
+            safe_key: String::new(),
+            keys_read: Vec::new(),
             interop_args: Vec::new(),
             import_at: 0,
             import_param: None,
@@ -286,6 +280,11 @@ impl<'s> Scan<'s> {
                 || !scoping.symbol_redeclarations(*symbol).is_empty();
             if escaped {
                 self.facts.refused.push(id.clone());
+            }
+        }
+        for (symbol, key) in std::mem::take(&mut self.keys_read) {
+            if let Some(id) = self.tracked.get(&symbol) {
+                self.facts.reads.push((id.clone(), key));
             }
         }
         let attributed = self.interop_args.iter();
@@ -404,10 +403,14 @@ impl<'s> Scan<'s> {
 
 impl<'a> VisitJs<'a> for Scan<'_> {
     fn visit_expression(&mut self, it: &Expression<'a>) {
-        if let Some(object) = read_object(it) {
-            let object = object_address(object);
-            if object != 0 && object != self.unsafe_object {
-                self.safe = object;
+        if let Some((object, key)) = read_of(it) {
+            let at = object_address(object);
+            if at != 0 && at != self.unsafe_object {
+                self.safe = at;
+                if let Some((_, id)) = loading_call(object) {
+                    self.facts.reads.push((id, key.clone()));
+                }
+                self.safe_key = key;
             }
         }
         walk_js::walk_expression(self, it);
@@ -499,6 +502,8 @@ impl<'a> VisitJs<'a> for Scan<'_> {
         if self.safe == here {
             if let Some(symbol) = self.symbol(it) {
                 self.safe_reads[symbol.index()] += 1;
+                self.keys_read
+                    .push((symbol, std::mem::take(&mut self.safe_key)));
             }
         }
     }
