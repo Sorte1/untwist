@@ -1,5 +1,3 @@
-use std::cell::LazyCell;
-
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{Expression, Program};
 use oxc_ast::builder::AstBuilder;
@@ -9,14 +7,13 @@ use oxc_span::SPAN;
 use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::pass::PassOptions;
-use untwist_core::semantic::builtins::{patch_is_seen, unpatched_in_every_input, Reliance};
 use untwist_core::semantic::pins::keeps_script_top_level;
 use untwist_core::semantic::{has_module_syntax, is_constant_binding};
 use untwist_eval::fold::{const_to_expression, Const};
 use untwist_eval::value::JsString;
 
-use super::eval::{lacks_a_key, literal_argument};
-use super::eval::{Machine, Shape};
+use super::eval::{literal_argument, Machine, Shape};
+use super::handed_out::kept_past_hand_outs;
 use super::scan::{declared, Declared, Func};
 use super::uses::{uses, Arg, Role, Site, Uses};
 use crate::bindings::block_function_names;
@@ -27,9 +24,9 @@ pub(super) struct Plan {
     pub(super) removals: Vec<Span>,
 }
 
-struct Candidate<'d, 'p> {
-    func: &'d Func<'p>,
-    consulted: Vec<SymbolId>,
+pub(super) struct Candidate<'d, 'p> {
+    pub(super) func: &'d Func<'p>,
+    pub(super) consulted: Vec<SymbolId>,
 }
 
 pub(super) fn plan<'p>(
@@ -51,19 +48,23 @@ pub(super) fn plan<'p>(
     }
     let found = uses(program, scoping, &tracked(&candidates, &declared));
     let candidates = contained(candidates, &found, opts);
-    let handed_out = may_be_handed_out(&declared, &found, program, scoping);
-    let candidates = reads_only(candidates, &handed_out);
     let (folds, parents) = folds(&candidates, &declared, &found, scoping);
     if folds.is_empty() {
         return None;
     }
     let all: Vec<Span> = folds.iter().map(|(span, _, _)| *span).collect();
     let mut screened = unreached(candidates, folds, (program, scoping), opts);
+    let observed = screened.declared_kept.clone();
     if keeps_script_top_level(program, opts) {
         let root = scoping.get_bindings(scoping.root_scope_id()).values();
         screened.declared_kept.extend(root.copied());
     }
-    let kept = kept_nests(&all, &mut screened, &parents);
+    let kept = kept_past_hand_outs(
+        (&all, &parents),
+        (&mut screened, &observed),
+        (&declared, &found),
+        (program, scoping),
+    );
     if screened.folds.is_empty() {
         return None;
     }
@@ -83,7 +84,7 @@ pub(super) fn plan<'p>(
     })
 }
 
-fn kept_nests(
+pub(super) fn kept_nests(
     all: &[Span],
     screened: &mut Screened<'_, '_>,
     parents: &FxHashMap<Span, Span>,
@@ -164,7 +165,7 @@ fn tracked(candidates: &[Candidate<'_, '_>], declared: &Declared<'_>) -> FxHashM
     tracked
 }
 
-type Fold = (Span, Const, SymbolId);
+pub(super) type Fold = (Span, Const, SymbolId);
 
 fn contained<'d, 'p>(
     candidates: Vec<Candidate<'d, 'p>>,
@@ -184,53 +185,9 @@ fn contained<'d, 'p>(
         .collect()
 }
 
-const ALL_DATA: Reliance = Reliance {
-    roots: &["Object", "Array"],
-    members: &[],
-};
-
-fn may_be_handed_out(
-    declared: &Declared<'_>,
-    found: &Uses,
-    program: &Program<'_>,
-    scoping: &Scoping,
-) -> FxHashSet<SymbolId> {
-    let is_unpatched = LazyCell::new(|| unpatched_in_every_input(program, scoping, &ALL_DATA));
-    let is_seen_patched = LazyCell::new(|| patch_is_seen(program, scoping, &ALL_DATA));
-    let lacks = |symbol: &SymbolId, keys: &FxHashSet<Option<String>>| {
-        declared
-            .constants
-            .get(symbol)
-            .is_none_or(|constant| lacks_a_key(constant.init, keys))
-    };
-    found
-        .keys_read
-        .iter()
-        .filter(|(symbol, keys)| {
-            (keys.contains(&None) && *is_seen_patched) || (lacks(symbol, keys) && !*is_unpatched)
-        })
-        .map(|(symbol, _)| *symbol)
-        .collect()
-}
-
-fn reads_only<'d, 'p>(
-    candidates: Vec<Candidate<'d, 'p>>,
-    handed_out: &FxHashSet<SymbolId>,
-) -> Vec<Candidate<'d, 'p>> {
-    candidates
-        .into_iter()
-        .filter(|candidate| {
-            !candidate
-                .consulted
-                .iter()
-                .any(|symbol| handed_out.contains(symbol))
-        })
-        .collect()
-}
-
-struct Screened<'d, 'p> {
-    candidates: Vec<Candidate<'d, 'p>>,
-    folds: Vec<Fold>,
+pub(super) struct Screened<'d, 'p> {
+    pub(super) candidates: Vec<Candidate<'d, 'p>>,
+    pub(super) folds: Vec<Fold>,
     declared_kept: FxHashSet<SymbolId>,
 }
 
@@ -480,18 +437,17 @@ fn record_parents(site: &Site, parents: &mut FxHashMap<Span, Span>) {
     }
 }
 
-fn inside(spans: &[Span], span: Span) -> bool {
+pub(super) fn inside(spans: &[Span], span: Span) -> bool {
     spans
         .iter()
         .any(|outer| outer.start <= span.start && span.end <= outer.end)
 }
 
-fn removals(
-    screened: &Screened<'_, '_>,
-    (declared, found): (&Declared<'_>, &Uses),
+pub(super) fn only_called_and_folded<'s, 'd, 'p>(
+    screened: &'s Screened<'d, 'p>,
+    found: &Uses,
     scoping: &Scoping,
-) -> Vec<Span> {
-    let kept = &screened.declared_kept;
+) -> Vec<&'s Candidate<'d, 'p>> {
     let mut folded: FxHashMap<SymbolId, usize> = FxHashMap::default();
     for (_, _, symbol) in &screened.folds {
         *folded.entry(*symbol).or_default() += 1;
@@ -503,12 +459,21 @@ fn removals(
             .get(&symbol)
             .is_some_and(|count| *count == seen && *count == resolved)
     };
-    let gone: Vec<&Candidate<'_, '_>> = screened
+    screened
         .candidates
         .iter()
-        .filter(|candidate| !kept.contains(&candidate.func.symbol))
         .filter(|candidate| only_folded(candidate.func.symbol))
-        .collect();
+        .collect()
+}
+
+fn removals(
+    screened: &Screened<'_, '_>,
+    (declared, found): (&Declared<'_>, &Uses),
+    scoping: &Scoping,
+) -> Vec<Span> {
+    let kept = &screened.declared_kept;
+    let mut gone = only_called_and_folded(screened, found, scoping);
+    gone.retain(|candidate| !kept.contains(&candidate.func.symbol));
     let mut removed: Vec<Span> = gone
         .iter()
         .map(|candidate| candidate.func.statement)

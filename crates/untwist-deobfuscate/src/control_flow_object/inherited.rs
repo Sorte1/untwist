@@ -7,7 +7,7 @@ use oxc_span::Span;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::readonly::ObjectUses;
-use untwist_core::semantic::builtins::{patch_is_seen, unpatched_in_every_input, Reliance};
+use untwist_core::semantic::builtins::{proven_unpatched_in_every_input, Reliance};
 
 use super::nested_proof::callee_spans;
 
@@ -51,8 +51,8 @@ pub(super) fn count_handed_out_objects(
         return;
     }
     let called = callee_spans(program, scoping, &reaching);
-    let is_unpatched = LazyCell::new(|| unpatched_in_every_input(program, scoping, &EVERY_OBJECT));
-    let is_seen_patched = LazyCell::new(|| patch_is_seen(program, scoping, &EVERY_OBJECT));
+    let is_unpatched =
+        LazyCell::new(|| proven_unpatched_in_every_input(program, scoping, &EVERY_OBJECT));
     for symbol in &reaching {
         let (Some(own), Some(uses)) = (own_keys.get(symbol), scanned.get_mut(symbol)) else {
             continue;
@@ -61,10 +61,8 @@ pub(super) fn count_handed_out_objects(
         uses.reads.retain(|read| {
             let name = read.name.as_str();
             let keeps = own.contains(name)
-                || match called.contains(&read.member_span) {
-                    true => KEEPS_ITS_RECEIVER.contains(&name) && *is_unpatched,
-                    false => !*is_seen_patched,
-                };
+                || ((!called.contains(&read.member_span) || KEEPS_ITS_RECEIVER.contains(&name))
+                    && *is_unpatched);
             if !keeps {
                 handed_out.push(read.object_span);
             }

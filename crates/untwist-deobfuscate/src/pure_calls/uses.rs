@@ -32,11 +32,16 @@ pub(super) struct Site {
     pub(super) hoisted: Vec<ScopeId>,
 }
 
+pub(super) struct KeyRead {
+    pub(super) key: Option<String>,
+    pub(super) object: Span,
+}
+
 #[derive(Default)]
 pub(super) struct Uses {
     pub(super) sites: Vec<Site>,
     pub(super) escaped: FxHashSet<SymbolId>,
-    pub(super) keys_read: FxHashMap<SymbolId, FxHashSet<Option<String>>>,
+    pub(super) keys_read: FxHashMap<SymbolId, Vec<KeyRead>>,
     pub(super) references: FxHashMap<SymbolId, Vec<Span>>,
     pub(super) declared_at: FxHashMap<SymbolId, u32>,
 }
@@ -241,7 +246,11 @@ impl<'a> VisitJs<'a> for Walk<'_> {
             self.record(symbol, span, role == Role::Func);
             if role == Role::Data {
                 let key = literal_key(it);
-                self.found.keys_read.entry(symbol).or_default().insert(key);
+                self.found
+                    .keys_read
+                    .entry(symbol)
+                    .or_default()
+                    .push(KeyRead { key, object: span });
             }
             if let Some(key) = member_key(it) {
                 self.visit_expression(key);

@@ -22,6 +22,7 @@ pub struct SharedGlobals {
     pub unknown_globals_input: Option<usize>,
     pub window_escapes_elsewhere: bool,
     pub window_written_elsewhere: bool,
+    pub builtins_reached_elsewhere: bool,
 }
 
 impl SharedGlobals {
@@ -38,6 +39,7 @@ impl SharedGlobals {
             && self.lexical_elsewhere.is_empty()
             && !self.window_escapes_elsewhere
             && !self.window_written_elsewhere
+            && !self.builtins_reached_elsewhere
     }
 
     pub fn foreign_only(self) -> Self {
@@ -165,6 +167,10 @@ pub fn every_global_foreign() -> bool {
             .as_ref()
             .is_some_and(|shared| shared.every_foreign)
     })
+}
+
+pub fn builtins_reached_elsewhere() -> bool {
+    in_shared(|shared| shared.builtins_reached_elsewhere)
 }
 
 pub fn window_escapes_elsewhere() -> bool {

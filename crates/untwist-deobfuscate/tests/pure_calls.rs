@@ -322,12 +322,18 @@ fn a_script_global_the_program_rebinds_by_a_known_key_is_left_alone_in_both_lane
 }
 
 #[test]
+fn a_script_global_the_program_observes_is_left_alone_when_it_reads_a_table_by_key() {
+    kept_in_both(
+        "var t = [\"x\"];\nfunction dec(a) { return t[a]; }\nconsole.log(\"dec\" in this, dec(0));",
+    );
+}
+
+#[test]
 fn a_script_global_the_program_observes_is_folded_but_kept_in_both_lanes() {
-    let source =
-        "var t = [\"x\"];\nfunction dec(a) { return t[a]; }\nconsole.log(\"dec\" in this, dec(0));";
+    let source = "function dec(a) { return [\"x\"][a]; }\nconsole.log(\"dec\" in this, dec(0));";
     assert_eq!(
         both(source),
-        "var t = [\"x\"];\nfunction dec(a) {\n  return t[a];\n}\nconsole.log(\"dec\" in this, \"x\");"
+        "function dec(a) {\n  return [\"x\"][a];\n}\nconsole.log(\"dec\" in this, \"x\");"
     );
 }
 
