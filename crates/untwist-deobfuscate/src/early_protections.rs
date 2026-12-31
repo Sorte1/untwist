@@ -5,11 +5,12 @@ use rustc_hash::FxHashSet;
 use untwist_core::ast_util::matcher::call_parts;
 
 use crate::bindings::reference_symbol;
+use crate::domain_lock::is_domain_lock_callback;
 use crate::protection_shape::{is_protection_callback, is_unpolished_protection_function, Roles};
 use crate::quiet_lock::{calls_only_its_own_code, never_written};
 use crate::self_defending::{
-    controller_declaration, emitted_arguments, reference_symbol_of_bare_call, registration,
-    shell_statements,
+    controller_declaration, emitted_arguments, emitted_call, reference_symbol_of_bare_call,
+    registration, shell_statements,
 };
 
 pub(crate) struct EarlyProtections<'k> {
@@ -64,17 +65,14 @@ impl<'k> EarlyProtections<'k> {
             .and_then(|argument| argument.as_expression())
             .is_some_and(|callback| {
                 is_protection_callback(callback, roles, self.scoping)
-                    || calls_only_its_own_code(callback, self.scoping)
+                    || (is_domain_lock_callback(callback)
+                        && calls_only_its_own_code(callback, self.scoping))
             })
     }
 
     fn is_immediate_call(&self, statement: &Statement<'_>) -> bool {
-        let Statement::ExpressionStatement(expression) = statement else {
-            return false;
-        };
-        let passes_nothing =
-            call_parts(&expression.expression).is_some_and(|(_, arguments)| arguments.is_empty());
-        passes_nothing
+        matches!(statement, Statement::ExpressionStatement(_))
+            && emitted_call(statement, self.scoping)
             && registration(statement).is_some_and(|(_, call)| self.is_registration(None, call))
     }
 

@@ -1,12 +1,10 @@
 use oxc_ast::ast::*;
 use oxc_semantic::Scoping;
 use oxc_str::Ident;
-use oxc_syntax::operator::{AssignmentOperator, BinaryOperator, UnaryOperator};
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::{FxHashMap, FxHashSet};
 use untwist_core::ast_util::global::is_global_reference;
 use untwist_core::ast_util::inline::is_plain_function;
-use untwist_core::ast_util::matcher::call_parts;
 use untwist_core::ast_util::naming_slot::without_unnamed;
 use untwist_core::ast_util::prop::member_parts;
 use untwist_core::visit_js::{walk_js, VisitJs};
@@ -23,7 +21,6 @@ const HOST_METHODS: [&str; 6] = [
     "split",
 ];
 const CONVERSIONS: [&str; 2] = ["toString", "valueOf"];
-const GLOBAL_OBJECT_TEXT: &str = "return (function() {}.constructor(\"return this\")( ));";
 
 fn simple_params(params: &FormalParameters<'_>) -> Option<Vec<SymbolId>> {
     if params.rest.is_some() {
@@ -41,16 +38,19 @@ fn simple_params(params: &FormalParameters<'_>) -> Option<Vec<SymbolId>> {
         .collect()
 }
 
-fn function_params(expr: &Expression<'_>) -> Option<Vec<SymbolId>> {
+fn plain_function<'k, 'a>(
+    expr: &'k Expression<'a>,
+) -> Option<(Vec<SymbolId>, &'k FunctionBody<'a>)> {
     match without_unnamed(expr.without_parentheses()).without_parentheses() {
         Expression::FunctionExpression(function)
             if function.id.is_none() && is_plain_function(function) =>
         {
-            simple_params(&function.params)
+            Some((simple_params(&function.params)?, function.body.as_deref()?))
         }
-        Expression::ArrowFunctionExpression(arrow) if !arrow.r#async => {
-            simple_params(&arrow.params)
-        }
+        Expression::ArrowFunctionExpression(arrow) if !arrow.r#async => match &arrow.body {
+            ArrowFunctionBody::FunctionBody(body) => Some((simple_params(&arrow.params)?, &**body)),
+            _ => None,
+        },
         _ => None,
     }
 }
@@ -70,8 +70,8 @@ impl<'a> VisitJs<'a> for Locals {
 
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
-            self.functions
-                .extend(id.symbol_id.get().zip(function_params(init)));
+            let params = plain_function(init).map(|(params, _)| params);
+            self.functions.extend(id.symbol_id.get().zip(params));
         }
         walk_js::walk_variable_declarator(self, it);
     }
@@ -90,20 +90,6 @@ impl Judge<'_> {
         self.locals
             .functions
             .get(&reference_symbol(callee, self.scoping)?)
-    }
-
-    fn is_global(&self, expr: &Expression<'_>, name: &str) -> bool {
-        matches!(expr.without_parentheses(), Expression::Identifier(id)
-            if id.name == name && is_global_reference(self.scoping, id))
-    }
-
-    fn makes_the_global_getter(&self, expr: &Expression<'_>) -> bool {
-        let Some((callee, arguments)) = call_parts(expr.without_parentheses()) else {
-            return false;
-        };
-        self.is_global(callee, "Function")
-            && matches!(arguments.as_slice(), [Argument::StringLiteral(text)]
-                if text.value == GLOBAL_OBJECT_TEXT)
     }
 
     fn identifier_is_foreign(&self, id: &IdentifierReference<'_>) -> bool {
@@ -125,12 +111,8 @@ impl Judge<'_> {
 
     fn is_foreign(&self, expr: &Expression<'_>) -> bool {
         match expr.without_parentheses() {
-            Expression::StringLiteral(_)
-            | Expression::NumericLiteral(_)
-            | Expression::BooleanLiteral(_)
-            | Expression::NullLiteral(_)
-            | Expression::RegExpLiteral(_)
-            | Expression::UnaryExpression(_)
+            literal if literal.is_literal() => false,
+            Expression::UnaryExpression(_)
             | Expression::BinaryExpression(_)
             | Expression::UpdateExpression(_)
             | Expression::NewExpression(_) => false,
@@ -171,65 +153,32 @@ impl Judge<'_> {
         })
     }
 
-    fn judge_local_call(&mut self, params: &[SymbolId], arguments: &[Argument<'_>]) {
-        for (index, argument) in arguments.iter().enumerate() {
-            match (argument.as_expression(), params.get(index)) {
-                (Some(value), Some(param)) => self.flow(value, *param),
-                (Some(_), None) => {}
-                (None, _) => self.is_refused = true,
-            }
-        }
-    }
-
     fn calls_a_host_method(&self, call: &CallExpression<'_>) -> bool {
         let names_one = member_parts(call.callee.without_parentheses())
             .is_some_and(|(_, name)| HOST_METHODS.contains(&name.as_ref()));
         names_one && self.arguments_are_own(&call.arguments)
     }
 
-    fn gets_the_global_object(&self, call: &CallExpression<'_>) -> bool {
-        call.arguments.is_empty() && self.makes_the_global_getter(&call.callee)
-    }
-
     fn judge_target(&mut self, it: &AssignmentExpression<'_>) {
-        if it.operator.is_logical() {
-            self.is_refused = true;
-            return;
-        }
-        let is_plain = it.operator == AssignmentOperator::Assign;
-        match &it.left {
-            AssignmentTarget::AssignmentTargetIdentifier(id) => {
-                let Some(symbol) = resolved_symbol(id, self.scoping) else {
-                    self.is_refused = true;
-                    return;
-                };
-                if is_plain {
-                    self.flow(&it.right, symbol);
-                }
+        let local = match &it.left {
+            AssignmentTarget::AssignmentTargetIdentifier(id) => resolved_symbol(id, self.scoping),
+            AssignmentTarget::ComputedMemberExpression(member)
+                if !member.expression.is_literal() =>
+            {
+                None
             }
-            AssignmentTarget::StaticMemberExpression(_)
-            | AssignmentTarget::ComputedMemberExpression(_) => {
-                self.refuse_unless(is_plain && !self.is_foreign(&it.right));
-            }
-            _ => self.is_refused = true,
+            _ => return self.refuse_unless(false),
+        };
+        match local {
+            Some(symbol) => self.flow(&it.right, symbol),
+            None => self.refuse_unless(!self.is_foreign(&it.right)),
         }
-    }
-
-    fn judge_operator(&mut self, operator: BinaryOperator) {
-        self.refuse_unless(!matches!(
-            operator,
-            BinaryOperator::Instanceof | BinaryOperator::In
-        ));
     }
 
     fn judge_expression(&mut self, it: &Expression<'_>) {
         match it {
-            Expression::StringLiteral(_)
-            | Expression::NumericLiteral(_)
-            | Expression::BooleanLiteral(_)
-            | Expression::NullLiteral(_)
-            | Expression::RegExpLiteral(_)
-            | Expression::ThisExpression(_)
+            literal if literal.is_literal() => {}
+            Expression::ThisExpression(_)
             | Expression::ParenthesizedExpression(_)
             | Expression::LogicalExpression(_)
             | Expression::ConditionalExpression(_)
@@ -238,19 +187,14 @@ impl Judge<'_> {
             | Expression::ComputedMemberExpression(_)
             | Expression::Identifier(_)
             | Expression::CallExpression(_)
-            | Expression::AssignmentExpression(_) => {}
-            Expression::UnaryExpression(it) => {
-                self.refuse_unless(it.operator != UnaryOperator::Delete);
-            }
-            Expression::BinaryExpression(it) => self.judge_operator(it.operator),
-            Expression::UpdateExpression(it) => {
-                let is_local = matches!(&it.argument,
-                    SimpleAssignmentTarget::AssignmentTargetIdentifier(id)
-                        if resolved_symbol(id, self.scoping).is_some());
-                self.refuse_unless(is_local);
-            }
+            | Expression::AssignmentExpression(_)
+            | Expression::UpdateExpression(_)
+            | Expression::UnaryExpression(_) => {}
+            Expression::BinaryExpression(it) => self.refuse_unless(!it.operator.is_relational()),
             Expression::NewExpression(it) => {
-                let is_regexp = self.is_global(&it.callee, "RegExp");
+                let is_regexp = matches!(it.callee.without_parentheses(),
+                    Expression::Identifier(id) if id.name == "RegExp"
+                        && resolved_symbol(id, self.scoping).is_none());
                 self.refuse_unless(is_regexp && self.arguments_are_own(&it.arguments));
             }
             _ => self.is_refused = true,
@@ -263,12 +207,10 @@ impl<'a> VisitJs<'a> for Judge<'_> {
         visit_statement,
         visit_expression,
         visit_identifier_reference,
-        visit_binding_pattern,
         visit_variable_declarator,
         visit_assignment_expression,
         visit_call_expression,
         visit_return_statement,
-        visit_for_in_statement,
     );
 
     fn visit_statement(&mut self, it: &Statement<'a>) {
@@ -282,7 +224,6 @@ impl<'a> VisitJs<'a> for Judge<'_> {
             | Statement::BreakStatement(_)
             | Statement::ContinueStatement(_)
             | Statement::BlockStatement(_)
-            | Statement::TryStatement(_)
             | Statement::EmptyStatement(_) => true,
             _ => false,
         };
@@ -307,31 +248,22 @@ impl<'a> VisitJs<'a> for Judge<'_> {
         self.refuse_unless(is_known);
     }
 
-    fn visit_binding_pattern(&mut self, it: &BindingPattern<'a>) {
-        self.refuse_unless(matches!(it, BindingPattern::BindingIdentifier(_)));
-    }
-
     fn visit_variable_declarator(&mut self, it: &VariableDeclarator<'a>) {
-        self.visit_binding_pattern(&it.id);
-        let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) else {
+        let BindingPattern::BindingIdentifier(id) = &it.id else {
+            return self.refuse_unless(false);
+        };
+        let (Some(symbol), Some(init)) = (id.symbol_id.get(), &it.init) else {
             return;
         };
-        let Some(symbol) = id.symbol_id.get() else {
-            self.is_refused = true;
-            return;
-        };
-        if !self.locals.functions.contains_key(&symbol) {
-            self.flow(init, symbol);
-            self.visit_expression(init);
+        if self.locals.functions.contains_key(&symbol) {
+            self.refuse_unless(never_written(self.scoping, symbol));
+            if let Some((_, body)) = plain_function(init) {
+                self.visit_function_body(body);
+            }
             return;
         }
-        let is_sole = self.scoping.symbol_redeclarations(symbol).is_empty()
-            && self
-                .scoping
-                .get_resolved_references(symbol)
-                .all(|reference| !reference.is_write());
-        self.refuse_unless(is_sole);
-        self.function_body(init);
+        self.flow(init, symbol);
+        self.visit_expression(init);
     }
 
     fn visit_assignment_expression(&mut self, it: &AssignmentExpression<'a>) {
@@ -340,14 +272,13 @@ impl<'a> VisitJs<'a> for Judge<'_> {
     }
 
     fn visit_call_expression(&mut self, it: &CallExpression<'a>) {
-        if it.optional {
-            self.is_refused = true;
-            return;
-        }
+        self.refuse_unless(!it.optional && !it.arguments.iter().any(Argument::is_spread));
         if let Some(params) = self.local_function(&it.callee).cloned() {
-            self.judge_local_call(&params, &it.arguments);
-        } else if self.gets_the_global_object(it) {
-            return;
+            for (param, value) in params.into_iter().zip(&it.arguments) {
+                if let Some(value) = value.as_expression() {
+                    self.flow(value, param);
+                }
+            }
         } else {
             self.refuse_unless(self.calls_a_host_method(it));
         }
@@ -361,35 +292,9 @@ impl<'a> VisitJs<'a> for Judge<'_> {
             .is_some_and(|value| self.is_foreign(value));
         walk_js::walk_return_statement(self, it);
     }
-
-    fn visit_for_in_statement(&mut self, it: &ForInStatement<'a>) {
-        self.refuse_unless(matches!(&it.left, ForStatementLeft::VariableDeclaration(_)));
-        walk_js::walk_for_in_statement(self, it);
-    }
 }
 
-impl<'a> Judge<'_> {
-    fn function_body(&mut self, function: &Expression<'a>) {
-        match without_unnamed(function.without_parentheses()).without_parentheses() {
-            Expression::FunctionExpression(function) => {
-                if let Some(body) = &function.body {
-                    self.visit_function_body(body);
-                }
-            }
-            Expression::ArrowFunctionExpression(arrow) => match &arrow.body {
-                ArrowFunctionBody::FunctionBody(body) => self.visit_function_body(body),
-                _ => self.is_refused = true,
-            },
-            _ => self.is_refused = true,
-        }
-    }
-
-    fn facts(&self) -> (usize, bool) {
-        (self.foreign.len(), self.returns_foreign)
-    }
-}
-
-pub(crate) fn shadows_a_host_method(scoping: &Scoping) -> bool {
+fn shadows_a_host_method(scoping: &Scoping) -> bool {
     HOST_METHODS
         .iter()
         .chain(&CONVERSIONS)
@@ -403,13 +308,14 @@ pub(crate) fn never_written(scoping: &Scoping, symbol: SymbolId) -> bool {
 }
 
 pub(crate) fn calls_only_its_own_code(callback: &Expression<'_>, scoping: &Scoping) -> bool {
-    if function_params(callback).is_none_or(|params| !params.is_empty())
-        || shadows_a_host_method(scoping)
-    {
+    let Some((params, body)) = plain_function(callback) else {
+        return false;
+    };
+    if !params.is_empty() || shadows_a_host_method(scoping) {
         return false;
     }
     let mut locals = Locals::default();
-    locals.visit_expression(callback);
+    locals.visit_function_body(body);
     let mut judge = Judge {
         scoping,
         locals,
@@ -418,9 +324,9 @@ pub(crate) fn calls_only_its_own_code(callback: &Expression<'_>, scoping: &Scopi
         is_refused: false,
     };
     loop {
-        let known = judge.facts();
-        judge.function_body(callback);
-        if judge.is_refused || judge.facts() == known {
+        let known = (judge.foreign.len(), judge.returns_foreign);
+        judge.visit_function_body(body);
+        if judge.is_refused || known == (judge.foreign.len(), judge.returns_foreign) {
             return !judge.is_refused;
         }
     }

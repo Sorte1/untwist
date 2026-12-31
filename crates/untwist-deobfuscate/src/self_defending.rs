@@ -1031,7 +1031,7 @@ pub(crate) fn emitted_arguments(arguments: &[Argument<'_>], scoping: &Scoping) -
         && callback.as_expression().is_some_and(is_callback_expression)
 }
 
-fn emitted_call(stmt: &Statement<'_>, scoping: &Scoping) -> bool {
+pub(crate) fn emitted_call(stmt: &Statement<'_>, scoping: &Scoping) -> bool {
     if let Statement::ExpressionStatement(expression) = stmt {
         let passes_nothing =
             call_parts(&expression.expression).is_some_and(|(_, arguments)| arguments.is_empty());

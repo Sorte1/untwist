@@ -76,7 +76,6 @@ fn getter_lock() -> String {
 fn solved() -> Vec<(String, String)> {
     vec![
         row("all-protections", program()),
-        row("lock-with-a-text-getter", getter_lock()),
         row(
             "literal-between",
             changed(ALIAS, "const w9 = 4; const d = p;"),
@@ -115,11 +114,11 @@ fn reached_by_key() -> Vec<(String, String)> {
     vec![
         row(
             "unknown-key-is-called",
-            in_lock("for (let y in j) { if (y.length == 1 && y.charCodeAt(0) == 103) { try { j[y](\"early\"); } catch (E) { console.log(E.name); } } }"),
+            in_lock("for (let y in j) { if (y.length == 1 && y.charCodeAt(0) == 103) { j[y](\"early\"); } }"),
         ),
         row(
             "called-through-a-local",
-            in_lock("for (let y in j) { if (y.length == 1 && y.charCodeAt(0) == 103) { const h9 = j[y]; try { h9(\"early\"); } catch (E) {} } }"),
+            in_lock("for (let y in j) { if (y.length == 1 && y.charCodeAt(0) == 103) { const h9 = j[y]; h9(\"early\"); } }"),
         ),
         row(
             "passed-to-replace",
@@ -166,6 +165,7 @@ fn reached_by_text() -> Vec<(String, String)> {
             "text-in-the-lock",
             changed("let m; let n;", "Function(\"g('early')\")(); let m; let n;"),
         ),
+        row("a-text-getter", getter_lock()),
         row(
             "text-in-the-getter",
             getter_lock().replace("constructor(\\\"return this\\\")( ))", "constructor(\\\"g(1);return this\\\")( ))"),
