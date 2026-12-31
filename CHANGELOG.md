@@ -31,6 +31,8 @@ obfuscator.io output that did not decode fully:
   properties of the global object by unknown keys, but it may not call, pass on or store a value it finds
   there. An object, array or class declared before the alias keeps it in place, since the protection could
   call a function that such a value holds. Of the 63 files, 1 more decodes.
+- `--unsafe`: a decoder alias declared after the timer that starts debug protection
+  (`v.setInterval(protection, 4000)`) now decodes too, unless the program declares its own `setInterval`.
 - `--unsafe`: assignments directly after an object's declaration (`let o = {}; o.a = 1; o.b = 2;`) are now
   folded into the object also when the variable gets another value elsewhere. Obfuscator tables that are
   later overwritten in dead code decode this way. This relies on `Object.prototype` not being patched, so
