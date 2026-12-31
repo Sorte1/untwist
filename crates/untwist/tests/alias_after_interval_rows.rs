@@ -94,6 +94,36 @@ fn read_early() -> Vec<(String, String)> {
     ]
 }
 
+fn read_through_the_global_object() -> Vec<(String, String)> {
+    let early =
+        |call: &str| format!("try {{ {call}; }} catch (E) {{ console.log(\"early\", E.name); }}");
+    let in_the_interval = |call: &str| {
+        changed(
+            "j.setInterval(a, 4e3);",
+            &format!("{} j.setInterval(a, 4e3);", early(call)),
+        )
+    };
+    vec![
+        row("by-name", in_the_interval("j.g(\"early\")")),
+        row("by-key", in_the_interval("j[[\"g\"][0]](\"early\")")),
+        row(
+            "in-an-argument",
+            in_the_interval("j.setInterval(a, j.g(\"early\"))"),
+        ),
+        row(
+            "in-place-of-the-timer",
+            changed("j.setInterval(a, 4e3);", &early("j.g(a, 4e3)")),
+        ),
+        row(
+            "in-the-debug-function",
+            changed(
+                "try { if (i) {",
+                &format!("{} try {{ if (i) {{", early("globalThis.g(\"early\")")),
+            ),
+        ),
+    ]
+}
+
 fn other_callbacks() -> Vec<(String, String)> {
     vec![
         row(
@@ -188,6 +218,7 @@ fn an_alias_after_a_debug_protection_interval_stays_in_the_default_lane() {
 fn an_alias_that_code_before_it_may_read_stays() {
     let lost: Vec<String> = read_early()
         .into_iter()
+        .chain(read_through_the_global_object())
         .chain(other_callbacks())
         .flat_map(|(label, source)| {
             [false, true]
@@ -223,6 +254,7 @@ fn an_alias_after_an_interval_keeps_what_the_program_prints() {
     let scripts: Vec<Vec<String>> = solved()
         .into_iter()
         .chain(read_early())
+        .chain(read_through_the_global_object())
         .chain(other_callbacks())
         .chain(used_as_a_value())
         .chain([used_in_a_dead_branch()])
