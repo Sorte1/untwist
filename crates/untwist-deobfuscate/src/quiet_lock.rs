@@ -59,6 +59,16 @@ fn plain_function<'k, 'a>(
 struct Locals {
     symbols: FxHashSet<SymbolId>,
     functions: FxHashMap<SymbolId, Vec<SymbolId>>,
+    results: FxHashSet<SymbolId>,
+}
+
+fn names_a_host_method(call: &CallExpression<'_>) -> bool {
+    member_parts(call.callee.without_parentheses())
+        .is_some_and(|(_, name)| HOST_METHODS.contains(&name.as_ref()))
+}
+
+fn is_host_result(expr: &Expression<'_>) -> bool {
+    matches!(expr.without_parentheses(), Expression::CallExpression(call) if names_a_host_method(call))
 }
 
 impl<'a> VisitJs<'a> for Locals {
@@ -72,6 +82,8 @@ impl<'a> VisitJs<'a> for Locals {
         if let (BindingPattern::BindingIdentifier(id), Some(init)) = (&it.id, &it.init) {
             let params = plain_function(init).map(|(params, _)| params);
             self.functions.extend(id.symbol_id.get().zip(params));
+            self.results
+                .extend(id.symbol_id.get().filter(|_| is_host_result(init)));
         }
         walk_js::walk_variable_declarator(self, it);
     }
@@ -154,9 +166,20 @@ impl Judge<'_> {
     }
 
     fn calls_a_host_method(&self, call: &CallExpression<'_>) -> bool {
-        let names_one = member_parts(call.callee.without_parentheses())
-            .is_some_and(|(_, name)| HOST_METHODS.contains(&name.as_ref()));
-        names_one && self.arguments_are_own(&call.arguments)
+        names_a_host_method(call) && self.arguments_are_own(&call.arguments)
+    }
+
+    fn holds_no_function(&self, value: &Expression<'_>) -> bool {
+        match value.without_parentheses() {
+            literal if literal.is_literal() => true,
+            Expression::UnaryExpression(_)
+            | Expression::BinaryExpression(_)
+            | Expression::UpdateExpression(_) => true,
+            Expression::Identifier(id) => resolved_symbol(id, self.scoping).is_some_and(|symbol| {
+                self.locals.results.contains(&symbol) && never_written(self.scoping, symbol)
+            }),
+            other => is_host_result(other),
+        }
     }
 
     fn judge_target(&mut self, it: &AssignmentExpression<'_>) {
@@ -171,7 +194,9 @@ impl Judge<'_> {
         };
         match local {
             Some(symbol) => self.flow(&it.right, symbol),
-            None => self.refuse_unless(!self.is_foreign(&it.right)),
+            None => {
+                self.refuse_unless(!self.is_foreign(&it.right) && self.holds_no_function(&it.right))
+            }
         }
     }
 
