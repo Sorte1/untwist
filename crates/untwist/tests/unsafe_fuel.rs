@@ -4,7 +4,7 @@ use untwist_testing::node_rows::{node_or_skip, printed};
 
 const WORDS: usize = 2000;
 const SHIFTS: usize = 1900;
-const ROUNDS: usize = 1000;
+const ROUNDS: usize = 3000;
 const TERMS: [usize; 4] = [3, 11, 19, 27];
 const PRINTED: [usize; 3] = [0, 1, WORDS - 1];
 
@@ -38,10 +38,11 @@ fn rotated_program() -> String {
     let expected = TERMS.len() * 1000;
     format!(
         "function a() {{\n  var s = [{array}];\n  a = function () {{\n    return s;\n  }};\n  return a();\n}}\n\
-         function d(i) {{\n  var s = a();\n  var t = s[i];\n  var o = \"\";\n  for (var r = 0; r < {ROUNDS}; r++) {{\n    o = t.split(\"\").reverse().join(\"\");\n  }}\n  return o.split(\"\").reverse().join(\"\") === t ? t : o;\n}}\n\
+         function d(i) {{\n  var s = a();\n  var t = s[i];\n  var o = \"\";\n{turns}  return o === \"\" ? o : t;\n}}\n\
          (function (q, e) {{\n  var s = q();\n  while (true) {{\n    try {{\n      var c = {checksum};\n      if (c === e) {{\n        break;\n      }} else {{\n        s.push(s.shift());\n      }}\n    }} catch (x) {{\n      s.push(s.shift());\n    }}\n  }}\n}})(a, {expected});\n{printed}",
         array = stored.join(", "),
         checksum = checksum.join(" + "),
+        turns = "  o = t.slice(1).concat(t.charAt(0));\n".repeat(ROUNDS),
         printed = printing(PRINTED.iter().map(|index| format!("d({index})"))),
     )
 }
@@ -67,7 +68,7 @@ fn spent(out: &untwist::Output) -> bool {
 #[test]
 #[cfg_attr(
     debug_assertions,
-    ignore = "spends about 60 million interpreter steps; run with cargo test --release"
+    ignore = "spends more interpreter steps than the default budget; run with cargo test --release"
 )]
 fn a_rotation_search_past_the_default_budget_decodes_under_unsafe() {
     let out = run(true);
@@ -78,7 +79,7 @@ fn a_rotation_search_past_the_default_budget_decodes_under_unsafe() {
 #[test]
 #[cfg_attr(
     debug_assertions,
-    ignore = "spends about 60 million interpreter steps; run with cargo test --release"
+    ignore = "spends more interpreter steps than the default budget; run with cargo test --release"
 )]
 fn the_default_lane_keeps_its_budget_and_leaves_the_calls() {
     let out = run(false);
@@ -89,7 +90,7 @@ fn the_default_lane_keeps_its_budget_and_leaves_the_calls() {
 #[test]
 #[cfg_attr(
     debug_assertions,
-    ignore = "spends about 60 million interpreter steps; run with cargo test --release"
+    ignore = "spends more interpreter steps than the default budget; run with cargo test --release"
 )]
 fn the_unsafe_output_prints_what_the_original_prints() {
     let Some(node) = node_or_skip() else {
