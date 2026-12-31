@@ -45,15 +45,17 @@ impl Prefixes<'_> {
         before: &[Statement<'_>],
         rotators: &FxHashSet<Span>,
     ) -> bool {
-        let mut protections = None;
-        before.iter().all(|statement| {
-            rotators.contains(&statement.span())
-                || self.literals.inert_statement(self.scoping, statement)
-                || (self.unsafe_lane
-                    && protections
-                        .get_or_insert_with(|| EarlyProtections::new(program, self.scoping))
-                        .accepts(statement))
-        })
+        let is_rotator = |statement: &Statement<'_>| rotators.contains(&statement.span());
+        let is_inert = before.iter().all(|statement| {
+            is_rotator(statement) || self.literals.inert_statement(self.scoping, statement)
+        });
+        if is_inert || !self.unsafe_lane {
+            return is_inert;
+        }
+        let mut protections = EarlyProtections::new(program, self.scoping);
+        before
+            .iter()
+            .all(|statement| is_rotator(statement) || protections.accepts(statement))
     }
 }
 

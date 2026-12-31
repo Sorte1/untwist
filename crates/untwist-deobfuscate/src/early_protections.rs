@@ -1,4 +1,4 @@
-use oxc_ast::ast::{Expression, Program, Statement};
+use oxc_ast::ast::{BindingPattern, Expression, Program, Statement};
 use oxc_semantic::Scoping;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
@@ -12,6 +12,26 @@ use crate::self_defending::{
     controller_declaration, emitted_arguments, emitted_call, reference_symbol_of_bare_call,
     registration, shell_statements,
 };
+
+fn declares_no_object(statement: &Statement<'_>) -> bool {
+    match statement {
+        Statement::FunctionDeclaration(_) | Statement::EmptyStatement(_) => true,
+        Statement::VariableDeclaration(declaration) => {
+            !declaration.kind.is_using()
+                && declaration.declarations.iter().all(|declarator| {
+                    matches!(declarator.id, BindingPattern::BindingIdentifier(_))
+                        && declarator.init.as_ref().is_none_or(|init| {
+                            matches!(
+                                init.without_parentheses(),
+                                Expression::FunctionExpression(_)
+                                    | Expression::ArrowFunctionExpression(_)
+                            ) || init.without_parentheses().is_literal()
+                        })
+                })
+        }
+        _ => false,
+    }
+}
 
 pub(crate) struct EarlyProtections<'k> {
     scoping: &'k Scoping,
@@ -88,6 +108,9 @@ impl<'k> EarlyProtections<'k> {
     }
 
     pub(crate) fn accepts(&mut self, statement: &Statement<'_>) -> bool {
+        if declares_no_object(statement) {
+            return true;
+        }
         if let Some(controller) = controller_declaration(statement) {
             let is_kept = never_written(self.scoping, controller);
             if is_kept {

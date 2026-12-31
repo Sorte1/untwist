@@ -28,7 +28,9 @@ obfuscator.io output that did not decode fully:
   or could reach the decoder, the file is run again and the decoder stays.
 - `--unsafe`: a decoder alias (`const d = p;`) declared after self-defending, domain lock or debug protection
   code now decodes when that code cannot call a function that reads the alias. A domain lock may look up
-  properties of the global object by unknown keys, but it may not call, pass on or store what it finds.
+  properties of the global object by unknown keys, but it may not call, pass on or store a value it finds
+  there. An object, array or class declared before the alias keeps it in place, since the protection could
+  call a function that such a value holds.
 - `--unsafe`: assignments directly after an object's declaration (`let o = {}; o.a = 1; o.b = 2;`) are now
   folded into the object also when the variable gets another value elsewhere. Obfuscator tables that are
   later overwritten in dead code decode this way. This relies on `Object.prototype` not being patched, so
