@@ -30,7 +30,7 @@ obfuscator.io output that did not decode fully:
   code now decodes when that code cannot call a function that reads the alias. A domain lock may look up
   properties of the global object by unknown keys, but it may not call, pass on or store a value it finds
   there. An object, array or class declared before the alias keeps it in place, since the protection could
-  call a function that such a value holds. Of the 63 files, 1 more decodes.
+  call a function that such a value holds.
 - `--unsafe`: a decoder alias declared after the timer that starts debug protection
   (`v.setInterval(protection, 4000)`) now decodes too, unless the program declares its own `setInterval`.
   Of the 63 files, 3 more decode.
