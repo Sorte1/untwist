@@ -22,11 +22,10 @@ use untwist_core::semantic::{
 use untwist_core::source_map::{self, Mapped, OwnedSourceMap, Recording};
 use untwist_core::type_space::{declares_an_interface, holds_type_space};
 use untwist_core::visible::{respelled_as, respelling, respelling_with_raws, Respelling};
-use untwist_deobfuscate::decoder_regexp::{
-    regexp_unit_decoded, regexp_units_forbidden, RegexpUnitsForbidden,
-};
 use untwist_deobfuscate::layers::{verdict, LayerForm, Refusal};
 use untwist_deobfuscate::regexp_reads::StaticsReads;
+use untwist_deobfuscate::unread_texts::may_reach_a_decoded_unit;
+use untwist_deobfuscate::watched_units::{is_decoded, is_forbidden, Forbidden, Watched};
 use untwist_eval::stack::room;
 use untwist_rename::unique::TurnGuard;
 use untwist_rename::RenameMode;
@@ -262,7 +261,7 @@ impl Pipeline {
             ..reservation
         };
         let announced =
-            !self.options.isolation.refused.contains(&index) && !regexp_units_forbidden();
+            !self.options.isolation.refused.contains(&index) && !is_forbidden(Watched::Regexp);
         if announced {
             self.options.progress(Progress::InputBegins(index));
         }
@@ -315,17 +314,25 @@ impl Pipeline {
         (room, reserved): (Option<InputRoom>, u64),
     ) -> InputResult {
         let first = self.run_reached(source, reservation, (room.clone(), reserved));
-        if !self.answers_for_regexp_units() || !StaticsReads::of(&first.code).possible() {
+        let Some(refuted) = self.refuted_units(&first) else {
             return first;
-        }
+        };
         drop(first);
-        let _kept = RegexpUnitsForbidden::enter();
+        let _kept = Forbidden::enter(refuted);
         forget_this_run();
         self.run_reached(source, reservation, (room, reserved))
     }
 
+    fn refuted_units(&self, result: &InputResult) -> Option<Watched> {
+        if self.answers_for_regexp_units() && StaticsReads::of(&result.code).possible() {
+            return Some(Watched::Regexp);
+        }
+        let is_reached = is_decoded(Watched::CodeText) && may_reach_a_decoded_unit(&result.code);
+        is_reached.then_some(Watched::CodeText)
+    }
+
     fn answers_for_regexp_units(&self) -> bool {
-        !self.options.unsafe_transforms && regexp_unit_decoded()
+        !self.options.unsafe_transforms && is_decoded(Watched::Regexp)
     }
 
     fn run_reached(

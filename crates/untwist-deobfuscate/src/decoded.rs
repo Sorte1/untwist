@@ -34,6 +34,7 @@ use crate::reprinted::{is_scrambled, ParsedReprint, Reprinted};
 use crate::stamp::{
     is_unedited, unstamp_block_note, unstamp_blocked, unstamp_names, DynamicScopes, RefusedByDecode,
 };
+use crate::watched_units::{note_decoded, Watched};
 
 mod budget;
 mod conflict;
@@ -603,9 +604,9 @@ fn run_decode_units<'a, 'r>(
             && mixed_names::is_worth_trying(request, (main, scoping), &result)
         {
             let program = replaced.as_ref().unwrap_or(&request.program);
-            let again = heap
-                .unit_fuel(fuel.for_unit(request))
-                .and_then(|fuel| mixed_names::decoded(request, program, (memo, heap), fuel));
+            let again = heap.unit_fuel(fuel.for_unit(request)).and_then(|fuel| {
+                mixed_names::decoded(request, program, (main, scoping), (memo, heap), fuel)
+            });
             if let Some(again) = again {
                 (evaluator, result) = again;
             }
@@ -1071,7 +1072,7 @@ fn judge_runs<'p>(
         );
         let untouched = decoded.substitutions.len() == substituted;
         if request.may_run_a_regexp && (decoded_unit || !untouched) {
-            crate::decoder_regexp::note_regexp_unit();
+            note_decoded(Watched::Regexp, &[]);
         }
         if decoded_unit {
             uncalled::record_decoded(request);

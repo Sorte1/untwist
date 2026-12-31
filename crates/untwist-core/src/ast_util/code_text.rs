@@ -12,6 +12,7 @@ use oxc_syntax::symbol::{SymbolFlags, SymbolId};
 use crate::ast_util::name_keys::counter_symbols;
 use crate::host_globals::{is_host_global, is_host_global_property};
 
+mod inert;
 mod spelled;
 
 const RUNNERS: [&str; 10] = [
@@ -54,6 +55,7 @@ const TEXT_HAZARDS: [&str; 18] = [
 enum Judge {
     Text,
     Names,
+    UnreadTexts,
 }
 
 struct CodeText<'s> {
@@ -77,8 +79,16 @@ pub fn may_run_code_text(program: &Program<'_>, _scoping: &Scoping) -> bool {
 }
 
 pub fn names_a_code_runner(program: &Program<'_>, scoping: &Scoping) -> bool {
+    names_with(Judge::Names, program, scoping)
+}
+
+pub fn runs_an_unread_text(program: &Program<'_>, scoping: &Scoping) -> bool {
+    names_with(Judge::UnreadTexts, program, scoping)
+}
+
+fn names_with(judge: Judge, program: &Program<'_>, scoping: &Scoping) -> bool {
     let mut scan = CodeText {
-        judge: Judge::Names,
+        judge,
         scoping: Some(scoping),
         found: false,
         counters: Vec::new(),
@@ -176,6 +186,16 @@ fn texts_read_no_name(arguments: &[Argument<'_>]) -> bool {
     })
 }
 
+fn is_read_as_inert(arguments: &[Argument<'_>]) -> bool {
+    let [argument] = arguments else {
+        return false;
+    };
+    argument
+        .as_expression()
+        .and_then(literal_text)
+        .is_some_and(|text| inert::is_inert(&text))
+}
+
 fn names_a_module_file(source: Option<&str>) -> bool {
     source.is_some_and(|text| {
         let text = text.trim_start().to_ascii_lowercase();
@@ -263,19 +283,27 @@ impl CodeText<'_> {
     }
 
     fn harmless_call(&mut self, callee: &Expression<'_>, arguments: &[Argument<'_>]) -> bool {
-        let Some(name) = runner_name(callee, self.judge) else {
+        let callee_judge = match self.judge {
+            Judge::UnreadTexts => Judge::Text,
+            judge => judge,
+        };
+        let Some(name) = runner_name(callee, callee_judge) else {
             return false;
         };
         if TIMERS.contains(&name) && calls_back(arguments.first(), self.scoping) {
             return true;
         }
-        if self.judge == Judge::Names {
+        if self.judge == Judge::UnreadTexts && is_read_as_inert(arguments) {
+            return true;
+        }
+        if self.judge != Judge::Text {
             let callback = TIMERS
                 .contains(&name)
                 .then(|| undeclared_name(arguments.first(), self.scoping))
                 .flatten();
             let is_harmless = callback.is_some();
             self.undeclared_callbacks.extend(callback);
+            self.found |= self.judge == Judge::UnreadTexts && !is_harmless;
             return is_harmless;
         }
         let texts = match TIMERS.contains(&name) {
@@ -290,7 +318,7 @@ impl CodeText<'_> {
         object: &'e Expression<'a>,
         reads_prototype: bool,
     ) -> Option<&'e Expression<'a>> {
-        (self.judge == Judge::Names && reads_prototype)
+        (self.judge != Judge::Text && reads_prototype)
             .then(|| owner_of_constructor(object))
             .flatten()
     }
@@ -330,7 +358,7 @@ impl<'a> VisitJs<'a> for CodeText<'_> {
     }
 
     fn visit_string_literal(&mut self, it: &StringLiteral<'a>) {
-        self.found |= self.judge == Judge::Names
+        self.found |= self.judge != Judge::Text
             && it
                 .value
                 .as_str()
