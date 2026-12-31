@@ -84,20 +84,24 @@ test('the menu works from the keyboard', async ({ page }) => {
   await expect(page.locator('#input-name')).toHaveText('one.js');
 });
 
-test('without browser storage the page still runs and keeps this tab’s runs', async ({ page }) => {
-  await page.addInitScript(() => {
-    Object.defineProperty(window, 'localStorage', {
-      get() {
-        throw new DOMException('storage is off', 'SecurityError');
-      },
+test.describe('without browser storage', () => {
+  test.use({ routeGithub: true });
+
+  test('the page still runs and keeps this tab’s runs', async ({ page }) => {
+    await page.addInitScript(() => {
+      Object.defineProperty(window, 'localStorage', {
+        get() {
+          throw new DOMException('storage is off', 'SecurityError');
+        },
+      });
     });
+    await openApp(page);
+    await paste(page, 'var a = !0;');
+    await runAndWait(page);
+    await openRecent(page);
+    await expect(page.locator(ITEMS)).toHaveCount(1);
+    await expect(page.locator('#recent-menu')).toContainText('Browser storage is off, so runs are kept for this tab only.');
+    await page.locator('#recent-clear').click();
+    await expect(page.locator(ITEMS)).toHaveCount(0);
   });
-  await openApp(page);
-  await paste(page, 'var a = !0;');
-  await runAndWait(page);
-  await openRecent(page);
-  await expect(page.locator(ITEMS)).toHaveCount(1);
-  await expect(page.locator('#recent-menu')).toContainText('Browser storage is off, so runs are kept for this tab only.');
-  await page.locator('#recent-clear').click();
-  await expect(page.locator(ITEMS)).toHaveCount(0);
 });
