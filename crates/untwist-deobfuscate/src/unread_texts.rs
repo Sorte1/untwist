@@ -1,5 +1,5 @@
 use oxc_allocator::Allocator;
-use untwist_core::ast_util::code_text::runs_an_unread_text;
+use untwist_core::ast_util::code_text::{names_a_code_runner, runs_an_unread_text};
 use untwist_core::parse::{has_error, parse_program};
 use untwist_core::semantic::build_scoping;
 
@@ -16,7 +16,8 @@ pub fn may_reach_a_decoded_unit(code: &str) -> bool {
     decoded_names(Watched::CodeText)
         .iter()
         .any(|name| undeclared.contains_key(name.as_str()))
-        || runs_an_unread_text(&parsed.program, &scoping)
+        || (names_a_code_runner(&parsed.program, &scoping)
+            && runs_an_unread_text(&parsed.program, &scoping))
 }
 
 #[cfg(test)]
@@ -39,7 +40,7 @@ mod tests {
             "typeof A;",
             "Function(x)();",
             "Function('L.c = {}')();",
-            "o[k]('debugger', x);",
+            "Function('debugger')(); o[k]('debugger', x);",
             "var F = Function; F('debugger')();",
             "f(",
         ] {
@@ -56,6 +57,7 @@ mod tests {
             "new Function('while (true) {}');",
             "setTimeout(function () {}, 1);",
             "o[k];",
+            "o[k](x);",
         ] {
             assert!(!reaches(code), "{code}");
         }
