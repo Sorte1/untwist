@@ -31,6 +31,7 @@ mod decoder_regexp;
 pub mod directives;
 mod domain_lock;
 pub mod driver;
+mod early_protections;
 mod error_text;
 pub mod evaluate_globals;
 mod exact_constant;
@@ -63,6 +64,7 @@ pub mod proof;
 mod protection_proxies;
 mod protection_shape;
 pub mod pure_calls;
+mod quiet_lock;
 #[cfg(feature = "refusal-spans")]
 pub mod refusal_spans;
 pub mod regexp_reads;

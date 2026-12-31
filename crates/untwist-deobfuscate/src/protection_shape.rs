@@ -42,6 +42,7 @@ pub(crate) struct Roles<'k> {
     pub(crate) protections: Option<&'k FxHashSet<SymbolId>>,
     pub(crate) proxies: Option<&'k Proxies>,
     pub(crate) arrows: bool,
+    pub(crate) is_unpolished: bool,
 }
 
 impl Roles<'_> {
@@ -443,6 +444,10 @@ impl<'a> VisitJs<'a> for Shape<'_> {
         if let Some(text) = self.decoded_text(it) {
             return self.literal(&text);
         }
+        if let Some(value) = self.spelled_boolean(it) {
+            let _ = write!(self.text, "(BooleanLiteral {value:?})");
+            return;
+        }
         match self.constants.exact(it) {
             Some(Exact::Number(value)) => return self.number_literal(value),
             Some(Exact::Text(text)) => return self.literal(&text),
@@ -500,6 +505,17 @@ impl<'a> VisitJs<'a> for Shape<'_> {
         self.text.push(')');
     }
 
+    fn visit_if_statement(&mut self, it: &IfStatement<'a>) {
+        let Some(inner) = self.sole_else_if(it) else {
+            return walk_js::walk_if_statement(self, it);
+        };
+        self.text.push_str("(IfStatement");
+        self.visit_expression(&it.test);
+        self.visit_statement(&it.consequent);
+        self.visit_statement(inner);
+        self.text.push(')');
+    }
+
     fn visit_expression_statement(&mut self, it: &ExpressionStatement<'a>) {
         let sequence = match it.expression.without_parentheses() {
             Expression::SequenceExpression(sequence) if self.decoded.is_some() => sequence,
@@ -548,7 +564,38 @@ fn unread_bare_var(stmt: &Statement<'_>, scoping: &Scoping) -> Option<Vec<Symbol
     Some(redeclared)
 }
 
+fn negated_array(expr: &Expression<'_>) -> Option<bool> {
+    let Expression::UnaryExpression(unary) = expr.without_parentheses() else {
+        return None;
+    };
+    if unary.operator != UnaryOperator::LogicalNot {
+        return None;
+    }
+    match unary.argument.without_parentheses() {
+        Expression::ArrayExpression(array) if array.elements.is_empty() => Some(false),
+        inner => negated_array(inner).map(|value| !value),
+    }
+}
+
 impl<'k, 'a> Shape<'k> {
+    fn is_unpolished(&self) -> bool {
+        self.roles.is_some_and(|roles| roles.is_unpolished)
+    }
+
+    fn spelled_boolean(&self, expr: &Expression<'a>) -> Option<bool> {
+        self.is_unpolished().then(|| negated_array(expr))?
+    }
+
+    fn sole_else_if<'l>(&self, it: &'l IfStatement<'a>) -> Option<&'l Statement<'a>> {
+        let Some(Statement::BlockStatement(block)) = &it.alternate else {
+            return None;
+        };
+        match block.body.as_slice() {
+            [inner @ Statement::IfStatement(_)] if self.is_unpolished() => Some(inner),
+            _ => None,
+        }
+    }
+
     fn proxy(&self, expr: &Expression<'a>) -> Option<&'k Proxy> {
         let proxies = self.roles?.proxies?;
         proxies.member(expr, self.scoping)
@@ -780,6 +827,18 @@ pub(crate) fn is_decoded_protection_function<'k>(
     decoded: Decoded<'k>,
 ) -> bool {
     shape(function, scoping, Some(Roles::default()), (false, decoded))
+        .is_some_and(|text| templates().protections.contains(&text))
+}
+
+pub(crate) fn is_unpolished_protection_function(
+    function: &Function<'_>,
+    scoping: &Scoping,
+) -> bool {
+    let roles = Roles {
+        is_unpolished: true,
+        ..Roles::default()
+    };
+    shape(function, scoping, Some(roles), (false, None))
         .is_some_and(|text| templates().protections.contains(&text))
 }
 
