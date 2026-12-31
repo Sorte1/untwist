@@ -94,48 +94,6 @@ test('preview deployments on pages.dev get noindex and untwist.dev does not', ()
   expect(readFileSync(resolve(DIST, 'index.html'), 'utf8')).not.toContain('noindex');
 });
 
-test('the GitHub link sits top right with the star count from the API', async ({ page }) => {
-  await openApp(page);
-  const link = page.locator('#github-link');
-  await expect(link).toHaveAttribute('href', 'https://github.com/Sorte1/untwist');
-  await expect(page.locator('#github-stars')).toHaveText(String(STUB_STARS));
-  await expect(link).toHaveAttribute('aria-label', `untwist on GitHub, ${STUB_STARS} stars`);
-  const box = await link.boundingBox();
-  const width = page.viewportSize()?.width ?? 0;
-  expect(box !== null && box.x + box.width > width - 40 && box.y < 48).toBe(true);
-});
-
-test('the star count is cached, so a reload asks the API nothing', async ({ page, context }) => {
-  let asked = 0;
-  await context.route(GITHUB_API, (route) => {
-    asked += 1;
-    return route.fulfill({ json: { stargazers_count: 12_345 } });
-  });
-  await openApp(page);
-  await expect(page.locator('#github-stars')).toHaveText('12k');
-  await reloadPage(page);
-  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
-  await expect(page.locator('#github-stars')).toHaveText('12k');
-  expect(asked).toBe(1);
-});
-
-test('a rate-limited API leaves the link without a count and is not asked again on reload', async ({ page, context, pageErrors }) => {
-  let asked = 0;
-  await context.route(GITHUB_API, (route) => {
-    asked += 1;
-    return route.fulfill({ status: 403, json: { message: 'API rate limit exceeded' } });
-  });
-  await openApp(page);
-  await expect.poll(() => page.evaluate(() => localStorage.getItem('untwist.githubStars'))).toMatch(/"count":null/);
-  await expect(page.locator('#github-stars')).toBeHidden();
-  await expect(page.locator('#github-link')).toHaveAttribute('aria-label', 'untwist on GitHub');
-  await reloadPage(page);
-  await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
-  await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
-  expect(asked).toBe(1);
-  pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !/403|Failed to load resource/.test(error)));
-});
-
 const HEADER_WIDTHS = [1440, 1024, 800, 600, 390];
 const HEADER_CONTROLS = '#examples, #recent, #mode-group, #settings-toggle, #theme, #run';
 
@@ -153,34 +111,80 @@ async function headerPlaces(page: Page): Promise<Record<string, string[]>> {
   return places;
 }
 
-for (const { answer, count, label } of [
-  { answer: 'a short count', count: 5, label: '5' },
-  { answer: 'a usual count', count: 321, label: '321' },
-  { answer: 'a long count', count: 999_499, label: '999k' },
-  { answer: 'a count over a million', count: 1_250_000, label: '1250k' },
-  { answer: 'an error', count: null, label: '' },
-]) {
-  test(`the header buttons stay where they are when GitHub answers late with ${answer}`, async ({ page, context, pageErrors }) => {
-    let answerNow = () => {};
-    const held = new Promise<void>((resolve) => (answerNow = resolve));
-    await context.route(GITHUB_API, async (route) => {
-      await held;
-      await route.fulfill(count === null ? { status: 403, json: { message: 'API rate limit exceeded' } } : { json: { stargazers_count: count } });
+test.describe('the star count from GitHub', () => {
+  test.use({ routeGithub: true });
+
+  test('the GitHub link sits top right with the star count from the API', async ({ page }) => {
+    await openApp(page);
+    const link = page.locator('#github-link');
+    await expect(link).toHaveAttribute('href', 'https://github.com/Sorte1/untwist');
+    await expect(page.locator('#github-stars')).toHaveText(String(STUB_STARS));
+    await expect(link).toHaveAttribute('aria-label', `untwist on GitHub, ${STUB_STARS} stars`);
+    const box = await link.boundingBox();
+    const width = page.viewportSize()?.width ?? 0;
+    expect(box !== null && box.x + box.width > width - 40 && box.y < 48).toBe(true);
+  });
+
+  test('the star count is cached, so a reload asks the API nothing', async ({ page, context }) => {
+    let asked = 0;
+    await context.route(GITHUB_API, (route) => {
+      asked += 1;
+      return route.fulfill({ json: { stargazers_count: 12_345 } });
     });
     await openApp(page);
-    const before = await headerPlaces(page);
+    await expect(page.locator('#github-stars')).toHaveText('12k');
+    await reloadPage(page);
+    await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+    await expect(page.locator('#github-stars')).toHaveText('12k');
+    expect(asked).toBe(1);
+  });
+
+  test('a rate-limited API leaves the link without a count and is not asked again on reload', async ({ page, context, pageErrors }) => {
+    let asked = 0;
+    await context.route(GITHUB_API, (route) => {
+      asked += 1;
+      return route.fulfill({ status: 403, json: { message: 'API rate limit exceeded' } });
+    });
+    await openApp(page);
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('untwist.githubStars'))).toMatch(/"count":null/);
     await expect(page.locator('#github-stars')).toBeHidden();
-    answerNow();
-    await expect.poll(() => page.evaluate(() => localStorage.getItem('untwist.githubStars'))).toContain(`"count":${count}`);
-    await expect(page.locator('#github-stars')).toHaveText(label);
-    expect(await headerPlaces(page)).toEqual(before);
-    await page.setViewportSize({ width: 1440, height: 900 });
-    const run = await page.locator('#run').boundingBox();
-    const link = await page.locator('#github-link').boundingBox();
-    expect(link!.x).toBeGreaterThanOrEqual(run!.x + run!.width);
+    await expect(page.locator('#github-link')).toHaveAttribute('aria-label', 'untwist on GitHub');
+    await reloadPage(page);
+    await expect(page.locator('#run')).toBeEnabled({ timeout: 30_000 });
+    await page.evaluate(() => new Promise((done) => setTimeout(done, 1500)));
+    expect(asked).toBe(1);
     pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !/403|Failed to load resource/.test(error)));
   });
-}
+
+  for (const { answer, count, label } of [
+    { answer: 'a short count', count: 5, label: '5' },
+    { answer: 'a usual count', count: 321, label: '321' },
+    { answer: 'a long count', count: 999_499, label: '999k' },
+    { answer: 'a count over a million', count: 1_250_000, label: '1250k' },
+    { answer: 'an error', count: null, label: '' },
+  ]) {
+    test(`the header buttons stay where they are when GitHub answers late with ${answer}`, async ({ page, context, pageErrors }) => {
+      let answerNow = () => {};
+      const held = new Promise<void>((resolve) => (answerNow = resolve));
+      await context.route(GITHUB_API, async (route) => {
+        await held;
+        await route.fulfill(count === null ? { status: 403, json: { message: 'API rate limit exceeded' } } : { json: { stargazers_count: count } });
+      });
+      await openApp(page);
+      const before = await headerPlaces(page);
+      await expect(page.locator('#github-stars')).toBeHidden();
+      answerNow();
+      await expect.poll(() => page.evaluate(() => localStorage.getItem('untwist.githubStars'))).toContain(`"count":${count}`);
+      await expect(page.locator('#github-stars')).toHaveText(label);
+      expect(await headerPlaces(page)).toEqual(before);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const run = await page.locator('#run').boundingBox();
+      const link = await page.locator('#github-link').boundingBox();
+      expect(link!.x).toBeGreaterThanOrEqual(run!.x + run!.width);
+      pageErrors.splice(0, pageErrors.length, ...pageErrors.filter((error) => !/403|Failed to load resource/.test(error)));
+    });
+  }
+});
 
 test('the GitHub link stays usable at phone width', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 800 });

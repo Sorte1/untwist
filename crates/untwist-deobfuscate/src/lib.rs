@@ -4,6 +4,7 @@ pub mod afterpack_module;
 pub mod afterpack_opaque;
 pub mod afterpack_states;
 pub mod afterpack_steps;
+mod alias_after_rotator;
 mod alias_forms;
 pub mod array_rotator;
 pub mod bindings;
@@ -26,6 +27,7 @@ pub mod debug_protection;
 pub mod decoded;
 pub mod decoded_strings;
 pub mod decoder;
+pub mod decoder_regexp;
 pub mod directives;
 mod domain_lock;
 pub mod driver;
@@ -63,6 +65,7 @@ mod protection_shape;
 pub mod pure_calls;
 #[cfg(feature = "refusal-spans")]
 pub mod refusal_spans;
+pub mod regexp_reads;
 pub mod removal;
 mod reprinted;
 mod root_reach;
@@ -136,5 +139,6 @@ pub fn reset_run_state() {
     untwist_core::ast_util::use_markers::forget();
     init_order::clear_kept_order();
     self_defending::forget_partial_removals();
+    decoder_regexp::forget_regexp_units();
     js_confuser::forget_kept_integrity();
 }

@@ -21,6 +21,7 @@ use untwist_core::semantic::{
     scope_hazard, write_reference_count, Observers,
 };
 
+use crate::alias_after_rotator::aliases_after_rotators;
 use crate::alias_forms::{
     alias_source, decoders_ignore_this, deleted_span, literal_headed_identifier, member_reads,
     single_property_source, ObjectAlias,
@@ -526,6 +527,7 @@ struct AliasFacts {
     order: LentOrder,
     branched: FxHashMap<SymbolId, Vec<Span>>,
     lazy: LazyFacts,
+    after_rotators: FxHashSet<Span>,
 }
 
 #[derive(Default)]
@@ -827,7 +829,7 @@ fn is_never_written(scoping: &Scoping, symbol: SymbolId) -> bool {
 }
 
 fn rejection(site: &AliasSite, facts: &AliasFacts, scoping: &Scoping) -> Option<&'static str> {
-    if reads_before_the_alias(site, facts) {
+    if reads_before_the_alias(site, facts) && !facts.after_rotators.contains(&site.statement) {
         return Some(notes::WRAPPER_ALIAS_READ_BEFORE_THE_ALIAS);
     }
     let declarations = &facts.declarations;
@@ -1004,13 +1006,22 @@ fn variable_alias_plan<'a>(
             roots_shared(program, cx),
         ),
     };
-    let facts = AliasFacts {
+    let mut facts = AliasFacts {
         declarations,
         self_writes: self_write_counts(program, &sites),
         order,
         branched,
         lazy,
+        after_rotators: FxHashSet::default(),
     };
+    if !keeps_machinery {
+        let refused: Vec<&AliasSite> = sites
+            .iter()
+            .filter(|site| site.symbol != site.source && targets.contains_key(&site.source))
+            .filter(|site| reads_before_the_alias(site, &facts))
+            .collect();
+        facts.after_rotators = aliases_after_rotators(program, cx, &refused, &facts.order);
+    }
     #[cfg(debug_assertions)]
     record_alias_facts(&sites, &facts);
     choose_aliases(&sites, &targets, &facts, cx.scoping(), &mut plan);

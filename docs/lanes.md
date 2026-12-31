@@ -100,7 +100,7 @@ decoder, the string array and its rotator. Ordinary code of the same shape, an a
 that returns the element at its argument (`function pick(i) { return words[i]; }`), counts as such an array. An
 early call that reads an alias throws in the input, and one that runs before the rotator gets
 another string; the output returns the decoded string. The default lane keeps the machinery there
-([deobfuscate](known-divergences/deobfuscate.md)). No code reads the RegExp legacy statics (`RegExp.$1`, `lastMatch`, `input`, ...) after a removed self-defending callback's regexp searches would have changed them; the default lane keeps the block when the program may read them. A few passes that rest on
+([deobfuscate](known-divergences/deobfuscate.md)). No code reads the RegExp legacy statics (`RegExp.$1`, `lastMatch`, `input`, ...) after a removed self-defending callback's regexp searches, or a decoded string decoder or its rotator, would have changed them; the default lane keeps the block, or the decoder, when the program may read them. A few passes that rest on
 heuristics are allowed to run. These are `template-literals` and JSX reconstruction (`jsx`, `jsx-new`).
 No code reads the `name` of an anonymous function or class, so the unsafe lane drops the
 `(0, function () {})` forms the safe lane writes, and such a function may take the name of the

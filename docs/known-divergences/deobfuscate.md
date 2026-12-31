@@ -1606,6 +1606,26 @@
   evaluator cannot finish it; an `async` function there that is never called does not keep the unit.
   Pinned by `crates/untwist/tests/decoder_effect_rows.rs` and, with the check switched off, `decoder_effect_sabotage.rs`.
 
+- **In the default lane, a decoder that runs a regular expression is kept when code may read the RegExp statics.** `RegExp.$1`, `lastMatch`,
+  `input` and the other statics hold the last match of the whole program, so a decoder or rotator that runs a regular
+  expression changes them, and decoding removes that. When the text of the string-array function, the decoders or the
+  rotator may run one, the finished output is searched for a possible read. A read counts when the name of a static
+  (`$1` to `$9`, `$_`, `$&`, `` $` ``, `$'`, `$+`, `input`, `lastMatch`, `lastParen`, `leftContext`, `rightContext`) is
+  written in the output, as a name or inside a text, and the built-ins check cannot rule out a read of the statics; a
+  text that mentions `RegExp` counts as such a name. When no name is written out, a read counts only if the unknown key
+  is used directly on the name `RegExp`, on `x.constructor` or `x.RegExp`, or on a variable assigned exactly one of
+  these (or a copy of such a variable), or if one of these is listed or taken apart (`Object.keys`, `for`-`in`, spread,
+  destructuring). Ordinary code that uses the word `input` can therefore keep a unit. If a read is possible,
+  the input is processed again with these units left wholly undecoded, with the note `DECODER_REGEXP_STATICS`. A read in
+  another input of the same run counts as well. `--unsafe` decodes such units and assumes that no code reads the statics
+  afterwards ([lanes](../lanes.md)), as the reference deobfuscator does.
+  Known gap in the default lane: when the name is built while the program runs, a read through any other way to hold
+  `RegExp` is missed: a condition, `||`, a comma, a pattern, a default, a loop, a parameter, a return value, a
+  property or a subclass, for example `(0, RegExp)[k]`, `var R = RegExp || 0; R[k]`, `o.r[k]`, `RegExp.valueOf()[k]`,
+  `/x/[c][k]`, or `g(RegExp, k)` with `function g(o, k) { return o[k]; }`, where `k` is `String.fromCharCode(36) + n`.
+  The unit is then decoded and the read gives another value than in the input.
+  Pinned by `crates/untwist/tests/decoder_regexp_static_rows.rs`.
+
 - **Decoder machinery is kept while code may observe the names of the global object**. In a classic script, a top-level string array function,
   decoder or rotator is a property of the global object, so removing it changes what
   `Object.keys(this).length`, `Object.getOwnPropertyNames(globalThis)`, `'a' in this` or a

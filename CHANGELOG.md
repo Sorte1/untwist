@@ -33,6 +33,9 @@ obfuscator.io output that did not decode fully:
 - `--unsafe`: a read of an obfuscator object under a key that is not decoded yet (`f[decode(0)]`) no longer
   keeps the rest of the file encoded. When a guess about such an object turns out wrong, the file is run
   again without it. Of the 63 files, 3 more decode.
+- A name for a string decoder (`const d = p`) that stands after the rotator of another string array is now
+  resolved, in both lanes, when nothing that runs before it can read the name. Of the 63 files, 1 more
+  decodes under `--unsafe`.
 
 Output that did not run like the input, both lanes:
 
@@ -90,6 +93,10 @@ Output that did not run like the input, both lanes:
 - A string decoder that does something else besides decoding, only when it is called for one certain string (it freezes
   or changes a built-in, or runs code from text), is now kept with its calls. Before, that effect could be lost when
   only the rotator makes this call. Ordinary obfuscator.io decoders are decoded as before.
+- Default lane: a string decoder that runs a regular expression is now kept when the output names `RegExp.$1`,
+  `RegExp.lastMatch` or another of these statics and may read it. Before, that read gave another value than in the
+  input. A read whose name is built while the program runs can still be missed
+  ([details](docs/known-divergences/deobfuscate.md)).
 
 Output that did not run like the input, `--unsafe`:
 

@@ -177,6 +177,12 @@ function a() { var h = ['2x', '8y', 'zz']; a = function () { return h; }; return
 function b(c, d) { console.log(c); c = c - 0; var e = a(); return e[c]; }
 (function (c, d) { var k = b, f = c(); while (!![]) { try { if (parseInt(k(0)) / 1 + parseInt(k(1)) / 2 === d) break; else f['push'](f['shift']()); } catch (h) { f['push'](f['shift']()); } } })(a, 6);";
 
+const A_DECODER_WHOSE_REGEXP_IS_READ_LATER: &str = "\
+function a() { var h = ['2x', '8y', 'zz']; a = function () { return h; }; return a(); }
+function b(c, d) { c = c - 0; var e = a(); return e[c].replace(/(z)$/, '$1'); }
+(function (c, d) { var k = b, f = c(); while (!![]) { try { if (parseInt(k(0)) / 1 + parseInt(k(1)) / 2 === d) break; else f['push'](f['shift']()); } catch (h) { f['push'](f['shift']()); } } })(a, 6);
+console.log(b(2), RegExp.$1);";
+
 const A_CONTROL_FLOW_OBJECT_MISSING_A_KEY: &str =
     "function hi() {\n  var obj = { rLxJs: '6|0|4' };\n  console.log(obj.rLxJs, obj.zzzzz);\n}";
 
@@ -322,6 +328,7 @@ pub enum Source {
     Superset(&'static str),
     DefaultLane(&'static str),
     WholeRerun(&'static str),
+    RegexpRerun(&'static str),
     SharedName(&'static str, &'static str),
 }
 
@@ -342,6 +349,7 @@ pub fn program(source: &Source) -> String {
         | Source::Superset(text)
         | Source::DefaultLane(text)
         | Source::WholeRerun(text)
+        | Source::RegexpRerun(text)
         | Source::SharedName(text, _) => (*text).to_string(),
         Source::Headed(body) => format!("{HEAD}{body}"),
         Source::Built(build) | Source::Fueled(build) | Source::PointsTo(build) => build(),
@@ -355,6 +363,10 @@ pub fn stage_notes(case: &Case, source: &str) -> (String, Vec<Note>) {
         Source::WholeRerun(_) => {
             let _whole = untwist_deobfuscate::self_defending::PartialRemovalsForbidden::enter();
             crate::common::run_all_stage_notes_default_lane(source)
+        }
+        Source::RegexpRerun(_) => {
+            let _kept = untwist_deobfuscate::decoder_regexp::RegexpUnitsForbidden::enter();
+            crate::common::run_all_stage_notes(source)
         }
         Source::Fueled(_) => crate::common::run_all_stage_notes_fueled(source, SPINNING_UNIT_FUEL),
         Source::PointsTo(_) => crate::common::run_all_stage_notes_points_to(source),
@@ -934,6 +946,11 @@ pub const CASES: &[Case] = &[
     Case {
         source: Source::Whole(AN_UNCALLED_DECODER_WITH_AN_EFFECT),
         expects: notes::ROTATION_NOT_QUIET,
+        mode: Match::Contains,
+    },
+    Case {
+        source: Source::RegexpRerun(A_DECODER_WHOSE_REGEXP_IS_READ_LATER),
+        expects: notes::DECODER_REGEXP_STATICS,
         mode: Match::Contains,
     },
     Case {

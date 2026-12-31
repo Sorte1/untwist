@@ -251,6 +251,18 @@ impl<'r, 'p> ForeignUnits<'r, 'p> {
             })
     }
 
+    pub fn rotators_touching_only_their_unit(
+        &self,
+        program: &Program<'p>,
+        scoping: &Scoping,
+    ) -> FxHashSet<Span> {
+        self.rotator_units
+            .iter()
+            .filter(|(_, unit)| self.proven(program, scoping, *unit))
+            .map(|(span, _)| *span)
+            .collect()
+    }
+
     fn foreign_call(
         &self,
         scoping: &Scoping,

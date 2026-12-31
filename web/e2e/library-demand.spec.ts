@@ -24,8 +24,6 @@ test.afterAll(async () => {
   await server.close();
 });
 
-test.use({ routeGithub: false });
-
 async function open(page: Page, isolated: boolean): Promise<void> {
   await page.addInitScript(() => {
     delete (Navigator.prototype as { serviceWorker?: unknown }).serviceWorker;

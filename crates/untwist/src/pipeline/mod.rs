@@ -13,6 +13,7 @@ mod plugins;
 mod refusal;
 #[cfg(feature = "refusal-spans")]
 mod refusal_spans;
+mod regexp_statics;
 mod relex;
 mod restore;
 mod rounds;
@@ -406,7 +407,8 @@ impl Pipeline {
         );
         let pooled = self.run_pooled(&batch, &ladder);
         ladder::on_a_worker_stack(&ladder, |_| {
-            let mut results = pooled.unwrap_or_else(|| self.run_sequentially(&batch));
+            let results = pooled.unwrap_or_else(|| self.run_sequentially(&batch));
+            let mut results = self.keep_regexps_read_elsewhere(&batch, results);
             if self.options.source_map {
                 settle_maps(&mut results, batch.sources, &self.options.input_source_maps);
             }
