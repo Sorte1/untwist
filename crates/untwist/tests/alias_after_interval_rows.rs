@@ -124,6 +124,44 @@ fn read_through_the_global_object() -> Vec<(String, String)> {
     ]
 }
 
+fn timer_replaced_by_a_lock() -> Vec<(String, String)> {
+    const CONTROLLER: &str = r#"const f2 = function () { let i = true; return function (j, k) { const l = i ? function () { if (k) { const m = k.apply(j, arguments); k = null; return m; } } : function () {}; i = false; return l; }; }();"#;
+    let lock = |store: &str| {
+        format!(
+            r#"const c = f2(this, function () {{ const j = typeof window !== "undefined" ? window : typeof process === "object" && typeof require === "function" && typeof global === "object" ? global : this; let m; for (let y in j) {{ m = y; break; }} for (let z in j[m]) {{ break; }} const k = ["setInterval"][0]; {store} }}); c();"#
+        )
+    };
+    [
+        ("a-built-in", "j[k] = [].toString;", "join"),
+        ("a-named-built-in", "const n = [].toString; j[k] = n;", "join"),
+        ("a-built-in-by-key", "j[k] = [][\"toString\"];", "join"),
+        (
+            "a-built-in-by-unknown-key",
+            "const n = [\"toString\"][0]; j[k] = [][n];",
+            "join",
+        ),
+        ("a-built-in-in-a-list", "const n = [[].toString]; j[k] = n[0];", "join"),
+        (
+            "a-built-in-written-later",
+            "let n = \"a\".slice(0); n = [].toString; j[k] = n;",
+            "join",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, store, called)| {
+        row(
+            label,
+            changed(START, &format!("{CONTROLLER}\n{}\n{START}", lock(store)))
+                .replace(
+                    READER,
+                    &format!("function {called}(q) {{ return d(\"0x4\") + q; }} function g(q) {{ return {called}(q); }}"),
+                )
+                .replace("kept = [a]", "kept = [a, c]"),
+        )
+    })
+    .collect()
+}
+
 fn other_callbacks() -> Vec<(String, String)> {
     vec![
         row(
@@ -219,6 +257,7 @@ fn an_alias_that_code_before_it_may_read_stays() {
     let lost: Vec<String> = read_early()
         .into_iter()
         .chain(read_through_the_global_object())
+        .chain(timer_replaced_by_a_lock())
         .chain(other_callbacks())
         .flat_map(|(label, source)| {
             [false, true]
@@ -255,6 +294,7 @@ fn an_alias_after_an_interval_keeps_what_the_program_prints() {
         .into_iter()
         .chain(read_early())
         .chain(read_through_the_global_object())
+        .chain(timer_replaced_by_a_lock())
         .chain(other_callbacks())
         .chain(used_as_a_value())
         .chain([used_in_a_dead_branch()])
