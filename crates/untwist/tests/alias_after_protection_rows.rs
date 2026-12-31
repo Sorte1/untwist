@@ -37,6 +37,8 @@ const STRINGS: &str = r#"function i() { const v = ["log", "same", "other", "done
 const READER: &str = r#"function g(q) { return d("0x4") + q; }"#;
 const PRINT: &str = r#"console[p("0x0")](g("ada"), d("0x3")); const kept = [e, c, a];"#;
 const EARLY: &str = r#"try { g("early"); } catch (E) { console.log("early", E.name); }"#;
+const INDIRECT: &str = r#"function h9(a, b) { try { globalThis.g("early"); } catch (E) { console.log("early", E.name); } return 0; }"#;
+const CONSOLE: &str = r#"const cc = NAME(this, function () { const v1 = typeof window !== "undefined" ? window : typeof process === "object" && typeof require === "function" && typeof global === "object" ? global : this; const v4 = v1.console = v1.console || {}; const v5 = ["log", "warn", "info", "error", "exception", "table", "trace"]; for (let v6 = 0; v6 < v5.length; v6++) { const v7 = NAME.constructor.prototype.bind(NAME); const v8 = v5[v6]; const v9 = v4[v8] || v7; v7.__proto__ = NAME.bind(NAME); v7.toString = v9.toString.bind(v9); v4[v8] = v7; } }); cc();"#;
 const HOST: &str =
     "globalThis.document = { domain: \"example.com\", location: { hostname: \"example.com\" } };";
 
@@ -199,12 +201,88 @@ fn setters_and_handlers() -> Vec<(String, String)> {
     ]
 }
 
+fn console_program(before: &str) -> String {
+    [
+        INDIRECT
+            .replace("console.log(\"early\", E.name)", "globalThis.seen = E.name")
+            .as_str(),
+        before,
+        CONTROLLER.replace("NAME", "f4").as_str(),
+        CONSOLE.replace("NAME", "f4").as_str(),
+        ALIAS,
+        STRINGS,
+        READER,
+        r#"globalThis.said = [p("0x4"), g("ada"), d("0x3")]; const kept = [cc];"#,
+    ]
+    .join("\n")
+}
+
+fn held_by_a_console() -> Vec<(String, String)> {
+    [
+        (
+            "console-method",
+            "var console = { log: { toString: { bind: h9 } } };",
+        ),
+        (
+            "console-through-a-name",
+            "const o9 = { bind: h9 }; var console = { log: { toString: o9 } };",
+        ),
+        (
+            "console-other-method",
+            "var console = { log: 1, trace: { toString: { bind: h9 } } };",
+        ),
+        (
+            "console-in-place",
+            "var console = { log: { toString: { bind: function () { return h9(); } } } };",
+        ),
+        (
+            "console-array",
+            "var console = { log: { toString: { bind: [h9][0] } } };",
+        ),
+    ]
+    .into_iter()
+    .map(|(label, before)| row(label, console_program(before)))
+    .collect()
+}
+
+fn held_by_an_object() -> Vec<(String, String)> {
+    [
+        ("object-method-by-name", "var document = { domain: { length: 11, indexOf: h9 } };"),
+        ("object-under-location", "var document = { location: { hostname: { length: 11, indexOf: h9 } } };"),
+        ("object-deeper-host", "var document = { domain: 0, location: { hostname: { length: 11, indexOf: h9 }, other: [1, { a: h9 }] } };"),
+        ("object-in-an-array", "const o9 = [{ length: 11, indexOf: h9 }]; var document = { domain: o9[0] };"),
+        ("array-with-a-method", "var document = { domain: [h9] };"),
+        ("object-through-a-name", "const o9 = { length: 11, indexOf: h9 }; var document = { domain: o9 };"),
+        ("object-through-two-names", "const o8 = h9; const o9 = { length: 11, indexOf: o8 }; var document = { domain: o9 };"),
+        ("object-with-a-method", "var document = { domain: { length: 11, indexOf(a, b) { return h9(a, b); } } };"),
+        ("object-with-a-function", "var document = { domain: { length: 11, indexOf: function (a, b) { return h9(a, b); } } };"),
+        ("object-with-an-arrow", "var document = { domain: { length: 11, indexOf: (a, b) => h9(a, b) } };"),
+        ("object-with-a-getter", "var document = { get domain() { h9(); return \"example.com\"; } };"),
+        ("object-with-a-conversion", "var document = { domain: { length: { valueOf: h9 }, indexOf: h9 } };"),
+        (
+            "object-as-the-window",
+            "var window = { document: { domain: { length: 11, indexOf: h9 } } };",
+        ),
+        (
+            "object-as-the-global",
+            "var global = { document: { domain: { length: 11, indexOf: h9 } } };",
+        ),
+        ("class-with-static-members", "var document = class { static domain = { length: 11, indexOf: h9 }; };"),
+        ("class-with-a-static-method", "class C9 { static indexOf(a, b) { return h9(a, b); } } var document = { domain: C9 };"),
+    ]
+    .into_iter()
+    .map(|(label, before)| row(label, format!("{INDIRECT}\n{before}\n{}", program())))
+    .collect()
+}
+
 fn kept() -> Vec<(String, String)> {
     called_by_a_protection()
         .into_iter()
         .chain(reached_by_key())
         .chain(reached_by_text())
         .chain(setters_and_handlers())
+        .chain(held_by_an_object())
+        .chain(held_by_a_console())
         .collect()
 }
 
@@ -242,15 +320,17 @@ fn an_alias_after_protections_stays_in_the_default_lane() {
 
 #[test]
 fn an_alias_a_protection_may_read_early_stays() {
-    for (label, source) in kept() {
-        for unsafe_transforms in [false, true] {
-            let out = code(&source, unsafe_transforms);
-            assert!(
-                out.contains("d = p;"),
-                "{label} {unsafe_transforms}:\n{out}"
-            );
-        }
-    }
+    let lost: Vec<String> = kept()
+        .into_iter()
+        .flat_map(|(label, source)| {
+            [false, true]
+                .into_iter()
+                .filter(|lane| !code(&source, *lane).contains("d = p;"))
+                .map(|lane| format!("{label} unsafe={lane}"))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(lost.is_empty(), "{lost:#?}");
 }
 
 #[test]
@@ -269,6 +349,7 @@ fn an_alias_after_protections_keeps_what_the_program_prints() {
     let scripts: Vec<Vec<String>> = solved()
         .into_iter()
         .chain(called_by_a_protection())
+        .chain(held_by_an_object())
         .map(|(_, source)| vec![HOST.to_string(), source])
         .collect();
     let mut wrong = Vec::new();
