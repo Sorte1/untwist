@@ -1,17 +1,22 @@
 use oxc_ast::ast::{BindingPattern, Expression, Program, Statement};
 use oxc_semantic::Scoping;
+use oxc_str::Ident;
 use oxc_syntax::symbol::SymbolId;
 use rustc_hash::FxHashSet;
-use untwist_core::ast_util::matcher::call_parts;
+use untwist_core::ast_util::matcher::{call_parts, statement_iife};
 
 use crate::bindings::reference_symbol;
 use crate::domain_lock::is_domain_lock_callback;
-use crate::protection_shape::{is_protection_callback, is_unpolished_protection_function, Roles};
+use crate::protection_shape::{
+    is_interval_function, is_protection_callback, is_unpolished_protection_function, Roles,
+};
 use crate::quiet_lock::{calls_only_its_own_code, never_written};
 use crate::self_defending::{
     controller_declaration, emitted_arguments, emitted_call, reference_symbol_of_bare_call,
     registration, shell_statements,
 };
+
+const TIMER: &str = "setInterval";
 
 fn declares_no_object(statement: &Statement<'_>) -> bool {
     match statement {
@@ -107,6 +112,15 @@ impl<'k> EarlyProtections<'k> {
         is_guarded
     }
 
+    fn starts_an_interval(&self, statement: &Statement<'_>) -> bool {
+        let Some((function, arguments)) = statement_iife(statement) else {
+            return false;
+        };
+        arguments.is_empty()
+            && self.scoping.get_root_binding(Ident::from(TIMER)).is_none()
+            && is_interval_function(function, &self.protections, self.scoping)
+    }
+
     pub(crate) fn accepts(&mut self, statement: &Statement<'_>) -> bool {
         if declares_no_object(statement) {
             return true;
@@ -120,6 +134,9 @@ impl<'k> EarlyProtections<'k> {
         }
         if let Some(callee) = reference_symbol_of_bare_call(statement, self.scoping) {
             return self.guarded.contains(&callee);
+        }
+        if self.starts_an_interval(statement) {
+            return true;
         }
         if let Some(inner) = shell_statements(statement) {
             return inner.iter().all(|call| self.is_immediate_call(call));
