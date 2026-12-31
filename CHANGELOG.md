@@ -22,6 +22,10 @@ obfuscator.io output that did not decode fully:
 - `--unsafe`: a string decoder that keeps its cache and its flags under names that do not match (one name
   when it writes, another when it reads) now decodes. A second layer with `renameProperties` makes such
   decoders. Of the 63 files, 11 more decode.
+- `--unsafe`: such a decoder now also decodes when its cache or its "only once" flag has the same name as the
+  flag that says it is set up, and when the file holds debug protection, which runs code from a text. After
+  decoding, every text the output gives to `Function`, `.constructor` or `eval` is read. If one is not known
+  or could reach the decoder, the file is run again and the decoder stays.
 - `--unsafe`: assignments directly after an object's declaration (`let o = {}; o.a = 1; o.b = 2;`) are now
   folded into the object also when the variable gets another value elsewhere. Obfuscator tables that are
   later overwritten in dead code decode this way. This relies on `Object.prototype` not being patched, so
