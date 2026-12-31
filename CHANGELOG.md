@@ -33,6 +33,7 @@ obfuscator.io output that did not decode fully:
   call a function that such a value holds. Of the 63 files, 1 more decodes.
 - `--unsafe`: a decoder alias declared after the timer that starts debug protection
   (`v.setInterval(protection, 4000)`) now decodes too, unless the program declares its own `setInterval`.
+  Of the 63 files, 3 more decode.
 - `--unsafe`: assignments directly after an object's declaration (`let o = {}; o.a = 1; o.b = 2;`) are now
   folded into the object also when the variable gets another value elsewhere. Obfuscator tables that are
   later overwritten in dead code decode this way. This relies on `Object.prototype` not being patched, so
