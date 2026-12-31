@@ -40,6 +40,12 @@ pub(super) fn is_unwatched(owner: usize, key: &PropKey) -> bool {
     is_watching() && with_mixed(owner, |mixed| mixed.unwatched.contains(key)).unwrap_or(false)
 }
 
+pub(super) fn is_a_flag(owner: usize, key: &PropKey, value: &Value<'_>) -> bool {
+    matches!(value, Value::Bool(true))
+        && is_watching()
+        && with_mixed(owner, |mixed| mixed.flagged_memo.as_ref() == Some(key)) == Some(true)
+}
+
 pub(super) fn note_state(owner: usize, key: &PropKey, value: &Value<'_>) {
     if is_watching() && with_mixed(owner, |mixed| &mixed.state == key) == Some(true) {
         let is_text = matches!(value, Value::Str(_));

@@ -1,5 +1,3 @@
-use std::cell::Cell;
-
 use oxc_ast::ast::*;
 use oxc_ast::AstKind;
 use oxc_span::{GetSpan, Span};
@@ -153,57 +151,6 @@ pub(crate) fn statement_may_run_a_regexp(statement: &Statement<'_>) -> bool {
     let mut runs = RegexpRuns::default();
     runs.visit_statement(statement);
     runs.found
-}
-
-#[derive(Clone, Copy, Default)]
-struct RegexpUnits {
-    forbidden: bool,
-    decoded: bool,
-}
-
-thread_local! {
-    static UNITS: Cell<RegexpUnits> = Cell::new(RegexpUnits::default());
-}
-
-fn update_units(change: impl FnOnce(&mut RegexpUnits)) {
-    UNITS.with(|units| {
-        let mut state = units.get();
-        change(&mut state);
-        units.set(state);
-    });
-}
-
-pub(crate) fn note_regexp_unit() {
-    update_units(|state| state.decoded = true);
-}
-
-pub(crate) fn forget_regexp_units() {
-    update_units(|state| state.decoded = false);
-}
-
-pub fn regexp_unit_decoded() -> bool {
-    UNITS.with(|units| units.get().decoded)
-}
-
-pub fn regexp_units_forbidden() -> bool {
-    UNITS.with(|units| units.get().forbidden)
-}
-
-pub struct RegexpUnitsForbidden(bool);
-
-impl RegexpUnitsForbidden {
-    pub fn enter() -> Self {
-        let mut was = false;
-        update_units(|state| was = std::mem::replace(&mut state.forbidden, true));
-        Self(was)
-    }
-}
-
-impl Drop for RegexpUnitsForbidden {
-    fn drop(&mut self) {
-        let was = self.0;
-        update_units(|state| state.forbidden = was);
-    }
 }
 
 #[cfg(test)]

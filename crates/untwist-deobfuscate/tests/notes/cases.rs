@@ -365,7 +365,9 @@ pub fn stage_notes(case: &Case, source: &str) -> (String, Vec<Note>) {
             crate::common::run_all_stage_notes_default_lane(source)
         }
         Source::RegexpRerun(_) => {
-            let _kept = untwist_deobfuscate::decoder_regexp::RegexpUnitsForbidden::enter();
+            let _kept = untwist_deobfuscate::watched_units::Forbidden::enter(
+                untwist_deobfuscate::watched_units::Watched::Regexp,
+            );
             crate::common::run_all_stage_notes(source)
         }
         Source::Fueled(_) => crate::common::run_all_stage_notes_fueled(source, SPINNING_UNIT_FUEL),

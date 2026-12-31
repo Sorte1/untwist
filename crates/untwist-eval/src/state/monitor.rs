@@ -571,7 +571,7 @@ fn finish_self_write(container: &ObjRef<'_>, owner: usize, key: &PropKey, value:
         return;
     }
     mixed_calls::note_state(owner, key, value);
-    if mixed_calls::is_unwatched(owner, key) {
+    if mixed_calls::is_unwatched(owner, key) || mixed_calls::is_a_flag(owner, key, value) {
         return;
     }
     if overwrites_sub(container, key) && !resets_memo(key, value) {

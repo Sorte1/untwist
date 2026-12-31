@@ -408,7 +408,7 @@ fn loose_controller_declaration(stmt: &Statement<'_>) -> Option<SymbolId> {
     id.symbol_id.get()
 }
 
-fn controller_declaration(stmt: &Statement<'_>) -> Option<SymbolId> {
+pub(crate) fn controller_declaration(stmt: &Statement<'_>) -> Option<SymbolId> {
     let (id, init) = single_declarator(stmt)?;
     if !is_call_controller(init?) {
         return None;
@@ -450,7 +450,10 @@ fn controller_variable(
     id.symbol_id.get()
 }
 
-fn reference_symbol_of_bare_call(stmt: &Statement<'_>, scoping: &Scoping) -> Option<SymbolId> {
+pub(crate) fn reference_symbol_of_bare_call(
+    stmt: &Statement<'_>,
+    scoping: &Scoping,
+) -> Option<SymbolId> {
     let Statement::ExpressionStatement(stmt) = stmt else {
         return None;
     };
@@ -465,7 +468,9 @@ fn is_bare_call(stmt: &Statement<'_>, variable: SymbolId, scoping: &Scoping) -> 
     reference_symbol_of_bare_call(stmt, scoping) == Some(variable)
 }
 
-fn shell_statements<'k, 'a>(stmt: &'k Statement<'a>) -> Option<&'k AVec<'a, Statement<'a>>> {
+pub(crate) fn shell_statements<'k, 'a>(
+    stmt: &'k Statement<'a>,
+) -> Option<&'k AVec<'a, Statement<'a>>> {
     let Statement::ExpressionStatement(stmt) = stmt else {
         return None;
     };
@@ -878,7 +883,9 @@ struct Removals<'k> {
     with_depth: usize,
 }
 
-fn registration<'k, 'a>(stmt: &'k Statement<'a>) -> Option<(Option<SymbolId>, &'k Expression<'a>)> {
+pub(crate) fn registration<'k, 'a>(
+    stmt: &'k Statement<'a>,
+) -> Option<(Option<SymbolId>, &'k Expression<'a>)> {
     if let Some((id, init)) = single_declarator(stmt) {
         return Some((id.symbol_id.get(), init?));
     }
@@ -1014,7 +1021,7 @@ fn is_callback_expression(expr: &Expression<'_>) -> bool {
     )
 }
 
-fn emitted_arguments(arguments: &[Argument<'_>], scoping: &Scoping) -> bool {
+pub(crate) fn emitted_arguments(arguments: &[Argument<'_>], scoping: &Scoping) -> bool {
     let [context, callback] = arguments else {
         return false;
     };
@@ -1024,7 +1031,7 @@ fn emitted_arguments(arguments: &[Argument<'_>], scoping: &Scoping) -> bool {
         && callback.as_expression().is_some_and(is_callback_expression)
 }
 
-fn emitted_call(stmt: &Statement<'_>, scoping: &Scoping) -> bool {
+pub(crate) fn emitted_call(stmt: &Statement<'_>, scoping: &Scoping) -> bool {
     if let Statement::ExpressionStatement(expression) = stmt {
         let passes_nothing =
             call_parts(&expression.expression).is_some_and(|(_, arguments)| arguments.is_empty());
@@ -1087,6 +1094,7 @@ impl Removals<'_> {
             protections: Some(self.proof),
             proxies: self.proxies,
             arrows: self.placed_anywhere,
+            is_unpolished: false,
         };
         is_protection_callback(callback, roles, self.scoping)
             || (self.placed_anywhere && is_domain_lock_callback(callback))

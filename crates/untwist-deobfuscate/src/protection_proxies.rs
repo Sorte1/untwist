@@ -281,6 +281,7 @@ var jQ = jR(this, function () { var jT = function () { return !jT.constructor(jP
             protections: Some(&protections),
             proxies: proxied.then_some(&proxies),
             arrows: false,
+            is_unpolished: false,
         };
         let callback = call.arguments[1].as_expression().unwrap();
         is_protection_callback(callback, roles, &scoping)

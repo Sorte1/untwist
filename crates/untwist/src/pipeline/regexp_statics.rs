@@ -1,5 +1,5 @@
-use untwist_deobfuscate::decoder_regexp::RegexpUnitsForbidden;
 use untwist_deobfuscate::regexp_reads::StaticsReads;
+use untwist_deobfuscate::watched_units::{Forbidden, Watched};
 
 use super::input::InputResult;
 use super::{Batch, Pipeline};
@@ -21,7 +21,7 @@ impl Pipeline {
         if !read.possible() {
             return results;
         }
-        let _kept = RegexpUnitsForbidden::enter();
+        let _kept = Forbidden::enter(Watched::Regexp);
         results
             .into_iter()
             .zip(batch.sources)

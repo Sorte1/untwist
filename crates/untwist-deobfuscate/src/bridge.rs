@@ -12,7 +12,7 @@ use crate::branch_reach::in_branches;
 use crate::calls::{collect_base, Collected};
 use crate::dead_guards::{enclosing_guards, BranchGuard, EscapeGuards};
 use crate::decoded::has_no_effect;
-use crate::decoder_regexp::{may_run_a_regexp, regexp_units_forbidden};
+use crate::decoder_regexp::may_run_a_regexp;
 use crate::notes;
 use crate::proof::{
     builtins_assumed_pristine, decoder_refusal, object_operand_is_intrinsic, patch_refusal,
@@ -23,6 +23,7 @@ use crate::stamp::{
     context_is_strict_in, find_stamped_named, find_stamped_named_remembered, original_name,
     referenced_units, Stamped, StampedFn,
 };
+use crate::watched_units::{is_forbidden, Watched};
 
 #[derive(Default)]
 pub struct UnitGuard<'p> {
@@ -707,7 +708,7 @@ fn uncalled_with_a_regexp<'p>(
     judged: Option<Result<QuietRotation<'p>, Refusal>>,
 ) -> Option<Result<QuietRotation<'p>, Refusal>> {
     let stays = inputs.rotator.is_none() || matches!(judged, Some(Err(_)));
-    if stays || !regexp_units_forbidden() || !runs_a_regexp(inputs) {
+    if stays || !is_forbidden(Watched::Regexp) || !runs_a_regexp(inputs) {
         return judged;
     }
     Some(Err(regexp_statics_refusal(inputs)))
@@ -798,7 +799,7 @@ fn plan_unit<'p>(
     }
     let guard = guard_unit(&inputs, patches, &unit_calls, escaped_decoders)?;
     let may_run_a_regexp = runs_a_regexp(&inputs);
-    if may_run_a_regexp && regexp_units_forbidden() {
+    if may_run_a_regexp && is_forbidden(Watched::Regexp) {
         return Err(regexp_statics_refusal(&inputs));
     }
     Ok(DecodeRequest {

@@ -18,6 +18,7 @@ pub struct MixedShape {
     pub owner: usize,
     pub unwatched: Vec<PropKey>,
     pub state: PropKey,
+    pub flagged_memo: Option<PropKey>,
 }
 
 pub(super) struct Mixed {
@@ -61,6 +62,18 @@ impl<'a> Roles<'a> {
         self.init.flag == self.reset.tested || self.init.flag == self.reset.stored
     }
 
+    fn flag_is_a_memo(&self) -> bool {
+        self.init.flag == self.reset.memo
+    }
+
+    fn repeats_the_init_gate(&self, gate: &Gate<'_>) -> bool {
+        gate.flag == self.init.flag
+            && Self::sets_its_own_flag(gate)
+            && Self::sets_its_own_flag(&self.init)
+            && !self.flag_is_a_memo()
+            && !self.shares_one_flag()
+    }
+
     fn has_mixed_names(&self) -> bool {
         let gates_agree =
             Self::sets_its_own_flag(&self.init) && self.once.iter().all(Self::sets_its_own_flag);
@@ -69,7 +82,13 @@ impl<'a> Roles<'a> {
             .into_iter()
             .chain(self.entries.iter().map(|entry| entry.memo))
             .all(|memo| memo == self.reset.memo);
-        !(gates_agree && reset_agrees && memos_agree) || self.shares_one_flag()
+        !(gates_agree && reset_agrees && memos_agree)
+            || self.shares_one_flag()
+            || self.flag_is_a_memo()
+            || self
+                .once
+                .iter()
+                .any(|gate| self.repeats_the_init_gate(gate))
     }
 
     fn once_names_are_apart(&self) -> bool {
@@ -79,6 +98,7 @@ impl<'a> Roles<'a> {
             .collect();
         self.once
             .iter()
+            .filter(|gate| !self.repeats_the_init_gate(gate))
             .flat_map(|gate| gate.writes.iter().map(|write| write.key).chain([gate.flag]))
             .all(|name| !shared.contains(&name))
     }
@@ -174,6 +194,7 @@ impl<'a> Roles<'a> {
                 owner,
                 unwatched,
                 state: named(self.reset.stored),
+                flagged_memo: self.flag_is_a_memo().then(|| named(self.reset.memo)),
             },
             gates: self.gate_shapes(),
             resets: self.reset_shapes(),

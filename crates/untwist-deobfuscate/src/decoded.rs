@@ -34,6 +34,7 @@ use crate::reprinted::{is_scrambled, ParsedReprint, Reprinted};
 use crate::stamp::{
     is_unedited, unstamp_block_note, unstamp_blocked, unstamp_names, DynamicScopes, RefusedByDecode,
 };
+use crate::watched_units::{note_decoded, Watched};
 
 mod budget;
 mod conflict;
@@ -532,13 +533,12 @@ fn without_dead_throws<'a>(
 }
 
 fn run_decode_units<'a, 'r>(
-    (plan, main, unsafe_lane): (&'r DecodePlan<'a>, (&Program<'_>, &Scoping), bool),
+    (plan, main, unsafe_lane): (&'r DecodePlan<'a>, &Program<'_>, bool),
     fuel: UnitFuel,
     memo: &mut RotationMemo,
     defer_all: bool,
     heap: &mut InputHeap,
 ) -> (Vec<UnitRun<'a, 'r>>, (bool, bool)) {
-    let (main, scoping) = main;
     let reprinted: OnceCell<Reprinted> = OnceCell::new();
     let parsed: OnceCell<Option<ParsedReprint<'_>>> = OnceCell::new();
     let mut runs = Vec::new();
@@ -598,10 +598,7 @@ fn run_decode_units<'a, 'r>(
                 }
             }
         }
-        if unsafe_lane
-            && !heap.is_spent()
-            && mixed_names::is_worth_trying(request, (main, scoping), &result)
-        {
+        if unsafe_lane && !heap.is_spent() && mixed_names::is_worth_trying(request, &result) {
             let program = replaced.as_ref().unwrap_or(&request.program);
             let again = heap
                 .unit_fuel(fuel.for_unit(request))
@@ -692,7 +689,7 @@ fn decode_program(
     );
     memo.hold_units(may_defer_aliased(&limits));
     let (runs, (deferred, fuel_spent)) = run_decode_units(
-        (&plan, (program, scoping), limits.unsafe_lane),
+        (&plan, program, limits.unsafe_lane),
         limits.fuel,
         memo,
         defer_all,
@@ -1071,7 +1068,7 @@ fn judge_runs<'p>(
         );
         let untouched = decoded.substitutions.len() == substituted;
         if request.may_run_a_regexp && (decoded_unit || !untouched) {
-            crate::decoder_regexp::note_regexp_unit();
+            note_decoded(Watched::Regexp, &[]);
         }
         if decoded_unit {
             uncalled::record_decoded(request);

@@ -86,6 +86,7 @@ impl<'s, 'a> Walker<'s, 'a> {
                     protections: Some(&self.protections),
                     proxies: None,
                     arrows: false,
+                    is_unpolished: false,
                 };
                 if is_decoded_protection_callback(callback, roles, self.scoping, self.resolve) {
                     self.blocks.push((callback.span(), &CONSOLE_EFFECTS));

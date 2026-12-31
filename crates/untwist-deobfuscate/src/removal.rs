@@ -21,7 +21,7 @@ use oxc_syntax::symbol::SymbolId;
 use crate::array_rotator::{find_rotators, rotator_unit};
 use crate::calls::agnostic::{global_reach, ReachWatch};
 use crate::decoded::{quiet_rotations_digest, rotates_quietly};
-use crate::decoder_regexp::{note_regexp_unit, statement_may_run_a_regexp};
+use crate::decoder_regexp::statement_may_run_a_regexp;
 use crate::mutants::{decoder_name_watch_dropped, unsealed_rotators_removed};
 use crate::notes;
 use crate::proof::{decoder_refusal, rotator_sealed};
@@ -30,6 +30,7 @@ use crate::stamp::{
     Stamped, StampedFn,
 };
 use crate::units::MachineryDepth;
+use crate::watched_units::{note_decoded, Watched};
 use untwist_core::ast_util::search::statement_at;
 
 #[derive(Clone, Copy, Default)]
@@ -680,7 +681,7 @@ fn note_removed_regexps(program: &Program<'_>, units: &[Machinery], removed: &[S
         .filter_map(|span| statement_at(program, span))
         .any(statement_may_run_a_regexp);
     if runs_a_regexp {
-        note_regexp_unit();
+        note_decoded(Watched::Regexp, &[]);
     }
 }
 
